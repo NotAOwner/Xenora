@@ -3637,6 +3637,9 @@ not backend objects: the loader resolves each vertex, index and constant range
 into an immutable `BufferSlice`, and gives default-heap contents a cache key
 that never names two contents. `SoftwareBackend` is the reference;
 `xenora_metal::frame::MetalFrameBackend` is the native implementation and
-shares no rendering code with it. The guest ABI is described in
+shares no rendering code with it. A `Submission` may complete later than the
+call that made it; the loader applies its readbacks and signals its fence only
+when it collects it. The Metal backend orders its submissions on a
+`MetalTimeline` and keeps a detached `MetalTimelineTicket` per submission. The guest ABI is described in
 [Guest frame pipeline](runtime/guest-frame.md). The programs are authored for
 Xenora; this interface makes no console compatibility claim.

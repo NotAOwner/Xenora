@@ -14,6 +14,8 @@ exact revision and known limitations.
 
 ### Added
 
+- The synthetic guest frame pipeline submits command lists asynchronously: `XenoraFrameExecuteAsync` signals a timeline fence when a submission is collected, `XenoraFrameWaitFence` blocks with a bounded timeout, queue signals stay ordered behind pending work, and nothing a pending submission uses can be destroyed. The native backend orders its command buffers on one Metal shared-event timeline through detachable `MetalTimeline` tickets. A `frame_multipass` benchmark times multi-pass frames only after they match the software reference (#2648).
+
 - The synthetic guest frame pipeline renders to render-target and depth-stencil views (`R8G8B8A8`, `B8G8R8A8`, `R16G16B16A16_FLOAT`, `D32_FLOAT`, and `D24_UNORM_S8_UINT` kept as float depth on Apple GPUs) up to 1920 by 1080, with depth and a bounded stencil state, face culling, multi-pass render-to-texture and depth sampled in a later pass, real instanced draws with a per-instance stream and Direct3D `SV_InstanceID` semantics, and a shadowed program (#2648).
 
 - The synthetic guest frame pipeline samples textures: mip chains uploaded level by level or a rectangle at a time from upload buffers, shader resource views over a mip range, `D3D12_SAMPLER_DESC` samplers with point or linear filtering, wrap, mirror, clamp, border and mirror-once addressing and level-of-detail limits, and a textured program with explicit or implicit levels. `xenora-texture` gains a linear filter that `MetalSampler` maps to Metal. Thirty sampler combinations matched the software reference on an Apple M1 Max (point cases exactly, filtered cases within one 1/255 step) with Metal API and shader validation; independent acceptance is pending (#2648).

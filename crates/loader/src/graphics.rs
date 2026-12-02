@@ -1173,6 +1173,9 @@ impl GraphicsContext {
 
     pub fn destroy_fence(&mut self, fence: GraphicsHandle) -> Result<(), GraphicsError> {
         self.fence(fence)?;
+        if self.frame.signals(fence) {
+            return Err(GraphicsError::ResourceLifetimeViolation);
+        }
         if self
             .queues
             .values()
@@ -1251,6 +1254,11 @@ impl GraphicsContext {
         value: u64,
     ) -> Result<(), GraphicsError> {
         self.check_queue_fence(queue, fence)?;
+        // A signal follows all earlier work of its queue; pending frame
+        // submissions must be collected first.
+        if self.frame.pending_on(queue) {
+            return Err(GraphicsError::ResourceLifetimeViolation);
+        }
         let timeline = self.fence(fence)?;
         if value == u64::MAX || value < timeline.last_signal {
             return Err(GraphicsError::Unsupported(
@@ -2335,6 +2343,9 @@ impl GraphicsContext {
             .queues
             .get(&queue)
             .ok_or(GraphicsError::InvalidQueueHandle)?;
+        if self.frame.pending_on(queue) {
+            return Err(GraphicsError::ResourceLifetimeViolation);
+        }
         if cmd_queue
             .submitted_lists
             .iter()
