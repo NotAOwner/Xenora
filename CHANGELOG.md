@@ -14,6 +14,8 @@ exact revision and known limitations.
 
 ### Added
 
+- Added an original PE32+ 3D scene fixture for the synthetic frame pipeline (`fixtures/pe/frame-scene.c`): three animated frames of a shadow pass with indexed, instanced cubes, a shadowed mipmapped ground updated through an upload buffer, and a 1280 by 720 composite, submitted asynchronously and collected with a fence. An independent ray caster checks every decided pixel on the software reference and native Metal, and the two backends are compared pixel by pixel with a documented edge tolerance. Recorded as `guest-frame-pipeline` in the status registry; independent acceptance is pending (#2648).
+
 - The synthetic guest frame pipeline submits command lists asynchronously: `XenoraFrameExecuteAsync` signals a timeline fence when a submission is collected, `XenoraFrameWaitFence` blocks with a bounded timeout, queue signals stay ordered behind pending work, and nothing a pending submission uses can be destroyed. The native backend orders its command buffers on one Metal shared-event timeline through detachable `MetalTimeline` tickets. A `frame_multipass` benchmark times multi-pass frames only after they match the software reference (#2648).
 
 - The synthetic guest frame pipeline renders to render-target and depth-stencil views (`R8G8B8A8`, `B8G8R8A8`, `R16G16B16A16_FLOAT`, `D32_FLOAT`, and `D24_UNORM_S8_UINT` kept as float depth on Apple GPUs) up to 1920 by 1080, with depth and a bounded stencil state, face culling, multi-pass render-to-texture and depth sampled in a later pass, real instanced draws with a per-instance stream and Direct3D `SV_InstanceID` semantics, and a shadowed program (#2648).

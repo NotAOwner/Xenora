@@ -197,13 +197,42 @@ backend is installed. The CLI installs `xenora-metal`'s `MetalFrameBackend`
 when it selects Metal; a context configured for Metal without a native frame
 backend refuses frame work rather than falling back.
 
+## The scene fixture
+
+[`fixtures/pe/frame-scene.c`](../../fixtures/pe/frame-scene.c) is an original
+PE32+ guest, linked against nothing but the two DLL names it imports, that
+renders three animated frames in one command list each: a depth-only pass of
+three indexed, instanced cubes into a 512 by 512 shadow map, a 640 by 360 pass
+with depth where a ground plane samples a mipmapped texture and the shadow map,
+and a composite into a 1280 by 720 target copied to a readback buffer. Camera
+matrices change every frame through constant buffer views, cube positions
+through the instance stream, and the guest rewrites a quadrant of the ground
+texture through its mapped upload buffer. The frames are submitted
+asynchronously and collected with one fence wait. Rebuild or compare the
+checked-in executable with `fixtures/pe/build-frame-scene.sh --check`.
+
+[`crates/loader/tests/guest_frame_scene.rs`](../../crates/loader/tests/guest_frame_scene.rs)
+checks every pixel against a ray caster written from the scene description,
+which shares no code with either rasteriser. A scene pixel is left undecided
+when rays three quarters of a pixel away, or a shadow footprint two shadow-map
+texels wider or narrower, would see something else; fewer than 8 per cent of
+each frame may be undecided and every decided channel must be within 1/255.
+The reference run must be deterministic. On Metal the same checks apply, the
+run must be deterministic, and at most 200 of the 921,600 pixels of a frame may
+differ from the software reference by more than two steps of 1/255: those are
+edge pixels where the two rasterisers decide coverage differently. On an Apple
+M1 Max with Metal API and shader validation, 4.8 to 6.7 per cent of each frame
+was undecided, 0, 4 and 4 pixels of the three frames differed from the software
+reference, and every other pixel was identical.
+
 ## Reproducing
 
 ```sh
 cargo test --locked -p xenora-frame
 cargo test --locked -p xenora-loader --lib frame
 MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-metal --features gpu-tests --test frame -- --test-threads=1
-MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test frame_metal
+MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test frame_metal --test guest_frame_scene -- --nocapture
+cargo bench --locked -p xenora-benchmarks --bench frame_multipass
 ```
 
 The Metal tests require interpolated channels to be within one step of 1/255 of
