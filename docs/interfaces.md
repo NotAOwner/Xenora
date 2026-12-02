@@ -120,22 +120,31 @@ length. Variable-selector VPERMIL forms continue through shared semantics.
 
 ## Register-only ARM64 DBT forwarding
 
-Consecutive native 32- or 64-bit register-only ADD, SUB, AND, OR, XOR,
-ADC, SBB, INC and DEC writes to the same guest register retain the computed
-result in an ARM64 scratch register. A contiguous run of these forms with
-only two destinations and a return to an earlier destination can instead
-retain both values in caller-saved ARM64 registers. It spills both at the
-end of the run, including before a third destination. The final writes
-materialize the full guest registers, including the zero extension of
-32-bit writes.
-Consecutive legacy 128-bit XMM register-only lane-binary integer operations
-with an exact native NEON rule can similarly retain their destination in V0.
-A source operand that aliases the forwarded destination reads V0, and legacy
-operations preserve the upper half of the corresponding YMM register.
-Partial-register operations, VEX forms, memory operands, shared semantics,
-control transfers and block boundaries end either run. A budget-limited
-translation retains the same rule at its own end. Per-flag liveness and fault
-retirement follow the existing translation contract.
+Consecutive native 32- or 64-bit register/immediate ADD, SUB, AND, OR, XOR,
+ADC, SBB, INC and DEC operations can retain up to twelve repeatedly used
+guest general-purpose registers in caller-saved ARM64 registers. Repeated
+writers receive priority, followed by other operands used across multiple
+instructions. A destination becomes resident on its first write; a selected
+read-only operand loads once on first use. Unassigned registers use the
+ordinary state loads and stores. Only dirty resident destinations spill at
+the end of the contiguous admitted run, including the zero-extended upper
+bits of 32-bit writes. The single-destination X11 forwarding path remains
+available for a chain without other repeated operands.
+
+A contiguous run of legacy 128-bit XMM register-only lane-binary integer
+operations with exact native NEON rules maps guest XMM0–15 to caller-saved
+V16–31. Every explicit operand loads on first use and subsequent operations
+read the resident value, including aliases and noncommutative operands.
+The translator stores only dirty lower 128-bit destinations when the run
+ends and preserves all upper YMM halves.
+
+Partial-register operations, other instruction classes, VEX forms, memory
+operands, shared semantics, control transfers and block boundaries end an
+admitted register run. A budget-limited translation follows the same rule
+at its own end. All dirty state is materialized before a helper, possible
+fault, deferred CMP or guest block exit. Register spills preserve host NZCV;
+per-flag liveness and fault retirement follow the existing translation
+contract.
 
 For an immediately following conditional branch, native register-only ADD,
 ADC, SUB, SBB, CMP, INC, DEC, AND, OR, XOR and TEST can supply a directly

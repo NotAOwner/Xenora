@@ -6,7 +6,7 @@
 //! executes them in a W^X code cache, and manages host-service dispatch and fallbacks.
 
 use crate::arm64::{
-    Arm64Assembler, Condition, SP, X0, X1, X2, X3, X4, X5, X6, X7, X9, X10, X11, X12, X13, X14,
+    Arm64Assembler, Condition, SP, X0, X1, X2, X3, X4, X5, X6, X7, X8, X9, X10, X11, X12, X13, X14,
     X15, X16, X17, X19, X20, X21, X29, X30, XZR,
 };
 use crate::cpu::{CpuState, ExecutionResult, ExitReason, RFlags, Register};
@@ -1790,25 +1790,30 @@ fn emit_translation_words(
         portable: true,
         forwarded_reg: None,
         deferred_reg: None,
-        gpr_pair: None,
+        gpr_run: None,
+        xmm_run: None,
     };
     debug_assert!(emitter.fault_guards.is_empty());
     let live = flags_live_after(insns);
     let deferred_compare = links.as_ref().and_then(|records| records.deferred_compare);
     for (index, insn) in insns.iter().enumerate() {
-        let destination = forwarding_destination(insn);
+        let destination = register_alu_destination(insn);
         debug_assert!(emitter.forwarded_reg.is_none() || emitter.forwarded_reg == destination);
-        if emitter.gpr_pair.is_none() && emitter.forwarded_reg.is_none() {
-            emitter.gpr_pair = plan_gpr_pair(insns, index);
+        if emitter.gpr_run.is_none() && emitter.xmm_run.is_none() && emitter.forwarded_reg.is_none()
+        {
+            emitter.gpr_run = plan_gpr_run(insns, index);
+            if emitter.gpr_run.is_none() {
+                emitter.xmm_run = plan_xmm_run(insns, index);
+            }
         }
-        // Keep the same-destination forwarding path where the two-register
-        // plan cannot remove an additional spill. The pair mode retains its
-        // own two mappings and materializes them at the planned boundary.
-        emitter.deferred_reg = if emitter.gpr_pair.is_some() {
+        // The X11 fast path remains for a single-destination GPR chain with
+        // no other repeated operands. Active register mappings own all their
+        // deferred writes and flush them at the end of the admitted run.
+        emitter.deferred_reg = if emitter.gpr_run.is_some() || emitter.xmm_run.is_some() {
             None
         } else {
             destination
-                .filter(|reg| insns.get(index + 1).and_then(forwarding_destination) == Some(*reg))
+                .filter(|reg| insns.get(index + 1).and_then(register_alu_destination) == Some(*reg))
         };
         let host_condition = if insn.op == Op::Jcc {
             index.checked_sub(1).and_then(|previous| {
@@ -1817,12 +1822,18 @@ fn emit_translation_words(
         } else {
             None
         };
-        if deferred_compare.is_some() && index + 2 == insns.len() {
+        if emitter.xmm_run.is_some() {
+            emitter.lower_cached_xmm(insn);
+        } else if deferred_compare.is_some() && index + 2 == insns.len() {
             // The penultimate CMP is a native, non-faulting register form.
             // Keep the inputs for the cold writeback route. SUBS still sets
             // the exact host condition consumed by the adjacent Jcc.
             debug_assert_eq!(insn.op, Op::Cmp);
-            debug_assert!(emitter.gpr_pair.is_none() && emitter.forwarded_reg.is_none());
+            debug_assert!(
+                emitter.gpr_run.is_none()
+                    && emitter.xmm_run.is_none()
+                    && emitter.forwarded_reg.is_none()
+            );
             emitter.alu(insn, index, 0);
             emitter.asm.mov_reg_64(X15, X9);
             emitter.asm.mov_reg_64(X16, X10);
@@ -1833,14 +1844,23 @@ fn emit_translation_words(
         }
         emitter.forwarded_reg = emitter.deferred_reg;
         if emitter
-            .gpr_pair
+            .gpr_run
             .as_ref()
-            .is_some_and(|pair| index + 1 == pair.end)
+            .is_some_and(|run| index + 1 == run.end)
         {
-            emitter.flush_gpr_pair();
+            emitter.flush_gpr_run();
+        }
+        if emitter
+            .xmm_run
+            .as_ref()
+            .is_some_and(|run| index + 1 == run.end)
+        {
+            emitter.flush_xmm_run();
         }
     }
-    debug_assert!(emitter.forwarded_reg.is_none() && emitter.gpr_pair.is_none());
+    debug_assert!(
+        emitter.forwarded_reg.is_none() && emitter.gpr_run.is_none() && emitter.xmm_run.is_none()
+    );
     let Emitter {
         asm,
         fault_guards: mut guards,
@@ -2980,78 +3000,131 @@ fn register_alu_destination(insn: &Insn) -> Option<RegOperand> {
     }
 }
 
-/// The two caller-saved registers unused by the eligible ALU and flag
-/// lowering. The plan never spans code that calls helpers or changes RIP.
-const GPR_PAIR_HOSTS: [u8; 2] = [X15, X16];
+/// The caller-saved registers unused by the eligible register-only ALU and
+/// flag lowering. X18 is platform-reserved. The run cannot call a helper,
+/// change RIP or use any of these registers as unrelated scratch.
+const GPR_CACHE_HOSTS: [u8; 12] = [X15, X16, X17, X4, X5, X6, X7, X8, X0, X1, X2, X3];
 
-struct GprPair {
-    guests: [RegOperand; 2],
-    dirty: [bool; 2],
-    /// Exclusive instruction index after which both values must spill.
+struct GprRun {
+    /// Fixed host assignment by full guest register index, for this run.
+    hosts: [Option<u8>; 16],
+    /// Values present in their host register, including read-only operands.
+    resident: u16,
+    /// Values that must materialize at the end of the run.
+    dirty: u16,
+    /// Registers read but never written in the run; load them once lazily.
+    read_only: u16,
+    /// Exclusive instruction index after which the mapping must be flushed.
     end: usize,
 }
 
-impl GprPair {
-    fn index(&self, reg: RegOperand) -> Option<usize> {
-        self.guests.iter().position(|&guest| guest == reg)
+/// The explicit register source of an admitted ALU instruction.
+fn register_alu_source(insn: &Insn) -> Option<RegOperand> {
+    match insn.encoding {
+        Encoding::RegRm => match insn.rm {
+            Some(RmOperand::Reg(reg)) => Some(reg),
+            _ => None,
+        },
+        Encoding::RmReg => Some(insn.reg),
+        _ => None,
     }
 }
 
-/// Recognize a bounded run of eligible ALU instructions using only two
-/// distinct destinations. Require a switch back (A,B,A) to remove at least
-/// one store beyond the existing same-destination path. A third destination
-/// or any possible fault/helper/control transfer terminates the plan.
-fn plan_gpr_pair(insns: &[Insn], start: usize) -> Option<GprPair> {
-    let first = register_alu_destination(insns.get(start)?)?;
-    let mut second = None;
-    let mut previous = first;
-    let mut switches = 0;
-    let mut end = start + 1;
-    for insn in &insns[end..] {
-        let Some(reg) = register_alu_destination(insn) else {
+/// Cache operands that occur in multiple instructions of one contiguous
+/// non-faulting ALU run. Repeated destinations are selected first; remaining
+/// slots go to other repeated operands. The fixed block quota bounds the
+/// analysis, and operands beyond the host register capacity use normal loads
+/// and stores. A single-destination chain without other repeated operands
+/// retains the existing, cheaper X11 forwarding path.
+fn plan_gpr_run(insns: &[Insn], start: usize) -> Option<GprRun> {
+    register_alu_destination(insns.get(start)?)?;
+    let mut uses = [0_u8; 16];
+    let mut writes = [0_u8; 16];
+    let mut destinations = 0_u16;
+    let mut end = start;
+    for insn in &insns[start..] {
+        let Some(destination) = register_alu_destination(insn) else {
             break;
         };
-        if reg != first && second != Some(reg) {
-            if second.is_some() {
-                break;
-            }
-            second = Some(reg);
+        let guest = usize::from(destination.index);
+        uses[guest] += 1;
+        writes[guest] += 1;
+        destinations |= 1 << guest;
+        if let Some(source) = register_alu_source(insn)
+            && source.index != destination.index
+        {
+            uses[usize::from(source.index)] += 1;
         }
-        switches += usize::from(reg != previous);
-        previous = reg;
         end += 1;
     }
-    let second = second?;
-    (switches >= 2).then_some(GprPair {
-        guests: [first, second],
-        dirty: [false; 2],
+    if end - start < 2 {
+        return None;
+    }
+    if destinations.count_ones() == 1 && (0..16).all(|guest| writes[guest] != 0 || uses[guest] < 2)
+    {
+        return None;
+    }
+    let mut order: [usize; 16] = std::array::from_fn(|guest| guest);
+    order.sort_unstable_by_key(|&guest| (Reverse(writes[guest] >= 2), Reverse(uses[guest]), guest));
+    let mut hosts = [None; 16];
+    let mut read_only = 0_u16;
+    for (guest, host) in order
+        .into_iter()
+        .filter(|&guest| uses[guest] >= 2)
+        .zip(GPR_CACHE_HOSTS)
+    {
+        hosts[guest] = Some(host);
+        if writes[guest] == 0 {
+            read_only |= 1 << guest;
+        }
+    }
+    hosts.iter().any(Option::is_some).then_some(GprRun {
+        hosts,
+        resident: 0,
+        dirty: 0,
+        read_only,
         end,
     })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ForwardedRegister {
-    Gpr(RegOperand),
-    Xmm(u8),
-}
-
-/// The bounded vector slice uses only the legacy 128-bit register forms of
-/// existing exact lane-wise integer rules. V0 holds the destination; V1 is
-/// the other operand. No helper or implicit destination participates.
-fn forwarding_destination(insn: &Insn) -> Option<ForwardedRegister> {
-    if !insn.lock
+/// Admit only the exact legacy 128-bit register-only lane-binary rules. The
+/// native operation and its two explicit XMM operands can run without any
+/// helper, implicit destination, flag change or YMM upper-half write.
+fn xmm_cache_destination(insn: &Insn) -> Option<u8> {
+    (!insn.lock
         && insn.vex.is_none()
         && insn.encoding == Encoding::XmmRm
         && insn.rm_size == 16
         && matches!(insn.rm, Some(RmOperand::Reg(_)))
         && lane_binary_rule(insn.op).is_some_and(|rule| rule.neon.is_some())
         && is_native(insn)
-        && !may_leave_block(insn)
-    {
-        Some(ForwardedRegister::Xmm(insn.reg.index))
-    } else {
-        register_alu_destination(insn).map(ForwardedRegister::Gpr)
-    }
+        && !may_leave_block(insn))
+    .then_some(insn.reg.index)
+}
+
+/// All 16 guest XMM lower halves have a dedicated caller-saved NEON register
+/// V16–V31 in an admitted vector run. Values are loaded on first use, and only
+/// destinations that were written need a final Q store.
+struct XmmRun {
+    resident: u16,
+    dirty: u16,
+    end: usize,
+}
+
+fn plan_xmm_run(insns: &[Insn], start: usize) -> Option<XmmRun> {
+    let len = insns[start..]
+        .iter()
+        .take_while(|insn| xmm_cache_destination(insn).is_some())
+        .count();
+    (len >= 2).then_some(XmmRun {
+        resident: 0,
+        dirty: 0,
+        end: start + len,
+    })
+}
+
+fn xmm_cache_host(guest: u8) -> u8 {
+    16 + guest
 }
 
 /// Emits one block. X19 holds the CPU state and X20 the block context; X21 is
@@ -3062,18 +3135,21 @@ struct Emitter<'a> {
     /// False as soon as a host address, helper pointer or decoded-instruction
     /// pointer is emitted. Only portable blocks may enter the on-disk cache.
     portable: bool,
-    /// X11 (GPR) or V0 (XMM) contains the preceding instruction's result.
-    forwarded_reg: Option<ForwardedRegister>,
-    /// Retain this instruction's result for the next instruction.
-    deferred_reg: Option<ForwardedRegister>,
-    /// An optional two-destination run with values resident in X15/X16.
-    gpr_pair: Option<GprPair>,
+    /// X11 contains the preceding single-destination GPR result.
+    forwarded_reg: Option<RegOperand>,
+    /// Retain this instruction's GPR result for the next instruction.
+    deferred_reg: Option<RegOperand>,
+    gpr_run: Option<GprRun>,
+    xmm_run: Option<XmmRun>,
 }
 
 impl Emitter<'_> {
     fn call_helper(&mut self, helper: u64) {
         debug_assert!(
-            self.forwarded_reg.is_none() && self.deferred_reg.is_none() && self.gpr_pair.is_none()
+            self.forwarded_reg.is_none()
+                && self.deferred_reg.is_none()
+                && self.gpr_run.is_none()
+                && self.xmm_run.is_none()
         );
         self.portable = false;
         self.asm.mov_reg_64(X0, X20);
@@ -3094,28 +3170,79 @@ impl Emitter<'_> {
         self.guard(insn, completed);
     }
 
-    fn flush_gpr_pair(&mut self) {
-        let pair = self.gpr_pair.take().expect("active GPR pair");
-        for (index, guest) in pair.guests.into_iter().enumerate() {
-            if pair.dirty[index] {
-                self.asm
-                    .str_uoff_64(GPR_PAIR_HOSTS[index], X19, reg_offset(guest.index));
+    fn flush_gpr_run(&mut self) {
+        let run = self.gpr_run.take().expect("active GPR run");
+        for (guest, host) in run.hosts.into_iter().enumerate() {
+            if run.dirty & (1 << guest) != 0 {
+                self.asm.str_uoff_64(
+                    host.expect("dirty GPR mapping"),
+                    X19,
+                    reg_offset(guest as u8),
+                );
             }
         }
+    }
+
+    fn flush_xmm_run(&mut self) {
+        let run = self.xmm_run.take().expect("active XMM run");
+        for guest in 0..16u8 {
+            if run.dirty & (1 << guest) != 0 {
+                self.asm
+                    .str_q_uoff(xmm_cache_host(guest), X19, xmm_offset(guest));
+            }
+        }
+    }
+
+    fn cached_xmm_operand(&mut self, guest: u8) -> u8 {
+        let run = self.xmm_run.as_mut().expect("active XMM run");
+        let host = xmm_cache_host(guest);
+        let bit = 1 << guest;
+        if run.resident & bit == 0 {
+            self.asm.ldr_q_uoff(host, X19, xmm_offset(guest));
+            run.resident |= bit;
+        }
+        host
+    }
+
+    fn lower_cached_xmm(&mut self, insn: &Insn) {
+        let destination = xmm_cache_destination(insn).expect("admitted XMM instruction");
+        let Some(RmOperand::Reg(source)) = insn.rm else {
+            unreachable!("register-only XMM run");
+        };
+        let left = self.cached_xmm_operand(destination);
+        let right = self.cached_xmm_operand(source.index);
+        let (base, swapped) = neon_operation(insn.op).expect("exact lane rule");
+        let (n, m) = if swapped {
+            (right, left)
+        } else {
+            (left, right)
+        };
+        self.asm.neon3(base, left, n, m);
+        self.xmm_run.as_mut().expect("active XMM run").dirty |= 1 << destination;
     }
 
     /// Load a register operand into `xd`, with AH/CH/DH/BH in bits 7:0. Bits
     /// above the operand width are not cleared.
     fn load_reg(&mut self, xd: u8, reg: RegOperand) {
-        let cached = self.gpr_pair.as_ref().and_then(|pair| {
-            pair.index(reg)
-                .filter(|&index| pair.dirty[index])
-                .map(|index| GPR_PAIR_HOSTS[index])
-        });
-        if let Some(host) = cached {
-            debug_assert!(matches!(xd, X9 | X10));
-            self.asm.mov_reg_64(xd, host);
-        } else if self.forwarded_reg == Some(ForwardedRegister::Gpr(reg)) {
+        if let Some(run) = &mut self.gpr_run
+            && let Some(host) = run.hosts[usize::from(reg.index)]
+        {
+            debug_assert!(!reg.high && matches!(xd, X9 | X10));
+            let bit = 1 << reg.index;
+            if run.resident & bit != 0 {
+                self.asm.mov_reg_64(xd, host);
+                return;
+            }
+            if run.read_only & bit != 0 {
+                self.asm.ldr_uoff_64(host, X19, reg_offset(reg.index));
+                self.asm.mov_reg_64(xd, host);
+                run.resident |= bit;
+                return;
+            }
+            // A writeable slot acquires its canonical host value at its
+            // first write. Before then the ordinary guest load is authoritative.
+        }
+        if self.forwarded_reg == Some(reg) {
             debug_assert!(matches!(xd, X9 | X10));
             self.asm.mov_reg_64(xd, X11);
         } else {
@@ -3128,13 +3255,16 @@ impl Emitter<'_> {
 
     /// Store `xs` (not X13 or X14) with x86 partial-register rules.
     fn store_reg(&mut self, reg: RegOperand, size: u8, xs: u8) {
-        if let Some(pair) = &mut self.gpr_pair {
-            let index = pair.index(reg).expect("planned GPR destination");
-            debug_assert!(matches!(size, 4 | 8) && xs == GPR_PAIR_HOSTS[index]);
-            pair.dirty[index] = true;
+        if let Some(run) = &mut self.gpr_run
+            && let Some(host) = run.hosts[usize::from(reg.index)]
+        {
+            debug_assert!(!reg.high && matches!(size, 4 | 8) && xs == host);
+            let bit = 1 << reg.index;
+            run.resident |= bit;
+            run.dirty |= bit;
             return;
         }
-        if self.deferred_reg == Some(ForwardedRegister::Gpr(reg)) {
+        if self.deferred_reg == Some(reg) {
             debug_assert!(matches!(size, 4 | 8) && xs == X11);
             return;
         }
@@ -3380,10 +3510,14 @@ impl Emitter<'_> {
         let flags = live & insn.op.flags_written() != 0;
         let wide = insn.size == 8;
         let writes = !matches!(insn.op, Op::Cmp | Op::Test);
-        let result = self.gpr_pair.as_ref().map_or(X11, |pair| {
-            let destination = register_alu_destination(insn).expect("planned ALU instruction");
-            GPR_PAIR_HOSTS[pair.index(destination).expect("planned GPR destination")]
-        });
+        let result = self
+            .gpr_run
+            .as_ref()
+            .and_then(|run| {
+                let destination = register_alu_destination(insn).expect("planned ALU instruction");
+                run.hosts[usize::from(destination.index)]
+            })
+            .unwrap_or(X11);
         match insn.encoding {
             Encoding::RegRm => {
                 self.load_rm(X10, insn, completed);
@@ -4243,27 +4377,12 @@ impl Emitter<'_> {
                 let Some((base, swapped)) = neon_operation(op) else {
                     return;
                 };
-                let destination = ForwardedRegister::Xmm(reg);
-                let forwarded = self.forwarded_reg == Some(destination);
-                // If the source is also the forwarded destination, both
-                // operands must read the previous result in V0.
-                let source = if forwarded
-                    && matches!(insn.rm, Some(RmOperand::Reg(source)) if source.index == reg)
-                {
-                    0
-                } else {
-                    self.load_vector_source(insn, completed);
-                    1
-                };
+                self.load_vector_source(insn, completed);
                 let asm = &mut *self.asm;
-                if !forwarded {
-                    asm.ldr_q_uoff(0, X19, xmm_offset(reg));
-                }
-                let (n, m) = if swapped { (source, 0) } else { (0, source) };
+                asm.ldr_q_uoff(0, X19, xmm_offset(reg));
+                let (n, m) = if swapped { (1, 0) } else { (0, 1) };
                 asm.neon3(base, 0, n, m);
-                if self.deferred_reg != Some(destination) {
-                    asm.str_q_uoff(0, X19, xmm_offset(reg));
-                }
+                asm.str_q_uoff(0, X19, xmm_offset(reg));
             }
         }
     }
@@ -8144,13 +8263,13 @@ mod tests {
     }
 
     #[test]
-    fn gpr_pair_eliminates_cross_destination_loads_and_stores() {
+    fn gpr_cache_eliminates_cross_destination_loads_and_stores() {
         // A,B,A,B,A,B is a two-destination run. Each register needs exactly
         // its initial load and a final spill, not three stores per register.
         let code = [0x48, 0x83, 0xC0, 1, 0x48, 0x83, 0xC3, 2].repeat(3);
         let memory = link_memory(&code, MemoryPermissions::READ_EXECUTE);
         let block = decode_block(&memory, ENTRY, 6).unwrap();
-        let plan = plan_gpr_pair(&block.insns, 0).expect("pair plan");
+        let plan = plan_gpr_run(&block.insns, 0).expect("pair plan");
         assert_eq!(plan.end, 6);
         let mut asm = Arm64Assembler::new();
         emit_translation_words(
@@ -8178,11 +8297,11 @@ mod tests {
         let code = [0x48, 0x83, 0xC0, 1].repeat(3);
         let memory = link_memory(&code, MemoryPermissions::READ_EXECUTE);
         let block = decode_block(&memory, ENTRY, 3).unwrap();
-        assert!(plan_gpr_pair(&block.insns, 0).is_none());
+        assert!(plan_gpr_run(&block.insns, 0).is_none());
     }
 
     #[test]
-    fn gpr_pair_preserves_aliases_zero_extension_and_carry_at_every_budget() {
+    fn gpr_cache_preserves_aliases_zero_extension_and_carry_at_every_budget() {
         // add eax,ebx; adc rbx,rax; add rax,rbx; xor rbx,rbx;
         // adc eax,eax; sub rbx,rax; sbb rax,rbx; hlt.
         let code = [
@@ -8216,7 +8335,7 @@ mod tests {
     }
 
     #[test]
-    fn gpr_pair_spills_before_third_destination_and_shared_semantics() {
+    fn gpr_cache_spills_before_shared_semantics_and_partial_writes() {
         // add rax,1; add rbx,1; add rax,rbx; add rcx,rax;
         // add rbx,rcx; add rcx,rbx; xchg rax,rbx; mov ch,0x12; hlt.
         let code = [
@@ -8234,7 +8353,7 @@ mod tests {
     }
 
     #[test]
-    fn gpr_pair_spills_before_checked_memory_fault_and_indirect_jump() {
+    fn gpr_cache_spills_before_checked_memory_fault_and_indirect_jump() {
         // add rax,1; add rbx,2; add rax,rbx; mov rcx,[rax]; hlt.
         let fault = [
             0x48, 0x83, 0xC0, 1, 0x48, 0x83, 0xC3, 2, 0x48, 0x01, 0xD8, 0x48, 0x8B, 0x08, 0xF4,
@@ -8267,7 +8386,123 @@ mod tests {
     }
 
     #[test]
-    fn gpr_pair_spills_at_block_quota_and_budget_boundary() {
+    fn gpr_cache_loads_a_repeated_read_only_source_once_without_spilling_it() {
+        // add rax,rbx three times: the existing destination chain and the
+        // read-only source can both remain resident.
+        let code = [0x48, 0x01, 0xd8].repeat(3);
+        let rx = MemoryPermissions::READ_EXECUTE;
+        let memory = link_memory(&code, rx);
+        let block = decode_block(&memory, ENTRY, 3).unwrap();
+        let run = plan_gpr_run(&block.insns, 0).expect("repeated source");
+        assert_eq!(run.hosts[Register::Rax as usize], Some(X15));
+        assert_eq!(run.hosts[Register::Rbx as usize], Some(X16));
+        assert_eq!(run.read_only, 1 << Register::Rbx as u8);
+        let mut asm = Arm64Assembler::new();
+        emit_translation_words(
+            &mut asm,
+            &mut Vec::new(),
+            &block.insns,
+            block.next_rip,
+            3,
+            None,
+        );
+        let words = asm.instructions();
+        let mut expected = Arm64Assembler::new();
+        expected.ldr_uoff_64(X16, X19, reg_offset(Register::Rbx as u8));
+        expected.str_uoff_64(X16, X19, reg_offset(Register::Rbx as u8));
+        let [load, store] = expected.instructions() else {
+            unreachable!()
+        };
+        assert_eq!(words.iter().filter(|word| *word == load).count(), 1);
+        assert_eq!(words.iter().filter(|word| *word == store).count(), 0);
+        let mut code = code;
+        code.push(0xf4);
+        let mut cpu = link_cpu();
+        cpu.set(Register::Rax, 2);
+        cpu.set(Register::Rbx, 5);
+        for budget in 1..=4 {
+            let expected = interpreted_with_cpu(cpu.clone(), &code, rx, budget);
+            let (actual, _) = translated_with_cpu(cpu.clone(), &code, rx, budget, true);
+            assert_eq!(actual, expected);
+            assert_eq!(
+                actual.final_state.get(Register::Rax),
+                2 + 5 * budget.min(3) as u64
+            );
+            assert_eq!(actual.final_state.get(Register::Rbx), 5);
+        }
+    }
+
+    #[test]
+    fn gpr_cache_handles_all_guest_registers_under_host_slot_pressure() {
+        // Each guest register is a destination once and a source once. With
+        // 16 hot guests and 12 host slots, four writes must still use normal
+        // CpuState stores. Each instruction is ADD r64, r64 (01 /r).
+        let mut code = Vec::new();
+        for destination in 0..16u8 {
+            let source = (destination + 1) % 16;
+            let rex = 0x48 | (u8::from(source >= 8) << 2) | u8::from(destination >= 8);
+            code.extend_from_slice(&[rex, 0x01, 0xc0 | ((source & 7) << 3) | (destination & 7)]);
+        }
+        code.push(0xf4);
+        let rx = MemoryPermissions::READ_EXECUTE;
+        let memory = link_memory(&code, rx);
+        let block = decode_block(&memory, ENTRY, MAX_BLOCK_INSTRUCTIONS).unwrap();
+        let run = plan_gpr_run(&block.insns, 0).expect("pressure run");
+        assert_eq!(run.end, MAX_BLOCK_INSTRUCTIONS);
+        assert_eq!(run.hosts[..12], GPR_CACHE_HOSTS.map(Some));
+        assert_eq!(run.hosts[12..], [None; 4]);
+        let mut asm = Arm64Assembler::new();
+        emit_translation_words(
+            &mut asm,
+            &mut Vec::new(),
+            &block.insns,
+            block.next_rip,
+            MAX_BLOCK_INSTRUCTIONS,
+            None,
+        );
+        let words = asm.instructions();
+        let mut expected = Arm64Assembler::new();
+        for guest in 0..16u8 {
+            expected.clear();
+            expected.str_uoff_64(
+                run.hosts[usize::from(guest)].unwrap_or(X11),
+                X19,
+                reg_offset(guest),
+            );
+            assert_eq!(
+                words
+                    .iter()
+                    .filter(|word| *word == &expected.instructions()[0])
+                    .count(),
+                1,
+                "guest {guest}"
+            );
+        }
+        let mut cpu = link_cpu();
+        for (guest, value) in cpu.gpr.iter_mut().enumerate() {
+            *value = guest as u64 + 1;
+        }
+        for budget in 1..=17 {
+            let expected = interpreted_with_cpu(cpu.clone(), &code, rx, budget);
+            for linking in [false, true] {
+                let (actual, _) = translated_with_cpu(cpu.clone(), &code, rx, budget, linking);
+                assert_eq!(actual, expected, "budget {budget}, linking {linking}");
+                for (guest, actual_value) in actual.final_state.gpr.iter().enumerate() {
+                    let value = if guest >= budget {
+                        guest as u64 + 1
+                    } else if guest == 15 {
+                        19
+                    } else {
+                        2 * guest as u64 + 3
+                    };
+                    assert_eq!(*actual_value, value, "guest {guest}, budget {budget}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gpr_cache_spills_at_block_quota_and_budget_boundary() {
         let permissions = MemoryPermissions::READ_EXECUTE;
         let mut code = [0x48, 0x83, 0xC0, 1, 0x48, 0x83, 0xC3, 2].repeat(40);
         code.push(0xF4);
@@ -8396,23 +8631,172 @@ mod tests {
             None,
         );
         let mut expected = Arm64Assembler::new();
-        let offset = xmm_offset(9);
-        expected.ldr_q_uoff(0, X19, offset);
-        expected.ldr_q_uoff(1, X19, offset);
-        expected.str_q_uoff(0, X19, offset);
-        let [load_left, load_right, store] = expected.instructions() else {
-            unreachable!()
-        };
         let words = asm.instructions();
-        assert_eq!(words.iter().filter(|word| *word == load_left).count(), 1);
-        assert_eq!(words.iter().filter(|word| *word == load_right).count(), 0);
-        assert_eq!(words.iter().filter(|word| *word == store).count(), 1);
-        // Remove the identical entry/exit machinery to measure just the
-        // four-instruction body: nine ARM64 words instead of sixteen (one
-        // source load, destination load, operation and store per guest op).
+        for guest in [9, 10, 11] {
+            let host = xmm_cache_host(guest);
+            expected.clear();
+            expected.ldr_q_uoff(host, X19, xmm_offset(guest));
+            expected.str_q_uoff(host, X19, xmm_offset(guest));
+            let [load, store] = expected.instructions() else {
+                unreachable!()
+            };
+            assert_eq!(words.iter().filter(|word| *word == load).count(), 1);
+            assert_eq!(
+                words.iter().filter(|word| *word == store).count(),
+                usize::from(guest == 9)
+            );
+        }
+        // Three initial operand loads, four NEON operations, and one dirty
+        // Q spill: eight words, improving the old nine-word forwarding body.
         let mut empty = Arm64Assembler::new();
         emit_translation_words(&mut empty, &mut Vec::new(), &[], block.next_rip, 4, None);
-        assert_eq!(words.len() - empty.instructions().len(), 9);
+        assert_eq!(words.len() - empty.instructions().len(), 8);
+    }
+
+    #[test]
+    fn xmm_cache_handles_all_lower_halves_and_preserves_upper_ymm_state() {
+        // PADDB xmm[i],xmm[(i+1)%16], one complete block. The final operand
+        // aliases the already-updated XMM0; all sixteen host mappings are used.
+        let mut code = Vec::new();
+        for destination in 0..16u8 {
+            let source = (destination + 1) % 16;
+            code.push(0x66);
+            if destination >= 8 || source >= 8 {
+                code.push(0x40 | (u8::from(destination >= 8) << 2) | u8::from(source >= 8));
+            }
+            code.extend_from_slice(&[0x0f, 0xfc, 0xc0 | ((destination & 7) << 3) | (source & 7)]);
+        }
+        code.push(0xf4);
+        let rx = MemoryPermissions::READ_EXECUTE;
+        let memory = link_memory(&code, rx);
+        let block = decode_block(&memory, ENTRY, MAX_BLOCK_INSTRUCTIONS).unwrap();
+        assert_eq!(
+            plan_xmm_run(&block.insns, 0).unwrap().end,
+            MAX_BLOCK_INSTRUCTIONS
+        );
+        let mut asm = Arm64Assembler::new();
+        emit_translation_words(
+            &mut asm,
+            &mut Vec::new(),
+            &block.insns,
+            block.next_rip,
+            MAX_BLOCK_INSTRUCTIONS,
+            None,
+        );
+        let words = asm.instructions();
+        let mut expected = Arm64Assembler::new();
+        for guest in 0..16u8 {
+            let host = 16 + guest;
+            expected.clear();
+            expected.ldr_q_uoff(host, X19, xmm_offset(guest));
+            expected.str_q_uoff(host, X19, xmm_offset(guest));
+            let [load, store] = expected.instructions() else {
+                unreachable!()
+            };
+            assert_eq!(
+                words.iter().filter(|word| *word == load).count(),
+                1,
+                "guest {guest}"
+            );
+            assert_eq!(
+                words.iter().filter(|word| *word == store).count(),
+                1,
+                "guest {guest}"
+            );
+        }
+        let mut cpu = link_cpu();
+        for guest in 0..16 {
+            cpu.xmm[guest] = u128::from_le_bytes([guest as u8 + 1; 16]);
+            cpu.ymm_high[guest] = u128::from_le_bytes([0x80 + guest as u8; 16]);
+        }
+        cpu.flags.cf = true;
+        cpu.flags.of = true;
+        for budget in 1..=17 {
+            let expected = interpreted_with_cpu(cpu.clone(), &code, rx, budget);
+            for linking in [false, true] {
+                let (actual, _) = translated_with_cpu(cpu.clone(), &code, rx, budget, linking);
+                assert_eq!(actual, expected, "budget {budget}, linking {linking}");
+                assert_eq!(actual.final_state.ymm_high, cpu.ymm_high);
+                assert_eq!(actual.final_state.flags, cpu.flags);
+                for (guest, actual_value) in actual.final_state.xmm.iter().enumerate() {
+                    let byte = if guest >= budget {
+                        guest as u8 + 1
+                    } else if guest == 15 {
+                        19
+                    } else {
+                        2 * guest as u8 + 3
+                    };
+                    assert_eq!(*actual_value, u128::from_le_bytes([byte; 16]));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn xmm_cache_reuses_dirty_and_read_only_operands_before_a_fault_boundary() {
+        // Noncommutative PANDN and PSUBB use the just-updated other guest
+        // destination. XMM12 is a repeated read-only source.
+        let code = [
+            PADDB_9_10,
+            [0x66, 0x45, 0x0f, 0xdf, 0xd1], // pandn xmm10,xmm9
+            PSUBB_9_10,
+            [0x66, 0x45, 0x0f, 0xfc, 0xd9], // paddb xmm11,xmm9
+            [0x66, 0x45, 0x0f, 0xfc, 0xcc], // paddb xmm9,xmm12
+            [0x66, 0x45, 0x0f, 0xf8, 0xd4], // psubb xmm10,xmm12
+        ]
+        .concat();
+        let rx = MemoryPermissions::READ_EXECUTE;
+        let memory = link_memory(&code, rx);
+        let block = decode_block(&memory, ENTRY, 6).unwrap();
+        let mut asm = Arm64Assembler::new();
+        emit_translation_words(
+            &mut asm,
+            &mut Vec::new(),
+            &block.insns,
+            block.next_rip,
+            6,
+            None,
+        );
+        let words = asm.instructions();
+        let mut expected = Arm64Assembler::new();
+        expected.ldr_q_uoff(28, X19, xmm_offset(12));
+        expected.str_q_uoff(28, X19, xmm_offset(12));
+        let [load, store] = expected.instructions() else {
+            unreachable!()
+        };
+        assert_eq!(words.iter().filter(|word| *word == load).count(), 1);
+        assert_eq!(words.iter().filter(|word| *word == store).count(), 0);
+        let mut code = code;
+        code.extend_from_slice(&[0x66, 0x44, 0x0f, 0xfc, 0x08, 0xf4]); // paddb xmm9,[rax]; hlt
+        let mut cpu = link_cpu();
+        cpu.xmm[9] = u128::from_le_bytes([3; 16]);
+        cpu.xmm[10] = u128::from_le_bytes([5; 16]);
+        cpu.xmm[11] = u128::from_le_bytes([7; 16]);
+        cpu.xmm[12] = u128::from_le_bytes([2; 16]);
+        cpu.ymm_high[9] = 0x1111;
+        cpu.ymm_high[10] = 0x2222;
+        cpu.ymm_high[11] = 0x3333;
+        cpu.set(Register::Rax, 0x9000);
+        for budget in 1..=8 {
+            let expected = interpreted_with_cpu(cpu.clone(), &code, rx, budget);
+            let (actual, _) = translated_with_cpu(cpu.clone(), &code, rx, budget, true);
+            assert_eq!(actual, expected);
+            assert_eq!(actual.final_state.ymm_high, cpu.ymm_high);
+            if budget >= 6 {
+                assert_eq!(actual.final_state.xmm[9], u128::from_le_bytes([2; 16]));
+                assert_eq!(actual.final_state.xmm[10], u128::from_le_bytes([6; 16]));
+                assert_eq!(actual.final_state.xmm[11], u128::from_le_bytes([7; 16]));
+                assert_eq!(actual.final_state.xmm[12], u128::from_le_bytes([2; 16]));
+            }
+            if budget >= 7 {
+                assert_eq!(
+                    actual.exit_reason,
+                    ExitReason::MemoryFault(MemoryError::UnmappedAddress(0x9000))
+                );
+                assert_eq!(actual.instructions_executed, 6);
+                assert_eq!(actual.final_state.rip, ENTRY + 30);
+            }
+        }
     }
 
     #[test]
@@ -8668,7 +9052,7 @@ mod tests {
         let permissions = MemoryPermissions::READ_EXECUTE;
         let memory = link_memory(&code, permissions);
         let block = decode_block(&memory, ENTRY, 4).unwrap();
-        assert_eq!(plan_gpr_pair(&block.insns, 0).unwrap().end, 3);
+        assert_eq!(plan_gpr_run(&block.insns, 0).unwrap().end, 3);
         assert_eq!(
             native_branch_condition(&block.insns[2], ALL_FLAGS, 6),
             Some(Condition::Ls)
@@ -8763,7 +9147,8 @@ mod tests {
             portable: true,
             forwarded_reg: None,
             deferred_reg: None,
-            gpr_pair: None,
+            gpr_run: None,
+            xmm_run: None,
         };
         for (index, insn) in block.insns.iter().enumerate() {
             emitter.lower(insn, index, live[index], None);
