@@ -44,6 +44,10 @@ pub use texture_detile::{
     MetalBcDetileReport, MetalBcTexture,
 };
 
+pub use xenora_texture::{
+    BcFormat, SwizzleMode, TiledBcTextureDesc, TiledBcTextureLayout, TiledBcUpload,
+};
+
 pub use texture_pipeline::{
     BindingSlot, BoundSampledTexture, MetalRgba8Texture, Rgba8MipLevel,
     Rgba8TextureDesc as MetalRgba8TextureDesc,
@@ -58,7 +62,9 @@ pub use timeline::{
 
 pub mod uma;
 
-pub use uma::{APPLE_VM_PAGE_SIZE, MAX_UMA_BUFFER_BYTES, UmaRunTiming, UmaSharedBuffer};
+pub use uma::{
+    APPLE_VM_PAGE_SIZE, MAX_UMA_BUFFER_BYTES, NativeBuffer, UmaRunTiming, UmaSharedBuffer,
+};
 
 pub mod archive;
 
