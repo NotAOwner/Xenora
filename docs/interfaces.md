@@ -2780,10 +2780,17 @@ DMASK, NSA and cache/modifier bits are unsupported.
 
 `XenoraCreateTexture2D` and `XenoraCreateShaderResourceView` accept RGBA8
 (`R8G8B8A8_UNORM`, 28) and BC1 (`BC1_UNORM`, 71). The view must match the
-resource format. Guest BC1 textures have one mip and one layer; both dimensions
-must be multiples of four, at most 64. Each 4×4 block uses eight bytes, in
-row-major block order without padding. Native BC1 drawing requires a device
-with BC texture support; render targets remain RGBA8.
+resource format. Guest textures have one layer, at most 64 by 64 texels. Every
+BC1 level must have dimensions that are multiples of four. Each 4×4 block uses
+eight bytes, in row-major block order without padding. Native BC1 drawing
+requires a device with BC texture support; render targets remain RGBA8.
+
+`XenoraCreateTexture2DFromDesc` and `XenoraCreateShaderResourceViewFromDesc`
+add mip chains of up to eight levels, packed level 0 first, and views that start
+at a chosen level. A textured draw samples the view's most detailed level at
+level zero. See the
+[guest service reference](runtime/guest-graphics.md#mip-chains) for the accepted
+fields.
 
 `GraphicsContext` supports sampling one texture in the pixel stage through a
 D3D12-shaped binding. Its host API supports the sampler modes described below.
