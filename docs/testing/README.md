@@ -234,6 +234,46 @@ ran with local networking available. The 354 test executables in the full
 suite were verified as Mach-O arm64 with `file`, `lipo` and `otool`.
 Independent project acceptance remains pending.
 
+A subsequent release comparison used the benchmark-only revision
+`fe1e759c8` over the frozen loader base `b73c02d12` and the integrated
+translator `7109e0b1b`. Both clean checkouts used 101 measured samples and
+10 warmups per mode, with the same Apple M1 Max, macOS 27.2.1,
+Rust 1.100.0, bench profile, AC power and validation disabled. The one-minute
+host load averages immediately before and after the comparison were 76.20
+and 79.87. The execution gate checked every sample. Seven pairs of JSON
+exports passed the benchmark's metadata comparison.
+
+| Synthetic workload | Baseline warm median µs (IQR) | Candidate warm median µs (IQR) | Baseline / candidate MIPS | Warm fallbacks | Warm dispatches |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| FP loop | 257.916 (35.167) | 51.333 (0.375) | 15.54 / 78.06 | 2,001 / 0 | 1,001 / 3 |
+| Crypto loop | 369.458 (5.500) | 10.375 (0.375) | 18.97 / 675.57 | 3,000 / 0 | 1,001 / 3 |
+| Indirect CALL loop | 357.041 (12.458) | 71.208 (0.875) | 42.02 / 210.71 | 0 / 0 | 6,003 / 5 |
+| CPU frame loop | 614.541 (7.333) | 98.750 (1.083) | 28.43 / 176.90 | 1,921 / 0 | 5,821 / 7 |
+| Add chain | 227.416 (6.250) | 226.584 (12.000) | 43.98 / 44.14 | 0 / 0 | 626 / 626 |
+| Branch loop | 13.542 (0.291) | 12.667 (0.209) | 738.59 / 789.61 | 0 / 0 | 3 / 3 |
+
+The indirect CALL and CPU frame candidates use opt-in prediction; the other
+candidate rows use ordinary linking. The CPU frame loop's warm time averaged
+10.242 µs and 1.646 µs per synthetic frame, including setup. The last checked
+warm run returned to the dispatcher 97.02 and 0.12 times per frame. The
+candidate with ordinary linking returned 3,845 times in the complete run and
+had a warm median of 424.875 µs (IQR 6.917 µs). Cold emitted bytes for the
+add chain were 305,168 and 267,672; for the branch loop they were 728 and
+696. The predicted frame workload emitted 2,492 bytes versus 1,704 in the
+baseline. On the candidate alone, the alternating polymorphic workload's
+warm medians were 60.167 µs (IQR 3.375) for ordinary return/site prediction
+and 7.958 µs (IQR 0.250) with RIP hash prediction; the checked dispatch counts
+remained 1,004 and six respectively.
+
+These are local class A observations from the checked synthetic runs. Heavy
+concurrent load limits elapsed-time conclusions; repeat the timing comparison
+on an idle host. The integrated translator's native loader suite passed
+2,865 tests with zero failures and 29 ignored, including the native inventory
+case. All 26 benchmark harness tests passed. Formatting, strict all-target
+loader Clippy, dependencies, claims and 18 PR-template tests passed. All 355
+loader test executables were inspected with `file`, `lipo` and `otool` and
+were Mach-O arm64. Independent project acceptance remains pending.
+
 For import dispatch, run `cargo bench --locked -j 4 -p xenora-loader --bench
 service_dispatch`. On the same host, the synthetic registered import verified
 100,000 measured host calls and zero warm cache misses. The exploratory
