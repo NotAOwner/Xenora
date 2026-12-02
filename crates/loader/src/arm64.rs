@@ -464,6 +464,41 @@ impl Arm64Assembler {
         self.emit(0x4e18_1c00 | ((u32::from(xn) & 0x1f) << 5) | (u32::from(vd) & 0x1f));
     }
 
+    /// DUP Vd.4S, Wn or DUP Vd.2D, Xn.
+    pub fn dup_fp_bits(&mut self, vd: u8, xn: u8, double: bool) {
+        self.neon3(if double { 0x4e08_0c00 } else { 0x4e04_0c00 }, vd, xn, 0);
+    }
+
+    /// UMOV Wd, Vn.S[0] or UMOV Xd, Vn.D[lane].
+    pub fn umov_fp_bits(&mut self, xd: u8, vn: u8, double: bool, lane: u8) {
+        assert!(lane <= u8::from(double));
+        let base = if double { 0x4e08_3c00 } else { 0x0e04_3c00 };
+        self.neon3(base | (u32::from(lane) << 20), xd, vn, 0);
+    }
+
+    /// STR St or Dt, [Xn, #offset], preserving the other bytes in memory.
+    pub fn str_scalar_fp_uoff(&mut self, vt: u8, xn: u8, offset: u32, double: bool) {
+        let width = if double { 8 } else { 4 };
+        assert!(offset.is_multiple_of(width) && offset / width < 4096);
+        let base = if double { 0xfd00_0000 } else { 0xbd00_0000 };
+        self.emit(base | ((offset / width) << 10) | (u32::from(xn) << 5) | u32::from(vt));
+    }
+
+    /// MRS Xt, FPCR. Guest FP code checks the host environment before use.
+    pub fn mrs_fpcr(&mut self, xt: u8) {
+        self.emit(0xd53b_4400 | u32::from(xt));
+    }
+
+    /// MRS Xt, FPSR.
+    pub fn mrs_fpsr(&mut self, xt: u8) {
+        self.emit(0xd53b_4420 | u32::from(xt));
+    }
+
+    /// MSR FPSR, Xt.
+    pub fn msr_fpsr(&mut self, xt: u8) {
+        self.emit(0xd51b_4420 | u32::from(xt));
+    }
+
     /// Three-register vector instruction from its base word
     pub fn neon3(&mut self, base: u32, vd: u8, vn: u8, vm: u8) {
         self.emit(
@@ -471,6 +506,33 @@ impl Arm64Assembler {
                 | ((u32::from(vn) & 0x1f) << 5)
                 | (u32::from(vd) & 0x1f),
         );
+    }
+
+    /// AESE/AESD Vd.16B, Vn.16B (round-key XOR before the row/substitution steps).
+    pub fn aes_round(&mut self, vd: u8, vn: u8, inverse: bool) {
+        let base = if inverse { 0x4e28_5800 } else { 0x4e28_4800 };
+        self.emit(base | ((u32::from(vn) & 0x1f) << 5) | (u32::from(vd) & 0x1f));
+    }
+
+    /// AESMC/AESIMC Vd.16B, Vn.16B.
+    pub fn aes_mix(&mut self, vd: u8, vn: u8, inverse: bool) {
+        let base = if inverse { 0x4e28_7800 } else { 0x4e28_6800 };
+        self.emit(base | ((u32::from(vn) & 0x1f) << 5) | (u32::from(vd) & 0x1f));
+    }
+
+    /// EXT Vd.16B, Vd.16B, Vd.16B, #8 (swap the qwords).
+    pub fn swap_vector_qwords(&mut self, vd: u8) {
+        self.neon3(0x6e00_4000, vd, vd, vd);
+    }
+
+    /// TBL Vd.16B, {Vn.16B}, Vm.16B.
+    pub fn table_lookup(&mut self, vd: u8, vn: u8, vm: u8) {
+        self.neon3(0x4e00_0000, vd, vn, vm);
+    }
+
+    /// PMULL Vd.1Q, Vn.1D, Vm.1D.
+    pub fn polynomial_multiply_qword(&mut self, vd: u8, vn: u8, vm: u8) {
+        self.neon3(0x0ee0_e000, vd, vn, vm);
     }
 
     /// SHL Vd, Vn, #shift for 0 <= shift < lane
@@ -902,6 +964,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn floating_point_guard_encodings_match_llvm_mc() {
+        // LLVM 23.1.6, -triple=aarch64-apple-darwin -show-encoding.
+        let mut asm = Arm64Assembler::new();
+        asm.mrs_fpcr(X9);
+        asm.mrs_fpsr(X12);
+        asm.msr_fpsr(XZR);
+        asm.msr_fpsr(X12);
+        asm.dup_fp_bits(3, X9, false);
+        asm.dup_fp_bits(3, X9, true);
+        asm.umov_fp_bits(X9, 6, true, 0);
+        asm.umov_fp_bits(X10, 6, true, 1);
+        asm.umov_fp_bits(X9, 6, false, 0);
+        asm.str_scalar_fp_uoff(2, X19, 160, false);
+        asm.str_scalar_fp_uoff(2, X19, 160, true);
+        assert_eq!(
+            asm.instructions(),
+            &[
+                0xd53b_4409,
+                0xd53b_442c,
+                0xd51b_443f,
+                0xd51b_442c,
+                0x4e04_0d23,
+                0x4e08_0d23,
+                0x4e08_3cc9,
+                0x4e18_3cca,
+                0x0e04_3cc9,
+                0xbd00_a262,
+                0xfd00_5262,
+            ]
+        );
+    }
+
+    #[test]
     fn frame_pair_encodings_cover_every_used_offset() {
         // Cross-checked against the architectural encodings:
         //   stp x29, x30, [sp, #-16]! == 0xa9bf7bfd
@@ -957,6 +1052,25 @@ mod tests {
                 0x8b0a0129, 0xcb0a0129, 0x8a0a0129, 0xaa0003f3, 0xca0a0129, 0x91002021, 0xd1002021,
                 0xd2824689, 0xf2d579a9, 0xf9404269, 0xf90013f5, 0xb9408a60, 0xb9008a60, 0xf86a6a69,
                 0xf82a6a69, 0xd53b4209, 0xd51b4209,
+            ]
+        );
+    }
+
+    #[test]
+    fn crypto_encodings_match_llvm_mc() {
+        // llvm-mc 23.1.6 -triple=aarch64-apple-macos -mattr=+aes -show-encoding.
+        let mut asm = Arm64Assembler::new();
+        asm.aes_round(0, 2, false);
+        asm.aes_round(0, 2, true);
+        asm.aes_mix(0, 0, false);
+        asm.aes_mix(0, 1, true);
+        asm.swap_vector_qwords(0);
+        asm.table_lookup(0, 1, 2);
+        asm.polynomial_multiply_qword(0, 0, 1);
+        assert_eq!(
+            asm.instructions(),
+            &[
+                0x4e284840, 0x4e285840, 0x4e286800, 0x4e287820, 0x6e004000, 0x4e020020, 0x0ee1e000
             ]
         );
     }

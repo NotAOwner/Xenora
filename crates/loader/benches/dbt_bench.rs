@@ -10,14 +10,15 @@
 //! for them.
 //!
 //! Set `XENORA_DBT_BENCH_WORKLOAD` to `add-chain` (the default),
-//! `branch-loop`, `call-return-loop` or `checked-memory` to select an original
-//! synthetic guest workload. Set `XENORA_DBT_BENCH_LINKING=off` to disable block
+//! `branch-loop`, `call-return-loop`, `checked-memory`, `fp-loop`,
+//! `crypto-loop` or `indirect-call-loop` to select an original synthetic guest workload. Set `XENORA_DBT_BENCH_LINKING=off` to disable block
 //! links (the default is `on`). Use `paired` to run both link modes each round,
 //! alternating their order. Paired JSON exports append `.off.json` and
 //! `.on.json` to the supplied path. Use `native` for experimental native branch
 //! publication or `native-paired` to alternate indirect (`on`) and native modes.
-//! The latter exports `.on.json` and `.native.json`. The JSON comparison reports
-//! the linking and publication modes.
+//! The latter exports `.on.json` and `.native.json`. Use `predicted` for the
+//! experimental dynamic branch and return prediction, or `predicted-paired` to
+//! alternate ordinary and predicted linking. The JSON comparison reports all modes.
 //! Set `XENORA_DBT_BENCH_PROFILE=1` to collect separate, checked cold and warm
 //! timing snapshots with runtime instrumentation outside the measured samples.
 //! Set `XENORA_DBT_BENCH_COMPARE=<baseline.json>,<candidate.json>` to compare
@@ -111,6 +112,7 @@ const ADDS: usize = 10_000;
 const BRANCH_ITERATIONS: usize = 5_000;
 const MEMORY_ITERATIONS: usize = 2_000;
 const CALL_ITERATIONS: usize = 3_000;
+const COMPUTE_ITERATIONS: usize = 1_000;
 const BUDGET: usize = 20_000;
 const STACK_TOP: u64 = 0x2000_8000;
 const DATA_BASE: u64 = 0x2000_4000;
@@ -122,6 +124,7 @@ struct Workload {
     code: Vec<u8>,
     instructions: usize,
     final_rax: u64,
+    final_xmm: Vec<(usize, u128)>,
 }
 
 fn add_chain() -> Workload {
@@ -135,6 +138,7 @@ fn add_chain() -> Workload {
         code,
         instructions: ADDS + 2,
         final_rax: ADDS as u64,
+        final_xmm: Vec::new(),
     }
 }
 
@@ -152,6 +156,7 @@ fn branch_loop() -> Workload {
         code,
         instructions: 1 + BRANCH_ITERATIONS * 2 + 1,
         final_rax: 0,
+        final_xmm: Vec::new(),
     }
 }
 
@@ -169,6 +174,7 @@ fn call_return_loop() -> Workload {
         code,
         instructions: 2 + CALL_ITERATIONS * 5 + 1,
         final_rax: CALL_ITERATIONS as u64,
+        final_xmm: Vec::new(),
     }
 }
 
@@ -188,6 +194,90 @@ fn checked_memory() -> Workload {
         code,
         instructions: 2 + MEMORY_ITERATIONS * 4 + 1,
         final_rax: MEMORY_ITERATIONS as u64,
+        final_xmm: Vec::new(),
+    }
+}
+
+/// A short conditional backedge to the known beginning of a synthetic loop.
+fn loop_backedge(code: &mut Vec<u8>, loop_at: usize) {
+    let displacement = i8::try_from(loop_at as isize - (code.len() + 2) as isize).unwrap();
+    code.extend_from_slice(&[0x75, displacement as u8]); // jnz loop
+}
+
+fn fp_loop() -> Workload {
+    // Broadcast +1.0 to four lanes, then accumulate exactly one per iteration.
+    // The multiply by 1.0 keeps all four IEEE binary32 lanes exact.
+    let mut code = vec![0xB9]; // mov ecx, iterations
+    code.extend_from_slice(&(COMPUTE_ITERATIONS as u32).to_le_bytes());
+    code.extend_from_slice(&[0xB8, 0, 0, 0x80, 0x3F]); // mov eax, 1.0 bits
+    code.extend_from_slice(&[0x66, 0x0F, 0x6E, 0xC0]); // movd xmm0, eax
+    code.extend_from_slice(&[0x0F, 0xC6, 0xC0, 0]); // shufps xmm0, xmm0, 0
+    code.extend_from_slice(&[0x0F, 0x28, 0xC8]); // movaps xmm1, xmm0
+    let loop_at = code.len();
+    code.extend_from_slice(&[0x0F, 0x58, 0xC1]); // addps xmm0, xmm1
+    code.extend_from_slice(&[0x0F, 0x59, 0xC1]); // mulps xmm0, xmm1
+    code.extend_from_slice(&[0x83, 0xE9, 1]); // sub ecx, 1
+    loop_backedge(&mut code, loop_at);
+    code.extend_from_slice(&[0x66, 0x0F, 0x7E, 0xC0, 0xF4]); // movd eax, xmm0; hlt
+    let answer = (COMPUTE_ITERATIONS as f32 + 1.0).to_bits();
+    let lanes = u128::from(answer) * 0x0000_0001_0000_0001_0000_0001_0000_0001;
+    Workload {
+        name: "fp-loop",
+        code,
+        instructions: 5 + COMPUTE_ITERATIONS * 4 + 2,
+        final_rax: u64::from(answer),
+        final_xmm: vec![(0, lanes)],
+    }
+}
+
+fn crypto_loop() -> Workload {
+    // AES S-box[0] = 0x63. Uniform columns are invariant under MixColumns;
+    // inverse substitution with zero round key returns zero. Retain the
+    // intermediate round so a pair of erroneous no-ops cannot pass the gate.
+    let mut code = vec![0xB9];
+    code.extend_from_slice(&(COMPUTE_ITERATIONS as u32).to_le_bytes());
+    code.extend_from_slice(&[0x66, 0x0F, 0xEF, 0xC0]); // pxor xmm0, xmm0
+    code.extend_from_slice(&[0x66, 0x0F, 0xEF, 0xC9]); // pxor xmm1, xmm1
+    code.extend_from_slice(&[0xB8, 3, 0, 0, 0]); // mov eax, 3
+    code.extend_from_slice(&[0x66, 0x0F, 0x6E, 0xD8]); // movd xmm3, eax
+    code.extend_from_slice(&[0xB8, 5, 0, 0, 0]); // mov eax, 5
+    code.extend_from_slice(&[0x66, 0x0F, 0x6E, 0xE0]); // movd xmm4, eax
+    let loop_at = code.len();
+    code.extend_from_slice(&[0x66, 0x0F, 0x38, 0xDC, 0xC1]); // aesenc xmm0, xmm1
+    code.extend_from_slice(&[0x0F, 0x28, 0xD0]); // movaps xmm2, xmm0
+    code.extend_from_slice(&[0x66, 0x0F, 0x38, 0xDE, 0xC1]); // aesdec xmm0, xmm1
+    code.extend_from_slice(&[0x0F, 0x28, 0xEB]); // movaps xmm5, xmm3
+    code.extend_from_slice(&[0x66, 0x0F, 0x3A, 0x44, 0xEC, 0]); // pclmulqdq xmm5, xmm4, 0
+    code.extend_from_slice(&[0x83, 0xE9, 1]); // sub ecx, 1
+    loop_backedge(&mut code, loop_at);
+    code.extend_from_slice(&[0x66, 0x0F, 0x7E, 0xE8, 0xF4]); // movd eax, xmm5; hlt
+    Workload {
+        name: "crypto-loop",
+        code,
+        instructions: 7 + COMPUTE_ITERATIONS * 7 + 2,
+        // Polynomial product (x+1)(x²+1) = x³+x²+x+1.
+        final_rax: 15,
+        final_xmm: vec![(0, 0), (2, u128::from_le_bytes([0x63; 16])), (5, 15)],
+    }
+}
+
+fn indirect_call_loop() -> Workload {
+    let mut code = vec![0xB9]; // mov ecx, iterations
+    code.extend_from_slice(&(CALL_ITERATIONS as u32).to_le_bytes());
+    code.extend_from_slice(&[0x31, 0xC0]); // xor eax, eax
+    code.extend_from_slice(&[0x4C, 0x8D, 0x15, 9, 0, 0, 0]); // lea r10, [rip+9]
+    let loop_at = code.len();
+    code.extend_from_slice(&[0x41, 0xFF, 0xD2]); // call r10
+    code.extend_from_slice(&[0x83, 0xE9, 1]); // sub ecx, 1
+    loop_backedge(&mut code, loop_at);
+    code.push(0xF4); // hlt
+    code.extend_from_slice(&[0x48, 0x83, 0xC0, 1, 0xC3]); // helper: add rax, 1; ret
+    Workload {
+        name: "indirect-call-loop",
+        code,
+        instructions: 3 + CALL_ITERATIONS * 5 + 1,
+        final_rax: CALL_ITERATIONS as u64,
+        final_xmm: Vec::new(),
     }
 }
 
@@ -197,8 +287,11 @@ fn workload(name: Option<&str>) -> Result<Workload, String> {
         "branch-loop" => Ok(branch_loop()),
         "call-return-loop" => Ok(call_return_loop()),
         "checked-memory" => Ok(checked_memory()),
+        "fp-loop" => Ok(fp_loop()),
+        "crypto-loop" => Ok(crypto_loop()),
+        "indirect-call-loop" => Ok(indirect_call_loop()),
         other => Err(format!(
-            "unknown workload `{other}`; expected add-chain, branch-loop, call-return-loop or checked-memory"
+            "unknown workload `{other}`; expected add-chain, branch-loop, call-return-loop, checked-memory, fp-loop, crypto-loop or indirect-call-loop"
         )),
     }
 }
@@ -217,7 +310,16 @@ fn check(result: ExecutionResult, workload: &Workload, memory: &GuestMemory) {
     assert_eq!(result.instructions_executed, workload.instructions);
     assert_eq!(result.final_state.get(Register::Rax), workload.final_rax);
     assert_eq!(result.final_state.get(Register::Rsp), STACK_TOP);
-    if workload.name == "call-return-loop" {
+    for &(index, expected) in &workload.final_xmm {
+        assert_eq!(result.final_state.xmm[index], expected, "XMM{index}");
+    }
+    if workload.name == "fp-loop" {
+        assert_eq!(result.final_state.mxcsr.0, 0x1f80);
+    }
+    if matches!(
+        workload.name,
+        "call-return-loop" | "indirect-call-loop" | "fp-loop" | "crypto-loop"
+    ) {
         assert_eq!(result.final_state.get(Register::Rcx), 0);
     }
     if workload.name == "checked-memory" {
@@ -361,6 +463,7 @@ enum LinkMode {
     Off,
     Indirect,
     Native,
+    Predicted,
 }
 
 impl LinkMode {
@@ -369,6 +472,7 @@ impl LinkMode {
             Self::Off => "off",
             Self::Indirect => "on",
             Self::Native => "native",
+            Self::Predicted => "predicted",
         }
     }
 
@@ -378,10 +482,10 @@ impl LinkMode {
 
     fn engine(self) -> DbtEngine {
         const CAPACITY: usize = 4 * 1024 * 1024;
-        let mut engine = if self == Self::Native {
-            DbtEngine::new_with_native_branch_publication(CAPACITY).unwrap()
-        } else {
-            DbtEngine::new(CAPACITY).unwrap()
+        let mut engine = match self {
+            Self::Native => DbtEngine::new_with_native_branch_publication(CAPACITY).unwrap(),
+            Self::Predicted => DbtEngine::new_with_return_stack_prediction(CAPACITY).unwrap(),
+            _ => DbtEngine::new(CAPACITY).unwrap(),
         };
         engine.set_block_linking(self.linking());
         engine
@@ -393,6 +497,7 @@ enum LinkSelection {
     Single(LinkMode),
     OffOn,
     IndirectNative,
+    IndirectPredicted,
 }
 
 impl LinkSelection {
@@ -416,6 +521,10 @@ impl RunDetails {
             (
                 "native_branch_publication",
                 (self.mode == LinkMode::Native).to_string(),
+            ),
+            (
+                "return_prediction",
+                (self.mode == LinkMode::Predicted).to_string(),
             ),
             ("paired_sampling", self.paired.to_string()),
             ("cold", self.cold.json()),
@@ -1139,6 +1248,22 @@ fn compare_documents(baseline: &Json, candidate: &Json) -> Result<Vec<String>, S
             publication(candidate)
         ));
     }
+    let prediction = |doc: &Json| match doc.get("dispatch_details.return_prediction") {
+        Some(Json::Bool(true)) => "on",
+        Some(Json::Bool(false)) => "off",
+        _ => "unknown",
+    };
+    if baseline.get("dispatch_details.return_prediction").is_some()
+        || candidate
+            .get("dispatch_details.return_prediction")
+            .is_some()
+    {
+        lines.push(format!(
+            "Return and indirect prediction: {} -> {}",
+            prediction(baseline),
+            prediction(candidate)
+        ));
+    }
     let sampling = |doc: &Json| match doc.get("dispatch_details.paired_sampling") {
         Some(Json::Bool(true)) => "paired-alternating",
         Some(Json::Bool(false)) => "single-mode",
@@ -1317,7 +1442,10 @@ fn bench_dbt_hot_loop(
     if mode != LinkMode::Native {
         assert_eq!(dbt.native_branch_publications(), 0);
     }
-    if matches!(workload.name, "call-return-loop" | "branch-loop") {
+    if matches!(
+        workload.name,
+        "call-return-loop" | "branch-loop" | "indirect-call-loop"
+    ) {
         assert_eq!(dbt.metrics.interpreter_fallbacks, 0);
         if mode.linking() {
             assert!(dbt.link_metrics.links_followed > cold_counts.1.links_followed);
@@ -1350,15 +1478,18 @@ fn bench_dbt_hot_loop(
 
 /// Both modes run the complete round before advancing to the next round.
 fn linking_order(selection: LinkSelection, round: usize) -> &'static [LinkMode] {
-    use LinkMode::{Indirect, Native, Off};
+    use LinkMode::{Indirect, Native, Off, Predicted};
     match selection {
         LinkSelection::Single(Off) => &[Off],
         LinkSelection::Single(Indirect) => &[Indirect],
         LinkSelection::Single(Native) => &[Native],
+        LinkSelection::Single(Predicted) => &[Predicted],
         LinkSelection::OffOn if round.is_multiple_of(2) => &[Off, Indirect],
         LinkSelection::OffOn => &[Indirect, Off],
         LinkSelection::IndirectNative if round.is_multiple_of(2) => &[Indirect, Native],
         LinkSelection::IndirectNative => &[Native, Indirect],
+        LinkSelection::IndirectPredicted if round.is_multiple_of(2) => &[Indirect, Predicted],
+        LinkSelection::IndirectPredicted => &[Predicted, Indirect],
     }
 }
 
@@ -1369,7 +1500,7 @@ fn bench_dispatch_chaining(
     selection: LinkSelection,
     warmup_count: usize,
     sample_count: usize,
-) -> [BenchSamples; 3] {
+) -> [BenchSamples; 4] {
     let mut samples = std::array::from_fn(|_| BenchSamples::new(sample_count, selection.paired()));
     for (round, record) in std::iter::repeat_n(false, warmup_count)
         .chain(std::iter::repeat_n(true, sample_count))
@@ -1413,6 +1544,14 @@ fn report_samples(
     println!(
         "Native branch publication: {}",
         if mode == LinkMode::Native {
+            "on"
+        } else {
+            "off"
+        }
+    );
+    println!(
+        "Return and indirect prediction: {}",
+        if mode == LinkMode::Predicted {
             "on"
         } else {
             "off"
@@ -1496,7 +1635,11 @@ fn main() {
         Ok("native") => LinkSelection::Single(LinkMode::Native),
         Ok("paired") => LinkSelection::OffOn,
         Ok("native-paired") => LinkSelection::IndirectNative,
-        _ => panic!("XENORA_DBT_BENCH_LINKING must be on, off, paired, native or native-paired"),
+        Ok("predicted") => LinkSelection::Single(LinkMode::Predicted),
+        Ok("predicted-paired") => LinkSelection::IndirectPredicted,
+        _ => panic!(
+            "XENORA_DBT_BENCH_LINKING must be on, off, paired, native, native-paired, predicted or predicted-paired"
+        ),
     };
     let profiling = match std::env::var("XENORA_DBT_BENCH_PROFILE").as_deref() {
         Ok("1") => true,
@@ -1540,6 +1683,9 @@ fn main() {
         LinkSelection::IndirectNative => println!(
             "Paired branch publication comparison (alternating indirect/native order each round)"
         ),
+        LinkSelection::IndirectPredicted => println!(
+            "Paired return and indirect prediction (alternating ordinary/predicted order each round)"
+        ),
         LinkSelection::Single(_) => {}
     }
     let path = std::env::var_os("XENORA_DBT_BENCH_JSON");
@@ -1567,8 +1713,8 @@ mod tests {
     #[test]
     fn paired_order_alternates_without_changing_single_modes() {
         use super::{
-            LinkMode::{Indirect, Native, Off},
-            LinkSelection::{IndirectNative, OffOn, Single},
+            LinkMode::{Indirect, Native, Off, Predicted},
+            LinkSelection::{IndirectNative, IndirectPredicted, OffOn, Single},
             linking_order,
         };
 
@@ -1581,12 +1727,15 @@ mod tests {
         assert_eq!(linking_order(Single(Off), 1), &[Off]);
         assert_eq!(linking_order(Single(Indirect), 1), &[Indirect]);
         assert_eq!(linking_order(Single(Native), 1), &[Native]);
+        assert_eq!(linking_order(Single(Predicted), 1), &[Predicted]);
+        assert_eq!(linking_order(IndirectPredicted, 0), &[Indirect, Predicted]);
+        assert_eq!(linking_order(IndirectPredicted, 1), &[Predicted, Indirect]);
     }
 
     #[test]
     fn paired_exports_append_mode_to_supplied_path() {
         use super::{
-            LinkMode::{Indirect, Native, Off},
+            LinkMode::{Indirect, Native, Off, Predicted},
             export_path,
         };
         use std::ffi::OsStr;
@@ -1594,6 +1743,11 @@ mod tests {
         let path = OsStr::new("results/run.json");
         assert_eq!(export_path(path, false, Indirect), path);
         assert_eq!(export_path(path, false, Native), path);
+        assert_eq!(export_path(path, false, Predicted), path);
+        assert_eq!(
+            export_path(path, true, Predicted),
+            "results/run.json.predicted.json"
+        );
         assert_eq!(export_path(path, true, Off), "results/run.json.off.json");
         assert_eq!(
             export_path(path, true, Indirect),
@@ -2136,6 +2290,48 @@ mod tests {
     }
 
     #[test]
+    fn compute_and_indirect_workloads_check_exact_guest_results() {
+        use super::{
+            CALL_ITERATIONS, COMPUTE_ITERATIONS, crypto_loop, fp_loop, indirect_call_loop,
+        };
+        let fp = fp_loop();
+        assert_eq!(fp.instructions, 4_007);
+        assert_eq!(fp.final_rax, 0x447a_4000);
+        assert_eq!(
+            fp.final_xmm,
+            [(0, 0x447a_4000_447a_4000_447a_4000_447a_4000)]
+        );
+        assert_eq!(
+            &fp.code[21..32],
+            &[
+                0x0f, 0x58, 0xc1, 0x0f, 0x59, 0xc1, 0x83, 0xe9, 1, 0x75, 0xf5
+            ]
+        );
+        assert_eq!(fp.instructions, 7 + COMPUTE_ITERATIONS * 4);
+
+        let crypto = crypto_loop();
+        assert_eq!(crypto.instructions, 7_009);
+        assert_eq!(crypto.final_rax, 15);
+        assert_eq!(
+            crypto.final_xmm,
+            [(0, 0), (2, u128::from_le_bytes([0x63; 16])), (5, 15)]
+        );
+        assert_eq!(crypto.instructions, 9 + COMPUTE_ITERATIONS * 7);
+
+        let indirect = indirect_call_loop();
+        assert_eq!(indirect.instructions, 15_004);
+        assert_eq!(indirect.final_rax, CALL_ITERATIONS as u64);
+        // LEA ends at byte 14, with the helper at byte 23. JNZ ends
+        // at byte 22 and returns to the CALL at byte 14.
+        assert_eq!(&indirect.code[7..14], &[0x4c, 0x8d, 0x15, 9, 0, 0, 0]);
+        assert_eq!(
+            &indirect.code[14..23],
+            &[0x41, 0xff, 0xd2, 0x83, 0xe9, 1, 0x75, 0xf8, 0xf4]
+        );
+        assert_eq!(&indirect.code[23..], &[0x48, 0x83, 0xc0, 1, 0xc3]);
+    }
+
+    #[test]
     fn dispatch_samples_measure_per_run_lookups_and_native_links() {
         use super::{DbtMetrics, DispatchSample, LinkMetrics};
         let before = (
@@ -2202,6 +2398,27 @@ mod tests {
         let on = with_mode(LinkMode::Indirect);
         let off = with_mode(LinkMode::Off);
         let native = with_mode(LinkMode::Native);
+        let predicted = with_mode(LinkMode::Predicted);
+        assert_eq!(
+            predicted.get("dispatch_details.return_prediction"),
+            Some(&Json::Bool(true))
+        );
+        assert_eq!(
+            predicted.get("dispatch_details.native_branch_publication"),
+            Some(&Json::Bool(false))
+        );
+        assert!(
+            compare_documents(&on, &predicted)
+                .unwrap()
+                .iter()
+                .any(|line| line == "Return and indirect prediction: off -> on")
+        );
+        assert!(
+            compare_documents(&legacy, &predicted)
+                .unwrap()
+                .iter()
+                .any(|line| line == "Return and indirect prediction: unknown -> on")
+        );
         assert_eq!(
             on.get("dispatch_details.warm.cache_hits"),
             Some(&Json::Number("8".to_owned()))
@@ -2330,6 +2547,9 @@ mod tests {
             workload(Some("checked-memory")).unwrap().name,
             "checked-memory"
         );
+        for name in ["fp-loop", "crypto-loop", "indirect-call-loop"] {
+            assert_eq!(workload(Some(name)).unwrap().name, name);
+        }
         let error = workload(Some("branches")).unwrap_err();
         assert!(error.contains("unknown workload"), "{error}");
         assert!(error.contains("branch-loop"), "{error}");

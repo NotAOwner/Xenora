@@ -10,9 +10,10 @@
 
 use std::collections::BTreeMap;
 use xenora_loader::cpu::{CpuState, ExecutionResult, ExitReason, Interpreter, Mxcsr, RFlags};
-use xenora_loader::dbt::DbtEngine;
-use xenora_loader::memory::{GuestMemory, MemoryPermissions};
+use xenora_loader::dbt::{DbtEngine, is_guarded_native};
+use xenora_loader::memory::{GuestMemory, MemoryError, MemoryPermissions};
 use xenora_loader::softfloat::{self, Arithmetic, Control, F32, F64, Format, Rounding};
+use xenora_loader::x86_decode::decode;
 
 const ENTRY: u64 = 0x1000;
 const DATA: u64 = 0x2000;
@@ -290,6 +291,225 @@ fn scalar_vectors_match_in_both_engines_from_registers_and_memory() {
             }
         }
     }
+}
+
+#[test]
+fn guarded_scalar_routes_match_independent_vectors() {
+    // Distinguish runtime routing from static eligibility using the independently
+    // generated integer bit patterns and exception flags in float_vectors.txt.
+    let instructions = fixture();
+    let mut native = 0;
+    let mut shared = 0;
+    for vector in vectors() {
+        let (text, kind) = instruction(vector.name);
+        let (a, b, r9) = inputs(&vector, kind);
+        for text in [text.clone(), memory_text(&text, kind)] {
+            let code = &instructions[text.as_str()];
+            let insn = decode(ENTRY, |at| {
+                code.get((at - ENTRY) as usize).copied().ok_or(())
+            })
+            .unwrap();
+            if !is_guarded_native(&insn) {
+                continue;
+            }
+            let (bits, result_bits) = match kind {
+                Kind::Scalar { source, result } => (source, result),
+                Kind::Flags { source } => (source, source),
+                _ => unreachable!("the guarded slice uses FP inputs"),
+            };
+            let regular = |value: u64| {
+                if bits == 32 {
+                    let value = f32::from_bits(value as u32);
+                    value == 0.0 || value.is_normal()
+                } else {
+                    let value = f64::from_bits(value);
+                    value == 0.0 || value.is_normal()
+                }
+            };
+            let magnitude = vector.result
+                & if result_bits == 32 {
+                    0x7fff_ffff
+                } else {
+                    0x7fff_ffff_ffff_ffff
+                };
+            let near_tiny =
+                magnitude != 0 && magnitude <= if result_bits == 32 { 1 << 23 } else { 1 << 52 };
+            let eligible = vector.mxcsr & !0x3f == Mxcsr::RESET
+                && regular(vector.b)
+                && (vector.name.starts_with("sqrt")
+                    || vector.name.starts_with("cvt")
+                    || regular(vector.a))
+                && vector.flags & !0x20 == 0
+                && !(vector.flags & 0x20 != 0 && near_tiny);
+            let (mut cpu, mut memory) = load(code, vector.mxcsr, a, b, r9);
+            let mut engine = DbtEngine::new(64 * 1024).unwrap();
+            let expected = expect(&cpu, &vector, kind, code.len());
+            let result = engine.run(&mut cpu, &mut memory, 1);
+            assert_eq!(result.final_state, expected, "{text} {vector:x?}");
+            assert_eq!(
+                engine.metrics.interpreter_fallbacks,
+                usize::from(!eligible),
+                "{text} {vector:x?}"
+            );
+            native += usize::from(eligible);
+            shared += usize::from(!eligible);
+        }
+    }
+    assert!(
+        native > 100 && shared > 100,
+        "native={native}, shared={shared}"
+    );
+    eprintln!("guarded scalar fixture executions: {native} native, {shared} shared");
+}
+
+#[test]
+fn guarded_packed_routes_commit_all_lanes_or_fall_back_once() {
+    let code = fixture();
+    let pack = |values: [f32; 4]| {
+        values
+            .into_iter()
+            .enumerate()
+            .fold(0, |value, (lane, input)| {
+                value | (u128::from(input.to_bits()) << (lane * 32))
+            })
+    };
+    // The four independent sums are integral and representable exactly.
+    let a = pack([1.0, -2.0, 3.0, -0.0]);
+    let b = pack([2.0, 4.0, -3.0, -0.0]);
+    let good = pack([3.0, 2.0, 0.0, -0.0]);
+    let bad = merge(b, 1, 32, 3); // a single subnormal in the last active lane
+    for text in [
+        "addps xmm3, xmm9",
+        "addps xmm3, xmmword ptr [rsi + 4*rdi + 16]",
+    ] {
+        let bytes = &code[text];
+        for (source, expected, fallbacks, mxcsr) in [
+            (b, good, 0, Mxcsr::RESET),
+            // -0 plus the minimum positive subnormal is that subnormal, with DE.
+            (bad, merge(good, 1, 32, 3), 1, Mxcsr::RESET | 2),
+        ] {
+            let (mut cpu, mut memory) = load(bytes, Mxcsr::RESET, a, source, 0);
+            cpu.ymm_high[3] = FILLER;
+            let mut dbt = DbtEngine::new(64 * 1024).unwrap();
+            let result = dbt.run(&mut cpu, &mut memory, 1);
+            assert_eq!(result.exit_reason, ExitReason::StepLimitExceeded);
+            assert_eq!(result.final_state.xmm[3], expected);
+            assert_eq!(result.final_state.ymm_high[3], FILLER);
+            assert_eq!(result.final_state.mxcsr.0, mxcsr);
+            assert_eq!(dbt.metrics.interpreter_fallbacks, fallbacks, "{text}");
+        }
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[test]
+fn guarded_native_fp_preserves_host_status() {
+    let code = fixture();
+    let bytes = &code["divss xmm3, xmm9"];
+    let (mut cpu, mut memory) = load(bytes, Mxcsr::RESET, 0x3f80_0000, 0x4040_0000, 0);
+    let mut dbt = DbtEngine::new(64 * 1024).unwrap();
+    let previous: u64;
+    let observed: u64;
+    let sentinel = 0x0800_0002_u64; // QC and DZC host cumulative status bits
+    // SAFETY: FPSR is thread-local. Set a valid status image and restore the
+    // original value immediately after the native emission returns.
+    unsafe {
+        std::arch::asm!("mrs {old}, fpsr", "msr fpsr, {sentinel}", old = out(reg) previous, sentinel = in(reg) sentinel, options(nostack, preserves_flags));
+    }
+    let result = dbt.run(&mut cpu, &mut memory, 1);
+    unsafe {
+        std::arch::asm!("mrs {seen}, fpsr", "msr fpsr, {old}", seen = out(reg) observed, old = in(reg) previous, options(nostack, preserves_flags));
+    }
+    assert_eq!(observed, sentinel);
+    assert_eq!(result.final_state.xmm[3], 0x3eaa_aaab);
+    assert_eq!(result.final_state.mxcsr.0, Mxcsr::RESET | 0x20);
+    assert_eq!(dbt.metrics.interpreter_fallbacks, 0);
+}
+
+#[cfg(target_arch = "aarch64")]
+#[test]
+fn nondefault_host_fp_control_uses_shared_semantics() {
+    let code = fixture();
+    let bytes = &code["divss xmm3, xmm9"];
+    let (mut cpu, mut memory) = load(bytes, Mxcsr::RESET, 0x3f80_0000, 0x4040_0000, 0);
+    let mut dbt = DbtEngine::new(64 * 1024).unwrap();
+    let previous: u64;
+    let observed: u64;
+    let sentinel = 1_u64 << 23; // ARM round toward negative infinity
+    // SAFETY: FPCR is thread-local. The guest must not use this host rounding
+    // mode; restore the caller's control image immediately after the run.
+    unsafe {
+        std::arch::asm!("mrs {old}, fpcr", "msr fpcr, {sentinel}", old = out(reg) previous, sentinel = in(reg) sentinel, options(nostack, preserves_flags));
+    }
+    let result = dbt.run(&mut cpu, &mut memory, 1);
+    unsafe {
+        std::arch::asm!("mrs {seen}, fpcr", "msr fpcr, {old}", seen = out(reg) observed, old = in(reg) previous, options(nostack, preserves_flags));
+    }
+    assert_eq!(observed, sentinel);
+    assert_eq!(result.final_state.xmm[3], 0x3eaa_aaab);
+    assert_eq!(result.final_state.mxcsr.0, Mxcsr::RESET | 0x20);
+    assert_eq!(dbt.metrics.interpreter_fallbacks, 1);
+}
+
+#[test]
+fn guarded_scalar_memory_faults_are_precise_in_both_routes() {
+    let code = fixture();
+    let bytes = &code["addss xmm3, dword ptr [rsi + 4*rdi + 16]"];
+    for (control, fallback_count) in [(Mxcsr::RESET, 0), (0x3f80, 1)] {
+        let (mut cpu, mut memory) = load(bytes, control, 0x3f80_0000, 0, 0);
+        // The first two bytes are mapped; the next byte is outside the region.
+        cpu.gpr[6] = DATA + 0x100 - 32 - 2;
+        let expected = cpu.clone();
+        let mut dbt = DbtEngine::new(64 * 1024).unwrap();
+        let result = dbt.run(&mut cpu, &mut memory, 1);
+        assert_eq!(
+            result.exit_reason,
+            ExitReason::MemoryFault(MemoryError::UnmappedAddress(DATA + 0x100))
+        );
+        assert_eq!(result.instructions_executed, 0);
+        assert_eq!(result.final_state, expected);
+        assert_eq!(dbt.metrics.interpreter_fallbacks, fallback_count);
+    }
+}
+
+#[test]
+fn forwarded_integer_vectors_materialize_before_fp_and_crypto() {
+    // LLVM 23.1.6 x86_64 assembler: two PADDd runs, each followed
+    // by an instruction in a different lowering family.
+    let code = [
+        0x66, 0x0f, 0xfe, 0xc1, 0x66, 0x0f, 0xfe, 0xc1, // paddd xmm0,xmm1 twice
+        0x0f, 0x58, 0xc2, // addps xmm0,xmm2
+        0x66, 0x0f, 0xfe, 0xdd, 0x66, 0x0f, 0xfe, 0xdd, // paddd xmm3,xmm5 twice
+        0x66, 0x0f, 0x38, 0xdc, 0xdc, // aesenc xmm3,xmm4
+        0xf4,
+    ];
+    let repeat = |word: u32| u128::from(word) * 0x0000_0001_0000_0001_0000_0001_0000_0001;
+    let (mut cpu, mut memory) = load(&code, Mxcsr::RESET, 0, 0, 0);
+    cpu.xmm[0] = repeat(0x3f80_0000); // IEEE 1.0 bits
+    cpu.xmm[1] = repeat(0x0040_0000); // after two additions, 2.0 bits
+    cpu.xmm[2] = repeat(0x3f80_0000);
+    cpu.xmm[3] = repeat(2);
+    cpu.xmm[4] = 0;
+    cpu.xmm[5] = repeat(u32::MAX); // two additions bring each lane to zero
+    cpu.ymm_high[0] = FILLER;
+    cpu.ymm_high[3] = !FILLER;
+    let mut expected = cpu.clone();
+    expected.xmm[0] = repeat(0x4040_0000); // 2.0 + 1.0
+    expected.xmm[3] = u128::from_le_bytes([0x63; 16]); // AES zero state/key, uniform S-box output
+    expected.rip = ENTRY + code.len() as u64;
+    let mut engine = DbtEngine::new(64 * 1024).unwrap();
+    let result = engine.run(&mut cpu, &mut memory, 100);
+    assert_eq!(result.exit_reason, ExitReason::Halt);
+    assert_eq!(result.instructions_executed, 7);
+    assert_eq!(result.final_state, expected);
+    let aes = decode(ENTRY + 19, |at| {
+        code.get((at - ENTRY) as usize).copied().ok_or(())
+    })
+    .unwrap();
+    assert_eq!(
+        engine.metrics.interpreter_fallbacks,
+        usize::from(!xenora_loader::dbt::is_native(&aes))
+    );
 }
 
 #[test]

@@ -149,6 +149,46 @@ Both modes retained the same dispatch and link counts. These are local
 class A synthetic execution observations under substantial concurrent load.
 An idle-host run is needed for a stable elapsed-time conclusion.
 
+Three compute and control-flow workloads use the same correctness gate and JSON
+format. `fp-loop` runs 1,000 packed binary32 additions and multiplications by
+one, checking all four lanes, final RAX and MXCSR. `crypto-loop` performs 1,000
+AES round pairs and carry-less polynomial products and checks the intermediate
+AES state and each final result. `indirect-call-loop` performs 3,000 register-
+indirect calls and returns, checking exact retirement, the stack pointer and
+final accumulator. Select one with `XENORA_DBT_BENCH_WORKLOAD`, for example:
+
+```sh
+XENORA_DBT_BENCH_WORKLOAD=fp-loop XENORA_DBT_BENCH_SAMPLES=101 \
+  XENORA_DBT_BENCH_BUILD_LABEL=bench XENORA_DBT_BENCH_JSON=artifacts/fp-loop.json \
+  cargo bench --locked -j 4 -p xenora-loader --bench dbt_bench
+```
+
+The experimental return and indirect prediction can be selected with
+`XENORA_DBT_BENCH_LINKING=predicted`. `predicted-paired` alternates ordinary
+linking with prediction, exporting `.on.json` and `.predicted.json`. Each
+sample still checks the same guest results and instruction count.
+
+Run the same workload and build configuration on an idle host for a baseline
+and candidate comparison. The fallback count is per fully checked guest run.
+Each workload is an original synthetic PE32+ program.
+
+Initial local counter validation compared `b73c02d12` with the workload-only
+benchmark additions against the integrated CPU fast paths. On an Apple M1
+Max, macOS 27.2.1 and Rust 1.100.0 targeting `aarch64-apple-darwin`, three
+checked release samples followed one warmup per mode. The host was under
+concurrent load, so these counters establish execution behavior without an
+elapsed-time conclusion.
+
+| Checked execution counter | Baseline | Integrated CPU fast paths |
+| --- | ---: | ---: |
+| FP loop fallbacks / 4,007 retired instructions | 2,001 | 1 |
+| Crypto loop fallbacks / 7,009 retired instructions | 3,000 | 0 |
+| Indirect CALL loop dispatches / 15,004 retired instructions | 6,003 | 5 (prediction enabled) |
+| Add-chain cold emitted native bytes / 10,002 retired instructions | 305,168 | 267,672 |
+
+These are local class A synthetic ARM64 execution observations. An idle-host
+comparison is required for a reproducible throughput claim.
+
 For import dispatch, run `cargo bench --locked -j 4 -p xenora-loader --bench
 service_dispatch`. On the same host, the synthetic registered import verified
 100,000 measured host calls and zero warm cache misses. The exploratory

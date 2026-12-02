@@ -67,6 +67,53 @@ byte offset and byte length. The backend validates slot zero, little-endian
 range into a Metal buffer. Slot one holds a separate output buffer. The call
 returns owned words after command completion or a stage-specific error.
 
+## Guarded ARM64 floating-point translation
+
+Legacy SSE and SSE2 scalar and 128-bit packed arithmetic, square root,
+minimum/maximum, comparison and binary32/binary64 conversion forms have a
+native-eligible path. `dbt::is_native` indicates eligibility and
+`dbt::is_guarded_native` identifies forms whose runtime operands determine
+whether the shared semantics is needed. Native execution is bounded to masked
+round-to-nearest-even MXCSR, default host FPCR and finite normal or signed-zero
+active inputs. Precision-only results update the guest precision flag, and
+arithmetic preserves the caller's FPSR. Exceptional controls, input classes,
+arithmetic exceptions and inexact results at the tiny/normal boundary use the
+existing shared semantics. Each such execution increments
+`DbtMetrics::interpreter_fallbacks`. The static PE probe reports guarded
+eligibility explicitly.
+
+## Indirect branch and return prediction
+
+`DbtEngine::new_with_dynamic_link_prediction` enables a replaceable data-only
+last-target slot per near return and indirect jump or call site.
+`DbtEngine::new_with_return_stack_prediction` additionally enables a bounded
+32-entry stack of call-site continuation slots within each execution slice.
+The architectural target is obtained through the existing checked operand or
+stack access before any prediction. A candidate link must match the target,
+verification epoch and remaining instruction budget. A return-stack mismatch
+clears the stack and checks the indirect site's last-target slot. An
+unavailable or invalid link returns to the existing dispatcher, which can
+train that slot after selecting a verified translation. Stack overflow,
+execution slice boundaries, service/fault stops and arena recycling clear the
+return prediction stack. Cached site slots require epoch revalidation.
+Both constructors are opt-in. The standard constructor uses ordinary linking.
+
+## Register-only ARM64 DBT forwarding
+
+Consecutive native 32- or 64-bit register-only ADD, SUB, AND, OR, XOR,
+ADC, SBB, INC and DEC writes to the same guest register retain the computed
+result in an ARM64 scratch register. The final write in each run materializes
+the full guest register, including the zero extension of 32-bit writes.
+Consecutive legacy 128-bit XMM register-only lane-binary integer operations
+with an exact native NEON rule can similarly retain their destination in V0.
+A source operand that aliases the forwarded destination reads V0, and legacy
+operations preserve the upper half of the corresponding YMM register.
+Partial-register operations, VEX forms, memory operands, shared semantics,
+control transfers and block boundaries end either run. A budget-limited
+translation retains the same rule at its own end. Per-flag liveness and fault
+retirement follow the existing translation contract. Independent acceptance
+and workload speed measurements are pending.
+
 ## Persistent ARM64 DBT translation cache
 
 `xenora_loader::dbt_cache` stores bounded ARM64 translations in a caller-owned
