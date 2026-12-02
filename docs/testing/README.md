@@ -282,6 +282,44 @@ loader Clippy, dependencies, claims and 18 PR-template tests passed. All 355
 loader test executables were inspected with `file`, `lipo` and `otool` and
 were Mach-O arm64. Independent project acceptance remains pending.
 
+The conditional-edge flag optimization was measured separately with the
+same 34 guest bytes at benchmark-only reference `410eca46f` and translator
+`075331fdc`. Three alternating before/after runs each used 101 samples per
+linking mode after 10 warmups, bench profile, AC power and validation off
+on Apple M1 Max with macOS 27.2.1 and Rust 1.100.0. One-minute host load
+averages were 13.48 before and 14.40 after the series. Every sample passed
+its guest-output gate, and all six pairs of JSON exports passed metadata
+comparison.
+
+| Round | Reference warm linked median µs (IQR) | Candidate warm linked median µs (IQR) | Reference / candidate MIPS |
+| --- | ---: | ---: | ---: |
+| 1 | 19.584 (0.375) | 18.292 (0.583) | 995.92 / 1,066.26 |
+| 2 | 19.416 (0.292) | 18.167 (0.292) | 1,004.53 / 1,073.59 |
+| 3 | 19.459 (0.292) | 18.041 (0.292) | 1,002.31 / 1,081.09 |
+
+All three linked runs returned to the dispatcher six times in the warm
+sample, with zero shared-semantics instructions. The candidate omitted
+2,997 complete CMP writebacks in the cold run and 2,998 in the warm run,
+which avoids 17,988 guest arithmetic-flag byte stores per warm run. Linked
+cold emitted code increased from 1,660 to 1,828 bytes; the unlinked control
+emitted 1,660 bytes in both revisions and the candidate recorded zero elided
+writebacks. Experimental native branch publication also passed the gate and
+reported the same elision counts. The reference and candidate warm linked
+median differences were 6.60%, 6.43% and 7.29% lower for the candidate. Cold
+medians varied in both directions. These are local class A synthetic results
+under concurrent host load; idle-host throughput measurements remain pending.
+
+The integrated conditional-edge revision passed 2,873 loader tests with no
+failures and 29 ignored, including eight new flag-liveness regressions. The
+focused DBT suite passed 156 tests with one ignored, and the benchmark
+harness passed all 27 tests. All nine pre-existing release benchmark workloads
+and the new compare loop passed their correctness gates. Native-eligible
+inventory remained at 251 of 400 observed operation identifiers. Formatting,
+strict loader Clippy, dependency and claims audits, and the 18 PR-template
+tests passed. All 355 loader test executables and both benchmark builds
+were verified as Mach-O arm64 with `file`, `lipo` and `otool`.
+Independent project acceptance remains pending.
+
 For import dispatch, run `cargo bench --locked -j 4 -p xenora-loader --bench
 service_dispatch`. On the same host, the synthetic registered import verified
 100,000 measured host calls and zero warm cache misses. The exploratory
