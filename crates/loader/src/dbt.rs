@@ -16,8 +16,10 @@ use crate::dbt_cache::{
 };
 use crate::jit::{JitBlock, JitBranchSite, JitError, JitMemory};
 use crate::memory::{GuestMemory, MemoryPermissions};
+use crate::softfloat::Fused as FusedOperation;
 use crate::x86_decode::{Encoding, Insn, MemOperand, RegOperand, RmOperand, Segment, decode};
 use crate::x86_exec;
+use crate::x86_float::{FusedShape, fused_shape};
 use crate::x86_table::{FORMS, Op, lane_binary_rule};
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -394,6 +396,26 @@ struct ReturnStack {
 const RETURN_STACK_DEPTH_OFFSET: u32 = std::mem::offset_of!(ReturnStack, depth) as u32;
 const RETURN_STACK_SLOTS_OFFSET: u16 = std::mem::offset_of!(ReturnStack, slots) as u16;
 
+/// Bounded, direct-mapped guest RIP lookup. Entries are populated only by
+/// dispatcher-selected full blocks and live exclusively within one execute.
+const RIP_HASH_SLOTS: usize = 64;
+const RIP_HASH_MASK: u64 = (RIP_HASH_SLOTS - 1) as u64;
+
+fn rip_hash_index(rip: u64) -> usize {
+    ((rip ^ (rip >> 4)) & RIP_HASH_MASK) as usize
+}
+
+/// Counters for the optional second prediction path after a dynamic-site or
+/// return-stack candidate fails. Probes may miss on key or epoch. The table
+/// is only probed when another full block is within the instruction budget.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct RipHashMetrics {
+    pub probes: usize,
+    pub followed: usize,
+    pub insertions: usize,
+    pub evictions: usize,
+}
+
 /// The link records of one translated full block.
 struct BlockLinks {
     target: LinkTarget,
@@ -403,6 +425,7 @@ struct BlockLinks {
     native_branch_publication: bool,
     dynamic_link_prediction: bool,
     return_stack_prediction: bool,
+    rip_hash_prediction: bool,
     branch_words: [Option<usize>; 2],
 }
 
@@ -426,6 +449,7 @@ impl LinkArena {
         native_branch_publication: bool,
         dynamic_link_prediction: bool,
         return_stack_prediction: bool,
+        rip_hash_prediction: bool,
     ) -> *mut BlockLinks {
         if self.chunks.is_empty() || self.used == LINK_CHUNK {
             let chunk: Box<[BlockLinks]> = (0..LINK_CHUNK)
@@ -454,6 +478,7 @@ impl LinkArena {
                     native_branch_publication: false,
                     dynamic_link_prediction: false,
                     return_stack_prediction: false,
+                    rip_hash_prediction: false,
                     branch_words: [None; 2],
                 })
                 .collect();
@@ -469,6 +494,7 @@ impl LinkArena {
             (*links).native_branch_publication = native_branch_publication;
             (*links).dynamic_link_prediction = dynamic_link_prediction;
             (*links).return_stack_prediction = return_stack_prediction;
+            (*links).rip_hash_prediction = rip_hash_prediction;
             self.used += 1;
             links
         }
@@ -591,6 +617,10 @@ impl CachedBlock {
 /// owned by one execution (one guest thread). RET consumes a prediction only
 /// when its checked guest stack target matches the recorded continuation.
 /// Every new run, epoch change or cache recycle discards outstanding entries.
+/// An optional second prediction path probes a slice-local direct-mapped RIP
+/// table after a dynamic candidate misses. It holds only full blocks already
+/// selected by the dispatcher, and tests the same exact target/epoch/budget
+/// conditions before branching.
 ///
 /// A full block whose last instruction has static successors (the next
 /// instruction after a block that ends at the instruction quota, the target
@@ -652,12 +682,14 @@ pub struct DbtEngine {
     native_branch_publication: bool,
     dynamic_link_prediction: bool,
     return_stack_prediction: bool,
+    rip_hash_prediction: bool,
     native_branch_publications: usize,
     hot_profiler: HotBlockProfiler,
     services: HashMap<u64, HostServiceFn>,
     pub import_registry: Option<crate::imports::ImportRegistry>,
     pub metrics: DbtMetrics,
     pub link_metrics: LinkMetrics,
+    pub rip_hash_metrics: RipHashMetrics,
     pub profile: DbtProfile,
     /// Whether the timing counters are collected. Disabled by default: the
     /// counters are diagnostic and must not tax normal guest execution.
@@ -692,12 +724,14 @@ impl DbtEngine {
             native_branch_publication: false,
             dynamic_link_prediction: false,
             return_stack_prediction: false,
+            rip_hash_prediction: false,
             native_branch_publications: 0,
             hot_profiler: HotBlockProfiler::default(),
             services: HashMap::new(),
             import_registry: None,
             metrics: DbtMetrics::default(),
             link_metrics: LinkMetrics::default(),
+            rip_hash_metrics: RipHashMetrics::default(),
             profile: DbtProfile::default(),
             profiling: false,
             exited: None,
@@ -780,6 +814,14 @@ impl DbtEngine {
     pub fn new_with_return_stack_prediction(capacity: usize) -> Result<Self, JitError> {
         let mut engine = Self::new_with_dynamic_link_prediction(capacity)?;
         engine.return_stack_prediction = true;
+        Ok(engine)
+    }
+
+    /// Experimental direct-mapped RIP lookup after a dynamic-site or
+    /// return-stack prediction misses. Entries are local to each run/slice.
+    pub fn new_with_rip_hash_prediction(capacity: usize) -> Result<Self, JitError> {
+        let mut engine = Self::new_with_return_stack_prediction(capacity)?;
+        engine.rip_hash_prediction = true;
         Ok(engine)
     }
 
@@ -1046,6 +1088,7 @@ impl DbtEngine {
         // dispatcher selects next.
         let mut missed_slot: *mut LinkSlot = std::ptr::null_mut();
         let mut return_stack = ReturnStack::default();
+        let mut hash_targets = [0; RIP_HASH_SLOTS];
 
         while instructions_count < max_instructions {
             // Check if current RIP is an attached import registry trampoline
@@ -1057,6 +1100,9 @@ impl DbtEngine {
                 // A service may change guest memory, its mappings and the
                 // trampolines themselves.
                 return_stack.depth = 0;
+                if self.rip_hash_prediction {
+                    hash_targets.fill(0);
+                }
                 self.advance_epoch();
                 missed_slot = std::ptr::null_mut();
                 if let Err(reason) = dispatched {
@@ -1075,6 +1121,9 @@ impl DbtEngine {
                 self.metrics.service_calls += 1;
                 let served = service(cpu, memory);
                 return_stack.depth = 0;
+                if self.rip_hash_prediction {
+                    hash_targets.fill(0);
+                }
                 self.advance_epoch();
                 missed_slot = std::ptr::null_mut();
                 if let Err(reason) = served {
@@ -1116,6 +1165,9 @@ impl DbtEngine {
             {
                 missed_slot = std::ptr::null_mut();
                 return_stack.depth = 0;
+                if self.rip_hash_prediction {
+                    hash_targets.fill(0);
+                }
                 self.recycle_jit();
                 block = self.get_or_compile_block(cpu.rip, memory, attempted_limit);
             }
@@ -1133,6 +1185,9 @@ impl DbtEngine {
                     }
                     let dispatched = crate::exceptions::dispatch_fault(reason, true, cpu, memory);
                     return_stack.depth = 0;
+                    if self.rip_hash_prediction {
+                        hash_targets.fill(0);
+                    }
                     self.advance_epoch();
                     missed_slot = std::ptr::null_mut();
                     let exit = match dispatched {
@@ -1151,6 +1206,22 @@ impl DbtEngine {
             };
             let slot = std::mem::replace(&mut missed_slot, std::ptr::null_mut());
             self.install_link(slot, &selected, cpu.rip);
+            if self.rip_hash_prediction && self.links_enabled() && !selected.links.is_null() {
+                // SAFETY: the selected full block has just passed dispatcher
+                // verification, and every nonzero bucket names a live arena
+                // record. Buckets are cleared before the arena is recycled.
+                unsafe {
+                    let target = std::ptr::addr_of!((*selected.links).target) as u64;
+                    let old = &mut hash_targets[rip_hash_index(cpu.rip)];
+                    if *old != target {
+                        if *old != 0 && (*(*old as *const LinkTarget)).start != cpu.rip {
+                            self.rip_hash_metrics.evictions += 1;
+                        }
+                        *old = target;
+                        self.rip_hash_metrics.insertions += 1;
+                    }
+                }
+            }
 
             // Execute native ARM64 translated block!
             // Signature: extern "C" fn(cpu_state_ptr: *mut u64, guest_memory_ctx: *mut (GuestMemory, ExitReason)) -> u32
@@ -1186,6 +1257,9 @@ impl DbtEngine {
                 profile_helpers: self.profiling,
                 vector_scratch: [0; 2],
                 return_stack: &mut return_stack,
+                hash_targets: hash_targets.as_ptr(),
+                hash_probes: 0,
+                hash_followed: 0,
             };
 
             self.metrics.dbt_dispatches += 1;
@@ -1201,6 +1275,10 @@ impl DbtEngine {
             self.metrics.interpreter_fallbacks += ctx.helper_instructions as usize;
             self.profile.guest_memory_helper_calls += ctx.guest_memory_calls;
             self.link_metrics.links_followed += ctx.links_followed as usize;
+            if self.rip_hash_prediction {
+                self.rip_hash_metrics.probes += ctx.hash_probes as usize;
+                self.rip_hash_metrics.followed += ctx.hash_followed as usize;
+            }
             if self.hot_profiler.enabled {
                 self.hot_profiler.record(
                     selected.key,
@@ -1213,6 +1291,9 @@ impl DbtEngine {
                 // Guest code may have changed, or a fault dispatch may write
                 // guest memory next.
                 return_stack.depth = 0;
+                if self.rip_hash_prediction {
+                    hash_targets.fill(0);
+                }
                 self.advance_epoch();
             }
 
@@ -1483,6 +1564,7 @@ impl DbtEngine {
                 self.native_branch_publication,
                 self.dynamic_link_prediction,
                 self.return_stack_prediction,
+                self.rip_hash_prediction,
             )
         } else {
             std::ptr::null_mut()
@@ -1920,6 +2002,7 @@ fn emit_link_exit(
     let over_budget = asm.current_offset();
     asm.b_cond(Condition::Cc, 0);
     // Follow the link: charge this block, then enter the target.
+    let follow = asm.current_offset();
     asm.str_uoff_64(X13, X20, BLOCK_CTX_HEADROOM_OFFSET);
     asm.ldr_uoff_64(X13, X20, BLOCK_CTX_LINKS_FOLLOWED_OFFSET);
     asm.add_imm_64(X13, X13, 1);
@@ -1954,16 +2037,67 @@ fn emit_link_exit(
     }
     asm.ldr_uoff_64(X13, X12, TARGET_BODY_OFFSET);
     asm.br(X13);
-    let exit = asm.current_offset();
-    asm.patch_cbz_64(no_target, X12, exit as i32 - no_target as i32);
-    for (branch, condition) in [
-        (unverified, Condition::Ne),
-        (elsewhere, Condition::Ne),
-        (over_budget, Condition::Cc),
-    ] {
-        asm.patch_b_cond(branch, condition, exit as i32 - branch as i32);
+    // Only dynamic exits may use the second prediction path. Keep X11 (the
+    // original site or return slot) unchanged for dispatcher training if the
+    // hash misses. The site budget failure needs no second lookup.
+    let miss = asm.current_offset();
+    if successors.is_empty() && links.rip_hash_prediction {
+        emit_rip_hash_probe(asm, len, follow);
     }
+    let exit = asm.current_offset();
+    asm.patch_cbz_64(no_target, X12, miss as i32 - no_target as i32);
+    for branch in [unverified, elsewhere] {
+        asm.patch_b_cond(branch, Condition::Ne, miss as i32 - branch as i32);
+    }
+    asm.patch_b_cond(over_budget, Condition::Cc, exit as i32 - over_budget as i32);
     asm.str_uoff_64(X11, X20, BLOCK_CTX_MISSED_SLOT_OFFSET);
+}
+
+/// Inline second-level lookup for a checked dynamic transfer. Buckets contain
+/// only arena-owned LinkTarget pointers selected in this execute invocation.
+/// All key/epoch/budget failures fall through to the dispatcher; a hit jumps
+/// to the ordinary guarded link-follow path with X12 and X13 populated.
+fn emit_rip_hash_probe(asm: &mut Arm64Assembler, len: u64, follow: usize) {
+    // A second lookup cannot help if the dispatcher would stop or select a
+    // shortened block. Keep the charged headroom in a scratch register.
+    asm.ldr_uoff_64(X15, X20, BLOCK_CTX_HEADROOM_OFFSET);
+    asm.load_imm_64(X14, len);
+    asm.subs_reg_64(X15, X15, X14);
+    let over_budget = asm.current_offset();
+    asm.b_cond(Condition::Cc, 0);
+    asm.ldr_uoff_64(X10, X20, BLOCK_CTX_HASH_PROBES_OFFSET);
+    asm.add_imm_64(X10, X10, 1);
+    asm.str_uoff_64(X10, X20, BLOCK_CTX_HASH_PROBES_OFFSET);
+    // Same direct-map function as rip_hash_index: ((RIP ^ (RIP >> 4)) & 63).
+    asm.lsr_imm_64(X10, X9, 4);
+    asm.eor_reg_64(X10, X10, X9);
+    asm.load_imm_64(X13, RIP_HASH_MASK);
+    asm.and_reg_64(X10, X10, X13);
+    asm.ldr_uoff_64(X14, X20, BLOCK_CTX_HASH_TARGETS_OFFSET);
+    asm.add_reg_shifted_64(X14, X14, X10, 3);
+    asm.ldr_uoff_64(X12, X14, 0);
+    let absent = asm.current_offset();
+    asm.cbz_64(X12, 0);
+    asm.ldr_uoff_64(X13, X12, TARGET_EPOCH_OFFSET);
+    asm.ldr_uoff_64(X14, X20, BLOCK_CTX_EPOCH_OFFSET);
+    asm.cmp_reg_64(X13, X14);
+    let stale = asm.current_offset();
+    asm.b_cond(Condition::Ne, 0);
+    asm.ldr_uoff_64(X13, X12, TARGET_START_OFFSET);
+    asm.cmp_reg_64(X13, X9);
+    let collision = asm.current_offset();
+    asm.b_cond(Condition::Ne, 0);
+    asm.mov_reg_64(X13, X15);
+    asm.ldr_uoff_64(X10, X20, BLOCK_CTX_HASH_FOLLOWED_OFFSET);
+    asm.add_imm_64(X10, X10, 1);
+    asm.str_uoff_64(X10, X20, BLOCK_CTX_HASH_FOLLOWED_OFFSET);
+    asm.b(follow as i32 - asm.current_offset() as i32);
+    let exit = asm.current_offset();
+    asm.patch_cbz_64(absent, X12, exit as i32 - absent as i32);
+    for branch in [stale, collision] {
+        asm.patch_b_cond(branch, Condition::Ne, exit as i32 - branch as i32);
+    }
+    asm.patch_b_cond(over_budget, Condition::Cc, exit as i32 - over_budget as i32);
 }
 
 const RIP_OFFSET: u32 = std::mem::offset_of!(CpuState, rip) as u32;
@@ -2058,6 +2192,8 @@ enum FpKind {
     CompareMask,
     CompareFlags,
     Convert,
+    FromInteger,
+    Fused(FusedShape),
 }
 
 #[derive(Clone, Copy)]
@@ -2068,10 +2204,32 @@ struct FpForm {
     source_bytes: u8,
 }
 
-/// The legacy SSE/SSE2 forms with a guarded native IEEE floating-point path.
+/// Legacy SSE/SSE2 and register-only 128-bit nonalternating FMA3 forms
+/// with a guarded native IEEE floating-point path.
 fn fp_form(insn: &Insn) -> Option<FpForm> {
-    if insn.lock || insn.vex.is_some() || insn.rm.is_none() {
+    if insn.lock || insn.rm.is_none() {
         return None;
+    }
+    if let Some(vex) = insn.vex {
+        let shape = fused_shape(insn.op)?;
+        if vex.length != 16
+            || vex.source.is_none()
+            || shape.alternate
+            || !matches!(insn.rm, Some(RmOperand::Reg(_)))
+        {
+            return None;
+        }
+        let source_bytes = if shape.scalar {
+            if vex.wide { 8 } else { 4 }
+        } else {
+            16
+        };
+        return Some(FpForm {
+            kind: FpKind::Fused(shape),
+            scalar: shape.scalar,
+            double: vex.wide,
+            source_bytes,
+        });
     }
     use FpKind::*;
     let kind = match insn.op {
@@ -2085,9 +2243,10 @@ fn fp_form(insn: &Insn) -> Option<FpForm> {
         Op::Cmpps | Op::Cmppd | Op::Cmpss | Op::Cmpsd => CompareMask,
         Op::Comiss | Op::Comisd | Op::Ucomiss | Op::Ucomisd => CompareFlags,
         Op::Cvtss2sd | Op::Cvtsd2ss | Op::Cvtps2pd | Op::Cvtpd2ps => Convert,
+        Op::Cvtsi2ss | Op::Cvtsi2sd | Op::Cvtdq2ps | Op::Cvtdq2pd => FromInteger,
         _ => return None,
     };
-    let scalar = insn.rm_size < 16 && insn.op != Op::Cvtps2pd;
+    let scalar = insn.rm_size < 16 && !matches!(insn.op, Op::Cvtps2pd | Op::Cvtdq2pd);
     let double = matches!(
         insn.op,
         Op::Addpd
@@ -2110,6 +2269,8 @@ fn fp_form(insn: &Insn) -> Option<FpForm> {
             | Op::Ucomisd
             | Op::Cvtss2sd
             | Op::Cvtps2pd
+            | Op::Cvtsi2sd
+            | Op::Cvtdq2pd
     );
     Some(FpForm {
         kind,
@@ -2153,11 +2314,127 @@ fn crypto_native(insn: &Insn) -> bool {
     }
 }
 
+/// Bit-only permutations, broadcasts and lane moves that have exact NEON
+/// data movement implementations. VEX integer arithmetic is handled by the
+/// existing lane rules; these are independent decoded instruction forms.
+fn shuffle_native(insn: &Insn) -> bool {
+    if insn.lock {
+        return false;
+    }
+    match insn.op {
+        Op::Vzeroupper | Op::Vzeroall => insn.vex.is_some(),
+        Op::Vpermilps | Op::Vpermilpd => insn.vex.is_some() && insn.encoding == Encoding::XmmRmImm,
+        Op::Vextractf128 | Op::Vextracti128 => {
+            insn.vex.is_some_and(|vex| vex.length == 32)
+                && insn.encoding == Encoding::RmXmmImm
+                && insn.rm_size == 16
+        }
+        Op::Vinsertf128
+        | Op::Vinserti128
+        | Op::Vperm2f128
+        | Op::Vperm2i128
+        | Op::Vpermq
+        | Op::Vpermpd => insn.vex.is_some_and(|vex| vex.length == 32),
+        Op::Vbroadcastss
+        | Op::Vbroadcastsd
+        | Op::Vbroadcastf128
+        | Op::Vbroadcasti128
+        | Op::Vpbroadcastb
+        | Op::Vpbroadcastw
+        | Op::Vpbroadcastd
+        | Op::Vpbroadcastq
+        | Op::Vpblendd => insn.vex.is_some() && insn.rm.is_some(),
+        Op::Movddup
+        | Op::Movsldup
+        | Op::Movshdup
+        | Op::Pshufd
+        | Op::Pshuflw
+        | Op::Pshufhw
+        | Op::Shufps
+        | Op::Shufpd
+        | Op::Pblendw
+        | Op::Blendps
+        | Op::Blendpd
+        | Op::Insertps
+        | Op::Palignr => {
+            insn.rm.is_some() && matches!(insn.encoding, Encoding::XmmRm | Encoding::XmmRmImm)
+        }
+        _ => false,
+    }
+}
+
+/// Map the bytes of a 128-bit result to lane selections in a table of one or
+/// two vector registers. TBL returns zero for out-of-range indices.
+fn table_indices(width: u8, select: impl Fn(u8) -> Option<u8>) -> [u8; 16] {
+    std::array::from_fn(|byte| {
+        let byte = byte as u8;
+        select(byte / width).map_or(0xff, |lane| lane * width + byte % width)
+    })
+}
+
+/// Immediate lane selections within one 128-bit half. The table is either
+/// one source, or the first source followed by the second source.
+fn shuffle_indices(insn: &Insn, half: u8) -> ([u8; 16], bool) {
+    let imm = insn.imm as u8;
+    let (width, pair) = match insn.op {
+        Op::Movddup | Op::Shufpd | Op::Blendpd | Op::Vpermilpd => {
+            (8, matches!(insn.op, Op::Shufpd | Op::Blendpd))
+        }
+        Op::Pshufhw | Op::Pshuflw | Op::Pblendw => (2, insn.op == Op::Pblendw),
+        Op::Palignr => (1, true),
+        Op::Shufps | Op::Blendps | Op::Vpblendd | Op::Insertps => (4, true),
+        _ => (4, false),
+    };
+    let indices = table_indices(width, |lane| {
+        Some(match insn.op {
+            Op::Movddup => 0,
+            Op::Movsldup => lane & !1,
+            Op::Movshdup => lane | 1,
+            Op::Pshufd | Op::Vpermilps => (imm >> (2 * lane)) & 3,
+            Op::Pshuflw if lane < 4 => (imm >> (2 * lane)) & 3,
+            Op::Pshufhw if lane >= 4 => 4 + ((imm >> (2 * (lane - 4))) & 3),
+            Op::Pshuflw | Op::Pshufhw => lane,
+            Op::Shufps => ((imm >> (2 * lane)) & 3) + if lane >= 2 { 4 } else { 0 },
+            Op::Shufpd => ((imm >> (2 * half + lane)) & 1) + 2 * lane,
+            Op::Vpermilpd => (imm >> (2 * half + lane)) & 1,
+            Op::Pblendw | Op::Blendps | Op::Blendpd | Op::Vpblendd => {
+                let count = 16 / width;
+                let bit = if insn.op == Op::Pblendw {
+                    lane
+                } else {
+                    half * count + lane
+                };
+                lane + if (imm >> bit) & 1 != 0 { count } else { 0 }
+            }
+            Op::Insertps => {
+                if imm & (1 << lane) != 0 {
+                    return None;
+                }
+                if lane == (imm >> 4) & 3 {
+                    4 + if insn.memory().is_some() { 0 } else { imm >> 6 }
+                } else {
+                    lane
+                }
+            }
+            Op::Palignr => {
+                let position = u16::from(imm) + u16::from(lane);
+                match position {
+                    0..=15 => position as u8 + 16,
+                    16..=31 => position as u8 - 16,
+                    _ => return None,
+                }
+            }
+            _ => unreachable!("not a lane-local permutation"),
+        })
+    });
+    (indices, pair)
+}
+
 /// Whether an instruction is eligible for ARM64 lowering. Guarded forms may
 /// call the shared semantics at run time, counted in
 /// [`DbtMetrics::interpreter_fallbacks`].
 pub fn is_native(insn: &Insn) -> bool {
-    if is_guarded_native(insn) || crypto_native(insn) {
+    if is_guarded_native(insn) || crypto_native(insn) || shuffle_native(insn) {
         return true;
     }
     // Locked read-modify-writes stay on the shared semantics, the one place
@@ -3120,27 +3397,44 @@ impl Emitter<'_> {
         fallback.push(asm.current_offset());
         asm.cbnz_64(X9, 0);
 
-        self.load_vector_source(insn, completed);
-        let asm = &mut *self.asm;
         let destination = xmm_offset(insn.reg.index);
-        asm.ldr_q_uoff(0, X19, destination);
-        let source_double = if form.kind == FpKind::Convert {
-            !form.double
+        let integer = form.kind == FpKind::FromInteger;
+        if integer && form.scalar {
+            self.load_rm(X9, insn, completed);
         } else {
-            form.double
-        };
-        let (exponent, magnitude) = if source_double {
-            (0x7ff0_0000_0000_0000, 0x7fff_ffff_ffff_ffff)
-        } else {
-            (0x7f80_0000, 0x7fff_ffff)
-        };
-        asm.load_imm_64(X9, exponent);
-        asm.dup_fp_bits(3, X9, source_double);
-        asm.load_imm_64(X9, magnitude);
-        asm.dup_fp_bits(4, X9, source_double);
-        self.fp_guard_operand(1, source_double, form.source_bytes, &mut fallback);
-        if !matches!(form.kind, FpKind::Sqrt | FpKind::Convert) {
-            self.fp_guard_operand(0, source_double, form.source_bytes, &mut fallback);
+            self.load_vector_source(insn, completed);
+        }
+        // Every integer bit pattern is a valid source, and only the source
+        // participates in integer-to-float conversion. FP inputs still need
+        // the finite/normal/zero guard before execution.
+        if !integer {
+            let asm = &mut *self.asm;
+            asm.ldr_q_uoff(0, X19, destination);
+            let source_double = if form.kind == FpKind::Convert {
+                !form.double
+            } else {
+                form.double
+            };
+            let (exponent, magnitude) = if source_double {
+                (0x7ff0_0000_0000_0000, 0x7fff_ffff_ffff_ffff)
+            } else {
+                (0x7f80_0000, 0x7fff_ffff)
+            };
+            asm.load_imm_64(X9, exponent);
+            asm.dup_fp_bits(3, X9, source_double);
+            asm.load_imm_64(X9, magnitude);
+            asm.dup_fp_bits(4, X9, source_double);
+            self.fp_guard_operand(1, source_double, form.source_bytes, &mut fallback);
+            if !matches!(form.kind, FpKind::Sqrt | FpKind::Convert) {
+                self.fp_guard_operand(0, source_double, form.source_bytes, &mut fallback);
+            }
+            if matches!(form.kind, FpKind::Fused(_)) {
+                // A separate caller-saved vector register holds the VEX.vvvv
+                // source. All three inputs are read before changing the destination.
+                let second = insn.vex.and_then(|vex| vex.source).expect("FMA source");
+                self.asm.ldr_q_uoff(16, X19, xmm_offset(second));
+                self.fp_guard_operand(16, source_double, form.source_bytes, &mut fallback);
+            }
         }
 
         let asm = &mut *self.asm;
@@ -3197,12 +3491,59 @@ impl Emitter<'_> {
                     asm.neon3(0x6e20_5800, 2, 2, 0);
                 }
             },
-            Add | Sub | Mul | Div | Sqrt | Convert => {
+            Add | Sub | Mul | Div | Sqrt | Convert | FromInteger | Fused(_) => {
                 // Preserve host cumulative FP status independently of the guest.
                 // With FPCR=0 only exact and precision-only results are committed.
                 asm.mrs_fpsr(X12);
                 asm.msr_fpsr(XZR);
-                if form.kind == Convert {
+                if integer {
+                    if form.scalar {
+                        // SCVTF interprets Wn or Xn as signed, then rounds
+                        // to the requested S/D precision according to FPCR.
+                        let wide = if insn.size == 8 { 1 << 31 } else { 0 };
+                        asm.neon3(0x1e22_0000 | size | wide, 2, X9, 0);
+                    } else if form.double {
+                        // CVTDQ2PD consumes two signed dwords. Sign-extend
+                        // them before converting to double without loss.
+                        asm.neon3(NEON_SXTL | 32 << 16, 2, 1, 0);
+                        asm.neon3(0x4e61_d800, 2, 2, 0);
+                    } else {
+                        asm.neon3(0x4e21_d800, 2, 1, 0);
+                    }
+                } else if let Fused(shape) = form.kind {
+                    // Intel SDM FMA ordering: V0 = destination, V16 = SRC2,
+                    // V1 = SRC3. Select the exact product and addend.
+                    let (a, b, c) = match shape.ordering {
+                        132 => (0, 1, 16),
+                        213 => (16, 0, 1),
+                        231 => (16, 1, 0),
+                        _ => unreachable!("decoded FMA ordering"),
+                    };
+                    let negate =
+                        matches!(shape.form, FusedOperation::NegAdd | FusedOperation::NegSub);
+                    let subtract =
+                        matches!(shape.form, FusedOperation::Sub | FusedOperation::NegSub);
+                    if negate || subtract {
+                        // XOR sign bits rather than using a separately
+                        // rounded arithmetic operation. The guards exclude
+                        // NaNs and infinities, so signed zeros and finite
+                        // values are exact under either sign change.
+                        asm.load_imm_64(X9, if form.double { 1 << 63 } else { 1 << 31 });
+                        asm.dup_fp_bits(3, X9, form.double);
+                        if negate {
+                            asm.neon3(NEON_EOR, a, a, 3);
+                        }
+                        if subtract {
+                            asm.neon3(NEON_EOR, c, c, 3);
+                        }
+                    }
+                    if form.scalar {
+                        asm.fmadd_scalar(2, a, b, c, form.double);
+                    } else {
+                        asm.neon3(0x4ea0_1c00, 2, c, c); // MOV accumulator
+                        asm.neon3(0x4e20_cc00 | size, 2, a, b); // FMLA
+                    }
+                } else if form.kind == Convert {
                     let base = match (form.scalar, form.double) {
                         (true, true) => 0x1e22_c000,   // FCVT Dd, Sn
                         (true, false) => 0x1e62_4000,  // FCVT Sd, Dn
@@ -3239,31 +3580,35 @@ impl Emitter<'_> {
                 // the x86-specific exception model when any lane is there.
                 let exact = asm.current_offset();
                 asm.cbz_64(X13, 0);
-                asm.load_imm_64(X9, if form.double { 1 << 52 } else { 1 << 23 });
-                asm.dup_fp_bits(3, X9, form.double);
-                if form.kind == Convert {
-                    // The destination has a different floating-point lane width.
-                    asm.load_imm_64(
-                        X9,
-                        if form.double {
-                            0x7fff_ffff_ffff_ffff
-                        } else {
-                            0x7fff_ffff
-                        },
-                    );
-                    asm.dup_fp_bits(4, X9, form.double);
+                // Nonzero integer conversions are at least one in
+                // magnitude, so no tiny result is possible in this slice.
+                if !integer {
+                    asm.load_imm_64(X9, if form.double { 1 << 52 } else { 1 << 23 });
+                    asm.dup_fp_bits(3, X9, form.double);
+                    if form.kind == Convert {
+                        // The destination has a different floating-point lane width.
+                        asm.load_imm_64(
+                            X9,
+                            if form.double {
+                                0x7fff_ffff_ffff_ffff
+                            } else {
+                                0x7fff_ffff
+                            },
+                        );
+                        asm.dup_fp_bits(4, X9, form.double);
+                    }
+                    asm.neon3(0x4e20_1c00, 5, 2, 4); // AND result magnitude
+                    asm.neon3(0x6ea0_3c00 | size, 6, 3, 5); // CMHS min normal >= magnitude
+                    asm.neon3(0x4ea0_8c00 | size, 7, 5, 5); // CMTST nonzero
+                    asm.neon3(0x4e20_1c00, 6, 6, 7);
+                    asm.umov_fp_bits(X9, 6, !form.scalar || form.double, 0);
+                    if !form.scalar {
+                        asm.umov_fp_bits(X10, 6, true, 1);
+                        asm.orr_reg_64(X9, X9, X10);
+                    }
+                    fallback.push(asm.current_offset());
+                    asm.cbnz_64(X9, 0);
                 }
-                asm.neon3(0x4e20_1c00, 5, 2, 4); // AND result magnitude
-                asm.neon3(0x6ea0_3c00 | size, 6, 3, 5); // CMHS min normal >= magnitude
-                asm.neon3(0x4ea0_8c00 | size, 7, 5, 5); // CMTST nonzero
-                asm.neon3(0x4e20_1c00, 6, 6, 7);
-                asm.umov_fp_bits(X9, 6, !form.scalar || form.double, 0);
-                if !form.scalar {
-                    asm.umov_fp_bits(X10, 6, true, 1);
-                    asm.orr_reg_64(X9, X9, X10);
-                }
-                fallback.push(asm.current_offset());
-                asm.cbnz_64(X9, 0);
                 // ARM's IXC bit 4 corresponds to x86's precision bit 5.
                 asm.add_reg_64(X13, X13, X13);
                 asm.ldr_uoff_32(X9, X19, mxcsr);
@@ -3279,6 +3624,10 @@ impl Emitter<'_> {
                 asm.str_q_uoff(2, X19, destination);
             }
         }
+        if matches!(form.kind, FpKind::Fused(_)) {
+            self.clear_upper(insn.reg.index);
+        }
+        let asm = &mut *self.asm;
         let done = asm.current_offset();
         asm.b(0);
         let slow = asm.current_offset();
@@ -3342,6 +3691,144 @@ impl Emitter<'_> {
         asm.str_q_uoff(0, X19, xmm_offset(reg));
         if insn.vex.is_some() {
             self.clear_upper(reg);
+        }
+    }
+
+    /// Emit a byte table lookup with a compile-time 16-byte selector vector.
+    fn select_vector_bytes(&mut self, result: u8, first: u8, pair: bool, indices: [u8; 16]) {
+        let asm = &mut *self.asm;
+        asm.load_imm_64(X9, u64::from_le_bytes(indices[..8].try_into().unwrap()));
+        asm.load_imm_64(X10, u64::from_le_bytes(indices[8..].try_into().unwrap()));
+        asm.fmov_d_from_x(6, X9);
+        asm.ins_d1_from_x(6, X10);
+        // TBL Vd.16B, {Vn[, Vn+1]}.16B, V6.16B
+        asm.neon3(
+            if pair { 0x4e00_2000 } else { 0x4e00_0000 },
+            result,
+            first,
+            6,
+        );
+    }
+
+    /// Commit the selected halves after all source accesses are complete.
+    fn write_shuffle(&mut self, insn: &Insn, low: u8, high: u8) {
+        let index = insn.reg.index;
+        self.asm.str_q_uoff(low, X19, xmm_offset(index));
+        if let Some(vex) = insn.vex {
+            if vex.length == 32 {
+                self.asm.str_q_uoff(high, X19, ymm_high_offset(index));
+            } else {
+                self.clear_upper(index);
+            }
+        }
+    }
+
+    fn shuffle_vector(&mut self, insn: &Insn, completed: usize) {
+        use Op::*;
+        let wide = insn.vex.is_some_and(|vex| vex.length == 32);
+        if matches!(insn.op, Vzeroupper | Vzeroall) {
+            self.asm.neon3(NEON_EOR, 0, 0, 0);
+            for index in 0..16 {
+                self.asm.str_q_uoff(0, X19, ymm_high_offset(index));
+                if insn.op == Vzeroall {
+                    self.asm.str_q_uoff(0, X19, xmm_offset(index));
+                }
+            }
+            return;
+        }
+        if matches!(insn.op, Vextractf128 | Vextracti128) {
+            let from = if insn.imm & 1 == 0 {
+                xmm_offset(insn.reg.index)
+            } else {
+                ymm_high_offset(insn.reg.index)
+            };
+            match insn.rm.expect("extract destination") {
+                RmOperand::Reg(target) => {
+                    self.asm.ldr_q_uoff(0, X19, from);
+                    self.asm.str_q_uoff(0, X19, xmm_offset(target.index));
+                    self.clear_upper(target.index);
+                }
+                RmOperand::Mem(operand) => {
+                    self.asm.ldr_uoff_64(X2, X19, from);
+                    self.asm.ldr_uoff_64(X3, X19, from + 8);
+                    self.effective_address(&operand, true);
+                    self.call_helper(write_u128_helper as *const () as u64);
+                    self.guard(insn, completed);
+                }
+            }
+            return;
+        }
+        // Full-width sources are read as one checked operand. Broadcast and
+        // insert forms consume only the declared narrow operand.
+        if wide && insn.rm_size == 32 {
+            self.load_vex_source(insn, true, completed);
+        } else {
+            self.load_vector_source(insn, completed);
+        }
+        match insn.op {
+            Vbroadcastss | Vbroadcastsd | Vpbroadcastb | Vpbroadcastw | Vpbroadcastd
+            | Vpbroadcastq => {
+                let width = match insn.op {
+                    Vpbroadcastb => 1,
+                    Vpbroadcastw => 2,
+                    Vbroadcastss | Vpbroadcastd => 4,
+                    _ => 8,
+                };
+                // DUP V4.<lanes>, V1.<lane>[0], including narrow memory sources.
+                self.asm.neon3(0x4e00_0400 | width << 16, 4, 1, 0);
+                self.write_shuffle(insn, 4, 4);
+                return;
+            }
+            Vbroadcastf128 | Vbroadcasti128 => {
+                self.write_shuffle(insn, 1, 1);
+                return;
+            }
+            Vpermq | Vpermpd => {
+                // TBL needs consecutive source registers. V1 and V2 hold
+                // the original low and high halves of the ModRM source.
+                self.asm.neon3(0x4ea0_1c00, 2, 3, 3);
+                for half in 0..2 {
+                    let indices = table_indices(8, |lane| {
+                        Some(((insn.imm >> (2 * (half * 2 + lane))) & 3) as u8)
+                    });
+                    self.select_vector_bytes(4 + half, 1, true, indices);
+                }
+                self.write_shuffle(insn, 4, 5);
+                return;
+            }
+            _ => {}
+        }
+        let first = insn
+            .vex
+            .and_then(|vex| vex.source)
+            .unwrap_or(insn.reg.index);
+        self.asm.ldr_q_uoff(0, X19, xmm_offset(first));
+        if wide {
+            self.asm.ldr_q_uoff(2, X19, ymm_high_offset(first));
+        }
+        match insn.op {
+            Vinsertf128 | Vinserti128 => {
+                let (low, high) = if insn.imm & 1 == 0 { (1, 2) } else { (0, 1) };
+                self.write_shuffle(insn, low, high);
+            }
+            Vperm2f128 | Vperm2i128 => {
+                self.asm.neon3(NEON_EOR, 4, 4, 4);
+                let pick = |control| match control & 11 {
+                    0 => 0,
+                    1 => 2,
+                    2 => 1,
+                    3 => 3,
+                    _ => 4,
+                };
+                self.write_shuffle(insn, pick(insn.imm), pick(insn.imm >> 4));
+            }
+            _ => {
+                for half in 0..(if wide { 2 } else { 1 }) {
+                    let (indices, pair) = shuffle_indices(insn, half);
+                    self.select_vector_bytes(4 + half, half * 2 + u8::from(!pair), pair, indices);
+                }
+                self.write_shuffle(insn, 4, 5);
+            }
         }
     }
 
@@ -4035,6 +4522,9 @@ impl Emitter<'_> {
 
     /// Lower an instruction accepted by [`is_native`].
     fn lower(&mut self, insn: &Insn, completed: usize, live: u8) {
+        if shuffle_native(insn) {
+            return self.shuffle_vector(insn, completed);
+        }
         let flags = live & insn.op.flags_written() != 0;
         match insn.op {
             Op::Nop | Op::Prefetchnta | Op::Prefetcht0 | Op::Prefetcht1 | Op::Prefetcht2 => {}
@@ -4325,8 +4815,16 @@ struct BlockContext {
     vector_scratch: [u128; 2],
     /// Dispatcher-owned prediction stack, valid only for this execute call.
     return_stack: *mut ReturnStack,
+    /// Slice-local table, only the dispatcher mutates it between native calls.
+    hash_targets: *const u64,
+    hash_probes: u64,
+    hash_followed: u64,
 }
 
+const BLOCK_CTX_HASH_TARGETS_OFFSET: u32 = std::mem::offset_of!(BlockContext, hash_targets) as u32;
+const BLOCK_CTX_HASH_PROBES_OFFSET: u32 = std::mem::offset_of!(BlockContext, hash_probes) as u32;
+const BLOCK_CTX_HASH_FOLLOWED_OFFSET: u32 =
+    std::mem::offset_of!(BlockContext, hash_followed) as u32;
 const BLOCK_CTX_RETURN_STACK_OFFSET: u32 = std::mem::offset_of!(BlockContext, return_stack) as u32;
 const BLOCK_CTX_VECTOR_SCRATCH_OFFSET: u32 =
     std::mem::offset_of!(BlockContext, vector_scratch) as u32;
@@ -8011,6 +8509,259 @@ mod tests {
             interpreted(&code, permissions, 1000)
         );
         assert!(engine.jit_recycles() > 0);
+    }
+
+    /// One indirect JMP site alternates two independently encoded target
+    /// blocks, with the target addresses controlling the hash collision case.
+    fn hash_jump_fixture(second: usize, first_increment: u8) -> Vec<u8> {
+        let first = 0x20;
+        let mut code = vec![0xFF, 0xE0]; // jmp rax
+        for (offset, increment, next) in [(first, first_increment, second), (second, 2, first)] {
+            code.resize(offset, 0x90);
+            code.extend_from_slice(&[0x83, 0xC3, increment, 0xB8]); // add ebx, K; mov eax, next
+            code.extend_from_slice(&((ENTRY + next as u64) as u32).to_le_bytes());
+            code.push(0xE9); // jmp entry
+            let relative = -((code.len() + 4) as i32);
+            code.extend_from_slice(&relative.to_le_bytes());
+        }
+        code
+    }
+
+    #[test]
+    fn rip_hash_predictions_follow_verified_noncolliding_targets_and_obey_budgets() {
+        let code = hash_jump_fixture(0x30, 1);
+        assert_ne!(rip_hash_index(ENTRY + 0x20), rip_hash_index(ENTRY + 0x30));
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut initial = link_cpu();
+        initial.set(Register::Rax, ENTRY + 0x20);
+        let mut engine = DbtEngine::new_with_rip_hash_prediction(256 * 1024).unwrap();
+        for budget in [1, 2, 15, 16, 17, 18, 32, 33, 200] {
+            let mut memory = link_memory(&code, permissions);
+            let expected = interpreted_with_cpu(initial.clone(), &code, permissions, budget);
+            let mut cpu = initial.clone();
+            let result = engine.run(&mut cpu, &mut memory, budget);
+            assert_eq!(outcome(result, &memory), expected);
+        }
+        let mut engine = DbtEngine::new_with_rip_hash_prediction(256 * 1024).unwrap();
+        let mut memory = link_memory(&code, permissions);
+        let mut cpu = initial.clone();
+        let result = engine.run(&mut cpu, &mut memory, 200);
+        assert_eq!(result.final_state.get(Register::Rbx), 75);
+        let metrics = engine.rip_hash_metrics;
+        assert!(metrics.followed > 10, "{metrics:?}");
+        assert!(metrics.probes > metrics.followed, "{metrics:?}");
+        assert_eq!(metrics.evictions, 0);
+        eprintln!("noncolliding jump targets: {metrics:?}");
+    }
+
+    #[test]
+    fn rip_hash_predictions_follow_alternating_checked_returns() {
+        // PUSH RAX; RET is an architecturally valid transfer without a CALL
+        // frame, so no return-stack candidate can account for these hits.
+        let mut code = hash_jump_fixture(0x30, 1);
+        code[..2].copy_from_slice(&[0x50, 0xC3]);
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut initial = link_cpu();
+        initial.set(Register::Rax, ENTRY + 0x20);
+        let mut memory = link_memory(&code, permissions);
+        let expected = interpreted_with_cpu(initial.clone(), &code, permissions, 250);
+        let mut engine = DbtEngine::new_with_rip_hash_prediction(256 * 1024).unwrap();
+        let result = engine.run(&mut initial, &mut memory, 250);
+        assert_eq!(result.final_state.get(Register::Rbx), 75);
+        assert_eq!(result.final_state.get(Register::Rsp), LINK_STACK_TOP);
+        assert_eq!(outcome(result, &memory), expected);
+        assert!(engine.rip_hash_metrics.followed > 10);
+        eprintln!("noncolliding return targets: {:?}", engine.rip_hash_metrics);
+    }
+
+    #[test]
+    fn rip_hash_predictions_follow_alternating_checked_indirect_calls() {
+        // mov ecx,20; L: call [rbx]; xor [rbx],16; dec ecx; jnz L; hlt.
+        // Targets discard the architectural return slot and jump directly to
+        // the continuation, so the only dynamic transfer is the checked CALL.
+        let mut code = vec![
+            0xB9, 20, 0, 0, 0, 0xFF, 0x13, 0x48, 0x83, 0x33, 16, 0xFF, 0xC9, 0x75, 0xF6, 0xF4,
+        ];
+        for (offset, increment) in [(0x20, 1), (0x30, 2)] {
+            code.resize(offset, 0x90);
+            code.extend_from_slice(&[0x83, 0xC0, increment, 0x48, 0x83, 0xC4, 8, 0xE9]);
+            let displacement = 7 - (code.len() + 4) as i32;
+            code.extend_from_slice(&displacement.to_le_bytes());
+        }
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut initial = link_cpu();
+        initial.set(Register::Rbx, LINK_DATA);
+        let mut memory = link_memory(&code, permissions);
+        let mut reference = link_memory(&code, permissions);
+        memory.write_u64(LINK_DATA, ENTRY + 0x20).unwrap();
+        reference.write_u64(LINK_DATA, ENTRY + 0x20).unwrap();
+        let expected = crate::cpu::Interpreter::new(initial.clone(), &mut reference, 1000).run();
+        let mut engine = DbtEngine::new_with_rip_hash_prediction(256 * 1024).unwrap();
+        let result = engine.run(&mut initial, &mut memory, 1000);
+        assert_eq!(result.final_state.get(Register::Rax), 30);
+        assert_eq!(result.final_state.get(Register::Rsp), LINK_STACK_TOP);
+        assert_eq!(outcome(result, &memory), outcome(expected, &reference));
+        assert!(engine.rip_hash_metrics.followed > 5);
+        eprintln!("noncolliding call targets: {:?}", engine.rip_hash_metrics);
+    }
+
+    #[test]
+    fn rip_hash_collision_checks_full_guest_rip_and_evicts_safely() {
+        let code = hash_jump_fixture(0x420, 1);
+        assert_eq!(rip_hash_index(ENTRY + 0x20), rip_hash_index(ENTRY + 0x420));
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut initial = link_cpu();
+        initial.set(Register::Rax, ENTRY + 0x20);
+        let mut engine = DbtEngine::new_with_rip_hash_prediction(256 * 1024).unwrap();
+        let mut memory = link_memory(&code, permissions);
+        let mut cpu = initial.clone();
+        let result = engine.run(&mut cpu, &mut memory, 200);
+        assert_eq!(result.final_state.get(Register::Rbx), 75);
+        assert_eq!(
+            outcome(result, &memory),
+            interpreted_with_cpu(initial, &code, permissions, 200)
+        );
+        let metrics = engine.rip_hash_metrics;
+        assert!(metrics.probes > 20 && metrics.evictions > 20, "{metrics:?}");
+        assert_eq!(metrics.followed, 0);
+        eprintln!("colliding jump targets: {metrics:?}");
+    }
+
+    #[test]
+    fn rip_hash_revalidates_changed_guest_code_and_new_address_spaces() {
+        let permissions = MemoryPermissions::READ_WRITE_EXECUTE;
+        let mut initial = link_cpu();
+        initial.set(Register::Rax, ENTRY + 0x20);
+        let mut engine = DbtEngine::new_with_rip_hash_prediction(256 * 1024).unwrap();
+        let mut memory = link_memory(&hash_jump_fixture(0x30, 1), permissions);
+        for (increment, fresh_space) in [(1, false), (7, false), (3, true)] {
+            let code = hash_jump_fixture(0x30, increment);
+            if fresh_space {
+                memory = link_memory(&code, permissions);
+            } else {
+                memory.write_u8(ENTRY + 0x22, increment).unwrap();
+            }
+            let mut cpu = initial.clone();
+            let result = engine.run(&mut cpu, &mut memory, 200);
+            assert_eq!(
+                result.final_state.get(Register::Rbx),
+                25 * (increment as u64 + 2)
+            );
+            assert_eq!(
+                outcome(result, &memory),
+                interpreted_with_cpu(initial.clone(), &code, permissions, 200)
+            );
+        }
+        assert!(engine.link_metrics.targets_retired >= 2);
+        assert!(engine.rip_hash_metrics.followed > 0);
+    }
+
+    #[test]
+    fn rip_hash_drops_verified_targets_after_in_slice_code_write() {
+        // Two alternating targets. B rewrites A's ADD immediate before
+        // jumping back, forcing a new epoch while hash records are live.
+        let mut code = vec![0xFF, 0xE0]; // jmp rax
+        code.resize(0x20, 0x90);
+        code.extend_from_slice(&[0x83, 0xC3, 1, 0xB8]);
+        code.extend_from_slice(&((ENTRY + 0x40) as u32).to_le_bytes());
+        code.push(0xE9);
+        code.extend_from_slice(&(-((code.len() + 4) as i32)).to_le_bytes());
+        code.resize(0x40, 0x90);
+        code.extend_from_slice(&[0xC6, 0x05]); // mov byte ptr [rip+disp],7
+        let displacement = 0x22_i32 - (code.len() as i32 + 5);
+        code.extend_from_slice(&displacement.to_le_bytes());
+        code.push(7);
+        code.push(0xB8);
+        code.extend_from_slice(&((ENTRY + 0x20) as u32).to_le_bytes());
+        code.push(0xE9);
+        code.extend_from_slice(&(-((code.len() + 4) as i32)).to_le_bytes());
+        let permissions = MemoryPermissions::READ_WRITE_EXECUTE;
+        let mut initial = link_cpu();
+        initial.set(Register::Rax, ENTRY + 0x20);
+        let mut engine = DbtEngine::new_with_rip_hash_prediction(256 * 1024).unwrap();
+        let mut memory = link_memory(&code, permissions);
+        let mut cpu = initial.clone();
+        let result = engine.run(&mut cpu, &mut memory, 200);
+        assert_eq!(result.final_state.get(Register::Rbx), 1 + 24 * 7);
+        assert_eq!(memory.read_u8(ENTRY + 0x22).unwrap(), 7);
+        assert_eq!(
+            outcome(result, &memory),
+            interpreted_with_cpu(initial, &code, permissions, 200)
+        );
+        assert!(engine.link_metrics.targets_retired > 0);
+        assert!(engine.link_metrics.epochs > 20);
+    }
+
+    #[test]
+    fn rip_hash_does_not_probe_before_indirect_call_or_return_faults() {
+        // CALL [RBX]; HLT; RET. Train verified targets and call/return slots.
+        let code = [0xFF, 0x13, 0xF4, 0xC3];
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut memory = link_memory(&code, permissions);
+        memory.write_u64(LINK_DATA, ENTRY + 3).unwrap();
+        let mut engine = DbtEngine::new_with_rip_hash_prediction(256 * 1024).unwrap();
+        let mut initial = link_cpu();
+        initial.set(Register::Rbx, LINK_DATA);
+        let mut cpu = initial.clone();
+        let result = engine.run(&mut cpu, &mut memory, 100);
+        assert_eq!(result.exit_reason, ExitReason::Halt);
+        for (rip, rsp, rbx, fault) in [
+            (ENTRY, LINK_STACK_TOP, 0x9000, 0x9000),
+            (
+                ENTRY,
+                LINK_STACK_TOP - 0x1000,
+                LINK_DATA,
+                LINK_STACK_TOP - 0x1008,
+            ),
+            (ENTRY + 3, LINK_STACK_TOP, LINK_DATA, LINK_STACK_TOP),
+        ] {
+            let mut cpu = CpuState::new(rip, rsp);
+            cpu.set(Register::Rbx, rbx);
+            let before = engine.rip_hash_metrics;
+            let result = engine.run(&mut cpu, &mut memory, 100);
+            assert_eq!(
+                result.exit_reason,
+                ExitReason::MemoryFault(MemoryError::UnmappedAddress(fault))
+            );
+            assert_eq!(result.instructions_executed, 0);
+            assert_eq!(cpu.rip, rip);
+            assert_eq!(cpu.get(Register::Rsp), rsp);
+            assert_eq!(engine.rip_hash_metrics.probes, before.probes);
+            assert_eq!(engine.rip_hash_metrics.followed, before.followed);
+        }
+    }
+
+    #[test]
+    fn rip_hash_table_clears_before_arena_recycle_and_respects_linking_mode() {
+        const FUNCTIONS: usize = 128;
+        let mut code = vec![0xE8, 1, 0, 0, 0, 0xF4];
+        for _ in 1..FUNCTIONS {
+            code.extend_from_slice(&[0xE8, 4, 0, 0, 0, 0x83, 0xC0, 1, 0xC3]);
+        }
+        code.extend_from_slice(&[0x83, 0xC0, 1, 0xC3]);
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut engine = DbtEngine::new_with_rip_hash_prediction(16 * 1024).unwrap();
+        engine.set_jit_recycling(true);
+        let mut memory = link_memory(&code, permissions);
+        let result = engine.run(&mut link_cpu(), &mut memory, 1000);
+        assert_eq!(result.final_state.get(Register::Rax), FUNCTIONS as u64);
+        assert_eq!(
+            outcome(result, &memory),
+            interpreted(&code, permissions, 1000)
+        );
+        assert!(engine.jit_recycles() > 0);
+        assert!(engine.rip_hash_metrics.insertions > 100);
+        for (linking, profiling) in [(false, false), (true, true)] {
+            engine.set_block_linking(linking);
+            engine.set_hot_block_profiling(profiling);
+            let before = engine.rip_hash_metrics;
+            let result = engine.run(&mut link_cpu(), &mut memory, 1000);
+            assert_eq!(
+                outcome(result, &memory),
+                interpreted(&code, permissions, 1000)
+            );
+            assert_eq!(engine.rip_hash_metrics, before);
+        }
     }
 
     #[test]

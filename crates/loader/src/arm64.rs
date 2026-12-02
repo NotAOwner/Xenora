@@ -499,6 +499,12 @@ impl Arm64Assembler {
         self.emit(0xd51b_4420 | u32::from(xt));
     }
 
+    /// FMADD Sd, Sn, Sm, Sa or FMADD Dd, Dn, Dm, Da.
+    pub fn fmadd_scalar(&mut self, vd: u8, vn: u8, vm: u8, va: u8, double: bool) {
+        let base = if double { 0x1f40_0000 } else { 0x1f00_0000 };
+        self.neon3(base | ((u32::from(va) & 0x1f) << 10), vd, vn, vm);
+    }
+
     /// Three-register vector instruction from its base word
     pub fn neon3(&mut self, base: u32, vd: u8, vn: u8, vm: u8) {
         self.emit(
@@ -964,6 +970,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn signed_integer_float_encodings_match_llvm_mc() {
+        // LLVM 23.1.6 -triple=aarch64-apple-darwin -show-encoding.
+        let mut asm = Arm64Assembler::new();
+        asm.neon3(0x1e22_0000, 2, X9, 0); // scvtf s2,w9
+        asm.neon3(0x9e22_0000, 2, X9, 0); // scvtf s2,x9
+        asm.neon3(0x1e62_0000, 2, X9, 0); // scvtf d2,w9
+        asm.neon3(0x9e62_0000, 2, X9, 0); // scvtf d2,x9
+        asm.neon3(0x4e21_d800, 2, 1, 0); // scvtf v2.4s,v1.4s
+        asm.neon3(0x0f20_a400, 2, 1, 0); // sshll v2.2d,v1.2s,#0
+        asm.neon3(0x4e61_d800, 2, 2, 0); // scvtf v2.2d,v2.2d
+        assert_eq!(
+            asm.instructions(),
+            &[
+                0x1e22_0122,
+                0x9e22_0122,
+                0x1e62_0122,
+                0x9e62_0122,
+                0x4e21_d822,
+                0x0f20_a422,
+                0x4e61_d842
+            ]
+        );
+    }
+
+    #[test]
+    fn fused_multiply_add_encodings_match_llvm_mc() {
+        // LLVM 23.1.6, -triple=aarch64-apple-darwin -show-encoding.
+        let mut asm = Arm64Assembler::new();
+        asm.fmadd_scalar(2, 0, 1, 16, false);
+        asm.fmadd_scalar(2, 0, 1, 16, true);
+        asm.neon3(0x4e20_cc00, 2, 0, 1); // FMLA V2.4S, V0.4S, V1.4S
+        asm.neon3(0x4e60_cc00, 2, 0, 1); // FMLA V2.2D, V0.2D, V1.2D
+        asm.neon3(0x4ea0_1c00, 2, 16, 16); // MOV V2.16B, V16.16B
+        asm.neon3(0x6e20_1c00, 0, 0, 3); // EOR V0.16B, V0.16B, V3.16B
+        assert_eq!(
+            asm.instructions(),
+            &[
+                0x1f01_4002,
+                0x1f41_4002,
+                0x4e21_cc02,
+                0x4e61_cc02,
+                0x4eb0_1e02,
+                0x6e23_1c00
+            ]
+        );
+    }
+
+    #[test]
     fn floating_point_guard_encodings_match_llvm_mc() {
         // LLVM 23.1.6, -triple=aarch64-apple-darwin -show-encoding.
         let mut asm = Arm64Assembler::new();
@@ -992,6 +1046,28 @@ mod tests {
                 0x0e04_3cc9,
                 0xbd00_a262,
                 0xfd00_5262,
+            ]
+        );
+    }
+
+    #[test]
+    fn shuffle_neon_words_match_llvm_mc() {
+        // Native LLVM 23.1.6, -triple=aarch64-apple-darwin.
+        let mut asm = Arm64Assembler::new();
+        asm.neon3(0x4e00_2000, 4, 0, 6); // tbl v4.16b, {v0.16b, v1.16b}, v6.16b
+        asm.neon3(0x4e00_0000, 4, 1, 6); // tbl v4.16b, {v1.16b}, v6.16b
+        for width in [1, 2, 4, 8] {
+            asm.neon3(0x4e00_0400 | width << 16, 4, 1, 0);
+        }
+        assert_eq!(
+            asm.instructions(),
+            &[
+                0x4e06_2004,
+                0x4e06_0024,
+                0x4e01_0424,
+                0x4e02_0424,
+                0x4e04_0424,
+                0x4e08_0424
             ]
         );
     }

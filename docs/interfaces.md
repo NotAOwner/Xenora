@@ -70,17 +70,20 @@ returns owned words after command completion or a stage-specific error.
 ## Guarded ARM64 floating-point translation
 
 Legacy SSE and SSE2 scalar and 128-bit packed arithmetic, square root,
-minimum/maximum, comparison and binary32/binary64 conversion forms have a
-native-eligible path. `dbt::is_native` indicates eligibility and
+minimum/maximum, comparison, binary32/binary64 conversion and signed
+integer-to-float forms have a native-eligible path. Nonalternating FMA3
+scalar and 128-bit packed register forms also use the guarded path. `dbt::is_native` indicates eligibility and
 `dbt::is_guarded_native` identifies forms whose runtime operands determine
 whether the shared semantics is needed. Native execution is bounded to masked
 round-to-nearest-even MXCSR, default host FPCR and finite normal or signed-zero
-active inputs. Precision-only results update the guest precision flag, and
-arithmetic preserves the caller's FPSR. Exceptional controls, input classes,
+active floating-point inputs. Every signed integer input is representable
+as a conversion source. Precision-only results update the guest precision
+flag, and arithmetic preserves the caller's FPSR. Exceptional controls, input classes,
 arithmetic exceptions and inexact results at the tiny/normal boundary use the
 existing shared semantics. Each such execution increments
 `DbtMetrics::interpreter_fallbacks`. The static PE probe reports guarded
-eligibility explicitly.
+eligibility explicitly. FMA3 memory, 256-bit and alternating-sign forms and
+floating-point-to-integer conversions use shared semantics.
 
 ## Indirect branch and return prediction
 
@@ -97,6 +100,23 @@ train that slot after selecting a verified translation. Stack overflow,
 execution slice boundaries, service/fault stops and arena recycling clear the
 return prediction stack. Cached site slots require epoch revalidation.
 Both constructors are opt-in. The standard constructor uses ordinary linking.
+
+`DbtEngine::new_with_rip_hash_prediction` additionally enables a 64-entry
+RIP hash table within one execution slice. Only dispatcher-selected verified
+full blocks populate the table. A predicted target uses the same key, epoch
+and budget checks before entering its native body. Collisions overwrite a
+single slot. `RipHashMetrics` reports probes, followed links, insertions and
+evictions separately from existing dispatch/link counters.
+
+## ARM64 vector data movement
+
+The native vector permutation path covers decoded immediate shuffles and
+blends, broadcasts, lane duplication, VEX zeroing and 128-bit half insertion,
+extraction and permutation. AArch64 byte-table and lane operations preserve
+source bytes exactly. VEX 256-bit lane-local operations apply their selectors
+to both 128-bit halves, while whole-vector permutations select across both
+halves. The decoder supplies the checked memory footprint and destination
+length. Variable-selector VPERMIL forms continue through shared semantics.
 
 ## Register-only ARM64 DBT forwarding
 

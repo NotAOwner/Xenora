@@ -11,14 +11,17 @@
 //!
 //! Set `XENORA_DBT_BENCH_WORKLOAD` to `add-chain` (the default),
 //! `branch-loop`, `call-return-loop`, `checked-memory`, `fp-loop`,
-//! `crypto-loop` or `indirect-call-loop` to select an original synthetic guest workload. Set `XENORA_DBT_BENCH_LINKING=off` to disable block
+//! `crypto-loop`, `indirect-call-loop` or `polymorphic-loop` to select an original
+//! synthetic guest workload. Set `XENORA_DBT_BENCH_LINKING=off` to disable block
 //! links (the default is `on`). Use `paired` to run both link modes each round,
 //! alternating their order. Paired JSON exports append `.off.json` and
 //! `.on.json` to the supplied path. Use `native` for experimental native branch
 //! publication or `native-paired` to alternate indirect (`on`) and native modes.
 //! The latter exports `.on.json` and `.native.json`. Use `predicted` for the
 //! experimental dynamic branch and return prediction, or `predicted-paired` to
-//! alternate ordinary and predicted linking. The JSON comparison reports all modes.
+//! alternate ordinary and predicted linking. `hash` also enables the RIP hash
+//! lookup and `hash-paired` alternates the predicted and hash modes. The JSON
+//! comparison reports all modes.
 //! Set `XENORA_DBT_BENCH_PROFILE=1` to collect separate, checked cold and warm
 //! timing snapshots with runtime instrumentation outside the measured samples.
 //! Set `XENORA_DBT_BENCH_COMPARE=<baseline.json>,<candidate.json>` to compare
@@ -34,7 +37,7 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 use xenora_loader::cpu::{CpuState, ExecutionResult, ExitReason, Interpreter, Register};
-use xenora_loader::dbt::{DbtEngine, DbtMetrics, DbtProfileSnapshot, LinkMetrics};
+use xenora_loader::dbt::{DbtEngine, DbtMetrics, DbtProfileSnapshot, LinkMetrics, RipHashMetrics};
 use xenora_loader::memory::{GuestMemory, MemoryPermissions};
 use xenora_loader::pe::{
     IMAGE_FILE_MACHINE_AMD64, IMAGE_SCN_MEM_EXECUTE, IMAGE_SCN_MEM_READ, PE32_PLUS_MAGIC, ParsedPe,
@@ -281,6 +284,33 @@ fn indirect_call_loop() -> Workload {
     }
 }
 
+fn polymorphic_loop() -> Workload {
+    // Alternate two checked jump destinations from the same indirect site.
+    // The target addresses have distinct RIP hash indices in the PE image.
+    let mut code = vec![0xB9]; // mov ecx, iterations
+    code.extend_from_slice(&(COMPUTE_ITERATIONS as u32).to_le_bytes());
+    code.extend_from_slice(&[0x31, 0xC0]); // xor eax, eax
+    code.extend_from_slice(&[0x4C, 0x8D, 0x15, 22, 0, 0, 0]); // lea r10, target A at 36
+    code.extend_from_slice(&[0x4C, 0x8D, 0x1D, 20, 0, 0, 0]); // lea r11, target B at 41
+    let loop_at = code.len();
+    code.extend_from_slice(&[0x4C, 0x89, 0xD3]); // mov rbx, r10
+    code.extend_from_slice(&[0xF7, 0xC1, 1, 0, 0, 0]); // test ecx, 1
+    code.extend_from_slice(&[0x49, 0x0F, 0x44, 0xDB]); // cmovz rbx, r11
+    code.extend_from_slice(&[0xFF, 0xE3]); // jmp rbx
+    // A: add eax, 1; jmp join. B: add eax, 2; jmp join.
+    code.extend_from_slice(&[0x83, 0xC0, 1, 0xEB, 5, 0x83, 0xC0, 2, 0xEB, 0]);
+    code.extend_from_slice(&[0x83, 0xE9, 1]); // join: sub ecx, 1
+    loop_backedge(&mut code, loop_at);
+    code.push(0xF4);
+    Workload {
+        name: "polymorphic-loop",
+        code,
+        instructions: 4 + COMPUTE_ITERATIONS * 8 + 1,
+        final_rax: (COMPUTE_ITERATIONS * 3 / 2) as u64,
+        final_xmm: Vec::new(),
+    }
+}
+
 fn workload(name: Option<&str>) -> Result<Workload, String> {
     match name.unwrap_or("add-chain") {
         "add-chain" => Ok(add_chain()),
@@ -290,8 +320,9 @@ fn workload(name: Option<&str>) -> Result<Workload, String> {
         "fp-loop" => Ok(fp_loop()),
         "crypto-loop" => Ok(crypto_loop()),
         "indirect-call-loop" => Ok(indirect_call_loop()),
+        "polymorphic-loop" => Ok(polymorphic_loop()),
         other => Err(format!(
-            "unknown workload `{other}`; expected add-chain, branch-loop, call-return-loop, checked-memory, fp-loop, crypto-loop or indirect-call-loop"
+            "unknown workload `{other}`; expected add-chain, branch-loop, call-return-loop, checked-memory, fp-loop, crypto-loop, indirect-call-loop or polymorphic-loop"
         )),
     }
 }
@@ -318,7 +349,7 @@ fn check(result: ExecutionResult, workload: &Workload, memory: &GuestMemory) {
     }
     if matches!(
         workload.name,
-        "call-return-loop" | "indirect-call-loop" | "fp-loop" | "crypto-loop"
+        "call-return-loop" | "indirect-call-loop" | "fp-loop" | "crypto-loop" | "polymorphic-loop"
     ) {
         assert_eq!(result.final_state.get(Register::Rcx), 0);
     }
@@ -343,12 +374,13 @@ struct DispatchSample {
     link_fallbacks: usize,
     service_calls: usize,
     interpreter_fallbacks: usize,
+    rip_hash: RipHashMetrics,
 }
 
 impl DispatchSample {
     fn between(
-        old: (DbtMetrics, LinkMetrics, usize),
-        new: (DbtMetrics, LinkMetrics, usize),
+        old: (DbtMetrics, LinkMetrics, usize, RipHashMetrics),
+        new: (DbtMetrics, LinkMetrics, usize, RipHashMetrics),
     ) -> Self {
         Self {
             cache_hits: new.0.cache_hits - old.0.cache_hits,
@@ -360,6 +392,12 @@ impl DispatchSample {
             link_fallbacks: new.1.link_fallbacks - old.1.link_fallbacks,
             service_calls: new.0.service_calls - old.0.service_calls,
             interpreter_fallbacks: new.0.interpreter_fallbacks - old.0.interpreter_fallbacks,
+            rip_hash: RipHashMetrics {
+                probes: new.3.probes - old.3.probes,
+                followed: new.3.followed - old.3.followed,
+                insertions: new.3.insertions - old.3.insertions,
+                evictions: new.3.evictions - old.3.evictions,
+            },
         }
     }
 
@@ -384,6 +422,13 @@ impl DispatchSample {
             self.service_calls,
             self.interpreter_fallbacks
         );
+        println!(
+            "{label}: RIP hash probes {}, followed {}, insertions {}, evictions {}",
+            self.rip_hash.probes,
+            self.rip_hash.followed,
+            self.rip_hash.insertions,
+            self.rip_hash.evictions
+        );
     }
 
     fn json(self) -> String {
@@ -407,6 +452,10 @@ impl DispatchSample {
                 "interpreter_fallbacks",
                 self.interpreter_fallbacks.to_string(),
             ),
+            ("rip_hash_probes", self.rip_hash.probes.to_string()),
+            ("rip_hash_followed", self.rip_hash.followed.to_string()),
+            ("rip_hash_insertions", self.rip_hash.insertions.to_string()),
+            ("rip_hash_evictions", self.rip_hash.evictions.to_string()),
         ])
     }
 }
@@ -464,6 +513,7 @@ enum LinkMode {
     Indirect,
     Native,
     Predicted,
+    Hash,
 }
 
 impl LinkMode {
@@ -473,6 +523,7 @@ impl LinkMode {
             Self::Indirect => "on",
             Self::Native => "native",
             Self::Predicted => "predicted",
+            Self::Hash => "hash",
         }
     }
 
@@ -485,6 +536,7 @@ impl LinkMode {
         let mut engine = match self {
             Self::Native => DbtEngine::new_with_native_branch_publication(CAPACITY).unwrap(),
             Self::Predicted => DbtEngine::new_with_return_stack_prediction(CAPACITY).unwrap(),
+            Self::Hash => DbtEngine::new_with_rip_hash_prediction(CAPACITY).unwrap(),
             _ => DbtEngine::new(CAPACITY).unwrap(),
         };
         engine.set_block_linking(self.linking());
@@ -498,6 +550,7 @@ enum LinkSelection {
     OffOn,
     IndirectNative,
     IndirectPredicted,
+    PredictedHash,
 }
 
 impl LinkSelection {
@@ -524,7 +577,11 @@ impl RunDetails {
             ),
             (
                 "return_prediction",
-                (self.mode == LinkMode::Predicted).to_string(),
+                matches!(self.mode, LinkMode::Predicted | LinkMode::Hash).to_string(),
+            ),
+            (
+                "rip_hash_prediction",
+                (self.mode == LinkMode::Hash).to_string(),
             ),
             ("paired_sampling", self.paired.to_string()),
             ("cold", self.cold.json()),
@@ -1264,6 +1321,24 @@ fn compare_documents(baseline: &Json, candidate: &Json) -> Result<Vec<String>, S
             prediction(candidate)
         ));
     }
+    let hash = |doc: &Json| match doc.get("dispatch_details.rip_hash_prediction") {
+        Some(Json::Bool(true)) => "on",
+        Some(Json::Bool(false)) => "off",
+        _ => "unknown",
+    };
+    if baseline
+        .get("dispatch_details.rip_hash_prediction")
+        .is_some()
+        || candidate
+            .get("dispatch_details.rip_hash_prediction")
+            .is_some()
+    {
+        lines.push(format!(
+            "RIP hash prediction: {} -> {}",
+            hash(baseline),
+            hash(candidate)
+        ));
+    }
     let sampling = |doc: &Json| match doc.get("dispatch_details.paired_sampling") {
         Some(Json::Bool(true)) => "paired-alternating",
         Some(Json::Bool(false)) => "single-mode",
@@ -1344,20 +1419,28 @@ fn compare_documents(baseline: &Json, candidate: &Json) -> Result<Vec<String>, S
         }
     }
     for (phase, label) in [("cold", "Cold"), ("warm", "Warm")] {
-        let path = format!("dispatch_details.{phase}.native_branch_publications");
-        if baseline.get(&path).is_some() || candidate.get(&path).is_some() {
-            let count = |doc: &Json| -> Result<String, String> {
-                if doc.get(&path).is_some() {
-                    Ok(integer(doc, &path)?.to_string())
-                } else {
-                    Ok("unknown".to_owned())
-                }
-            };
-            lines.push(format!(
-                "{label} DBT native branch publications: {} -> {}",
-                count(baseline)?,
-                count(candidate)?
-            ));
+        for (counter, name) in [
+            ("native_branch_publications", "native branch publications"),
+            ("rip_hash_probes", "RIP hash probes"),
+            ("rip_hash_followed", "RIP hash followed"),
+            ("rip_hash_insertions", "RIP hash insertions"),
+            ("rip_hash_evictions", "RIP hash evictions"),
+        ] {
+            let path = format!("dispatch_details.{phase}.{counter}");
+            if baseline.get(&path).is_some() || candidate.get(&path).is_some() {
+                let count = |doc: &Json| -> Result<String, String> {
+                    if doc.get(&path).is_some() {
+                        Ok(integer(doc, &path)?.to_string())
+                    } else {
+                        Ok("unknown".to_owned())
+                    }
+                };
+                lines.push(format!(
+                    "{label} DBT {name}: {} -> {}",
+                    count(baseline)?,
+                    count(candidate)?
+                ));
+            }
         }
     }
     Ok(lines)
@@ -1421,7 +1504,12 @@ fn bench_dbt_hot_loop(
     assert_eq!(dbt.metrics.instructions_executed, workload.instructions);
     assert_eq!(dbt.metrics.cache_misses, dbt.metrics.blocks_compiled);
     let metrics = dbt.metrics;
-    let cold_counts = (metrics, dbt.link_metrics, dbt.native_branch_publications());
+    let cold_counts = (
+        metrics,
+        dbt.link_metrics,
+        dbt.native_branch_publications(),
+        dbt.rip_hash_metrics,
+    );
 
     prepare(workload, memory);
     let mut cpu = initial_cpu.clone();
@@ -1444,7 +1532,7 @@ fn bench_dbt_hot_loop(
     }
     if matches!(
         workload.name,
-        "call-return-loop" | "branch-loop" | "indirect-call-loop"
+        "call-return-loop" | "branch-loop" | "indirect-call-loop" | "polymorphic-loop"
     ) {
         assert_eq!(dbt.metrics.interpreter_fallbacks, 0);
         if mode.linking() {
@@ -1453,6 +1541,10 @@ fn bench_dbt_hot_loop(
         if mode == LinkMode::Native {
             assert!(cold_counts.2 > 0);
         }
+    }
+    if mode == LinkMode::Hash && workload.name == "polymorphic-loop" {
+        assert!(cold_counts.3.followed > 0);
+        assert!(dbt.rip_hash_metrics.followed > cold_counts.3.followed);
     }
     assert!(dbt.metrics.cache_hits > metrics.cache_hits);
     assert_eq!(dbt.metrics.cache_misses, metrics.cache_misses);
@@ -1470,6 +1562,7 @@ fn bench_dbt_hot_loop(
                     dbt.metrics,
                     dbt.link_metrics,
                     dbt.native_branch_publications(),
+                    dbt.rip_hash_metrics,
                 ),
             ),
         ));
@@ -1478,18 +1571,21 @@ fn bench_dbt_hot_loop(
 
 /// Both modes run the complete round before advancing to the next round.
 fn linking_order(selection: LinkSelection, round: usize) -> &'static [LinkMode] {
-    use LinkMode::{Indirect, Native, Off, Predicted};
+    use LinkMode::{Hash, Indirect, Native, Off, Predicted};
     match selection {
         LinkSelection::Single(Off) => &[Off],
         LinkSelection::Single(Indirect) => &[Indirect],
         LinkSelection::Single(Native) => &[Native],
         LinkSelection::Single(Predicted) => &[Predicted],
+        LinkSelection::Single(Hash) => &[Hash],
         LinkSelection::OffOn if round.is_multiple_of(2) => &[Off, Indirect],
         LinkSelection::OffOn => &[Indirect, Off],
         LinkSelection::IndirectNative if round.is_multiple_of(2) => &[Indirect, Native],
         LinkSelection::IndirectNative => &[Native, Indirect],
         LinkSelection::IndirectPredicted if round.is_multiple_of(2) => &[Indirect, Predicted],
         LinkSelection::IndirectPredicted => &[Predicted, Indirect],
+        LinkSelection::PredictedHash if round.is_multiple_of(2) => &[Predicted, Hash],
+        LinkSelection::PredictedHash => &[Hash, Predicted],
     }
 }
 
@@ -1500,7 +1596,7 @@ fn bench_dispatch_chaining(
     selection: LinkSelection,
     warmup_count: usize,
     sample_count: usize,
-) -> [BenchSamples; 4] {
+) -> [BenchSamples; 5] {
     let mut samples = std::array::from_fn(|_| BenchSamples::new(sample_count, selection.paired()));
     for (round, record) in std::iter::repeat_n(false, warmup_count)
         .chain(std::iter::repeat_n(true, sample_count))
@@ -1551,11 +1647,15 @@ fn report_samples(
     );
     println!(
         "Return and indirect prediction: {}",
-        if mode == LinkMode::Predicted {
+        if matches!(mode, LinkMode::Predicted | LinkMode::Hash) {
             "on"
         } else {
             "off"
         }
+    );
+    println!(
+        "RIP hash prediction: {}",
+        if mode == LinkMode::Hash { "on" } else { "off" }
     );
     let interpreter = summarize(&mut samples.interpreter, workload.instructions);
     let cold = summarize(&mut samples.cold, workload.instructions);
@@ -1637,8 +1737,10 @@ fn main() {
         Ok("native-paired") => LinkSelection::IndirectNative,
         Ok("predicted") => LinkSelection::Single(LinkMode::Predicted),
         Ok("predicted-paired") => LinkSelection::IndirectPredicted,
+        Ok("hash") => LinkSelection::Single(LinkMode::Hash),
+        Ok("hash-paired") => LinkSelection::PredictedHash,
         _ => panic!(
-            "XENORA_DBT_BENCH_LINKING must be on, off, paired, native, native-paired, predicted or predicted-paired"
+            "XENORA_DBT_BENCH_LINKING must be on, off, paired, native, native-paired, predicted, predicted-paired, hash or hash-paired"
         ),
     };
     let profiling = match std::env::var("XENORA_DBT_BENCH_PROFILE").as_deref() {
@@ -1686,6 +1788,9 @@ fn main() {
         LinkSelection::IndirectPredicted => println!(
             "Paired return and indirect prediction (alternating ordinary/predicted order each round)"
         ),
+        LinkSelection::PredictedHash => {
+            println!("Paired RIP hash comparison (alternating predicted/hash order each round)")
+        }
         LinkSelection::Single(_) => {}
     }
     let path = std::env::var_os("XENORA_DBT_BENCH_JSON");
@@ -1713,8 +1818,8 @@ mod tests {
     #[test]
     fn paired_order_alternates_without_changing_single_modes() {
         use super::{
-            LinkMode::{Indirect, Native, Off, Predicted},
-            LinkSelection::{IndirectNative, IndirectPredicted, OffOn, Single},
+            LinkMode::{Hash, Indirect, Native, Off, Predicted},
+            LinkSelection::{IndirectNative, IndirectPredicted, OffOn, PredictedHash, Single},
             linking_order,
         };
 
@@ -1730,12 +1835,15 @@ mod tests {
         assert_eq!(linking_order(Single(Predicted), 1), &[Predicted]);
         assert_eq!(linking_order(IndirectPredicted, 0), &[Indirect, Predicted]);
         assert_eq!(linking_order(IndirectPredicted, 1), &[Predicted, Indirect]);
+        assert_eq!(linking_order(Single(Hash), 1), &[Hash]);
+        assert_eq!(linking_order(PredictedHash, 0), &[Predicted, Hash]);
+        assert_eq!(linking_order(PredictedHash, 1), &[Hash, Predicted]);
     }
 
     #[test]
     fn paired_exports_append_mode_to_supplied_path() {
         use super::{
-            LinkMode::{Indirect, Native, Off, Predicted},
+            LinkMode::{Hash, Indirect, Native, Off, Predicted},
             export_path,
         };
         use std::ffi::OsStr;
@@ -1744,6 +1852,7 @@ mod tests {
         assert_eq!(export_path(path, false, Indirect), path);
         assert_eq!(export_path(path, false, Native), path);
         assert_eq!(export_path(path, false, Predicted), path);
+        assert_eq!(export_path(path, true, Hash), "results/run.json.hash.json");
         assert_eq!(
             export_path(path, true, Predicted),
             "results/run.json.predicted.json"
@@ -2332,8 +2441,24 @@ mod tests {
     }
 
     #[test]
+    fn polymorphic_workload_has_distinct_checked_targets() {
+        let workload = super::polymorphic_loop();
+        assert_eq!(workload.instructions, 8_005);
+        assert_eq!(workload.final_rax, 1_500);
+        assert_eq!(
+            &workload.code[7..21],
+            &[0x4c, 0x8d, 0x15, 22, 0, 0, 0, 0x4c, 0x8d, 0x1d, 20, 0, 0, 0]
+        );
+        assert_eq!(
+            &workload.code[36..46],
+            &[0x83, 0xc0, 1, 0xeb, 5, 0x83, 0xc0, 2, 0xeb, 0]
+        );
+        assert_eq!(&workload.code[46..], &[0x83, 0xe9, 1, 0x75, 0xe2, 0xf4]);
+    }
+
+    #[test]
     fn dispatch_samples_measure_per_run_lookups_and_native_links() {
-        use super::{DbtMetrics, DispatchSample, LinkMetrics};
+        use super::{DbtMetrics, DispatchSample, LinkMetrics, RipHashMetrics};
         let before = (
             DbtMetrics {
                 cache_hits: 10,
@@ -2345,6 +2470,7 @@ mod tests {
                 ..Default::default()
             },
             2,
+            RipHashMetrics::default(),
         );
         let after = (
             DbtMetrics {
@@ -2357,6 +2483,12 @@ mod tests {
                 ..Default::default()
             },
             5,
+            RipHashMetrics {
+                probes: 4,
+                followed: 3,
+                insertions: 2,
+                evictions: 1,
+            },
         );
         let sample = DispatchSample::between(before, after);
         assert_eq!(sample.cache_hits, 6);
@@ -2364,6 +2496,7 @@ mod tests {
         assert_eq!(sample.cache_hit_rate(), Some(0.75));
         assert_eq!(sample.links_followed, 6);
         assert_eq!(sample.native_branch_publications, 3);
+        assert_eq!(sample.rip_hash.followed, 3);
         assert_eq!(DispatchSample::default().cache_hit_rate(), None);
     }
 
@@ -2399,6 +2532,21 @@ mod tests {
         let off = with_mode(LinkMode::Off);
         let native = with_mode(LinkMode::Native);
         let predicted = with_mode(LinkMode::Predicted);
+        let hash = with_mode(LinkMode::Hash);
+        assert_eq!(
+            hash.get("dispatch_details.rip_hash_prediction"),
+            Some(&Json::Bool(true))
+        );
+        assert_eq!(
+            hash.get("dispatch_details.return_prediction"),
+            Some(&Json::Bool(true))
+        );
+        assert!(
+            compare_documents(&predicted, &hash)
+                .unwrap()
+                .iter()
+                .any(|line| line == "RIP hash prediction: off -> on")
+        );
         assert_eq!(
             predicted.get("dispatch_details.return_prediction"),
             Some(&Json::Bool(true))
@@ -2547,7 +2695,12 @@ mod tests {
             workload(Some("checked-memory")).unwrap().name,
             "checked-memory"
         );
-        for name in ["fp-loop", "crypto-loop", "indirect-call-loop"] {
+        for name in [
+            "fp-loop",
+            "crypto-loop",
+            "indirect-call-loop",
+            "polymorphic-loop",
+        ] {
             assert_eq!(workload(Some(name)).unwrap().name, name);
         }
         let error = workload(Some("branches")).unwrap_err();

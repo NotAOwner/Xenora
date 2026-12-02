@@ -168,26 +168,62 @@ The experimental return and indirect prediction can be selected with
 linking with prediction, exporting `.on.json` and `.predicted.json`. Each
 sample still checks the same guest results and instruction count.
 
+The `polymorphic-loop` workload alternates two register-indirect jump
+targets from one site, with 8,005 retired instructions and a final RAX of
+1,500. Select `XENORA_DBT_BENCH_LINKING=hash` to add the bounded RIP hash
+lookup to return prediction, or `hash-paired` to alternate predicted and hash
+modes. The exports report the four RIP hash counters for cold and warm runs.
+
 Run the same workload and build configuration on an idle host for a baseline
 and candidate comparison. The fallback count is per fully checked guest run.
 Each workload is an original synthetic PE32+ program.
 
-Initial local counter validation compared `b73c02d12` with the workload-only
-benchmark additions against the integrated CPU fast paths. On an Apple M1
-Max, macOS 27.2.1 and Rust 1.100.0 targeting `aarch64-apple-darwin`, three
-checked release samples followed one warmup per mode. The host was under
-concurrent load, so these counters establish execution behavior without an
-elapsed-time conclusion.
+Native eligibility can be reproduced from the checked-in LLVM instruction
+corpora with:
 
-| Checked execution counter | Baseline | Integrated CPU fast paths |
+```sh
+cargo test --locked -j 4 -p xenora-loader --test dbt_native_inventory -- --nocapture
+```
+
+On Apple M1 Max, the eight corpora contain 8,463 decoded fixture rows. At
+`b73c02d12`, 1,494 rows were native-eligible and 142 of the 400 operation
+identifiers had at least one eligible fixture. The expanded translator reports
+3,174 eligible rows and 251 eligible operation identifiers, comprising 123
+identifiers with only eligible observed rows and 128 with mixed eligible and
+shared rows. Of 919 declared form IDs, 441 have an eligible observed row.
+292 rows are eligible for a guarded native route and can use shared semantics
+at runtime. Twenty-two operation identifiers and 37 form IDs lack a row in
+these corpora. These counts describe the observed decoded fixtures, with
+runtime hardware feature detection. They do not establish exhaustive x86
+encoding coverage or zero runtime fallbacks.
+
+Initial local release counter validation used an Apple M1 Max running macOS
+27.2.1 with Rust 1.100.0 (`aarch64-apple-darwin`), three checked samples after
+one warmup per mode, and profiling and validation disabled. The host was
+under concurrent load.
+
+| Checked execution counter | `b73c02d12` benchmark baseline | Expanded translator |
 | --- | ---: | ---: |
-| FP loop fallbacks / 4,007 retired instructions | 2,001 | 1 |
+| FP loop fallbacks / 4,007 retired instructions | 2,001 | 0 |
 | Crypto loop fallbacks / 7,009 retired instructions | 3,000 | 0 |
-| Indirect CALL loop dispatches / 15,004 retired instructions | 6,003 | 5 (prediction enabled) |
+| Indirect CALL warm dispatches / 15,004 retired instructions | 6,003 | 5 (prediction enabled) |
 | Add-chain cold emitted native bytes / 10,002 retired instructions | 305,168 | 267,672 |
 
-These are local class A synthetic ARM64 execution observations. An idle-host
-comparison is required for a reproducible throughput claim.
+The paired polymorphic jump workload retired 8,005 instructions per run.
+Ordinary return/site prediction needed 1,004 warm dispatches. With the RIP
+hash enabled, it needed six, with 501 hash probes, 499 followed targets, six
+insertions and zero evictions. Both modes produced the exact guest result.
+These local class A synthetic execution counters establish fallback and
+dispatch behavior. An idle-host comparison is required for throughput claims.
+
+Local verification of the expanded translator on this host passed the full
+`cargo test --locked -j 4 -p xenora-loader --no-fail-fast` suite with 2,854
+passes, zero failures and 29 ignored tests. The separate native inventory
+case and all 24 benchmark harness tests passed. Formatting, strict loader
+Clippy and dependency and claims audits passed. The loopback service tests
+ran with local networking available. The 354 test executables in the full
+suite were verified as Mach-O arm64 with `file`, `lipo` and `otool`.
+Independent project acceptance remains pending.
 
 For import dispatch, run `cargo bench --locked -j 4 -p xenora-loader --bench
 service_dispatch`. On the same host, the synthetic registered import verified
