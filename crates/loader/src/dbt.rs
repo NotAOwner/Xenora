@@ -1767,25 +1767,47 @@ fn emit_translation_words(
         portable: true,
         forwarded_reg: None,
         deferred_reg: None,
+        gpr_pair: None,
     };
     debug_assert!(emitter.fault_guards.is_empty());
     let live = flags_live_after(insns);
     for (index, insn) in insns.iter().enumerate() {
         let destination = forwarding_destination(insn);
         debug_assert!(emitter.forwarded_reg.is_none() || emitter.forwarded_reg == destination);
-        // Only identical, consecutive eligible register destinations can defer
-        // their spill. Every other instruction therefore sees a materialized
-        // CPU state, including all helpers and block exits.
-        emitter.deferred_reg = destination
-            .filter(|reg| insns.get(index + 1).and_then(forwarding_destination) == Some(*reg));
+        if emitter.gpr_pair.is_none() && emitter.forwarded_reg.is_none() {
+            emitter.gpr_pair = plan_gpr_pair(insns, index);
+        }
+        // Keep the same-destination forwarding path where the two-register
+        // plan cannot remove an additional spill. The pair mode retains its
+        // own two mappings and materializes them at the planned boundary.
+        emitter.deferred_reg = if emitter.gpr_pair.is_some() {
+            None
+        } else {
+            destination
+                .filter(|reg| insns.get(index + 1).and_then(forwarding_destination) == Some(*reg))
+        };
+        let host_condition = if insn.op == Op::Jcc {
+            index.checked_sub(1).and_then(|previous| {
+                native_branch_condition(&insns[previous], live[previous], insn.condition)
+            })
+        } else {
+            None
+        };
         if is_native(insn) {
-            emitter.lower(insn, index, live[index]);
+            emitter.lower(insn, index, live[index], host_condition);
         } else {
             emitter.call_semantics(insn, index);
         }
         emitter.forwarded_reg = emitter.deferred_reg;
+        if emitter
+            .gpr_pair
+            .as_ref()
+            .is_some_and(|pair| index + 1 == pair.end)
+        {
+            emitter.flush_gpr_pair();
+        }
     }
-    debug_assert!(emitter.forwarded_reg.is_none());
+    debug_assert!(emitter.forwarded_reg.is_none() && emitter.gpr_pair.is_none());
     let Emitter {
         asm,
         fault_guards: mut guards,
@@ -2667,6 +2689,65 @@ fn flags_live_after(insns: &[Insn]) -> Vec<u8> {
     after
 }
 
+/// An immediately preceding, non-faulting native ALU instruction may leave
+/// NZCV in the exact state needed by a Jcc. No flags are elided: the previous
+/// instruction still materializes every architectural flag before this branch.
+/// The emitted flag stores, register writes, and immediate target loads do
+/// not change NZCV. Intel SDM Vol. 1 Appendix B and Arm A64 condition codes
+/// define the individual and compound predicates below.
+fn native_branch_condition(previous: &Insn, live: u8, code: u8) -> Option<Condition> {
+    if live != ALL_FLAGS
+        || !is_native(previous)
+        || may_leave_block(previous)
+        || !matches!(
+            previous.op,
+            Op::Add
+                | Op::Adc
+                | Op::Sub
+                | Op::Sbb
+                | Op::Cmp
+                | Op::Inc
+                | Op::Dec
+                | Op::And
+                | Op::Or
+                | Op::Xor
+                | Op::Test
+        )
+    {
+        return None;
+    }
+    let logical = matches!(previous.op, Op::And | Op::Or | Op::Xor | Op::Test);
+    let subtract = matches!(previous.op, Op::Sub | Op::Sbb | Op::Cmp);
+    let add = matches!(previous.op, Op::Add | Op::Adc);
+    // ARM arithmetic C is a carry for addition and no-borrow for subtraction.
+    // INC/DEC preserve x86 CF even though the host arithmetic changes C.
+    // For logical ops store_flags emits TST when Z/S are live, setting C=V=0.
+    use Condition::*;
+    match code {
+        0 => Some(Vs),
+        1 => Some(Vc),
+        2 if add || logical => Some(Cs),
+        3 if add || logical => Some(Cc),
+        2 if subtract => Some(Cc),
+        3 if subtract => Some(Cs),
+        4 => Some(Eq),
+        5 => Some(Ne),
+        6 if subtract => Some(Ls),
+        7 if subtract => Some(Hi),
+        6 if logical => Some(Eq),
+        7 if logical => Some(Ne),
+        8 => Some(Mi),
+        9 => Some(Pl),
+        12 => Some(Lt),
+        13 => Some(Ge),
+        14 => Some(Le),
+        15 => Some(Gt),
+        // Parity has no NZCV counterpart. CF||ZF after addition, or any
+        // carry-dependent condition after INC/DEC, still needs guest flags.
+        _ => None,
+    }
+}
+
 /// Register-only ALU forms that always write a canonical 64-bit value
 /// to X11 (32-bit operations zero the upper half). Their lowering uses only
 /// X9 and X10 for source loads and never calls a helper or clobbers X11
@@ -2689,6 +2770,55 @@ fn register_alu_destination(insn: &Insn) -> Option<RegOperand> {
         },
         _ => None,
     }
+}
+
+/// The two caller-saved registers unused by the eligible ALU and flag
+/// lowering. The plan never spans code that calls helpers or changes RIP.
+const GPR_PAIR_HOSTS: [u8; 2] = [X15, X16];
+
+struct GprPair {
+    guests: [RegOperand; 2],
+    dirty: [bool; 2],
+    /// Exclusive instruction index after which both values must spill.
+    end: usize,
+}
+
+impl GprPair {
+    fn index(&self, reg: RegOperand) -> Option<usize> {
+        self.guests.iter().position(|&guest| guest == reg)
+    }
+}
+
+/// Recognize a bounded run of eligible ALU instructions using only two
+/// distinct destinations. Require a switch back (A,B,A) to remove at least
+/// one store beyond the existing same-destination path. A third destination
+/// or any possible fault/helper/control transfer terminates the plan.
+fn plan_gpr_pair(insns: &[Insn], start: usize) -> Option<GprPair> {
+    let first = register_alu_destination(insns.get(start)?)?;
+    let mut second = None;
+    let mut previous = first;
+    let mut switches = 0;
+    let mut end = start + 1;
+    for insn in &insns[end..] {
+        let Some(reg) = register_alu_destination(insn) else {
+            break;
+        };
+        if reg != first && second != Some(reg) {
+            if second.is_some() {
+                break;
+            }
+            second = Some(reg);
+        }
+        switches += usize::from(reg != previous);
+        previous = reg;
+        end += 1;
+    }
+    let second = second?;
+    (switches >= 2).then_some(GprPair {
+        guests: [first, second],
+        dirty: [false; 2],
+        end,
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2728,11 +2858,15 @@ struct Emitter<'a> {
     forwarded_reg: Option<ForwardedRegister>,
     /// Retain this instruction's result for the next instruction.
     deferred_reg: Option<ForwardedRegister>,
+    /// An optional two-destination run with values resident in X15/X16.
+    gpr_pair: Option<GprPair>,
 }
 
 impl Emitter<'_> {
     fn call_helper(&mut self, helper: u64) {
-        debug_assert!(self.forwarded_reg.is_none() && self.deferred_reg.is_none());
+        debug_assert!(
+            self.forwarded_reg.is_none() && self.deferred_reg.is_none() && self.gpr_pair.is_none()
+        );
         self.portable = false;
         self.asm.mov_reg_64(X0, X20);
         self.asm.load_imm_64(X4, helper);
@@ -2752,10 +2886,28 @@ impl Emitter<'_> {
         self.guard(insn, completed);
     }
 
+    fn flush_gpr_pair(&mut self) {
+        let pair = self.gpr_pair.take().expect("active GPR pair");
+        for (index, guest) in pair.guests.into_iter().enumerate() {
+            if pair.dirty[index] {
+                self.asm
+                    .str_uoff_64(GPR_PAIR_HOSTS[index], X19, reg_offset(guest.index));
+            }
+        }
+    }
+
     /// Load a register operand into `xd`, with AH/CH/DH/BH in bits 7:0. Bits
     /// above the operand width are not cleared.
     fn load_reg(&mut self, xd: u8, reg: RegOperand) {
-        if self.forwarded_reg == Some(ForwardedRegister::Gpr(reg)) {
+        let cached = self.gpr_pair.as_ref().and_then(|pair| {
+            pair.index(reg)
+                .filter(|&index| pair.dirty[index])
+                .map(|index| GPR_PAIR_HOSTS[index])
+        });
+        if let Some(host) = cached {
+            debug_assert!(matches!(xd, X9 | X10));
+            self.asm.mov_reg_64(xd, host);
+        } else if self.forwarded_reg == Some(ForwardedRegister::Gpr(reg)) {
             debug_assert!(matches!(xd, X9 | X10));
             self.asm.mov_reg_64(xd, X11);
         } else {
@@ -2768,6 +2920,12 @@ impl Emitter<'_> {
 
     /// Store `xs` (not X13 or X14) with x86 partial-register rules.
     fn store_reg(&mut self, reg: RegOperand, size: u8, xs: u8) {
+        if let Some(pair) = &mut self.gpr_pair {
+            let index = pair.index(reg).expect("planned GPR destination");
+            debug_assert!(matches!(size, 4 | 8) && xs == GPR_PAIR_HOSTS[index]);
+            pair.dirty[index] = true;
+            return;
+        }
         if self.deferred_reg == Some(ForwardedRegister::Gpr(reg)) {
             debug_assert!(matches!(size, 4 | 8) && xs == X11);
             return;
@@ -2880,6 +3038,10 @@ impl Emitter<'_> {
     /// X11 = X9 op X10, setting host NZCV only for the arithmetic operations.
     /// ADC and SBB also read the guest CF and clobber X12 and X13.
     fn compute(&mut self, op: Op, wide: bool) {
+        self.compute_into(op, wide, X11);
+    }
+
+    fn compute_into(&mut self, op: Op, wide: bool, result: u8) {
         let asm = &mut *self.asm;
         if matches!(op, Op::Adc | Op::Sbb) {
             // ADCS adds the host C, so C must equal the guest CF. SBCS
@@ -2894,24 +3056,24 @@ impl Emitter<'_> {
             }
         }
         match (op, wide) {
-            (Op::Adc, true) => asm.adcs_reg_64(X11, X9, X10),
-            (Op::Adc, false) => asm.adcs_reg_32(X11, X9, X10),
-            (Op::Sbb, true) => asm.sbcs_reg_64(X11, X9, X10),
-            (Op::Sbb, false) => asm.sbcs_reg_32(X11, X9, X10),
-            (Op::Add | Op::Inc, true) => asm.adds_reg_64(X11, X9, X10),
-            (Op::Add | Op::Inc, false) => asm.adds_reg_32(X11, X9, X10),
-            (Op::And | Op::Test, true) => asm.ands_reg_64(X11, X9, X10),
-            (Op::And | Op::Test, false) => asm.ands_reg_32(X11, X9, X10),
-            (Op::Or, true) => asm.orr_reg_64(X11, X9, X10),
-            (Op::Or, false) => asm.orr_reg_32(X11, X9, X10),
+            (Op::Adc, true) => asm.adcs_reg_64(result, X9, X10),
+            (Op::Adc, false) => asm.adcs_reg_32(result, X9, X10),
+            (Op::Sbb, true) => asm.sbcs_reg_64(result, X9, X10),
+            (Op::Sbb, false) => asm.sbcs_reg_32(result, X9, X10),
+            (Op::Add | Op::Inc, true) => asm.adds_reg_64(result, X9, X10),
+            (Op::Add | Op::Inc, false) => asm.adds_reg_32(result, X9, X10),
+            (Op::And | Op::Test, true) => asm.ands_reg_64(result, X9, X10),
+            (Op::And | Op::Test, false) => asm.ands_reg_32(result, X9, X10),
+            (Op::Or, true) => asm.orr_reg_64(result, X9, X10),
+            (Op::Or, false) => asm.orr_reg_32(result, X9, X10),
             (Op::Xor, _) => {
-                asm.eor_reg_64(X11, X9, X10);
+                asm.eor_reg_64(result, X9, X10);
                 if !wide {
-                    asm.mov_reg_32(X11, X11);
+                    asm.mov_reg_32(result, result);
                 }
             }
-            (_, true) => asm.subs_reg_64(X11, X9, X10),
-            (_, false) => asm.subs_reg_32(X11, X9, X10),
+            (_, true) => asm.subs_reg_64(result, X9, X10),
+            (_, false) => asm.subs_reg_32(result, X9, X10),
         }
     }
 
@@ -2919,14 +3081,18 @@ impl Emitter<'_> {
     /// Store the flags in `live` that `op` writes. A flag outside `live` is
     /// overwritten later in the block before anything can observe it.
     fn store_flags(&mut self, op: Op, wide: bool, live: u8) {
+        self.store_flags_from(op, wide, live, X11);
+    }
+
+    fn store_flags_from(&mut self, op: Op, wide: bool, live: u8, result: u8) {
         let asm = &mut *self.asm;
         let logical = matches!(op, Op::And | Op::Or | Op::Xor | Op::Test);
         if logical {
             if live & (ZF_BIT | SF_BIT) != 0 {
                 if wide {
-                    asm.tst_reg_64(X11, X11);
+                    asm.tst_reg_64(result, result);
                 } else {
-                    asm.tst_reg_32(X11, X11);
+                    asm.tst_reg_32(result, result);
                 }
             }
             if live & CF_BIT != 0 {
@@ -2968,13 +3134,13 @@ impl Emitter<'_> {
         if !logical && live & AF_BIT != 0 {
             // AF is the carry into bit 4: bit 4 of a ^ b ^ result.
             asm.eor_lsr_32(X12, X9, X10, 0);
-            asm.eor_lsr_32(X12, X12, X11, 0);
+            asm.eor_lsr_32(X12, X12, result, 0);
             asm.ubfx_bit_32(X12, X12, 4);
             asm.strb_uoff(X12, X19, AF);
         }
         if live & PF_BIT != 0 {
             // PF is set when the low result byte has an even number of ones.
-            asm.eor_lsr_32(X12, X11, X11, 4);
+            asm.eor_lsr_32(X12, result, result, 4);
             asm.eor_lsr_32(X12, X12, X12, 2);
             asm.eor_lsr_32(X12, X12, X12, 1);
             asm.load_imm_64(X13, 1);
@@ -3067,27 +3233,31 @@ impl Emitter<'_> {
         let flags = live & insn.op.flags_written() != 0;
         let wide = insn.size == 8;
         let writes = !matches!(insn.op, Op::Cmp | Op::Test);
+        let result = self.gpr_pair.as_ref().map_or(X11, |pair| {
+            let destination = register_alu_destination(insn).expect("planned ALU instruction");
+            GPR_PAIR_HOSTS[pair.index(destination).expect("planned GPR destination")]
+        });
         match insn.encoding {
             Encoding::RegRm => {
                 self.load_rm(X10, insn, completed);
                 self.load_reg(X9, insn.reg);
-                self.compute(insn.op, wide);
+                self.compute_into(insn.op, wide, result);
                 if flags {
-                    self.store_flags(insn.op, wide, live);
+                    self.store_flags_from(insn.op, wide, live, result);
                 }
                 if writes {
-                    self.store_reg(insn.reg, insn.size, X11);
+                    self.store_reg(insn.reg, insn.size, result);
                 }
             }
             Encoding::AccImm => {
                 self.load_reg(X9, insn.reg);
                 self.load_source(insn);
-                self.compute(insn.op, wide);
+                self.compute_into(insn.op, wide, result);
                 if flags {
-                    self.store_flags(insn.op, wide, live);
+                    self.store_flags_from(insn.op, wide, live, result);
                 }
                 if writes {
-                    self.store_reg(insn.reg, insn.size, X11);
+                    self.store_reg(insn.reg, insn.size, result);
                 }
             }
             _ => {
@@ -3097,22 +3267,22 @@ impl Emitter<'_> {
                     // Keep the old value across the store, then recompute the
                     // flags so a faulting store leaves them unchanged.
                     self.asm.mov_reg_64(X21, X9);
-                    self.compute(insn.op, wide);
-                    self.store_rm(insn, X11, completed);
+                    self.compute_into(insn.op, wide, result);
+                    self.store_rm(insn, result, completed);
                     if flags {
                         self.asm.mov_reg_64(X9, X21);
                         self.load_source(insn);
-                        self.compute(insn.op, wide);
-                        self.store_flags(insn.op, wide, live);
+                        self.compute_into(insn.op, wide, result);
+                        self.store_flags_from(insn.op, wide, live, result);
                     }
                     return;
                 }
-                self.compute(insn.op, wide);
+                self.compute_into(insn.op, wide, result);
                 if flags {
-                    self.store_flags(insn.op, wide, live);
+                    self.store_flags_from(insn.op, wide, live, result);
                 }
                 if writes {
-                    self.store_rm(insn, X11, completed);
+                    self.store_rm(insn, result, completed);
                 }
             }
         }
@@ -4521,7 +4691,13 @@ impl Emitter<'_> {
     }
 
     /// Lower an instruction accepted by [`is_native`].
-    fn lower(&mut self, insn: &Insn, completed: usize, live: u8) {
+    fn lower(
+        &mut self,
+        insn: &Insn,
+        completed: usize,
+        live: u8,
+        host_condition: Option<Condition>,
+    ) {
         if shuffle_native(insn) {
             return self.shuffle_vector(insn, completed);
         }
@@ -4725,11 +4901,16 @@ impl Emitter<'_> {
                 self.asm.str_uoff_64(X9, X19, RIP_OFFSET);
             }
             Op::Jcc => {
-                self.load_condition(insn.condition);
+                if host_condition.is_none() {
+                    self.load_condition(insn.condition);
+                }
                 self.asm.load_imm_64(X9, insn.next_rip());
                 self.asm.load_imm_64(X10, insn.imm);
-                self.asm.tst_reg_32(X12, X12);
-                self.asm.csel_64(X9, X10, X9, Condition::Ne);
+                if host_condition.is_none() {
+                    self.asm.tst_reg_32(X12, X12);
+                }
+                self.asm
+                    .csel_64(X9, X10, X9, host_condition.unwrap_or(Condition::Ne));
                 self.asm.str_uoff_64(X9, X19, RIP_OFFSET);
             }
             Op::Ret => {
@@ -7813,6 +7994,143 @@ mod tests {
     }
 
     #[test]
+    fn gpr_pair_eliminates_cross_destination_loads_and_stores() {
+        // A,B,A,B,A,B is a two-destination run. Each register needs exactly
+        // its initial load and a final spill, not three stores per register.
+        let code = [0x48, 0x83, 0xC0, 1, 0x48, 0x83, 0xC3, 2].repeat(3);
+        let memory = link_memory(&code, MemoryPermissions::READ_EXECUTE);
+        let block = decode_block(&memory, ENTRY, 6).unwrap();
+        let plan = plan_gpr_pair(&block.insns, 0).expect("pair plan");
+        assert_eq!(plan.end, 6);
+        let mut asm = Arm64Assembler::new();
+        emit_translation_words(
+            &mut asm,
+            &mut Vec::new(),
+            &block.insns,
+            block.next_rip,
+            6,
+            None,
+        );
+        let words = asm.instructions();
+        let mut expected = Arm64Assembler::new();
+        for (reg, host) in [(Register::Rax, X15), (Register::Rbx, X16)] {
+            let offset = reg_offset(reg as u8);
+            expected.clear();
+            expected.ldr_uoff_64(X9, X19, offset);
+            expected.str_uoff_64(host, X19, offset);
+            let [load, store] = expected.instructions() else {
+                unreachable!()
+            };
+            assert_eq!(words.iter().filter(|word| *word == load).count(), 1);
+            assert_eq!(words.iter().filter(|word| *word == store).count(), 1);
+        }
+        // A single-register run must retain the original X11 forwarding path.
+        let code = [0x48, 0x83, 0xC0, 1].repeat(3);
+        let memory = link_memory(&code, MemoryPermissions::READ_EXECUTE);
+        let block = decode_block(&memory, ENTRY, 3).unwrap();
+        assert!(plan_gpr_pair(&block.insns, 0).is_none());
+    }
+
+    #[test]
+    fn gpr_pair_preserves_aliases_zero_extension_and_carry_at_every_budget() {
+        // add eax,ebx; adc rbx,rax; add rax,rbx; xor rbx,rbx;
+        // adc eax,eax; sub rbx,rax; sbb rax,rbx; hlt.
+        let code = [
+            0x01, 0xD8, 0x48, 0x11, 0xC3, 0x48, 0x01, 0xD8, 0x48, 0x31, 0xDB, 0x11, 0xC0, 0x48,
+            0x29, 0xC3, 0x48, 0x19, 0xD8, 0xF4,
+        ];
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut cpu = link_cpu();
+        cpu.set(Register::Rax, 0x1234_5678_FFFF_FFFF);
+        cpu.set(Register::Rbx, 1);
+        let states = [
+            (0, 1),
+            (0, 2),
+            (2, 2),
+            (2, 0),
+            (4, 0),
+            (4, u64::MAX - 3),
+            (7, u64::MAX - 3),
+        ];
+        for budget in 1..=8 {
+            let expected = interpreted_with_cpu(cpu.clone(), &code, permissions, budget);
+            let (rax, rbx) = states[budget.min(7) - 1];
+            for linking in [false, true] {
+                let (actual, _) =
+                    translated_with_cpu(cpu.clone(), &code, permissions, budget, linking);
+                assert_eq!(actual, expected, "budget {budget}, linking {linking}");
+                assert_eq!(actual.final_state.get(Register::Rax), rax);
+                assert_eq!(actual.final_state.get(Register::Rbx), rbx);
+            }
+        }
+    }
+
+    #[test]
+    fn gpr_pair_spills_before_third_destination_and_shared_semantics() {
+        // add rax,1; add rbx,1; add rax,rbx; add rcx,rax;
+        // add rbx,rcx; add rcx,rbx; xchg rax,rbx; mov ch,0x12; hlt.
+        let code = [
+            0x48, 0x83, 0xC0, 1, 0x48, 0x83, 0xC3, 1, 0x48, 0x01, 0xD8, 0x48, 0x01, 0xC1, 0x48,
+            0x01, 0xCB, 0x48, 0x01, 0xD9, 0x48, 0x93, 0xB5, 0x12, 0xF4,
+        ];
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        for budget in 1..=9 {
+            agree_three_ways(&code, permissions, budget);
+        }
+        let (actual, _) = translated(&code, permissions, 20, true);
+        assert_eq!(actual.final_state.get(Register::Rax), 3);
+        assert_eq!(actual.final_state.get(Register::Rbx), 2);
+        assert_eq!(actual.final_state.get(Register::Rcx), 0x1205);
+    }
+
+    #[test]
+    fn gpr_pair_spills_before_checked_memory_fault_and_indirect_jump() {
+        // add rax,1; add rbx,2; add rax,rbx; mov rcx,[rax]; hlt.
+        let fault = [
+            0x48, 0x83, 0xC0, 1, 0x48, 0x83, 0xC3, 2, 0x48, 0x01, 0xD8, 0x48, 0x8B, 0x08, 0xF4,
+        ];
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        agree_three_ways(&fault, permissions, 20);
+        let (actual, _) = translated(&fault, permissions, 20, true);
+        assert_eq!(
+            actual.exit_reason,
+            ExitReason::MemoryFault(MemoryError::UnmappedAddress(3))
+        );
+        assert_eq!(actual.instructions_executed, 3);
+        assert_eq!(actual.final_state.rip, ENTRY + 11);
+        assert_eq!(actual.final_state.get(Register::Rax), 3);
+        assert_eq!(actual.final_state.get(Register::Rbx), 2);
+
+        let jump = [
+            0x48, 0x83, 0xC0, 1, 0x48, 0x83, 0xC3, 2, 0x48, 0x01, 0xD8, 0xFF, 0xE0, 0xF4,
+        ];
+        let mut cpu = link_cpu();
+        cpu.set(Register::Rax, ENTRY + 10);
+        for budget in 1..=5 {
+            let expected = interpreted_with_cpu(cpu.clone(), &jump, permissions, budget);
+            let (actual, _) = translated_with_cpu(cpu.clone(), &jump, permissions, budget, true);
+            assert_eq!(actual, expected);
+        }
+        let (actual, _) = translated_with_cpu(cpu, &jump, permissions, 20, true);
+        assert_eq!(actual.exit_reason, ExitReason::Halt);
+        assert_eq!(actual.final_state.get(Register::Rax), ENTRY + 13);
+    }
+
+    #[test]
+    fn gpr_pair_spills_at_block_quota_and_budget_boundary() {
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut code = [0x48, 0x83, 0xC0, 1, 0x48, 0x83, 0xC3, 2].repeat(40);
+        code.push(0xF4);
+        for budget in [15, 16, 17, 31, 32, 33, 79, 80, 81, 1000] {
+            agree_three_ways(&code, permissions, budget);
+            let (actual, _) = translated(&code, permissions, budget, true);
+            let retired = budget.min(80) as u64;
+            assert_eq!(actual.final_state.get(Register::Rax), retired.div_ceil(2));
+            assert_eq!(actual.final_state.get(Register::Rbx), 2 * (retired / 2));
+        }
+    }
+
+    #[test]
     fn register_chain_removes_intermediate_loads_and_stores() {
         // add rax, rbx; xor rax, rax; add rax, 1
         let code = [0x48, 0x01, 0xd8, 0x48, 0x31, 0xc0, 0x48, 0x83, 0xc0, 1];
@@ -8063,6 +8381,328 @@ mod tests {
                     u128::from_le_bytes([expected_byte; 16])
                 );
                 assert_eq!(actual.final_state.ymm_high[9], u128::MAX);
+            }
+        }
+    }
+
+    /// Intel SDM Vol. 1 Appendix B's condition predicates, independently
+    /// evaluated from the interpreter's materialized EFLAGS.
+    fn guest_branch_taken(flags: &RFlags, code: u8) -> bool {
+        match code {
+            0 => flags.of,
+            1 => !flags.of,
+            2 => flags.cf,
+            3 => !flags.cf,
+            4 => flags.zf,
+            5 => !flags.zf,
+            6 => flags.cf || flags.zf,
+            7 => !flags.cf && !flags.zf,
+            8 => flags.sf,
+            9 => !flags.sf,
+            10 => flags.pf,
+            11 => !flags.pf,
+            12 => flags.sf != flags.of,
+            13 => flags.sf == flags.of,
+            14 => flags.zf || flags.sf != flags.of,
+            15 => !flags.zf && flags.sf == flags.of,
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn native_condition_forwarding_agrees_for_all_branches_and_widths() {
+        let rx = MemoryPermissions::READ_EXECUTE;
+        // Register arithmetic and logic encodings. The ModRM byte selects
+        // RAX/EAX and RBX/EBX (or RAX/EAX in the aliasing cases).
+        for (opcode, name) in [
+            (0x01, "add"),
+            (0x11, "adc"),
+            (0x29, "sub"),
+            (0x19, "sbb"),
+            (0x39, "cmp"),
+            (0x21, "and"),
+            (0x09, "or"),
+            (0x31, "xor"),
+            (0x85, "test"),
+            (0xff, "inc"),
+            (0xff, "dec"),
+        ] {
+            for width in [32, 64] {
+                let sign = 1_u64 << (width - 1);
+                let mask = sign | (sign - 1);
+                for (left, right, carry, alias) in [
+                    (0, 0, false, false),
+                    (0, 1, true, false),
+                    (1, 0, false, false),
+                    (sign - 1, 1, false, false),
+                    (sign, 1, true, false),
+                    (mask, 1, false, false),
+                    (mask, mask, true, true),
+                    (sign, sign, false, true),
+                    (0x80, 0x1, true, false),
+                ] {
+                    let mut initial = link_cpu();
+                    initial.set(Register::Rax, left);
+                    initial.set(Register::Rbx, right);
+                    initial.flags.cf = carry;
+                    initial.flags.af = true;
+                    for cc in 0..16_u8 {
+                        let mut code = Vec::new();
+                        if width == 64 {
+                            code.push(0x48);
+                        }
+                        code.push(opcode);
+                        code.push(match name {
+                            "inc" => 0xc0,
+                            "dec" => 0xc8,
+                            _ if alias => 0xc0,
+                            _ => 0xd8,
+                        });
+                        let producer_len = code.len() as u64;
+                        // Jcc +6; mov ecx,1; hlt; mov ecx,2; hlt.
+                        code.extend_from_slice(&[
+                            0x70 + cc,
+                            6,
+                            0xb9,
+                            1,
+                            0,
+                            0,
+                            0,
+                            0xf4,
+                            0xb9,
+                            2,
+                            0,
+                            0,
+                            0,
+                            0xf4,
+                        ]);
+                        let first = interpreted_with_cpu(initial.clone(), &code, rx, 1);
+                        let taken = guest_branch_taken(&first.final_state.flags, cc);
+                        // At a budget cut after the producer, every guest
+                        // flag must already be materialized. After Jcc, RIP
+                        // must select the expected branch from those flags.
+                        for budget in [1, 2, 64] {
+                            let expected = interpreted_with_cpu(initial.clone(), &code, rx, budget);
+                            let (actual, _) =
+                                translated_with_cpu(initial.clone(), &code, rx, budget, true);
+                            assert_eq!(
+                                actual, expected,
+                                "{name} {width} cc {cc:#x} budget {budget}, {left:#x}/{right:#x}/CF {carry}"
+                            );
+                            assert_eq!(actual.final_state.flags, first.final_state.flags);
+                            if budget == 2 {
+                                let expected_rip =
+                                    ENTRY + producer_len + 2 + if taken { 6 } else { 0 };
+                                assert_eq!(actual.final_state.rip, expected_rip);
+                            } else if budget == 64 {
+                                assert_eq!(
+                                    actual.final_state.get(Register::Rcx),
+                                    if taken { 2 } else { 1 }
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn paired_registers_spill_without_clobbering_forwarded_branch_condition() {
+        // add rax,1; add rbx,2; sub rax,rbx; jbe taken;
+        // mov ecx,1; hlt; taken: mov ecx,2; hlt.
+        let code = [
+            0x48, 0x83, 0xc0, 1, 0x48, 0x83, 0xc3, 2, 0x48, 0x29, 0xd8, 0x76, 6, 0xb9, 1, 0, 0, 0,
+            0xf4, 0xb9, 2, 0, 0, 0, 0xf4,
+        ];
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let memory = link_memory(&code, permissions);
+        let block = decode_block(&memory, ENTRY, 4).unwrap();
+        assert_eq!(plan_gpr_pair(&block.insns, 0).unwrap().end, 3);
+        assert_eq!(
+            native_branch_condition(&block.insns[2], ALL_FLAGS, 6),
+            Some(Condition::Ls)
+        );
+        let mut asm = Arm64Assembler::new();
+        emit_translation_words(
+            &mut asm,
+            &mut Vec::new(),
+            &block.insns,
+            block.next_rip,
+            4,
+            None,
+        );
+        let mut witness = Arm64Assembler::new();
+        witness.str_uoff_64(X15, X19, reg_offset(Register::Rax as u8));
+        witness.str_uoff_64(X16, X19, reg_offset(Register::Rbx as u8));
+        let spill = witness.instructions();
+        let words = asm.instructions();
+        let spill_index = words.windows(spill.len()).position(|w| w == spill).unwrap();
+        let mut witness = Arm64Assembler::new();
+        witness.csel_64(X9, X10, X9, Condition::Ls);
+        let select = words
+            .iter()
+            .position(|w| w == &witness.instructions()[0])
+            .unwrap();
+        assert!(spill_index + spill.len() <= select);
+
+        for initial_rax in [0_u64, 1, 2, u64::MAX] {
+            let mut cpu = link_cpu();
+            cpu.set(Register::Rax, initial_rax);
+            let left = initial_rax.wrapping_add(1);
+            let taken = left <= 2;
+            for budget in 1..=6 {
+                let expected = interpreted_with_cpu(cpu.clone(), &code, permissions, budget);
+                for linking in [false, true] {
+                    let (actual, _) =
+                        translated_with_cpu(cpu.clone(), &code, permissions, budget, linking);
+                    assert_eq!(
+                        actual, expected,
+                        "initial {initial_rax:#x}, budget {budget}"
+                    );
+                    if budget >= 3 {
+                        assert_eq!(actual.final_state.get(Register::Rax), left.wrapping_sub(2));
+                        assert_eq!(actual.final_state.get(Register::Rbx), 2);
+                    }
+                    if budget >= 5 {
+                        assert_eq!(
+                            actual.final_state.get(Register::Rcx),
+                            if taken { 2 } else { 1 }
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn native_condition_forwarding_uses_the_equivalent_host_predicate() {
+        // CMP subtracts, so x86 BE is ARM LS (C=0 or Z=1).
+        let code = [0x48, 0x39, 0xd8, 0x76, 0];
+        let memory = link_memory(&code, MemoryPermissions::READ_EXECUTE);
+        let block = decode_block(&memory, ENTRY, 2).unwrap();
+        let mut asm = Arm64Assembler::new();
+        let words = emit_translation_words(
+            &mut asm,
+            &mut Vec::new(),
+            &block.insns,
+            block.next_rip,
+            2,
+            None,
+        );
+        let mut expected = Arm64Assembler::new();
+        expected.csel_64(X9, X10, X9, Condition::Ls);
+        expected.str_uoff_64(X9, X19, RIP_OFFSET);
+        let [csel, rip_store] = expected.instructions() else {
+            unreachable!()
+        };
+        let code_words = asm.instructions();
+        let csel_index = code_words.iter().position(|word| word == csel).unwrap();
+        assert_eq!(code_words[csel_index + 1], *rip_store);
+        let body_words = csel_index + 2 - words.body;
+
+        // Compare with the same lowering when the branch cannot forward its
+        // condition. The guest-flag path loads CF and ZF, ORs them and TSTs
+        // the result. Keeping the architectural stores saves exactly four
+        // native words (16 bytes) in this example.
+        let live = flags_live_after(&block.insns);
+        let mut materialized = Arm64Assembler::new();
+        let mut emitter = Emitter {
+            asm: &mut materialized,
+            fault_guards: Vec::new(),
+            portable: true,
+            forwarded_reg: None,
+            deferred_reg: None,
+            gpr_pair: None,
+        };
+        for (index, insn) in block.insns.iter().enumerate() {
+            emitter.lower(insn, index, live[index], None);
+        }
+        assert_eq!(materialized.instructions().len() - body_words, 4);
+    }
+
+    #[test]
+    fn native_condition_forwarding_stops_at_unmapped_and_nonadjacent_boundaries() {
+        let rx = MemoryPermissions::READ_EXECUTE;
+        let mut cpu = link_cpu();
+        cpu.set(Register::Rax, 1);
+        cpu.set(Register::Rbx, 2);
+        // cmp rax,rbx; xchg rax,rbx (shared semantics); jb target; hlt; hlt.
+        let helper = [0x48, 0x39, 0xd8, 0x48, 0x93, 0x72, 1, 0xf4, 0xf4];
+        for budget in 1..=4 {
+            let expected = interpreted_with_cpu(cpu.clone(), &helper, rx, budget);
+            let (actual, _) = translated_with_cpu(cpu.clone(), &helper, rx, budget, true);
+            assert_eq!(actual, expected);
+        }
+        // A previous CMP performed via the memory helper must not forward.
+        cpu.set(Register::Rbx, 0x9000);
+        let fault = [0x48, 0x3b, 0x03, 0x72, 1, 0xf4, 0xf4];
+        let expected = interpreted_with_cpu(cpu.clone(), &fault, rx, 64);
+        let (actual, _) = translated_with_cpu(cpu.clone(), &fault, rx, 64, true);
+        assert_eq!(actual, expected);
+        assert_eq!(actual.instructions_executed, 0);
+        assert_eq!(
+            actual.exit_reason,
+            ExitReason::MemoryFault(MemoryError::UnmappedAddress(0x9000))
+        );
+        assert_eq!(actual.final_state.flags, cpu.flags);
+
+        // The CMP is the sixteenth instruction. The branch in the next
+        // block must reload guest flags even when warmed block linking is on.
+        let mut code = vec![0x90; MAX_BLOCK_INSTRUCTIONS - 1];
+        code.extend_from_slice(&[0x48, 0x39, 0xd8, 0x72, 1, 0xf4, 0xf4]);
+        for budget in [15, 16, 17, 64] {
+            let expected = interpreted_with_cpu(cpu.clone(), &code, rx, budget);
+            let (actual, _) = translated_with_cpu(cpu.clone(), &code, rx, budget, true);
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn native_condition_forwarding_refuses_ineligible_producers_and_predicates() {
+        // A 64-bit CMP can supply all flags except PF, and a 64-bit ADD
+        // cannot supply the unsigned compound CF|ZF directly. INC preserves
+        // CF. Memory, partial-width CMP and an intervening NOP are boundaries.
+        for (bytes, cc) in [
+            (&[0x48, 0x39, 0xd8][..], 0xa),
+            (&[0x48, 0x39, 0xd8][..], 0xb),
+            (&[0x48, 0x01, 0xd8][..], 6),
+            (&[0x48, 0x01, 0xd8][..], 7),
+            (&[0x48, 0xff, 0xc0][..], 2),
+            (&[0x48, 0xff, 0xc0][..], 6),
+            (&[0x38, 0xd8][..], 4),       // cmp al,bl
+            (&[0x66, 0x39, 0xd8][..], 4), // cmp ax,bx
+            (&[0x48, 0x3b, 0x03][..], 4), // cmp rax,[rbx]
+            (&[0x90][..], 4),
+        ] {
+            let memory = link_memory(bytes, MemoryPermissions::READ_EXECUTE);
+            let block = decode_block(&memory, ENTRY, 1).unwrap();
+            assert_eq!(
+                native_branch_condition(&block.insns[0], ALL_FLAGS, cc),
+                None
+            );
+        }
+        // The forwarding register run and the subsequent condition use
+        // different scratch state. SUB must materialize the final EAX value
+        // before the branch; the selected path observes guest ZF.
+        let code = [0x01, 0xd8, 0x29, 0xc0, 0x74, 1, 0xf4, 0xf4];
+        let mut cpu = link_cpu();
+        cpu.set(Register::Rax, 0xffff_ffff_0000_0001);
+        cpu.set(Register::Rbx, 5);
+        for budget in 1..=5 {
+            let expected =
+                interpreted_with_cpu(cpu.clone(), &code, MemoryPermissions::READ_EXECUTE, budget);
+            let (actual, _) = translated_with_cpu(
+                cpu.clone(),
+                &code,
+                MemoryPermissions::READ_EXECUTE,
+                budget,
+                true,
+            );
+            assert_eq!(actual, expected);
+            if budget >= 2 {
+                assert_eq!(actual.final_state.get(Register::Rax), 0);
+                assert!(actual.final_state.flags.zf);
             }
         }
     }

@@ -122,8 +122,12 @@ length. Variable-selector VPERMIL forms continue through shared semantics.
 
 Consecutive native 32- or 64-bit register-only ADD, SUB, AND, OR, XOR,
 ADC, SBB, INC and DEC writes to the same guest register retain the computed
-result in an ARM64 scratch register. The final write in each run materializes
-the full guest register, including the zero extension of 32-bit writes.
+result in an ARM64 scratch register. A contiguous run of these forms with
+only two destinations and a return to an earlier destination can instead
+retain both values in caller-saved ARM64 registers. It spills both at the
+end of the run, including before a third destination. The final writes
+materialize the full guest registers, including the zero extension of
+32-bit writes.
 Consecutive legacy 128-bit XMM register-only lane-binary integer operations
 with an exact native NEON rule can similarly retain their destination in V0.
 A source operand that aliases the forwarded destination reads V0, and legacy
@@ -131,8 +135,18 @@ operations preserve the upper half of the corresponding YMM register.
 Partial-register operations, VEX forms, memory operands, shared semantics,
 control transfers and block boundaries end either run. A budget-limited
 translation retains the same rule at its own end. Per-flag liveness and fault
-retirement follow the existing translation contract. Independent acceptance
-and workload speed measurements are pending.
+retirement follow the existing translation contract.
+
+For an immediately following conditional branch, native register-only ADD,
+ADC, SUB, SBB, CMP, INC, DEC, AND, OR, XOR and TEST can supply a directly
+equivalent ARM64 negative, zero, carry or overflow condition. The preceding
+instruction still materializes every guest flag. Parity, unsigned compound
+conditions after addition, and carry-dependent conditions after INC or DEC
+reload the guest flags. No condition is retained across a helper, an
+intervening instruction or a block boundary. An original CMP/JBE witness
+saves four ARM64 words in the block body. The paired-register spills preserve
+these host conditions. Independent acceptance and idle-machine workload
+speed measurements are pending.
 
 ## Persistent ARM64 DBT translation cache
 

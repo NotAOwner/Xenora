@@ -174,6 +174,15 @@ targets from one site, with 8,005 retired instructions and a final RAX of
 lookup to return prediction, or `hash-paired` to alternate predicted and hash
 modes. The exports report the four RIP hash counters for cold and warm runs.
 
+The `frame-loop` workload runs 60 synthetic CPU frames with 32 indirect
+update calls per frame. Each update performs paired integer arithmetic and
+an exact packed binary32 addition. The gate checks 17,469 retired guest
+instructions, the two accumulators (7,680 and 11,520), both loop counters,
+all vector lanes, MXCSR and the restored stack. The report and JSON include
+average CPU time per synthetic frame (the corresponding median complete
+sample divided by 60, including setup) and dispatcher returns per frame.
+This measures the authored CPU loop without rendering or presentation.
+
 Run the same workload and build configuration on an idle host for a baseline
 and candidate comparison. The fallback count is per fully checked guest run.
 Each workload is an original synthetic PE32+ program.

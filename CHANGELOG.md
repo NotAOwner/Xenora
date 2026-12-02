@@ -18,6 +18,10 @@ exact revision and known limitations.
 
 ### Added
 
+- The CPU DBT benchmark adds an independently authored frame-loop workload with 60 frames of 32 exact vector and integer updates through indirect calls. Fully checked runs report average CPU time and dispatcher returns per synthetic frame.
+
+- Extended ARM64 integer register forwarding to contiguous native runs that alternate between two guest destinations. Both complete values stay in caller-saved registers until the run ends. Adjacent conditional branches can reuse supported native arithmetic or logic conditions after the guest flags and paired registers are materialized. Parity and conditions without an equivalent ARM64 predicate still read guest flags. The portable translator cache identity advances to v8. Independent acceptance is pending.
+
 - The ARM64 dynamic binary translator now has guarded native scalar and 128-bit packed SSE/SSE2 arithmetic, square root, minimum/maximum, comparison and binary32/binary64 conversion paths and signed integer-to-float conversions (CVTSI2SS/SD and CVTDQ2PS/PD). With masked nearest-even MXCSR, default host FP control and normal or signed-zero operands, it uses native ARM64 FP instructions and records precision while preserving host FP status and inactive XMM/YMM bits. Other controls, exceptional inputs and arithmetic exceptions use the existing checked shared semantics. Runtime fallback counters still count every shared-semantics execution. Independent project acceptance is pending. Guest game execution remains unsupported.
 
 - Added guarded native ARM64 nonalternating FMA3 for 128-bit scalar and packed register operands. It uses a single rounding operation, preserves inactive scalar destination lanes and clears upper YMM state. The independent exact-fraction fixture recorded 585 native and 15,475 shared executions, with 96 zero-fallback alias cases across 48 eligible mnemonics. Memory, wide and alternating-sign forms retain shared semantics. Independent project acceptance is pending.
