@@ -2990,12 +2990,26 @@ that every backend performs every check in the same place.
 - Idle shared Metal buffers are pooled only up to 32 buffers and 1 MiB of
   idle storage. A buffer beyond that pool is released after use rather than
   retained, so a large fixture cannot grow the pool without bound.
-- Each `NativeCompute` context caches at most 16 compute pipelines, keyed by
-  the exact source, entry and shader-validation setting with least-recently-
-  used eviction. Concurrent misses for one key share one build. A valid key
-  too large to own is compiled but not cached; source validation still applies.
-  This is a compute cache only. No render-pipeline cache, cross-process cache
-  or persisted shader artifact is part of this contract.
+- Each `NativeCompute` context caches at most 16 compute pipelines and 16
+  render pipelines with least-recently-used eviction, plus at most eight
+  compiled libraries keyed by exact source and compile specialization. The
+  pipeline key is a clean-room 64-bit FNV-1a hash (with a published SplitMix64
+  finalizer) over the shader identity, compile specialization (safe math,
+  precise functions, language version, macro hash), `MTL_SHADER_VALIDATION`
+  mode and the active buffer/texture/sampler slot layout; render keys also
+  cover color attachment formats, depth format and sample count. Descriptor
+  values are deliberately excluded, so rebinding a constant buffer or changing
+  a clear color keeps the cached pipeline. Caches also compare the exact source
+  and entry text, so a hash collision cannot return a pipeline built from
+  different MSL. A valid key too large to own is compiled but not cached;
+  source validation still applies. `PipelineCacheStats` reports library,
+  compute-pipeline and render-pipeline hits and misses. `BindingTable` tracks
+  per-slot dirty bits and a layout generation that changes only when the active
+  slot set changes, so an unrelated slot update invalidates only its own dirty
+  bit. `MTLBinaryArchive` entries remain located by Metal function identity and
+  are still refused when their validation mode differs; the in-memory key adds
+  the layout and specialization fields that Metal's archive lookup does not
+  expose. No cross-process cache is part of this contract.
 - Native offscreen triangle, blend, indexed and depth fixture passes accept
   at most 4096 output pixels. The newer constant-buffer/multi-target graphics
   pass is instead bounded by dimensions of 1920×1080, four color targets and
@@ -3020,6 +3034,19 @@ that every backend performs every check in the same place.
   refuses sparse/automatic heaps, `Managed`/`Memoryless` storage, console-ABI
   memory contracts, and Metal runtimes lacking residency sets. Verified locally on
   Apple Silicon only; no Xbox, DRM, or game execution is claimed.
+
+- Local cache observation (Apple M1 Max, macOS 27.2.1, Xcode 27.2, Metal
+  validation off, two runs, host load average 8 to 11). The first compute run
+  in a fresh context took a median 0.29 to 0.30 ms against 0.22 ms warm (7 cold
+  contexts, 15 warm samples, one kernel). The first 64×64 graphics pass in a
+  fresh context took a median 0.79 to 0.83 ms (p95 up to 10.4 ms) against 0.27
+  to 0.31 ms warm. A fresh context searching a saved 13,392-byte
+  `MTLBinaryArchive` took 0.66 to 0.73 ms and one without it 0.63 to 0.78 ms,
+  so the archive showed no measurable benefit here. Seven distinct kernels had
+  a 6.6 ms first-compile median in the first run and 0.35 ms in the second: the
+  system's own Metal shader cache serves later processes, and these cold
+  figures depend on its state. Host observations, not guarantees; GPU time was
+  not measured separately.
 
 ### Texture staging and transfer limits
 

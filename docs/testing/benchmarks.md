@@ -320,3 +320,31 @@ loader regressions in each worktree.
 ```sh
 cargo test --locked --target aarch64-apple-darwin -p xenora-loader --lib module_tls::
 ```
+
+## Pipeline-cache benchmark
+
+`benchmarks/benches/pipeline_cache.rs` compares cold compilation against the
+bounded in-memory and `MTLBinaryArchive` caches. It checks every timed result
+against a reference output before recording a number.
+
+```sh
+MTL_DEBUG_LAYER=0 MTL_SHADER_VALIDATION=0 \
+    cargo bench --locked -p xenora-benchmarks --bench pipeline_cache
+```
+
+Scenarios:
+
+| Scenario | Cold measurement | Warm measurement |
+| --- | --- | --- |
+| `compute` | first run in a fresh context (library + compute pipeline) | repeated runs in one context |
+| `render` | first 64×64 graphics pass in a fresh context | repeated passes in one context |
+| `archive` | first run in a context without an archive | first run in a fresh context searching a saved `MTLBinaryArchive` |
+| `cold-msl` | seven distinct kernels, one first run each | none |
+
+The harness prints the device, macOS version, `MTL_DEBUG_LAYER` and
+`MTL_SHADER_VALIDATION`, warm-up and sample counts, host min/median/p95, and the
+`PipelineCacheStats` counters. Cache correctness tests live in
+`crates/metal/tests/native_compute.rs` and
+`crates/metal/tests/native/graphics_pass.rs`; they run under Metal API and
+shader validation. Current local numbers are recorded in
+[`docs/interfaces.md`](../interfaces.md#native-submission-and-compilation-limits).
