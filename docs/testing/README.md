@@ -202,7 +202,7 @@ checks the original guest results.
 
 Run the same workload and build configuration on an idle host for a baseline
 and candidate comparison. The fallback count is per fully checked guest run.
-Each workload is an original synthetic PE32+ program.
+Each workload is an original synthetic PE32+ program; none represents game code.
 
 Native eligibility can be reproduced from the checked-in LLVM instruction
 corpora with:
