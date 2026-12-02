@@ -18,6 +18,8 @@ exact revision and known limitations.
 
 ### Added
 
+- Added bounded CMP flag spill elimination across verified conditional branch links. A non-faulting native full-writer successor consumes no old flags, so the translator can omit all six CMP flag stores. Every failed link and every successor that needs those flags reconstructs the original comparison before architectural state becomes visible. The native benchmark adds an alternating two-successor loop and reports complete CMP writebacks elided. The portable translator cache identity advances to v9. Independent acceptance is pending.
+
 - The CPU DBT benchmark adds an independently authored frame-loop workload with 60 frames of 32 exact vector and integer updates through indirect calls. Fully checked runs report average CPU time and dispatcher returns per synthetic frame.
 
 - Extended ARM64 integer register forwarding to contiguous native runs that alternate between two guest destinations. Both complete values stay in caller-saved registers until the run ends. Adjacent conditional branches can reuse supported native arithmetic or logic conditions after the guest flags and paired registers are materialized. Parity and conditions without an equivalent ARM64 predicate still read guest flags. The portable translator cache identity advances to v8. Independent acceptance is pending.

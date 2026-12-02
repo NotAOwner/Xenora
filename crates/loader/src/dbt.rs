@@ -6,8 +6,8 @@
 //! executes them in a W^X code cache, and manages host-service dispatch and fallbacks.
 
 use crate::arm64::{
-    Arm64Assembler, Condition, SP, X0, X1, X2, X3, X4, X5, X6, X9, X10, X11, X12, X13, X14, X15,
-    X16, X17, X19, X20, X21, X29, X30, XZR,
+    Arm64Assembler, Condition, SP, X0, X1, X2, X3, X4, X5, X6, X7, X9, X10, X11, X12, X13, X14,
+    X15, X16, X17, X19, X20, X21, X29, X30, XZR,
 };
 use crate::cpu::{CpuState, ExecutionResult, ExitReason, RFlags, Register};
 use crate::dbt_cache::{
@@ -156,6 +156,9 @@ pub struct LinkMetrics {
     /// Block transitions made by following a link in native code, without
     /// returning to the dispatcher.
     pub links_followed: usize,
+    /// Complete CMP flag writebacks avoided on verified links whose first
+    /// instruction overwrites every arithmetic flag before any observation.
+    pub flag_spills_elided: usize,
     /// Exits at a static successor that returned to the dispatcher instead:
     /// no link yet, a target not verified in the current epoch, too little
     /// budget left, or a chain that had to stop.
@@ -361,6 +364,9 @@ struct LinkTarget {
     start: u64,
     /// Host address of the block's first instruction after the prologue.
     body: u64,
+    /// Set from the actual decoded first instruction of this translation.
+    /// It is only consulted after the ordinary RIP, epoch and budget guards.
+    first_overwrites_flags: u64,
     native_block: Option<JitBlock>,
     body_word: usize,
 }
@@ -379,6 +385,7 @@ struct LinkSlot {
 const TARGET_EPOCH_OFFSET: u32 = std::mem::offset_of!(LinkTarget, verified_epoch) as u32;
 const TARGET_START_OFFSET: u32 = std::mem::offset_of!(LinkTarget, start) as u32;
 const TARGET_BODY_OFFSET: u32 = std::mem::offset_of!(LinkTarget, body) as u32;
+const TARGET_FLAGS_OFFSET: u32 = std::mem::offset_of!(LinkTarget, first_overwrites_flags) as u32;
 const SLOT_TARGET_OFFSET: u32 = std::mem::offset_of!(LinkSlot, target) as u32;
 const SLOT_RIP_OFFSET: u32 = std::mem::offset_of!(LinkSlot, rip) as u32;
 
@@ -426,6 +433,8 @@ struct BlockLinks {
     dynamic_link_prediction: bool,
     return_stack_prediction: bool,
     rip_hash_prediction: bool,
+    /// A terminal CMP/Jcc whose outgoing link may avoid flag writeback.
+    deferred_compare: Option<DeferredCompare>,
     branch_words: [Option<usize>; 2],
 }
 
@@ -458,6 +467,7 @@ impl LinkArena {
                         verified_epoch: RETIRED_EPOCH,
                         start: 0,
                         body: 0,
+                        first_overwrites_flags: 0,
                         native_block: None,
                         body_word: 0,
                     },
@@ -479,6 +489,7 @@ impl LinkArena {
                     dynamic_link_prediction: false,
                     return_stack_prediction: false,
                     rip_hash_prediction: false,
+                    deferred_compare: None,
                     branch_words: [None; 2],
                 })
                 .collect();
@@ -1260,6 +1271,7 @@ impl DbtEngine {
                 hash_targets: hash_targets.as_ptr(),
                 hash_probes: 0,
                 hash_followed: 0,
+                flag_spills_elided: 0,
             };
 
             self.metrics.dbt_dispatches += 1;
@@ -1275,6 +1287,7 @@ impl DbtEngine {
             self.metrics.interpreter_fallbacks += ctx.helper_instructions as usize;
             self.profile.guest_memory_helper_calls += ctx.guest_memory_calls;
             self.link_metrics.links_followed += ctx.links_followed as usize;
+            self.link_metrics.flag_spills_elided += ctx.flag_spills_elided as usize;
             if self.rip_hash_prediction {
                 self.rip_hash_metrics.probes += ctx.hash_probes as usize;
                 self.rip_hash_metrics.followed += ctx.hash_followed as usize;
@@ -1551,6 +1564,10 @@ impl DbtEngine {
         // Emitted code holds pointers into `insns` for helper calls, so the
         // decoded block lives as long as the engine's code cache.
 
+        // A translation made while links are disabled needs no speculative
+        // flag writeback path. Existing linked translations still handle
+        // disabling links at runtime through the ordinary budget guard.
+        let defer_compare_flags = self.links_enabled();
         // Reuse the emission buffer across cold block translations.
         let asm = &mut self.assembler;
         asm.clear();
@@ -1573,7 +1590,13 @@ impl DbtEngine {
             None
         } else {
             // SAFETY: allocated by `self.links` and not reachable elsewhere.
-            Some(unsafe { &mut *links })
+            let records = unsafe { &mut *links };
+            records.target.first_overwrites_flags =
+                u64::from(insns.first().is_some_and(overwrites_flags_on_entry));
+            if defer_compare_flags {
+                records.deferred_compare = plan_deferred_compare(&insns, memory, rip);
+            }
+            Some(records)
         };
         let emitted_words = emit_translation_words(
             asm,
@@ -1771,6 +1794,7 @@ fn emit_translation_words(
     };
     debug_assert!(emitter.fault_guards.is_empty());
     let live = flags_live_after(insns);
+    let deferred_compare = links.as_ref().and_then(|records| records.deferred_compare);
     for (index, insn) in insns.iter().enumerate() {
         let destination = forwarding_destination(insn);
         debug_assert!(emitter.forwarded_reg.is_none() || emitter.forwarded_reg == destination);
@@ -1793,7 +1817,16 @@ fn emit_translation_words(
         } else {
             None
         };
-        if is_native(insn) {
+        if deferred_compare.is_some() && index + 2 == insns.len() {
+            // The penultimate CMP is a native, non-faulting register form.
+            // Keep the inputs for the cold writeback route. SUBS still sets
+            // the exact host condition consumed by the adjacent Jcc.
+            debug_assert_eq!(insn.op, Op::Cmp);
+            debug_assert!(emitter.gpr_pair.is_none() && emitter.forwarded_reg.is_none());
+            emitter.alu(insn, index, 0);
+            emitter.asm.mov_reg_64(X15, X9);
+            emitter.asm.mov_reg_64(X16, X10);
+        } else if is_native(insn) {
             emitter.lower(insn, index, live[index], host_condition);
         } else {
             emitter.call_semantics(insn, index);
@@ -1955,6 +1988,86 @@ fn emit_return_stack_pop(asm: &mut Arm64Assembler) -> usize {
     matched
 }
 
+/// Write the arithmetic flags using the operands in X9/X10, result in
+/// `result`, and the NZCV just produced by the corresponding host operation.
+/// X12 and X13 are scratch. Shared by normal lowering and the CMP cold path.
+fn emit_alu_flags(asm: &mut Arm64Assembler, op: Op, wide: bool, live: u8, result: u8) {
+    let logical = matches!(op, Op::And | Op::Or | Op::Xor | Op::Test);
+    if logical {
+        if live & (ZF_BIT | SF_BIT) != 0 {
+            if wide {
+                asm.tst_reg_64(result, result);
+            } else {
+                asm.tst_reg_32(result, result);
+            }
+        }
+        if live & CF_BIT != 0 {
+            asm.strb_uoff(XZR, X19, CF);
+        }
+        if live & OF_BIT != 0 {
+            asm.strb_uoff(XZR, X19, OF);
+        }
+    } else {
+        if live & CF_BIT != 0 {
+            match op {
+                // INC and DEC leave CF unchanged.
+                Op::Inc | Op::Dec => {}
+                Op::Add | Op::Adc => {
+                    asm.cset_32(X12, Condition::Cs);
+                    asm.strb_uoff(X12, X19, CF);
+                }
+                // ARM C is set when a subtraction does not borrow; x86 CF
+                // is the borrow itself.
+                _ => {
+                    asm.cset_32(X12, Condition::Cc);
+                    asm.strb_uoff(X12, X19, CF);
+                }
+            }
+        }
+        if live & OF_BIT != 0 {
+            asm.cset_32(X12, Condition::Vs);
+            asm.strb_uoff(X12, X19, OF);
+        }
+    }
+    if live & ZF_BIT != 0 {
+        asm.cset_32(X12, Condition::Eq);
+        asm.strb_uoff(X12, X19, ZF);
+    }
+    if live & SF_BIT != 0 {
+        asm.cset_32(X12, Condition::Mi);
+        asm.strb_uoff(X12, X19, SF);
+    }
+    if !logical && live & AF_BIT != 0 {
+        // AF is the carry into bit 4: bit 4 of a ^ b ^ result.
+        asm.eor_lsr_32(X12, X9, X10, 0);
+        asm.eor_lsr_32(X12, X12, result, 0);
+        asm.ubfx_bit_32(X12, X12, 4);
+        asm.strb_uoff(X12, X19, AF);
+    }
+    if live & PF_BIT != 0 {
+        // PF is set when the low result byte has an even number of ones.
+        asm.eor_lsr_32(X12, result, result, 4);
+        asm.eor_lsr_32(X12, X12, X12, 2);
+        asm.eor_lsr_32(X12, X12, X12, 1);
+        asm.load_imm_64(X13, 1);
+        asm.bic_reg_32(X12, X13, X12);
+        asm.strb_uoff(X12, X19, PF);
+    }
+}
+
+/// Link checks have overwritten NZCV. Recompute it from the original CMP
+/// operands and materialize all six byte flags before guest state is visible.
+fn materialize_deferred_compare(asm: &mut Arm64Assembler, compare: DeferredCompare) {
+    asm.mov_reg_64(X9, X15);
+    asm.mov_reg_64(X10, X16);
+    if compare.wide {
+        asm.subs_reg_64(X11, X9, X10);
+    } else {
+        asm.subs_reg_32(X11, X9, X10);
+    }
+    emit_alu_flags(asm, Op::Cmp, compare.wide, ALL_FLAGS, X11);
+}
+
 /// Emit the exit stub of a full block with static or predicted successors.
 /// It follows the link that the guest RIP names when the conditions in the
 /// [`DbtEngine`] documentation hold. Otherwise it records that slot for the
@@ -1966,6 +2079,8 @@ fn emit_link_exit(
     len: u64,
     predict_return: bool,
 ) {
+    let deferred_compare = links.deferred_compare;
+    debug_assert!(deferred_compare.is_none() || !successors.is_empty());
     let slots = &mut links.slots;
     asm.ldr_uoff_64(X9, X19, RIP_OFFSET);
     // With two successors, the first (a Jcc's target) is tested and the
@@ -2023,6 +2138,17 @@ fn emit_link_exit(
     asm.subs_reg_64(X13, X13, X14);
     let over_budget = asm.current_offset();
     asm.b_cond(Condition::Cc, 0);
+    // The normal link guards have passed. The current target can discard the
+    // pending CMP flags only if its first instruction overwrites every one.
+    let materialize_link = deferred_compare.map(|_| {
+        asm.ldr_uoff_64(X14, X12, TARGET_FLAGS_OFFSET);
+        let needs_flags = asm.current_offset();
+        asm.cbz_64(X14, 0);
+        asm.ldr_uoff_64(X14, X20, BLOCK_CTX_FLAG_SPILLS_ELIDED_OFFSET);
+        asm.add_imm_64(X14, X14, 1);
+        asm.str_uoff_64(X14, X20, BLOCK_CTX_FLAG_SPILLS_ELIDED_OFFSET);
+        needs_flags
+    });
     // Follow the link: charge this block, then enter the target.
     let follow = asm.current_offset();
     asm.str_uoff_64(X13, X20, BLOCK_CTX_HEADROOM_OFFSET);
@@ -2059,6 +2185,20 @@ fn emit_link_exit(
     }
     asm.ldr_uoff_64(X13, X12, TARGET_BODY_OFFSET);
     asm.br(X13);
+    // A verified successor that needs the flags still follows the original
+    // link after the shared writeback path. Save the three live link values
+    // across recomputation; X7 distinguishes this path from dispatcher exits.
+    let to_materialize = materialize_link.map(|branch| {
+        let preserve = asm.current_offset();
+        asm.patch_cbz_64(branch, X14, preserve as i32 - branch as i32);
+        asm.mov_reg_64(X4, X9);
+        asm.mov_reg_64(X5, X12);
+        asm.mov_reg_64(X6, X13);
+        asm.load_imm_64(X7, 1);
+        let materialize = asm.current_offset();
+        asm.b(0);
+        materialize
+    });
     // Only dynamic exits may use the second prediction path. Keep X11 (the
     // original site or return slot) unchanged for dispatcher training if the
     // hash misses. The site budget failure needs no second lookup.
@@ -2073,6 +2213,26 @@ fn emit_link_exit(
     }
     asm.patch_b_cond(over_budget, Condition::Cc, exit as i32 - over_budget as i32);
     asm.str_uoff_64(X11, X20, BLOCK_CTX_MISSED_SLOT_OFFSET);
+    if let Some(compare) = deferred_compare {
+        asm.mov_reg_64(X7, XZR);
+        let materialize = asm.current_offset();
+        let branch = to_materialize.expect("deferred static link");
+        asm.patch_b(branch, materialize as i32 - branch as i32);
+        materialize_deferred_compare(asm, compare);
+        let return_to_dispatcher = asm.current_offset();
+        asm.cbz_64(X7, 0);
+        asm.mov_reg_64(X9, X4);
+        asm.mov_reg_64(X12, X5);
+        asm.mov_reg_64(X13, X6);
+        let resume = asm.current_offset();
+        asm.b(follow as i32 - resume as i32);
+        let end = asm.current_offset();
+        asm.patch_cbz_64(
+            return_to_dispatcher,
+            X7,
+            end as i32 - return_to_dispatcher as i32,
+        );
+    }
 }
 
 /// Inline second-level lookup for a checked dynamic transfer. Buckets contain
@@ -2672,9 +2832,10 @@ fn may_leave_block(insn: &Insn) -> bool {
 
 /// For each instruction, the flags it produces that can be observed: a later
 /// instruction reads them, or the block may stop before a later instruction
-/// writes them. The others need not be stored. Every flag is live at the end
-/// of the block, so the guest state at every block boundary, fault and budget
-/// stop is unchanged.
+/// writes them. The others need not be stored. Every flag is live at an
+/// ordinary block exit, fault or budget stop. The separate guarded conditional
+/// link path can discard a complete CMP writeback only when the successor's
+/// first instruction overwrites all of its flags before they can be observed.
 fn flags_live_after(insns: &[Insn]) -> Vec<u8> {
     let mut live = ALL_FLAGS;
     let mut after = vec![ALL_FLAGS; insns.len()];
@@ -2690,8 +2851,9 @@ fn flags_live_after(insns: &[Insn]) -> Vec<u8> {
 }
 
 /// An immediately preceding, non-faulting native ALU instruction may leave
-/// NZCV in the exact state needed by a Jcc. No flags are elided: the previous
-/// instruction still materializes every architectural flag before this branch.
+/// NZCV in the exact state needed by a Jcc. The ordinary path materializes
+/// every architectural flag. The separate deferred CMP path uses the same
+/// predicate and preserves its operands for any required writeback.
 /// The emitted flag stores, register writes, and immediate target loads do
 /// not change NZCV. Intel SDM Vol. 1 Appendix B and Arm A64 condition codes
 /// define the individual and compound predicates below.
@@ -2746,6 +2908,52 @@ fn native_branch_condition(previous: &Insn, live: u8, code: u8) -> Option<Condit
         // carry-dependent condition after INC/DEC, still needs guest flags.
         _ => None,
     }
+}
+
+/// The first instruction of a verified full block must overwrite all six
+/// arithmetic flags before reading any of them or calling a helper. This
+/// allowlist includes only the unconditional non-faulting native ALU forms.
+fn overwrites_flags_on_entry(insn: &Insn) -> bool {
+    matches!(insn.op, Op::Add | Op::Sub | Op::Cmp)
+        && is_native(insn)
+        && !may_leave_block(insn)
+        && insn.op.flags_written() == ALL_FLAGS
+        && flags_read(insn) == 0
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DeferredCompare {
+    wide: bool,
+}
+
+/// Pick a terminal CMP/Jcc with an equivalent host predicate and at least one
+/// promising static successor. This lookahead is advisory: inaccessible or
+/// undecodable bytes simply disable the optimization. Only the metadata of a
+/// dispatcher-verified current target can authorize omitting the writeback.
+fn plan_deferred_compare(
+    insns: &[Insn],
+    memory: &GuestMemory,
+    next: u64,
+) -> Option<DeferredCompare> {
+    let [.., compare, branch] = insns else {
+        return None;
+    };
+    if compare.op != Op::Cmp
+        || branch.op != Op::Jcc
+        || branch.encoding != Encoding::Rel
+        || !is_native(branch)
+        || native_branch_condition(compare, ALL_FLAGS, branch.condition).is_none()
+    {
+        return None;
+    }
+    let (successors, count) = static_successors(insns, next);
+    let promising = successors[..count].iter().any(|&rip| {
+        decode(rip, |address| memory.fetch_instruction_byte(address))
+            .is_ok_and(|first| overwrites_flags_on_entry(&first))
+    });
+    promising.then_some(DeferredCompare {
+        wide: compare.size == 8,
+    })
 }
 
 /// Register-only ALU forms that always write a canonical 64-bit value
@@ -3085,68 +3293,7 @@ impl Emitter<'_> {
     }
 
     fn store_flags_from(&mut self, op: Op, wide: bool, live: u8, result: u8) {
-        let asm = &mut *self.asm;
-        let logical = matches!(op, Op::And | Op::Or | Op::Xor | Op::Test);
-        if logical {
-            if live & (ZF_BIT | SF_BIT) != 0 {
-                if wide {
-                    asm.tst_reg_64(result, result);
-                } else {
-                    asm.tst_reg_32(result, result);
-                }
-            }
-            if live & CF_BIT != 0 {
-                asm.strb_uoff(XZR, X19, CF);
-            }
-            if live & OF_BIT != 0 {
-                asm.strb_uoff(XZR, X19, OF);
-            }
-        } else {
-            if live & CF_BIT != 0 {
-                match op {
-                    // INC and DEC leave CF unchanged.
-                    Op::Inc | Op::Dec => {}
-                    Op::Add | Op::Adc => {
-                        asm.cset_32(X12, Condition::Cs);
-                        asm.strb_uoff(X12, X19, CF);
-                    }
-                    // ARM C is set when a subtraction does not borrow; x86 CF
-                    // is the borrow itself.
-                    _ => {
-                        asm.cset_32(X12, Condition::Cc);
-                        asm.strb_uoff(X12, X19, CF);
-                    }
-                }
-            }
-            if live & OF_BIT != 0 {
-                asm.cset_32(X12, Condition::Vs);
-                asm.strb_uoff(X12, X19, OF);
-            }
-        }
-        if live & ZF_BIT != 0 {
-            asm.cset_32(X12, Condition::Eq);
-            asm.strb_uoff(X12, X19, ZF);
-        }
-        if live & SF_BIT != 0 {
-            asm.cset_32(X12, Condition::Mi);
-            asm.strb_uoff(X12, X19, SF);
-        }
-        if !logical && live & AF_BIT != 0 {
-            // AF is the carry into bit 4: bit 4 of a ^ b ^ result.
-            asm.eor_lsr_32(X12, X9, X10, 0);
-            asm.eor_lsr_32(X12, X12, result, 0);
-            asm.ubfx_bit_32(X12, X12, 4);
-            asm.strb_uoff(X12, X19, AF);
-        }
-        if live & PF_BIT != 0 {
-            // PF is set when the low result byte has an even number of ones.
-            asm.eor_lsr_32(X12, result, result, 4);
-            asm.eor_lsr_32(X12, X12, X12, 2);
-            asm.eor_lsr_32(X12, X12, X12, 1);
-            asm.load_imm_64(X13, 1);
-            asm.bic_reg_32(X12, X13, X12);
-            asm.strb_uoff(X12, X19, PF);
-        }
+        emit_alu_flags(self.asm, op, wide, live, result);
     }
 
     /// W12 = 1 if the guest condition holds, else 0. Clobbers X13 and X14.
@@ -5000,8 +5147,11 @@ struct BlockContext {
     hash_targets: *const u64,
     hash_probes: u64,
     hash_followed: u64,
+    flag_spills_elided: u64,
 }
 
+const BLOCK_CTX_FLAG_SPILLS_ELIDED_OFFSET: u32 =
+    std::mem::offset_of!(BlockContext, flag_spills_elided) as u32;
 const BLOCK_CTX_HASH_TARGETS_OFFSET: u32 = std::mem::offset_of!(BlockContext, hash_targets) as u32;
 const BLOCK_CTX_HASH_PROBES_OFFSET: u32 = std::mem::offset_of!(BlockContext, hash_probes) as u32;
 const BLOCK_CTX_HASH_FOLLOWED_OFFSET: u32 =
@@ -9901,6 +10051,7 @@ mod tests {
             runs.push(LinkMetrics {
                 links_installed: after.links_installed - before.links_installed,
                 links_followed: after.links_followed - before.links_followed,
+                flag_spills_elided: after.flag_spills_elided - before.flag_spills_elided,
                 link_fallbacks: after.link_fallbacks - before.link_fallbacks,
                 epochs: after.epochs - before.epochs,
                 targets_retired: after.targets_retired - before.targets_retired,

@@ -140,13 +140,26 @@ retirement follow the existing translation contract.
 For an immediately following conditional branch, native register-only ADD,
 ADC, SUB, SBB, CMP, INC, DEC, AND, OR, XOR and TEST can supply a directly
 equivalent ARM64 negative, zero, carry or overflow condition. The preceding
-instruction still materializes every guest flag. Parity, unsigned compound
+instruction normally materializes every guest flag. Parity, unsigned compound
 conditions after addition, and carry-dependent conditions after INC or DEC
-reload the guest flags. No condition is retained across a helper, an
-intervening instruction or a block boundary. An original CMP/JBE witness
-saves four ARM64 words in the block body. The paired-register spills preserve
-these host conditions. Independent acceptance and idle-machine workload
-speed measurements are pending.
+reload the guest flags. An original CMP/JBE witness saves four ARM64 words
+in the block body. The paired-register spills preserve these host conditions.
+
+A full block ending in non-faulting native CMP and a Jcc with an equivalent
+host condition can defer the CMP flag writeback when a static successor
+appears to begin with a complete flag writer. The original operands stay in
+caller-saved registers through the branch and static link checks. Only the
+metadata of the current RIP-, epoch- and budget-verified target authorizes
+skipping the writeback. The first target instruction must be a non-faulting
+native register/immediate ADD, SUB or CMP that writes all six arithmetic
+flags before reading any. A verified target that needs the flags receives
+all six before entry. Link misses, disabled linking, instruction-budget
+stops and unverified or retired targets reconstruct the CMP flags at the
+original operand width before returning to the dispatcher. Fault guards
+before the CMP retain the preceding architectural flags. The lookahead
+cannot surface a speculative guest fault. `LinkMetrics::flag_spills_elided`
+counts complete CMP writebacks omitted on followed verified edges. Independent
+acceptance and idle-machine workload speed measurements are pending.
 
 ## Persistent ARM64 DBT translation cache
 

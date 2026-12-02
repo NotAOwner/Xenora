@@ -227,3 +227,290 @@ fn a_fault_after_a_partial_writer_reports_exact_flags() {
         agree_at_every_budget(&code, 6);
     }
 }
+
+/// Alternating CMP/Jcc successors. Every first instruction on either branch
+/// writes all arithmetic flags; the even/odd paths add two/one to EAX.
+fn conditional_edge_loop(iterations: u32) -> Vec<u8> {
+    let mut code = mov(ECX, iterations);
+    code.extend_from_slice(&[
+        0x31, 0xc0, 0x31, 0xd2, // xor eax,eax; xor edx,edx
+        0x83, 0xfa, 0, 0x74, 8, // L: cmp edx,0; je A
+        0x83, 0xc2, 0xff, 0x83, 0xc0, 2, 0xeb, 6, // B: edx--; eax+=2; jmp join
+        0x83, 0xc2, 1, 0x83, 0xc0, 1, // A: edx++; eax+=1
+        0x83, 0xe9, 1, 0x75, 0xe8, HLT, // join: ecx--; jne L; hlt
+    ]);
+    code
+}
+
+fn conditional_edge_engine(linking: bool, native_publication: bool) -> DbtEngine {
+    let mut engine = if native_publication {
+        DbtEngine::new_with_native_branch_publication(1024 * 1024).unwrap()
+    } else {
+        DbtEngine::new(1024 * 1024).unwrap()
+    };
+    engine.set_block_linking(linking);
+    engine
+}
+
+#[test]
+fn cross_edge_compare_plan_requires_a_native_predicate_and_full_writer() {
+    let rx = MemoryPermissions::READ_EXECUTE;
+    let mut code = conditional_edge_loop(8);
+    let memory = link_memory(&code, rx);
+    let source = decode_block(&memory, ENTRY + 9, MAX_BLOCK_INSTRUCTIONS).unwrap();
+    assert_eq!(plan_deferred_compare(&source.insns, &memory, source.next_rip), Some(DeferredCompare { wide: false }));
+    for rip in [ENTRY + 14, ENTRY + 22] {
+        let target = decode_block(&memory, rip, 1).unwrap();
+        assert!(overwrites_flags_on_entry(&target.insns[0]));
+    }
+
+    code[12] = 0x7a; // JP needs the guest parity bit, not NZCV.
+    let memory = link_memory(&code, rx);
+    let source = decode_block(&memory, ENTRY + 9, MAX_BLOCK_INSTRUCTIONS).unwrap();
+    assert_eq!(plan_deferred_compare(&source.insns, &memory, source.next_rip), None);
+    code[12] = 0x74;
+    code[14..17].copy_from_slice(&[0x83, 0xd2, 0]); // adc edx,0 reads CF
+    code[22..25].copy_from_slice(&[0xff, 0xc2, 0x90]); // inc edx keeps CF
+    let memory = link_memory(&code, rx);
+    let source = decode_block(&memory, ENTRY + 9, MAX_BLOCK_INSTRUCTIONS).unwrap();
+    assert_eq!(plan_deferred_compare(&source.insns, &memory, source.next_rip), None);
+
+    // A memory CMP can fault before producing flags, even with a full writer
+    // on both sides of its following branch.
+    let memory = link_memory(&[0x3b, 0x10, 0x74, 0, 0x83, 0xc0, 1, HLT], rx);
+    let source = decode_block(&memory, ENTRY, MAX_BLOCK_INSTRUCTIONS).unwrap();
+    assert_eq!(plan_deferred_compare(&source.insns, &memory, source.next_rip), None);
+}
+
+#[test]
+fn cross_edge_compare_matches_at_every_budget_and_slice_boundary() {
+    let code = conditional_edge_loop(8);
+    let rx = MemoryPermissions::READ_EXECUTE;
+    let expected = interpreted(&code, rx, 128);
+    assert_eq!(expected.instructions_executed, 56);
+    assert_eq!(expected.final_state.get(Register::Rax), 12);
+    assert_eq!(expected.final_state.get(Register::Rcx), 0);
+    assert_eq!(expected.final_state.get(Register::Rdx), 0);
+    assert_eq!(expected.final_state.flags, RFlags { zf: true, pf: true, ..Default::default() });
+    for (linking, native_publication) in [(false, false), (true, false), (true, true)] {
+        let mut engine = conditional_edge_engine(linking, native_publication);
+        let mut memory = link_memory(&code, rx);
+        let result = engine.run(&mut link_cpu(), &mut memory, 128);
+        assert_eq!(outcome(result, &memory), expected);
+        let first_elisions = engine.link_metrics.flag_spills_elided;
+        assert_eq!(first_elisions > 0, linking);
+        for budget in 1..=57 {
+            let expected = interpreted(&code, rx, budget);
+            let mut memory = link_memory(&code, rx);
+            let result = engine.run(&mut link_cpu(), &mut memory, budget);
+            assert_eq!(outcome(result, &memory), expected, "budget {budget}, linking {linking}, publication {native_publication}");
+        }
+        for budget in [1, 5, 6, 11, 12, 15, 16, 17, 31, 32, 33, 55, 56] {
+            let mut memory = link_memory(&code, rx);
+            let result = engine.run_slice(&mut link_cpu(), &mut memory, budget);
+            let expected = interpreted(&code, rx, result.instructions_executed);
+            assert!(result.instructions_executed < budget + MAX_BLOCK_INSTRUCTIONS);
+            assert_eq!(outcome(result, &memory), expected, "slice {budget}, publication {native_publication}");
+        }
+        let before = engine.link_metrics.flag_spills_elided;
+        engine.set_hot_block_profiling(true);
+        let mut memory = link_memory(&code, rx);
+        let result = engine.run(&mut link_cpu(), &mut memory, 128);
+        assert_eq!(outcome(result, &memory), expected);
+        assert_eq!(engine.link_metrics.flag_spills_elided, before);
+        if native_publication {
+            assert!(engine.native_branch_publications() > 0);
+        }
+    }
+}
+
+/// Make the fallthrough consume the borrow from CMP EDX,1 (EDX=0), while
+/// the taken edge starts with a full writer. Correct execution still toggles
+/// EDX between zero and one and reaches the same scalar totals.
+fn mixed_flag_edge_loop(iterations: u32) -> Vec<u8> {
+    let mut code = conditional_edge_loop(iterations);
+    code[11] = 1;
+    code[14..17].copy_from_slice(&[0x83, 0xd2, 0]); // adc edx,0
+    code[22..25].copy_from_slice(&[0x83, 0xc2, 0xff]); // add edx,-1
+    code
+}
+
+#[test]
+fn cross_edge_compare_materializes_before_a_verified_carry_reader_and_keeps_its_link() {
+    let code = mixed_flag_edge_loop(8);
+    // Inserting a NOP between CMP and JE disables deferral but preserves the
+    // branch topology and results. The outer backedge moves one byte farther.
+    let mut control = code.clone();
+    control.insert(12, 0x90);
+    control[33] = 0xe7;
+    let rx = MemoryPermissions::READ_EXECUTE;
+    for native_publication in [false, true] {
+        let mut observed = Vec::new();
+        for code in [&code, &control] {
+            let expected = interpreted(code, rx, 128);
+            assert_eq!(expected.final_state.get(Register::Rax), 12);
+            assert_eq!(expected.final_state.get(Register::Rdx), 0);
+            let mut engine = conditional_edge_engine(true, native_publication);
+            let mut memory = link_memory(code, rx);
+            let result = engine.run(&mut link_cpu(), &mut memory, 128);
+            assert_eq!(outcome(result, &memory), expected);
+            let before = engine.link_metrics;
+            let dispatches = engine.metrics.dbt_dispatches;
+            let result = engine.run(&mut link_cpu(), &mut memory, 128);
+            assert_eq!(outcome(result, &memory), expected);
+            observed.push((
+                engine.link_metrics.flag_spills_elided - before.flag_spills_elided,
+                engine.link_metrics.links_followed - before.links_followed,
+                engine.metrics.dbt_dispatches - dispatches,
+            ));
+        }
+        assert!(observed[0].0 > 0);
+        assert_eq!(observed[1].0, 0);
+        assert_eq!(observed[0].1, observed[1].1, "verified links still followed");
+        assert_eq!(observed[0].2, observed[1].2, "no extra dispatcher returns");
+    }
+}
+
+#[test]
+fn cross_edge_compare_rechecks_rewritten_targets_before_omitting_flags() {
+    let patched = mixed_flag_edge_loop(8);
+    let mut original = patched.clone();
+    original[14..17].copy_from_slice(&[0x83, 0xc2, 1]); // initial ADD EDX,1
+    let rwx = MemoryPermissions::READ_WRITE_EXECUTE;
+    for native_publication in [false, true] {
+        let mut engine = conditional_edge_engine(true, native_publication);
+        let mut memory = link_memory(&original, rwx);
+        let result = engine.run(&mut link_cpu(), &mut memory, 128);
+        assert_eq!(outcome(result, &memory), interpreted(&original, rwx, 128));
+        assert!(engine.link_metrics.flag_spills_elided > 0);
+        let retired = engine.link_metrics.targets_retired;
+        // Replace the warmed fallthrough ADD with same-length ADC. A stale
+        // full-writer proof would supply the wrong carry on a later visit.
+        memory.write_bytes(ENTRY + 14, &patched[14..17]).unwrap();
+        let result = engine.run(&mut link_cpu(), &mut memory, 128);
+        assert_eq!(outcome(result, &memory), interpreted(&patched, rwx, 128));
+        assert!(engine.link_metrics.targets_retired > retired);
+    }
+}
+
+#[test]
+fn cross_edge_compare_fault_before_source_or_on_rewritten_target_keeps_exact_flags() {
+    // The load faults before CMP; its direct fault epilogue must never reach
+    // the CMP rematerialization path with operands that were never loaded.
+    let code = [0x01, 0xd8, 0x41, 0x8b, 0x08, 0x39, 0xd8, 0x74, 0, 0x83, 0xc0, 1, HLT];
+    let rx = MemoryPermissions::READ_EXECUTE;
+    let mut cpu = link_cpu();
+    cpu.set(Register::Rax, 0x7fff_ffff);
+    cpu.set(Register::Rbx, 1);
+    cpu.set(Register::R8, 0x9000);
+    let expected = interpreted_with_cpu(cpu.clone(), &code, rx, 64);
+    let (actual, engine) = translated_with_cpu(cpu, &code, rx, 64, true);
+    assert_eq!(actual, expected);
+    assert_eq!(actual.instructions_executed, 1);
+    assert!(actual.final_state.flags.of && actual.final_state.flags.sf);
+    assert_eq!(engine.link_metrics.flag_spills_elided, 0);
+
+    let original = conditional_edge_loop(8);
+    let mut patched = original.clone();
+    patched[22..25].copy_from_slice(&[0x41, 0x03, 0x10]); // add edx,[r8]
+    let rwx = MemoryPermissions::READ_WRITE_EXECUTE;
+    let mut engine = conditional_edge_engine(true, true);
+    let mut memory = link_memory(&original, rwx);
+    let result = engine.run(&mut link_cpu(), &mut memory, 128);
+    assert_eq!(outcome(result, &memory), interpreted(&original, rwx, 128));
+    let retired = engine.link_metrics.targets_retired;
+    memory.write_bytes(ENTRY + 22, &patched[22..25]).unwrap();
+    let mut cpu = link_cpu();
+    cpu.set(Register::R8, 0x9000);
+    let expected = interpreted_with_cpu(cpu.clone(), &patched, rwx, 128);
+    let result = engine.run(&mut cpu, &mut memory, 128);
+    let actual = outcome(result, &memory);
+    assert_eq!(actual, expected);
+    assert_eq!(actual.exit_reason, ExitReason::MemoryFault(MemoryError::UnmappedAddress(0x9000)));
+    assert_eq!(actual.instructions_executed, 5);
+    assert_eq!(actual.final_state.rip, ENTRY + 22);
+    assert_eq!(actual.final_state.flags, RFlags { zf: true, pf: true, ..Default::default() });
+    assert!(engine.link_metrics.targets_retired > retired);
+}
+
+#[test]
+fn cross_edge_compare_fault_after_a_warmed_full_writer_sees_the_new_flags() {
+    let mut code = conditional_edge_loop(8);
+    code[21] = 10; // B JMP now skips the longer A path.
+    code.splice(25..28, [0x41, 0x03, 0x00, 0x49, 0x83, 0xc0, 4]); // add eax,[r8]; add r8,4
+    code[36] = 0xe4; // backedge from byte 37 to L at byte 9
+    let rx = MemoryPermissions::READ_EXECUTE;
+    let mut cpu = link_cpu();
+    cpu.set(Register::R8, LINK_DATA + 56);
+    let expected = interpreted_with_cpu(cpu.clone(), &code, rx, 128);
+    for native_publication in [false, true] {
+        let mut engine = conditional_edge_engine(true, native_publication);
+        let mut memory = link_memory(&code, rx);
+        let result = engine.run(&mut cpu.clone(), &mut memory, 128);
+        let actual = outcome(result, &memory);
+        assert_eq!(actual, expected);
+        assert_eq!(actual.exit_reason, ExitReason::MemoryFault(MemoryError::UnmappedAddress(LINK_DATA + 64)));
+        assert_eq!(actual.instructions_executed, 34);
+        assert_eq!(actual.final_state.rip, ENTRY + 25);
+        assert_eq!(actual.final_state.get(Register::Rax), 0x7a78_7678);
+        assert_eq!(actual.final_state.get(Register::Rdx), 1);
+        assert_eq!(actual.final_state.flags, RFlags::default());
+        assert!(engine.link_metrics.flag_spills_elided > 0);
+    }
+}
+
+#[test]
+fn cross_edge_compare_self_link_rematerializes_the_latest_64_bit_result() {
+    // CMP RAX,RBX; JNE to CMP; HLT. The loop redefines every flag at each
+    // target entry; the final budget exit must expose the most recent CMP.
+    let code = [0x48, 0x39, 0xd8, 0x75, 0xfb, HLT];
+    let rx = MemoryPermissions::READ_EXECUTE;
+    for (left, right) in [(0, u64::MAX), (1_u64 << 63, 1), (i64::MAX as u64, u64::MAX), (0x10, 1), (5, 5)] {
+        let mut cpu = link_cpu();
+        cpu.set(Register::Rax, left);
+        cpu.set(Register::Rbx, right);
+        let mut engine = conditional_edge_engine(true, true);
+        for budget in [1, 2, 15, 16, 17, 31, 32, 33, 100, 101] {
+            let expected = interpreted_with_cpu(cpu.clone(), &code, rx, budget);
+            let mut memory = link_memory(&code, rx);
+            let result = engine.run(&mut cpu.clone(), &mut memory, budget);
+            assert_eq!(outcome(result, &memory), expected, "left={left:#x}, right={right:#x}, budget={budget}");
+        }
+        assert_eq!(engine.link_metrics.flag_spills_elided > 0, left != right);
+    }
+}
+
+#[test]
+fn cross_edge_compare_observes_code_written_during_the_same_execution() {
+    // Four iterations train both branches of the CMP EDX,1 at byte 25.
+    // On the fifth iteration, replace B's ADD EDX,1 with ADC EDX,0 through
+    // a checked guest write, then jump to the already translated CMP block.
+    // The new first instruction reads the borrow while the old one overwrote it.
+    let code = [
+        0xb9, 8, 0, 0, 0, 0x31, 0xc0, 0x31, 0xd2, // setup
+        0x83, 0xf9, 4, 0x75, 11, // L: cmp ecx,4; jne source at 25
+        0x66, 0xc7, 0x05, 8, 0, 0, 0, 0xd2, 0, // mov word [rip+8],0x00d2 at 31
+        0xeb, 0, // jump to source at 25 (a separate translated block)
+        0x83, 0xfa, 1, 0x74, 8, // source: cmp edx,1; je A
+        0x83, 0xc2, 1, 0x83, 0xc0, 2, 0xeb, 6, // B: edx++; eax+=2; jmp join
+        0x83, 0xc2, 0xff, 0x83, 0xc0, 1, // A: edx--; eax+=1
+        0x83, 0xe9, 1, 0x75, 0xd8, HLT, // join: ecx--; jne L; hlt
+    ];
+    let rwx = MemoryPermissions::READ_WRITE_EXECUTE;
+    let mut reference_memory = link_memory(&code, rwx);
+    let reference = crate::cpu::Interpreter::new(link_cpu(), &mut reference_memory, 128).run();
+    let expected = outcome(reference, &reference_memory);
+    assert_eq!(expected.instructions_executed, 74);
+    assert_eq!(expected.final_state.get(Register::Rax), 12);
+    assert_eq!(expected.final_state.get(Register::Rdx), 0);
+    assert_eq!(reference_memory.read_u16(ENTRY + 31).unwrap(), 0x00d2);
+    for native_publication in [false, true] {
+        let mut engine = conditional_edge_engine(true, native_publication);
+        let mut memory = link_memory(&code, rwx);
+        let result = engine.run(&mut link_cpu(), &mut memory, 128);
+        assert_eq!(outcome(result, &memory), expected);
+        assert_eq!(memory.read_u16(ENTRY + 31).unwrap(), 0x00d2);
+        assert!(engine.link_metrics.targets_retired > 0);
+        assert!(engine.link_metrics.flag_spills_elided > 0);
+    }
+}
