@@ -329,6 +329,35 @@ tests passed. All 355 loader test executables and both benchmark builds
 were verified as Mach-O arm64 with `file`, `lipo` and `otool`.
 Independent project acceptance remains pending.
 
+The expanded register cache was measured at benchmark-only reference
+`8ede6a5f8` and translator `465794f65` on Apple M1 Max, macOS 27.2.1,
+with the optimized bench profile and validation disabled. The benchmark
+sources were byte-identical. Three alternating reference/candidate runs
+used 101 samples per linking mode after 10 warmups. Every sample passed
+the guest-output gate, and all 12 metadata comparisons passed. The GPR
+workload retires 11,006 instructions and the XMM workload retires 10,010.
+
+| Workload / round | Reference warm linked median µs (IQR) | Candidate warm linked median µs (IQR) | Reference / candidate MIPS |
+| --- | ---: | ---: | ---: |
+| GPR 1 | 4.875 (0.251) | 4.084 (0.166) | 2,257.6 / 2,694.9 |
+| GPR 2 | 4.875 (0.292) | 4.125 (0.249) | 2,257.6 / 2,668.1 |
+| GPR 3 | 4.833 (0.250) | 4.125 (0.208) | 2,277.3 / 2,668.1 |
+| XMM 1 | 8.708 (0.208) | 5.209 (0.125) | 1,149.5 / 1,921.7 |
+| XMM 2 | 8.667 (0.167) | 5.250 (0.125) | 1,155.0 / 1,906.7 |
+| XMM 3 | 8.709 (0.208) | 5.208 (0.166) | 1,149.4 / 1,922.0 |
+
+The candidate's linked warm medians were 14.65–16.23% lower for GPR and
+39.43–40.20% lower for XMM. Linked cold emitted code fell from 1,252 to
+1,188 bytes for GPR and from 1,284 to 1,116 bytes for XMM. The GPR and XMM
+warm dispatch counts were unchanged at three and four, respectively, with
+zero shared-semantics instructions. The unlinked controls changed by
+−1.68% to −1.16% for GPR and −0.98% to +0.16% for XMM. These class A
+observations were collected under heavy concurrent host load (one-minute
+load averages around 40–47). Idle-host timing and independent acceptance
+remain pending. All ten earlier benchmark workloads also passed their
+correctness gates on `465794f65`, including predicted and hash-linked
+call, indirect, polymorphic and frame loops.
+
 For import dispatch, run `cargo bench --locked -j 4 -p xenora-loader --bench
 service_dispatch`. On the same host, the synthetic registered import verified
 100,000 measured host calls and zero warm cache misses. The exploratory
