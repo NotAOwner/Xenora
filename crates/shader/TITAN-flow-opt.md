@@ -41,3 +41,9 @@ Apple M1 Max, macOS 27.2.1, `aarch64-apple-darwin`, LLVM 23.1.6. Native executab
 The arithmetic and masks derive from [AMD RDNA 2 document 70648 §§3.3, 3.9, 12.3, 12.5 and 12.7](https://www.amd.com/content/dam/amd/en/documents/radeon-tech-docs/instruction-set-architectures/rdna2-shader-instruction-set-architecture.pdf), class B desktop architecture evidence. Native M1 Max readback is class A local synthetic evidence; LLVM encoding checks class E. Independent release acceptance, real Xbox hardware and commercial game execution remain unverified.
 
 The shared fixture assembly list and generated status/changelog will require coordinated integration. No production compiler, decoder, reference, GPU backend, guest runtime or shared documentation files were changed.
+
+## Isolated fixture directory
+
+The original TITAN sources and checked-in binaries reside under `fixtures/rdna2/titan-flow-opt-fixtures/`. The repository’s central fixture manifest expects every direct `fixtures/rdna2/*.s`/`.bin` pair, so the dedicated subdirectory keeps the new fixtures independent of that shared list. The existing assembly audit is unchanged, and the original TITAN pairs retain the standalone native LLVM reassembly commands above.
+
+After relocation, `PYTHONDONTWRITEBYTECODE=1 python3.12 -m unittest discover -s tests/audit -p test_assemble_fixture.py` passed all three unchanged fixture-publication audit tests. Fresh native LLVM assembly of every relocated binary matched the checked-in bytes. 4 CPU tests passed; the native test remained ignored in this CPU run. The path-only follow-up changes no shader instruction bytes, production semantics or numeric expectations.

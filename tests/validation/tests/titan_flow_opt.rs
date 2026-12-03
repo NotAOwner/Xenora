@@ -10,9 +10,13 @@ use xenora_shader::{
     compile_with,
 };
 
-const LOOP: &[u8] = include_bytes!("../../../fixtures/rdna2/titan-flow-opt-loop.bin");
-const MASK_MEMORY: &[u8] = include_bytes!("../../../fixtures/rdna2/titan-flow-opt-mask-memory.bin");
-const UNBOUNDED: &[u8] = include_bytes!("../../../fixtures/rdna2/titan-flow-opt-unbounded.bin");
+const LOOP: &[u8] =
+    include_bytes!("../../../fixtures/rdna2/titan-flow-opt-fixtures/titan-flow-opt-loop.bin");
+const MASK_MEMORY: &[u8] = include_bytes!(
+    "../../../fixtures/rdna2/titan-flow-opt-fixtures/titan-flow-opt-mask-memory.bin"
+);
+const UNBOUNDED: &[u8] =
+    include_bytes!("../../../fixtures/rdna2/titan-flow-opt-fixtures/titan-flow-opt-unbounded.bin");
 const TRIPS: [u16; 4] = [0, 1, 3, 5];
 const TRIP_WORD: usize = 0x38;
 const INITIAL: u32 = 0xffff_fff0;
