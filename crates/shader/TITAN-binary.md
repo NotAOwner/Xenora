@@ -20,7 +20,7 @@ Both vertex and pixel lift now use the existing per-lane integer MSL expression 
 
 ## Evidence
 
-The original source witnesses `../../fixtures/rdna2/titan-graphics-binary-{vs,ps}.s` share `titan-graphics-binary-checks.inc`. Each has 37 independent literal dword expectations across the 21 forms. The cases exercise wraparound, subtraction ordering, signedness, shift counts 31/32/33, upper-byte truncation for 24-bit products, signed high products, and destination/source aliasing.
+The original source witnesses `../../fixtures/rdna2/titan-graphics-binary-fixtures/titan-graphics-binary-{vs,ps}.s` share `titan-graphics-binary-checks.inc`. Each has 37 independent literal dword expectations across the 21 forms. The cases exercise wraparound, subtraction ordering, signedness, shift counts 31/32/33, upper-byte truncation for 24-bit products, signed high products, and destination/source aliasing.
 
 The witnesses OR the exact XOR differences and convert the result to a color. The native tests check every pixel in a 4×4 render for a zero difference. An altered dynamic source and an altered literal expectation each produce a nonzero red channel, verifying the failure path. The vertex witness takes one operand from the actual vertex color buffer. The pixel witness uses explicitly initialized VGPRs. Two independent read-only reviewers derived the instruction semantics and expected boundary words from AMD's guide before inspecting the candidate. Both identified the upper-byte coverage gap, which the final fixtures address. Both found no semantic defect in the candidate lift. Independent release acceptance is pending.
 
@@ -35,7 +35,7 @@ Host Apple M1 Max, macOS 27.2.1, `aarch64-apple-darwin`. LLVM 23.1.6 `llvm-mc` a
 | `cargo clippy --locked --offline --target aarch64-apple-darwin -j 2 --workspace --all-targets -- -D warnings` | Passed |
 | `cargo fmt --all -- --check`, `git diff --check` | Passed |
 | `scripts/assemble-fixture.sh --check` | Existing fixture manifest passed |
-| Reassemble the two TITAN fixtures with `llvm-mc -triple=amdgcn-amd-amdhsa -mcpu=gfx1030 -mattr=+wavefrontsize32 -I fixtures/rdna2 -filetype=obj`, extract `.text` with `llvm-objcopy -O binary --only-section=.text`, compare with `cmp` | Both passed |
+| Reassemble the two TITAN fixtures with `llvm-mc -triple=amdgcn-amd-amdhsa -mcpu=gfx1030 -mattr=+wavefrontsize32 -I fixtures/rdna2/titan-graphics-binary-fixtures -filetype=obj`, extract `.text` with `llvm-objcopy -O binary --only-section=.text`, compare with `cmp` | Both passed |
 | `scripts/audit/status.py --check` (Python 3.12), `scripts/audit/claims.sh` (Python 3.12), `scripts/audit/dependencies.sh` | Passed; 41 claims checked, dependency direction checked for 6 graphics crates |
 
 The native readbacks are class A evidence on one Apple M1 Max. AMD's public guide is class B architectural evidence for desktop RDNA 2. LLVM encoding agreement is class E software evidence. [AMD document 70648, §§12.7, 12.7.1, 12.12 and 13.3.4](https://www.amd.com/content/dam/amd/en/documents/radeon-tech-docs/instruction-set-architectures/rdna2-shader-instruction-set-architecture.pdf). [Apple Metal Shading Language specification, §§2.23 and 3.1](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf).
@@ -45,3 +45,9 @@ The native readbacks are class A evidence on one Apple M1 Max. AMD's public guid
 The implementation is scoped to the current full-execution synthetic graphics stage contract. Floating-point VOP3 arithmetic and integer ternary graphics lifting, dynamic EXEC/VCC, Wave64, branches, general scalar/memory operands, wider resource/texture forms and unsupported export variants require separate coverage and contracts. VOPD is outside the gfx1030 RDNA 2 target covered by AMD document 70648. No changes to compute IR optimization or translation performance were measured. No guest graphics integration, Xbox hardware verification or game execution has been demonstrated.
 
 The isolated TITAN fixtures can be integrated into the shared fixture assembly list and the stage-specific coverage records after their owners coordinate the change. The shared changelog, generated documentation, runtime inventory and guest graphics implementation were intentionally excluded by the TITAN coordination scope.
+
+## Isolated fixture directory
+
+The original TITAN sources and checked-in binaries reside under `fixtures/rdna2/titan-graphics-binary-fixtures/`. The repository’s central fixture manifest expects every direct `fixtures/rdna2/*.s`/`.bin` pair, so the dedicated subdirectory keeps the new fixtures independent of that shared list. The existing assembly audit is unchanged, and the original TITAN pairs retain the standalone native LLVM reassembly commands above.
+
+After relocation, `PYTHONDONTWRITEBYTECODE=1 python3.12 -m unittest discover -s tests/audit -p test_assemble_fixture.py` passed all three unchanged fixture-publication audit tests. Fresh native LLVM assembly of every relocated binary matched the checked-in bytes. 4 compiler tests passed; the native test target compiled and its GPU test remained ignored in this CPU run. The path-only follow-up changes no shader instruction bytes, production semantics or numeric expectations.

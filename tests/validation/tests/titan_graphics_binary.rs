@@ -6,8 +6,12 @@ use xenora_shader::{
     Architecture::Gfx1030, PIXEL_ENTRY_POINT, VERTEX_ENTRY_POINT, compile_graphics,
 };
 
-const VS: &[u8] = include_bytes!("../../../fixtures/rdna2/titan-graphics-binary-vs.bin");
-const PS: &[u8] = include_bytes!("../../../fixtures/rdna2/titan-graphics-binary-ps.bin");
+const VS: &[u8] = include_bytes!(
+    "../../../fixtures/rdna2/titan-graphics-binary-fixtures/titan-graphics-binary-vs.bin"
+);
+const PS: &[u8] = include_bytes!(
+    "../../../fixtures/rdna2/titan-graphics-binary-fixtures/titan-graphics-binary-ps.bin"
+);
 const CONSTANT_VS: &[u8] = include_bytes!("../../../fixtures/rdna2/x9-constant-vs.bin");
 const VARYING_PS: &[u8] = include_bytes!("../../../fixtures/rdna2/x9-varying-ps.bin");
 const POSITIONS: [[f32; 4]; 3] = [
