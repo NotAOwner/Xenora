@@ -11,6 +11,7 @@
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use objc2::Message;
@@ -32,6 +33,7 @@ use xenora_frame::{
     SamplerDesc, StencilMode, Submission, TextureBinding, TextureDesc, validate_op,
 };
 
+use crate::cache_key::{BindingKind, BindingTable};
 use crate::compute::{check_command_status, compile_options, is_terminal};
 use crate::sampler::MetalSampler;
 use crate::{MetalError, NativeCompute};
@@ -153,6 +155,95 @@ struct Texture {
     texture: Retained<ProtocolObject<dyn MTLTexture>>,
 }
 
+/// Descriptor slots draws re-encoded, and slots a draw left in place because
+/// the encoder already held the same value.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct BindingStats {
+    pub encoded: u64,
+    pub skipped: u64,
+}
+
+/// What a descriptor slot holds. Equal identities are the same bytes: a range
+/// of one buffer version or of one snapshot the pass keeps alive, the same
+/// inline bytes, the same texture view or the same sampler state.
+#[derive(Eq, Hash, PartialEq)]
+enum Identity {
+    Versioned(u64, u64, usize),
+    Snapshot(usize, usize, usize),
+    Bytes(Vec<u8>),
+    View(u64, u32, u32),
+    Sampler(usize),
+}
+
+impl Identity {
+    fn slice(slice: &BufferSlice) -> Self {
+        match slice.cache_key {
+            Some((id, version)) => Self::Versioned(id, version, slice.offset),
+            None => Self::Snapshot(Arc::as_ptr(&slice.bytes) as usize, slice.offset, slice.len),
+        }
+    }
+
+    fn view(binding: TextureBinding) -> Self {
+        Self::View(binding.id, binding.first_level, binding.levels)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Table {
+    VertexBuffers,
+    FragmentBuffers,
+    FragmentTextures,
+    FragmentSamplers,
+}
+
+/// The state one render encoder already holds, so that a draw re-encodes only
+/// the slots that changed. Metal keeps bindings across pipeline changes.
+#[derive(Default)]
+struct EncoderBindings {
+    vertex_buffers: BindingTable,
+    fragment_buffers: BindingTable,
+    fragment_textures: BindingTable,
+    fragment_samplers: BindingTable,
+    identities: HashMap<Identity, u64>,
+    samplers: Vec<SamplerDesc>,
+    pipeline: Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
+    stats: BindingStats,
+}
+
+impl EncoderBindings {
+    /// Record that `slot` holds `identity`; true if it must be encoded.
+    fn changed(
+        &mut self,
+        table: Table,
+        slot: usize,
+        identity: Identity,
+    ) -> Result<bool, FrameError> {
+        let next = self.identities.len() as u64;
+        let value = *self.identities.entry(identity).or_insert(next);
+        let (table, kind) = match table {
+            Table::VertexBuffers => (&mut self.vertex_buffers, BindingKind::Buffer),
+            Table::FragmentBuffers => (&mut self.fragment_buffers, BindingKind::Buffer),
+            Table::FragmentTextures => (&mut self.fragment_textures, BindingKind::Texture),
+            Table::FragmentSamplers => (&mut self.fragment_samplers, BindingKind::Sampler),
+        };
+        let changed = table.bind(slot, kind, value)?;
+        if changed {
+            self.stats.encoded += 1;
+        } else {
+            self.stats.skipped += 1;
+        }
+        Ok(changed)
+    }
+
+    fn sampler(&mut self, desc: SamplerDesc) -> Identity {
+        let held = self.samplers.iter().position(|held| *held == desc);
+        Identity::Sampler(held.unwrap_or_else(|| {
+            self.samplers.push(desc);
+            self.samplers.len() - 1
+        }))
+    }
+}
+
 /// The native implementation of [`FrameBackend`].
 pub struct MetalFrameBackend {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
@@ -165,6 +256,7 @@ pub struct MetalFrameBackend {
     buffers: HashMap<u64, (u64, Buffer)>,
     samplers: Vec<MetalSampler>,
     cache: PipelineCacheStats,
+    bindings: BindingStats,
 }
 
 // SAFETY: The backend is used only through `&mut self`, so its queue,
@@ -274,8 +366,15 @@ impl MetalFrameBackend {
                 buffers: HashMap::new(),
                 samplers: Vec::new(),
                 cache: PipelineCacheStats::default(),
+                bindings: BindingStats::default(),
             })
         })
+    }
+
+    /// Descriptor slots encoded and left in place by draws so far.
+    #[must_use]
+    pub fn binding_stats(&self) -> BindingStats {
+        self.bindings
     }
 
     fn command_buffer(&self) -> Result<CommandBuffer, FrameError> {
@@ -652,11 +751,14 @@ impl MetalFrameBackend {
         let encoder = command
             .renderCommandEncoderWithDescriptor(&pass)
             .ok_or_else(|| failed("renderCommandEncoderWithDescriptor"))?;
+        let mut bindings = EncoderBindings::default();
         let result = draws
             .iter()
-            .try_for_each(|draw| self.encode_draw(&encoder, extent, draw));
+            .try_for_each(|draw| self.encode_draw(&encoder, extent, draw, &mut bindings));
         // An encoder must end even when a draw failed.
         encoder.endEncoding();
+        self.bindings.encoded += bindings.stats.encoded;
+        self.bindings.skipped += bindings.stats.skipped;
         result
     }
 
@@ -665,6 +767,7 @@ impl MetalFrameBackend {
         encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
         desc: TextureDesc,
         draw: &Draw,
+        bindings: &mut EncoderBindings,
     ) -> Result<(), FrameError> {
         let pipeline = self.pipeline(draw.pipeline)?;
         let depth_state = draw
@@ -675,15 +778,6 @@ impl MetalFrameBackend {
         let Some(rect) = clip_rect(draw, desc) else {
             return Ok(());
         };
-        let (vertices, vertex_offset) = self.bind_slice(&draw.vertices.data)?;
-        let instances = draw
-            .instances
-            .as_ref()
-            .map(|stream| {
-                self.bind_slice(&stream.data)
-                    .map(|bound| (bound, stream.stride))
-            })
-            .transpose()?;
         let count = draw.elements.count() / 3 * 3;
         let indices = match &draw.elements {
             Elements::Range { .. } => None,
@@ -695,15 +789,73 @@ impl MetalFrameBackend {
                 Some(self.new_buffer(&bytes)?)
             }
         };
-        let sampled = match (draw.texture, draw.sampler) {
-            (Some(binding), Some(sampler)) => Some((self.view(binding)?, self.sampler(sampler)?)),
-            _ => None,
-        };
-        let occluders = draw
-            .occluders
-            .map(|binding| self.view(binding))
+        // Resolve what changed before encoding it.
+        let instance_stride = draw.instances.as_ref().map_or(0, |stream| stream.stride);
+        let parameters: Vec<u8> = [draw.vertices.stride, instance_stride]
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect();
+        let vertex_data = &draw.vertices.data;
+        let vertices = bindings
+            .changed(Table::VertexBuffers, 0, Identity::slice(vertex_data))?
+            .then(|| self.bind_slice(vertex_data))
             .transpose()?;
-        encoder.setRenderPipelineState(&pipeline);
+        let vertex_constants = draw.vertex_constants.as_slice();
+        let vertex_constants = bindings
+            .changed(
+                Table::VertexBuffers,
+                1,
+                Identity::Bytes(vertex_constants.to_vec()),
+            )?
+            .then_some(vertex_constants);
+        let changed_parameters =
+            bindings.changed(Table::VertexBuffers, 2, Identity::Bytes(parameters.clone()))?;
+        // A zero stride keeps the program from reading the records.
+        let instance_identity = draw.instances.as_ref().map_or_else(
+            || Identity::Bytes(vec![0; 32]),
+            |s| Identity::slice(&s.data),
+        );
+        let instances = if bindings.changed(Table::VertexBuffers, 3, instance_identity)? {
+            Some(match &draw.instances {
+                Some(stream) => Some(self.bind_slice(&stream.data)?),
+                None => None,
+            })
+        } else {
+            None
+        };
+        let pixel_constants = draw.pixel_constants.as_slice();
+        let pixel_constants = bindings
+            .changed(
+                Table::FragmentBuffers,
+                0,
+                Identity::Bytes(pixel_constants.to_vec()),
+            )?
+            .then_some(pixel_constants);
+        let mut texture = None;
+        let mut sampler = None;
+        if let (Some(binding), Some(desc)) = (draw.texture, draw.sampler) {
+            if bindings.changed(Table::FragmentTextures, 0, Identity::view(binding))? {
+                texture = Some(self.view(binding)?);
+            }
+            let identity = bindings.sampler(desc);
+            if bindings.changed(Table::FragmentSamplers, 0, identity)? {
+                sampler = Some(self.sampler(desc)?);
+            }
+        }
+        let mut occluders = None;
+        if let Some(binding) = draw.occluders
+            && bindings.changed(Table::FragmentTextures, 1, Identity::view(binding))?
+        {
+            occluders = Some(self.view(binding)?);
+        }
+        if bindings
+            .pipeline
+            .as_deref()
+            .is_none_or(|held| !std::ptr::eq(held, &*pipeline))
+        {
+            encoder.setRenderPipelineState(&pipeline);
+            bindings.pipeline = Some(pipeline.clone());
+        }
         if let Some(state) = &depth_state {
             encoder.setDepthStencilState(Some(state));
             encoder.setStencilReferenceValue(u32::from(draw.stencil_reference));
@@ -727,30 +879,35 @@ impl MetalFrameBackend {
             zfar: f64::from(draw.viewport.max_depth),
         });
         encoder.setScissorRect(rect);
-        let instance_stride = instances.as_ref().map_or(0, |(_, stride)| *stride);
-        let parameters: Vec<u8> = [draw.vertices.stride, instance_stride]
-            .iter()
-            .flat_map(|value| value.to_le_bytes())
-            .collect();
         // SAFETY: Validation bounded every vertex and instance record the
         // draw fetches inside its slice and sized both constant buffers to at
         // least 256 bytes, more than the programs read. Metal copies inline
         // bytes at once and retains bound buffers until the command buffer
         // completes.
         unsafe {
-            encoder.setVertexBuffer_offset_atIndex(Some(&vertices), vertex_offset, 0);
-            set_vertex_bytes(encoder, draw.vertex_constants.as_slice(), 1);
-            set_vertex_bytes(encoder, &parameters, 2);
+            if let Some((buffer, offset)) = &vertices {
+                encoder.setVertexBuffer_offset_atIndex(Some(buffer), *offset, 0);
+            }
+            if let Some(bytes) = vertex_constants {
+                set_vertex_bytes(encoder, bytes, 1);
+            }
+            if changed_parameters {
+                set_vertex_bytes(encoder, &parameters, 2);
+            }
             match &instances {
-                Some(((buffer, offset), _)) => {
+                Some(Some((buffer, offset))) => {
                     encoder.setVertexBuffer_offset_atIndex(Some(buffer), *offset, 3);
                 }
-                // A zero stride keeps the program from reading the records.
-                None => set_vertex_bytes(encoder, &[0; 32], 3),
+                Some(None) => set_vertex_bytes(encoder, &[0; 32], 3),
+                None => {}
             }
-            set_fragment_bytes(encoder, draw.pixel_constants.as_slice(), 0);
-            if let Some((texture, sampler)) = &sampled {
+            if let Some(bytes) = pixel_constants {
+                set_fragment_bytes(encoder, bytes, 0);
+            }
+            if let Some(texture) = &texture {
                 encoder.setFragmentTexture_atIndex(Some(texture), 0);
+            }
+            if let Some(sampler) = &sampler {
                 encoder.setFragmentSamplerState_atIndex(Some(sampler.raw()), 0);
             }
             if let Some(texture) = &occluders {

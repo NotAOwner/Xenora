@@ -589,6 +589,7 @@ fn graphics_pipeline_key(pass: &GraphicsPass<'_>) -> Result<PipelineKey, MetalEr
             color_count: pass.color_targets.len() as u8,
             depth_format: u16::from(pass.clear_depth.is_some()),
             sample_count: 1,
+            blend: 0,
         },
     ))
 }

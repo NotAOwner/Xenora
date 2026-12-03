@@ -305,6 +305,9 @@ pub struct AttachmentKey {
     pub depth_format: u16,
     /// Sample count.
     pub sample_count: u8,
+    /// Zero for the default attachment state; otherwise an exact encoding of
+    /// the write mask and blend equation.
+    pub blend: u64,
 }
 
 impl AttachmentKey {
@@ -315,6 +318,7 @@ impl AttachmentKey {
         hasher.write_u8(self.color_count);
         hasher.write_u32(u32::from(self.depth_format));
         hasher.write_u8(self.sample_count);
+        hasher.write_u64(self.blend);
     }
 }
 
@@ -662,6 +666,7 @@ mod tests {
                 color_count: 1,
                 depth_format: 0,
                 sample_count: 1,
+                blend: 0,
             },
         );
         let changed = PipelineKey::render(
@@ -673,6 +678,7 @@ mod tests {
                 color_count: 1,
                 depth_format: 0,
                 sample_count: 1,
+                blend: 0,
             },
         );
         assert_ne!(base, changed);
