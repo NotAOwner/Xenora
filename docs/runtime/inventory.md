@@ -12,15 +12,15 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 2066 |
-| Typed registry services | 1149 |
-| Manual code registrations | 917 |
+| Canonical services | 2074 |
+| Typed registry services | 1155 |
+| Manual code registrations | 919 |
 | Canonical libraries | 68 |
-| Implemented | 421 |
-| Partial | 1566 |
+| Implemented | 423 |
+| Partial | 1572 |
 | Stub | 79 |
 | Data-import services | 23 |
-| Aliases of every kind | 1209 |
+| Aliases of every kind | 1210 |
 | API-set aliases | 990 |
 | Ordinal aliases | 36 |
 | Statuses never explicitly set | 19 |
@@ -45,7 +45,7 @@ independent acceptance or compatibility claims.
 | <code>d3d12_xs.dll</code> | <code>other</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>gameinput.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>iphlpapi.dll</code> | <code>other</code> | 27 | 27 | 0 | 0 | 20 | 7 | 0 | 0 |
-| <code>kernel32.dll</code> | <code>windows-system</code> | 374 | 321 | 53 | 0 | 20 | 348 | 6 | 4 |
+| <code>kernel32.dll</code> | <code>windows-system</code> | 375 | 322 | 53 | 0 | 20 | 349 | 6 | 4 |
 | <code>libgcc_s_seh-1.dll</code> | <code>c++-support</code> | 1 | 0 | 1 | 0 | 1 | 0 | 0 | 0 |
 | <code>libhttpclient.gdk.dll</code> | <code>other</code> | 58 | 0 | 58 | 0 | 0 | 58 | 0 | 0 |
 | <code>libstdc++-6.dll</code> | <code>c++-support</code> | 18 | 3 | 15 | 0 | 15 | 3 | 0 | 0 |
@@ -54,7 +54,7 @@ independent acceptance or compatibility claims.
 | <code>mfreadwrite.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>msvcp140.dll</code> | <code>other</code> | 302 | 217 | 85 | 12 | 51 | 251 | 0 | 0 |
 | <code>msvcp140_2.dll</code> | <code>other</code> | 12 | 2 | 10 | 0 | 2 | 10 | 0 | 0 |
-| <code>msvcp140_atomic_wait.dll</code> | <code>other</code> | 2 | 2 | 0 | 0 | 0 | 2 | 0 | 0 |
+| <code>msvcp140_atomic_wait.dll</code> | <code>other</code> | 7 | 7 | 0 | 0 | 0 | 7 | 0 | 0 |
 | <code>msvcp140_codecvt_ids.dll</code> | <code>other</code> | 4 | 4 | 0 | 4 | 0 | 4 | 0 | 0 |
 | <code>msvcrt.dll</code> | <code>c-runtime</code> | 39 | 30 | 9 | 7 | 13 | 26 | 0 | 7 |
 | <code>ntdll.dll</code> | <code>other</code> | 20 | 20 | 0 | 0 | 16 | 4 | 0 | 0 |
@@ -81,7 +81,7 @@ independent acceptance or compatibility claims.
 | <code>xenora_dstorage_identity.dll</code> | <code>xenora-fixture</code> | 3 | 0 | 3 | 0 | 0 | 3 | 0 | 0 |
 | <code>xenora_fixture.dll</code> | <code>xenora-fixture</code> | 22 | 20 | 2 | 0 | 22 | 0 | 0 | 0 |
 | <code>xenora_gameinput_v0.dll</code> | <code>xenora-fixture</code> | 22 | 0 | 22 | 0 | 0 | 22 | 0 | 0 |
-| <code>xenora_graphics.dll</code> | <code>xenora-fixture</code> | 79 | 0 | 79 | 0 | 79 | 0 | 0 | 0 |
+| <code>xenora_graphics.dll</code> | <code>xenora-fixture</code> | 81 | 0 | 81 | 0 | 81 | 0 | 0 | 0 |
 | <code>xenora_mf_attributes.dll</code> | <code>xenora-fixture</code> | 38 | 0 | 38 | 0 | 0 | 16 | 22 | 0 |
 | <code>xenora_mf_pcm.dll</code> | <code>xenora-fixture</code> | 91 | 0 | 91 | 0 | 0 | 40 | 51 | 0 |
 | <code>xenora_msvc_class_exception.dll</code> | <code>xenora-fixture</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
@@ -109,7 +109,7 @@ metadata, are in `inventory.json`.
 | --- | --- |
 | API-set | 990 |
 | Ordinal | 36 |
-| Other module | 183 |
+| Other module | 184 |
 
 Every API-set, module and ordinal alias is listed in `inventory.json`.
 

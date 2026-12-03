@@ -29,3 +29,7 @@ harness = false
 [[bench]]
 name = "frame_multipass"
 harness = false
+
+[[bench]]
+name = "memory_compare"
+harness = false

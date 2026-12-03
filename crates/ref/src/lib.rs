@@ -64,6 +64,7 @@ pub enum DataShareArithmeticOp {
 pub enum DataShareExchangeOp {
     MaskedOr,
     CompareStore,
+    CompareStoreF32,
     Exchange,
 }
 
@@ -261,6 +262,90 @@ impl ScratchStoreKind {
     }
 }
 
+/// Conversion applied to one typed-buffer memory component.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TypedBufferConversion {
+    /// Bit-preserving 32-bit integer or floating-point payload.
+    Identity,
+    /// Unsigned normalized 8-bit component.
+    Unorm8,
+    /// Signed normalized 8-bit component.
+    Snorm8,
+    /// Unsigned normalized 16-bit component.
+    Unorm16,
+    /// Signed normalized 16-bit component.
+    Snorm16,
+}
+
+impl TypedBufferConversion {
+    fn bits(self) -> u8 {
+        match self {
+            Self::Identity => 32,
+            Self::Unorm8 | Self::Snorm8 => 8,
+            Self::Unorm16 | Self::Snorm16 => 16,
+        }
+    }
+}
+
+// AMD RDNA 2 ISA §§8.1.3–8.1.4 specify normalized data in float VGPRs.
+// The bounded Xenora model divides by the largest positive integer code
+// and maps the smallest signed code to -1; exact hardware rounding is unknown.
+fn load_typed_component(conversion: TypedBufferConversion, raw: u32) -> u32 {
+    match conversion {
+        TypedBufferConversion::Identity => raw,
+        TypedBufferConversion::Unorm8 => (raw as f32 / 255.0).to_bits(),
+        TypedBufferConversion::Unorm16 => (raw as f32 / 65535.0).to_bits(),
+        TypedBufferConversion::Snorm8 | TypedBufferConversion::Snorm16 => {
+            let bits = u32::from(conversion.bits());
+            let sign = 1_u32 << (bits - 1);
+            let modulus = 1_u32 << bits;
+            let signed = if raw & sign != 0 {
+                i64::from(raw) - i64::from(modulus)
+            } else {
+                i64::from(raw)
+            };
+            let scale = if bits == 8 { 127.0_f32 } else { 32767.0_f32 };
+            ((signed as f32 / scale).max(-1.0)).to_bits()
+        }
+    }
+}
+
+// Xenora's synthetic conversion clamps infinities with finite endpoints,
+// maps NaNs to zero, and rounds the binary32 product to nearest even. SNORM
+// uses the canonical negative endpoint -max; the guide does not pin these details.
+fn store_typed_component(conversion: TypedBufferConversion, bits: u32) -> u32 {
+    let value = f32::from_bits(bits);
+    match conversion {
+        TypedBufferConversion::Identity => bits,
+        TypedBufferConversion::Unorm8 | TypedBufferConversion::Unorm16 => {
+            let max = if conversion == TypedBufferConversion::Unorm8 {
+                255.0_f32
+            } else {
+                65535.0_f32
+            };
+            if value.is_nan() || value <= 0.0 {
+                0
+            } else if value >= 1.0 {
+                max as u32
+            } else {
+                (value * max).round_ties_even() as u32
+            }
+        }
+        TypedBufferConversion::Snorm8 | TypedBufferConversion::Snorm16 => {
+            if value.is_nan() {
+                return 0;
+            }
+            let scale = if conversion == TypedBufferConversion::Snorm8 {
+                127.0_f32
+            } else {
+                32767.0_f32
+            };
+            let mask = (1_u32 << u32::from(conversion.bits())) - 1;
+            ((value.clamp(-1.0, 1.0) * scale).round_ties_even() as i32 as u32) & mask
+        }
+    }
+}
+
 /// Operations decoded independently by the reference interpreter.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Op {
@@ -275,6 +360,25 @@ pub enum Op {
         index: u8,
         resource: u8,
         width: BufferStoreWidth,
+    },
+    /// Non-D16 typed-buffer load in the tightly packed, whole-dword subset.
+    /// The register index is a record index scaled by `memory_words`.
+    TypedLoad {
+        data: u8,
+        index: u8,
+        resource: u8,
+        components: u8,
+        memory_words: u8,
+        conversion: TypedBufferConversion,
+    },
+    /// Non-D16 typed-buffer store in the tightly packed, whole-dword subset.
+    TypedStore {
+        data: u8,
+        index: u8,
+        resource: u8,
+        components: u8,
+        memory_words: u8,
+        conversion: TypedBufferConversion,
     },
     AtomicAdd {
         data: u8,
@@ -432,8 +536,39 @@ pub enum Op {
         data0: u8,
         offset: u16,
     },
+    /// DS gather using a raw 16-bit swizzle control word.
+    DataShareSwizzle {
+        dst: u8,
+        data: u8,
+        pattern: u16,
+    },
+    /// DS gather or scatter among lanes in the current wave.
+    DataSharePermute {
+        dst: u8,
+        addr: u8,
+        data0: u8,
+        offset: u16,
+        scatter: bool,
+    },
+    /// Store a dword to the lane's implicit ADDTID address.
+    DataShareWriteAddTid {
+        data0: u8,
+        offset: u16,
+    },
+    /// Load a dword from the lane's implicit ADDTID address.
+    DataShareReadAddTid {
+        dst: u8,
+        offset: u16,
+    },
     /// DS indexed narrow write. `offset` is the combined byte offset.
     DataShareWriteNarrow {
+        addr: u8,
+        data0: u8,
+        offset: u16,
+        width: DataShareWriteWidth,
+    },
+    /// Store the byte or halfword starting at DATA0 bit 16.
+    DataShareWriteD16High {
         addr: u8,
         data0: u8,
         offset: u16,
@@ -482,6 +617,14 @@ pub enum Op {
         offset: u16,
         width: DataShareReadWidth,
     },
+    /// Read into one half of VDST, preserving the other half.
+    DataShareReadD16 {
+        dst: u8,
+        addr: u8,
+        offset: u16,
+        width: DataShareReadWidth,
+        high: bool,
+    },
     /// DS indexed dword read.
     DataShareRead {
         dst: u8,
@@ -512,6 +655,13 @@ pub enum Op {
         offset: u16,
     },
     /// DS indexed wrapping unsigned add returning the previous memory value.
+    /// Binary32 addition, with an optional return of the original LDS word.
+    DataShareAtomicAddF32 {
+        dst: Option<u8>,
+        addr: u8,
+        data0: u8,
+        offset: u16,
+    },
     DataShareAtomicBitwise {
         op: DataShareBitwiseOp,
         dst: Option<u8>,
@@ -1844,9 +1994,9 @@ impl VectorFloat {
                 unreachable!("legacy multiply returned before the common domain")
             }
             _ if f32_nan(a) || f32_nan(b) => None,
-            Self::Add => f32_add(a, b),
-            Self::Subtract => f32_add(a, b ^ SIGN),
-            Self::SubtractReverse => f32_add(b, a ^ SIGN),
+            Self::Add => f32_add(a, b, false),
+            Self::Subtract => f32_add(a, b ^ SIGN, false),
+            Self::SubtractReverse => f32_add(b, a ^ SIGN, false),
             Self::Multiply => f32_multiply(a, b),
             Self::PackedConvert => unreachable!("packed conversion returned before the domain"),
         }
@@ -1906,7 +2056,7 @@ fn f32_select(minimum: bool, a: u32, b: u32) -> Option<u32> {
 }
 
 /// Correctly rounded (nearest even) binary32 sum of two non-NaN words.
-fn f32_add(a: u32, b: u32) -> Option<u32> {
+fn f32_add(a: u32, b: u32, preserve_subnormals: bool) -> Option<u32> {
     const INFINITY: u32 = 0x7f80_0000;
     let infinite = |x: u32| x & 0x7fff_ffff == INFINITY;
     match (infinite(a), infinite(b)) {
@@ -1916,8 +2066,19 @@ fn f32_add(a: u32, b: u32) -> Option<u32> {
         (false, true) => return Some(b),
         (false, false) => {}
     }
-    let (sign_a, mut significand_a, power_a) = f32_split(a);
-    let (sign_b, mut significand_b, power_b) = f32_split(b);
+    let split = |bits| {
+        if preserve_subnormals && f32_subnormal(bits) {
+            (
+                bits & 0x8000_0000 != 0,
+                u128::from(bits & 0x007f_ffff),
+                -149,
+            )
+        } else {
+            f32_split(bits)
+        }
+    };
+    let (sign_a, mut significand_a, power_a) = split(a);
+    let (sign_b, mut significand_b, power_b) = split(b);
     if significand_a == 0 && significand_b == 0 {
         // Only -0 + -0 is -0 under round to nearest.
         return Some(a & b);
@@ -1949,7 +2110,25 @@ fn f32_add(a: u32, b: u32) -> Option<u32> {
         // An exact cancellation is +0 under round to nearest.
         return Some(0);
     }
-    f32_round(sum < 0, sum.unsigned_abs(), power)
+    let magnitude = sum.unsigned_abs();
+    f32_round(sum < 0, magnitude, power).or_else(|| {
+        // Binary32 addition has an exact subnormal result when the sum is
+        // below the smallest normal: both inputs are multiples of 2^-149.
+        preserve_subnormals.then(|| {
+            let sign = u32::from(sum < 0) << 31;
+            sign | (magnitude << (power + 149)) as u32
+        })
+    })
+}
+
+fn lds_f32_add(old: u32, operand: u32) -> u32 {
+    if f32_nan(old) {
+        return old | 0x0040_0000;
+    }
+    if f32_nan(operand) {
+        return operand | 0x0040_0000;
+    }
+    f32_add(old, operand, true).unwrap_or(0xffc0_0000)
 }
 
 /// Guide 12.12 V_MED3_F32. Quiet NaNs take the MIN3 branch through the
@@ -2902,6 +3081,18 @@ pub fn execute(code: &[u8], input: &[u32]) -> Result<Vec<u32>, ReferenceError> {
                     "store outside synthetic binding ABI",
                 ));
             }
+            Op::TypedLoad { resource, .. } if resource != 0 => {
+                return Err(error(
+                    instruction.offset,
+                    "typed load outside synthetic binding ABI",
+                ));
+            }
+            Op::TypedStore { resource, .. } if resource != 4 => {
+                return Err(error(
+                    instruction.offset,
+                    "typed store outside synthetic binding ABI",
+                ));
+            }
             Op::AtomicAdd { resource, .. } | Op::AtomicCmpSwap { resource, .. }
                 if resource != 4 =>
             {
@@ -2934,7 +3125,12 @@ pub fn execute(code: &[u8], input: &[u32]) -> Result<Vec<u32>, ReferenceError> {
     let uses_mubuf = program.iter().any(|instruction| {
         matches!(
             instruction.op,
-            Op::Load { .. } | Op::Store { .. } | Op::AtomicAdd { .. } | Op::AtomicCmpSwap { .. }
+            Op::Load { .. }
+                | Op::Store { .. }
+                | Op::TypedLoad { .. }
+                | Op::TypedStore { .. }
+                | Op::AtomicAdd { .. }
+                | Op::AtomicCmpSwap { .. }
         )
     });
     if uses_flat
@@ -3093,19 +3289,87 @@ pub fn decode(code: &[u8]) -> Result<Vec<DecodedInstruction>, ReferenceError> {
     while let Some(bytes) = code.get(offset..).filter(|bytes| !bytes.is_empty()) {
         if bytes.len() < 8
             && bytes.len() >= 4
-            && matches!(
-                u32::from_le_bytes(bytes[..4].try_into().unwrap()) & 0xfffc_0000,
-                0xe020_0000
-                    | 0xe024_0000
-                    | 0xe028_0000
-                    | 0xe02c_0000
-                    | 0xe030_0000
-                    | 0xe060_0000
-                    | 0xe068_0000
-                    | 0xe070_0000
-            )
+            && (((u32::from_le_bytes(bytes[..4].try_into().unwrap()) & 0xfc00_0000) == 0xe800_0000)
+                || matches!(
+                    u32::from_le_bytes(bytes[..4].try_into().unwrap()) & 0xfffc_0000,
+                    0xe020_0000
+                        | 0xe024_0000
+                        | 0xe028_0000
+                        | 0xe02c_0000
+                        | 0xe030_0000
+                        | 0xe060_0000
+                        | 0xe068_0000
+                        | 0xe070_0000
+                ))
         {
             return Err(error(offset, "truncated buffer instruction"));
+        }
+        if bytes.len() >= 8 {
+            let first = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+            if first & 0xfc00_0000 == 0xe800_0000 {
+                let second = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+                let opcode = ((first >> 16) & 7) | (((second >> 21) & 1) << 3);
+                let format = (first >> 19) & 0x7f;
+                let components = match opcode & 3 {
+                    0 => 1,
+                    1 => 2,
+                    3 => 4,
+                    _ => 0,
+                };
+                let conversion = match (components, format) {
+                    (1, 20..=22) | (2, 62..=64) | (4, 75..=77) => TypedBufferConversion::Identity,
+                    (2, 23) => TypedBufferConversion::Unorm16,
+                    (2, 24) => TypedBufferConversion::Snorm16,
+                    (4, 56) => TypedBufferConversion::Unorm8,
+                    (4, 57) => TypedBufferConversion::Snorm8,
+                    (4, 65) => TypedBufferConversion::Unorm16,
+                    (4, 66) => TypedBufferConversion::Snorm16,
+                    _ => return Err(error(offset, "unsupported MTBUF buffer format")),
+                };
+                if opcode >= 8
+                    || matches!(opcode, 2 | 6)
+                    || first & 0xffff != 1 << 13
+                    || second & 0xffe0_0000 != 0x8000_0000
+                {
+                    return Err(error(offset, "unsupported MTBUF typed-buffer form"));
+                }
+                let index = bytes[4];
+                let data = bytes[5];
+                let resource = bytes[6] * 4;
+                if resource > 102
+                    || !data.is_multiple_of(components)
+                    || data.checked_add(components - 1).is_none()
+                {
+                    return Err(error(offset, "unsupported MTBUF register operands"));
+                }
+                let memory_words = components * conversion.bits() / 32;
+                let op = if opcode < 4 {
+                    Op::TypedLoad {
+                        data,
+                        index,
+                        resource,
+                        components,
+                        memory_words,
+                        conversion,
+                    }
+                } else {
+                    Op::TypedStore {
+                        data,
+                        index,
+                        resource,
+                        components,
+                        memory_words,
+                        conversion,
+                    }
+                };
+                program.push(DecodedInstruction {
+                    offset,
+                    byte_len: 8,
+                    op,
+                });
+                offset += 8;
+                continue;
+            }
         }
         let (op, length) = match bytes {
             [
@@ -3373,7 +3637,7 @@ pub fn decode(code: &[u8]) -> Result<Vec<DecodedInstruction>, ReferenceError> {
             [
                 source,
                 3,
-                destination @ (0x80..=0xeb | 0xfe..=0xff),
+                destination @ (0x80..=0xeb | 0xfc | 0xfe..=0xff),
                 0xbe,
                 tail @ ..,
             ] => {
@@ -4397,12 +4661,38 @@ pub fn decode(code: &[u8]) -> Result<Vec<DecodedInstruction>, ReferenceError> {
                 let opcode = ((op_hi & 3) << 6) | (op_lo >> 2);
                 let combined = u16::from_le_bytes([*offset0, *offset1]);
                 let op = match opcode {
-                    12 | 16 | 44 | 45 | 48
+                    53 if *data0 == 0 && *data1 == 0 => {
+                        if combined >> 13 == 6 && combined % 32 != 0 {
+                            return Err(error(offset, "unsupported masked DS_SWIZZLE rotate"));
+                        }
+                        Op::DataShareSwizzle {
+                            dst: *vdst,
+                            data: *addr,
+                            pattern: combined,
+                        }
+                    }
+                    178 | 179 if *data1 == 0 => Op::DataSharePermute {
+                        dst: *vdst,
+                        addr: *addr,
+                        data0: *data0,
+                        offset: combined,
+                        scatter: opcode == 178,
+                    },
+                    176 if *addr == 0 && *data1 == 0 && *vdst == 0 => Op::DataShareWriteAddTid {
+                        data0: *data0,
+                        offset: combined,
+                    },
+                    177 if *addr == 0 && *data0 == 0 && *data1 == 0 => Op::DataShareReadAddTid {
+                        dst: *vdst,
+                        offset: combined,
+                    },
+                    12 | 16 | 17 | 44 | 45 | 48 | 49
                         if (opcode != 45 || *data1 == 0) && (opcode >= 44 || *vdst == 0) =>
                     {
                         let op = match opcode {
                             12 | 44 => DataShareExchangeOp::MaskedOr,
                             16 | 48 => DataShareExchangeOp::CompareStore,
+                            17 | 49 => DataShareExchangeOp::CompareStoreF32,
                             _ => DataShareExchangeOp::Exchange,
                         };
                         Op::DataShareAtomicExchange {
@@ -4463,6 +4753,14 @@ pub fn decode(code: &[u8]) -> Result<Vec<DecodedInstruction>, ReferenceError> {
                         data0: *data0,
                         offset: combined,
                     },
+                    21 | 85 if *data1 == 0 && (opcode == 85 || *vdst == 0) => {
+                        Op::DataShareAtomicAddF32 {
+                            dst: (opcode == 85).then_some(*vdst),
+                            addr: *addr,
+                            data0: *data0,
+                            offset: combined,
+                        }
+                    }
                     13 => Op::DataShareWrite {
                         addr: *addr,
                         data0: *data0,
@@ -4479,6 +4777,16 @@ pub fn decode(code: &[u8]) -> Result<Vec<DecodedInstruction>, ReferenceError> {
                         data0: *data0,
                         offset: combined,
                         width: DataShareWriteWidth::Halfword,
+                    },
+                    160 | 161 if *data1 == 0 && *vdst == 0 => Op::DataShareWriteD16High {
+                        addr: *addr,
+                        data0: *data0,
+                        offset: combined,
+                        width: if opcode == 160 {
+                            DataShareWriteWidth::Byte
+                        } else {
+                            DataShareWriteWidth::Halfword
+                        },
                     },
                     14 | 15 if opcode == 14 || *vdst == 0 => Op::DataShareWrite2 {
                         addr: *addr,
@@ -4519,6 +4827,18 @@ pub fn decode(code: &[u8]) -> Result<Vec<DecodedInstruction>, ReferenceError> {
                             },
                         }
                     }
+                    162..=167 if *data0 == 0 && *data1 == 0 => Op::DataShareReadD16 {
+                        dst: *vdst,
+                        addr: *addr,
+                        offset: combined,
+                        width: match opcode {
+                            162 | 163 => DataShareReadWidth::U8,
+                            164 | 165 => DataShareReadWidth::I8,
+                            166 | 167 => DataShareReadWidth::U16,
+                            _ => unreachable!(),
+                        },
+                        high: opcode & 1 != 0,
+                    },
                     46 | 47 if *vdst != u8::MAX => Op::DataShareAtomicExchange2 {
                         dst: *vdst,
                         addr: *addr,
@@ -4832,6 +5152,7 @@ fn vector_alu(op: VectorAlu, a: u32, b: u32) -> u32 {
 
 const VCC_LO: usize = 106;
 const VCC_HI: usize = 107;
+const M0: usize = 124;
 const EXEC_LO: usize = 126;
 
 /// Translates a byte address in the bounded 1024-byte LDS allocation. Guide
@@ -4938,6 +5259,56 @@ fn ds_wide_index(address: u64, dwords: u8, offset: usize) -> Result<Option<usize
     Ok(index)
 }
 
+fn ds_addtid_base(
+    m0: Option<u32>,
+    dynamic_m0: bool,
+    immediate: u16,
+    offset: usize,
+) -> Result<u64, ReferenceError> {
+    let m0 = m0
+        .filter(|_| !dynamic_m0)
+        .ok_or_else(|| error(offset, "LDS ADDTID requires a statically known M0"))?;
+    let m0_base = u64::from(m0 as u16);
+    if m0_base & 3 != 0 {
+        return Err(error(offset, "LDS ADDTID requires aligned M0"));
+    }
+    let base = m0_base + u64::from(immediate);
+    if base & 3 != 0 || base + 127 >= 1024 {
+        return Err(error(
+            offset,
+            "unaligned or out-of-range LDS ADDTID address",
+        ));
+    }
+    Ok(base)
+}
+
+fn swizzle_source_lane(lane: usize, pattern: u16) -> usize {
+    let pattern = usize::from(pattern);
+    match pattern {
+        0..=0x7fff => {
+            let and_mask = pattern & 31;
+            let or_mask = (pattern >> 5) & 31;
+            let xor_mask = (pattern >> 10) & 31;
+            ((lane & and_mask) | or_mask) ^ xor_mask
+        }
+        0x8000..=0xbfff => (lane & 28) + ((pattern >> ((lane % 4) * 2)) & 3),
+        0xc000..=0xdfff => {
+            let count = (pattern >> 5) & 31;
+            let rotated = if pattern & 0x400 == 0 {
+                lane + count
+            } else {
+                lane + 32 - count
+            };
+            rotated % 32
+        }
+        _ => {
+            let mask = pattern & 31;
+            let reverse_five = ((lane as u8).reverse_bits() >> 3) as usize;
+            (reverse_five >> mask.count_ones()) | (lane & mask)
+        }
+    }
+}
+
 fn ds_write(
     lds: &mut [u32; 256],
     writes: &mut [bool; 256],
@@ -4982,6 +5353,7 @@ fn uses_indexed_buffer_memory(program: &[DecodedInstruction]) -> bool {
     program.iter().any(|instruction| match instruction.op {
         Op::Load { index, width, .. } if index != 0 || load_dword_span(width) != 1 => true,
         Op::Store { index, width, .. } if index != 0 || store_dword_span(width) != 1 => true,
+        Op::TypedLoad { .. } | Op::TypedStore { .. } => true,
         Op::AtomicAdd { .. } | Op::AtomicCmpSwap { .. } => true,
         _ => false,
     })
@@ -5063,6 +5435,36 @@ impl OutputProof {
         Ok(())
     }
 
+    fn write_scaled(
+        &mut self,
+        index: u8,
+        memory_words: u8,
+        offset: usize,
+    ) -> Result<(), ReferenceError> {
+        let range = self.registers[usize::from(index)].ok_or_else(|| {
+            error(
+                offset,
+                "output index is not a provably affine lane expression",
+            )
+        })?;
+        // The affine record index has already been proven not to wrap in u32.
+        // Its memory footprint is wider and may exceed the bounded buffer.
+        let width = u64::from(memory_words);
+        let step = u64::from(range.last - range.first) / (MAX_INPUT_WORDS as u64 - 1) * width;
+        if step < width {
+            return Err(error(offset, "output lanes are not statically disjoint"));
+        }
+        for lane in 0..MAX_INPUT_WORDS as u64 {
+            let start = u64::from(range.first) * width + lane * step;
+            for word in 0..width {
+                if !self.written.insert(start + word) {
+                    return Err(error(offset, "overlapping output memory writes"));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn prove_flat(
         &self,
         addr: u8,
@@ -5123,6 +5525,8 @@ impl OutputProof {
                 op,
                 Op::Load { .. }
                     | Op::Store { .. }
+                    | Op::TypedLoad { .. }
+                    | Op::TypedStore { .. }
                     | Op::FlatLoad { .. }
                     | Op::FlatStore { .. }
                     | Op::ScratchLoad { .. }
@@ -5143,6 +5547,19 @@ impl OutputProof {
         let (dst, proven) = match op {
             Op::Store { index, width, .. } => {
                 return self.write(index, store_dword_span(width), offset);
+            }
+            Op::TypedStore {
+                index,
+                memory_words,
+                ..
+            } => {
+                return self.write_scaled(index, memory_words, offset);
+            }
+            Op::TypedLoad {
+                data, components, ..
+            } => {
+                self.clear(data, usize::from(components));
+                return Ok(());
             }
             Op::FlatLoad { data, addr, dwords } => {
                 self.prove_flat(addr, dwords, false, offset)?;
@@ -5182,8 +5599,13 @@ impl OutputProof {
                 return Ok(());
             }
             Op::DataShareReadNarrow { dst, .. }
+            | Op::DataShareReadD16 { dst, .. }
             | Op::DataShareRead { dst, .. }
+            | Op::DataShareReadAddTid { dst, .. }
+            | Op::DataSharePermute { dst, .. }
+            | Op::DataShareSwizzle { dst, .. }
             | Op::DataShareAtomicAddReturn { dst, .. }
+            | Op::DataShareAtomicAddF32 { dst: Some(dst), .. }
             | Op::DataShareAtomicBitwise { dst: Some(dst), .. }
             | Op::DataShareAtomicMinMax { dst: Some(dst), .. }
             | Op::DataShareAtomicArithmetic { dst: Some(dst), .. }
@@ -5397,11 +5819,17 @@ fn execute_wave(
                     | Op::ImageLoad { .. }
                     | Op::ImageStore { .. }
                     | Op::DataShareWrite { .. }
+                    | Op::DataShareWriteAddTid { .. }
+                    | Op::DataSharePermute { .. }
+                    | Op::DataShareSwizzle { .. }
+                    | Op::DataShareReadAddTid { .. }
                     | Op::DataShareWriteNarrow { .. }
+                    | Op::DataShareWriteD16High { .. }
                     | Op::DataShareWrite2 { .. }
                     | Op::DataShareWriteWide { .. }
                     | Op::DataShareWrite2Wide { .. }
                     | Op::DataShareReadNarrow { .. }
+                    | Op::DataShareReadD16 { .. }
                     | Op::DataShareRead { .. }
                     | Op::DataShareRead2 { .. }
                     | Op::DataShareReadWide { .. }
@@ -5409,6 +5837,7 @@ fn execute_wave(
                     | Op::DataShareAtomicExchange2 { .. }
                     | Op::DataShareAtomicAdd { .. }
                     | Op::DataShareAtomicAddReturn { .. }
+                    | Op::DataShareAtomicAddF32 { .. }
                     | Op::DataShareAtomicBitwise { .. }
                     | Op::DataShareAtomicMinMax { .. }
                     | Op::DataShareAtomicArithmetic { .. }
@@ -5642,15 +6071,28 @@ fn execute_wave(
         };
         // Lanes that execute a vector ALU instruction under the current EXEC.
         let executes = |lane: usize| exec & (1 << lane) != 0;
+        if exec == 0
+            && matches!(
+                op,
+                Op::DataSharePermute { .. } | Op::DataShareSwizzle { .. }
+            )
+        {
+            continue;
+        }
         let ds_returning = matches!(
             op,
             Op::DataShareReadNarrow { .. }
+                | Op::DataShareReadD16 { .. }
                 | Op::DataShareRead { .. }
+                | Op::DataShareReadAddTid { .. }
+                | Op::DataSharePermute { .. }
+                | Op::DataShareSwizzle { .. }
                 | Op::DataShareRead2 { .. }
                 | Op::DataShareReadWide { .. }
                 | Op::DataShareRead2Wide { .. }
                 | Op::DataShareAtomicExchange2 { .. }
                 | Op::DataShareAtomicAddReturn { .. }
+                | Op::DataShareAtomicAddF32 { dst: Some(_), .. }
                 | Op::DataShareAtomicBitwise { dst: Some(_), .. }
                 | Op::DataShareAtomicMinMax { dst: Some(_), .. }
                 | Op::DataShareAtomicArithmetic { dst: Some(_), .. }
@@ -5660,9 +6102,14 @@ fn execute_wave(
             let (dst, width) = match op {
                 Op::DataShareReadWide { dst, dwords, .. } => (dst, usize::from(dwords)),
                 Op::DataShareRead2Wide { dst, .. } => (dst, 4),
-                Op::DataShareReadNarrow { dst, .. } => (dst, 1),
+                Op::DataShareReadNarrow { dst, .. }
+                | Op::DataShareReadD16 { dst, .. }
+                | Op::DataShareReadAddTid { dst, .. } => (dst, 1),
                 Op::DataShareRead { dst, .. }
+                | Op::DataSharePermute { dst, .. }
+                | Op::DataShareSwizzle { dst, .. }
                 | Op::DataShareAtomicAddReturn { dst, .. }
+                | Op::DataShareAtomicAddF32 { dst: Some(dst), .. }
                 | Op::DataShareAtomicBitwise { dst: Some(dst), .. }
                 | Op::DataShareAtomicMinMax { dst: Some(dst), .. }
                 | Op::DataShareAtomicArithmetic { dst: Some(dst), .. }
@@ -5724,11 +6171,15 @@ fn execute_wave(
                     return Err(error(offset, "vector memory requires full Wave32 EXEC"));
                 }
                 Op::DataShareWrite { .. }
+                | Op::DataShareWriteAddTid { .. }
+                | Op::DataShareReadAddTid { .. }
                 | Op::DataShareWriteNarrow { .. }
+                | Op::DataShareWriteD16High { .. }
                 | Op::DataShareWrite2 { .. }
                 | Op::DataShareWriteWide { .. }
                 | Op::DataShareWrite2Wide { .. }
                 | Op::DataShareReadNarrow { .. }
+                | Op::DataShareReadD16 { .. }
                 | Op::DataShareRead { .. }
                 | Op::DataShareRead2 { .. }
                 | Op::DataShareReadWide { .. }
@@ -5736,6 +6187,7 @@ fn execute_wave(
                 | Op::DataShareAtomicExchange2 { .. }
                 | Op::DataShareAtomicAdd { .. }
                 | Op::DataShareAtomicAddReturn { .. }
+                | Op::DataShareAtomicAddF32 { .. }
                 | Op::DataShareAtomicBitwise { .. }
                 | Op::DataShareAtomicMinMax { .. }
                 | Op::DataShareAtomicArithmetic { .. }
@@ -5828,6 +6280,50 @@ fn execute_wave(
                         let slot = word.and_then(|word| word.checked_add(usize::from(component)));
                         let raw = slot.and_then(|slot| buffer.get(slot)).copied().unwrap_or(0);
                         writes.push((lane, dst + component, load_subword(width, raw)));
+                    }
+                }
+                pending_read = Some(PendingVmem { writes });
+            }
+            Op::TypedLoad {
+                data: dst,
+                index,
+                components,
+                memory_words,
+                conversion,
+                ..
+            } => {
+                if dst == 0 || pending_read.is_some() {
+                    return Err(error(
+                        offset,
+                        "invalid load destination or overlapping load",
+                    ));
+                }
+                let mut writes = Vec::new();
+                for lane in 0..lanes {
+                    let index_value = if index == 0 {
+                        (wave_start + lane) as u32
+                    } else {
+                        read(lane, index)?
+                    };
+                    let base = u64::from(index_value) * u64::from(memory_words);
+                    let in_range = base + u64::from(memory_words) <= buffer.len() as u64;
+                    for component in 0..components {
+                        let component_bits = u32::from(conversion.bits());
+                        let bit_offset = u32::from(component) * component_bits;
+                        let word_index = u64::from(bit_offset / 32);
+                        let shift = bit_offset % 32;
+                        let raw = if in_range {
+                            let word = buffer[(base + word_index) as usize];
+                            if conversion == TypedBufferConversion::Identity {
+                                word
+                            } else {
+                                let mask = (1_u32 << component_bits) - 1;
+                                (word >> shift) & mask
+                            }
+                        } else {
+                            0
+                        };
+                        writes.push((lane, dst + component, load_typed_component(conversion, raw)));
                     }
                 }
                 pending_read = Some(PendingVmem { writes });
@@ -6052,6 +6548,54 @@ fn execute_wave(
                     store_executed[lane] = true;
                 }
             }
+            Op::TypedStore {
+                data: src,
+                index,
+                components,
+                memory_words,
+                conversion,
+                ..
+            } => {
+                for lane in 0..lanes {
+                    if store_executed[lane] {
+                        return Err(error(offset, "multiple writes to the output"));
+                    }
+                    let index_value = if index == 0 {
+                        (wave_start + lane) as u32
+                    } else {
+                        read(lane, index)?
+                    };
+                    let base = u64::from(index_value) * u64::from(memory_words);
+                    let in_range = base + u64::from(memory_words) <= memory.len() as u64;
+                    // Every supported record covers a whole number of dwords.
+                    // Pack the low component first without touching memory until
+                    // the entire record has been checked.
+                    let mut packed = [0_u32; 4];
+                    let component_bits = u32::from(conversion.bits());
+                    for component in 0..components {
+                        let value = read(lane, src + component)?;
+                        let converted = store_typed_component(conversion, value);
+                        let bit_offset = u32::from(component) * component_bits;
+                        let word_index = (bit_offset / 32) as usize;
+                        let shift = bit_offset % 32;
+                        packed[word_index] |= converted << shift;
+                    }
+                    if in_range {
+                        let base = base as usize;
+                        let count = usize::from(memory_words);
+                        let words = base..base + count;
+                        if normal_writes[words.clone()].iter().any(|written| *written)
+                            || atomic_writes[words.clone()].iter().any(|written| *written)
+                        {
+                            return Err(error(offset, "overlapping output memory writes"));
+                        }
+                        normal_writes[words.clone()].fill(true);
+                        memory[words].copy_from_slice(&packed[..count]);
+                    }
+                    pending_write[lane] = true;
+                    store_executed[lane] = true;
+                }
+            }
             Op::WaitRead => {
                 if let Some(pending) = pending_read.take() {
                     for (lane, dst, value) in pending.writes {
@@ -6175,16 +6719,34 @@ fn execute_wave(
                     ds_write(&mut lds, &mut writes, u64::from(address), value, offset)?;
                 }
             }
+            Op::DataShareWriteAddTid {
+                data0,
+                offset: immediate,
+            } => {
+                let base = ds_addtid_base(scalars[M0], scalar_dynamic[M0], immediate, offset)?;
+                let mut writes = [false; 256];
+                for lane in 0..lanes {
+                    let value = read(lane, data0)?;
+                    ds_write(&mut lds, &mut writes, base + 4 * lane as u64, value, offset)?;
+                }
+            }
             Op::DataShareWriteNarrow {
                 addr,
                 data0,
                 offset: immediate,
                 width,
+            }
+            | Op::DataShareWriteD16High {
+                addr,
+                data0,
+                offset: immediate,
+                width,
             } => {
+                let high = matches!(op, Op::DataShareWriteD16High { .. });
                 let mut occupied = [false; 1024];
                 for lane in (0..lanes).filter(|&lane| executes(lane)) {
                     let base = u64::from(read(lane, addr)?) + u64::from(immediate);
-                    let value = read(lane, data0)?;
+                    let value = read(lane, data0)? >> if high { 16 } else { 0 };
                     let width_bytes: u64 = match width {
                         DataShareWriteWidth::Byte => 1,
                         DataShareWriteWidth::Halfword => 2,
@@ -6280,11 +6842,66 @@ fn execute_wave(
                     }
                 }
             }
+            Op::DataSharePermute { dst, .. } | Op::DataShareSwizzle { dst, .. } => {
+                let (address, data, immediate, scatter) = match op {
+                    Op::DataSharePermute {
+                        addr,
+                        data0,
+                        offset,
+                        scatter,
+                        ..
+                    } => (Some(addr), data0, offset, scatter),
+                    Op::DataShareSwizzle { data, pattern, .. } => (None, data, pattern, false),
+                    _ => unreachable!(),
+                };
+                let mut payloads = [0; 32];
+                let mut selectors = [0; 32];
+                let mut scattered = [0; 32];
+                for lane in (0..lanes).filter(|&lane| executes(lane)) {
+                    payloads[lane] = read(lane, data)?;
+                    selectors[lane] = if let Some(addr) = address {
+                        let effective = read(lane, addr)?.wrapping_add(u32::from(immediate));
+                        ((effective >> 2) & 31) as usize
+                    } else {
+                        swizzle_source_lane(lane, immediate)
+                    };
+                    // Resolve ties deterministically to a sender. The synthetic
+                    // policy uses the highest lane number in the wave.
+                    scattered[selectors[lane]] = payloads[lane];
+                }
+                for (lane, result) in results.iter_mut().enumerate() {
+                    let value = if !executes(lane) {
+                        read(lane, dst)?
+                    } else if scatter {
+                        scattered[lane]
+                    } else {
+                        payloads[selectors[lane]]
+                    };
+                    *result = Some((dst, value));
+                }
+            }
+            Op::DataShareReadAddTid {
+                dst,
+                offset: immediate,
+            } => {
+                let base = ds_addtid_base(scalars[M0], scalar_dynamic[M0], immediate, offset)?;
+                for (lane, result) in results.iter_mut().enumerate() {
+                    let address = base + 4 * lane as u64;
+                    *result = Some((dst, ds_read(&lds, address, offset)?));
+                }
+            }
             Op::DataShareReadNarrow {
                 dst,
                 addr,
                 offset: immediate,
                 width,
+            }
+            | Op::DataShareReadD16 {
+                dst,
+                addr,
+                offset: immediate,
+                width,
+                ..
             } => {
                 for lane in (0..lanes).filter(|&lane| executes(lane)) {
                     let address = u64::from(read(lane, addr)?) + u64::from(immediate);
@@ -6314,6 +6931,13 @@ fn execute_wave(
                                 (((word >> byte_shift) & 0xffff) as u16) as i16 as i32 as u32
                             }
                         }
+                    };
+                    let value = if let Op::DataShareReadD16 { high, .. } = op {
+                        let shift = if high { 16 } else { 0 };
+                        let previous = read(lane, dst)?;
+                        (previous & !(0xffffu32 << shift)) | ((value & 0xffff) << shift)
+                    } else {
+                        value
                     };
                     results[lane] = Some((dst, value));
                 }
@@ -6453,7 +7077,13 @@ fn execute_wave(
                     results[lane] = Some((dst, old));
                 }
             }
-            Op::DataShareAtomicBitwise {
+            Op::DataShareAtomicAddF32 {
+                dst,
+                addr,
+                data0,
+                offset: immediate,
+            }
+            | Op::DataShareAtomicBitwise {
                 dst,
                 addr,
                 data0,
@@ -6491,6 +7121,7 @@ fn execute_wave(
                         _ => None,
                     };
                     let old = apply_lds_atomic(&mut lds, address, immediate, |word| match op {
+                        Op::DataShareAtomicAddF32 { .. } => lds_f32_add(word, operand),
                         Op::DataShareAtomicBitwise { op, .. } => match op {
                             DataShareBitwiseOp::And => word & operand,
                             DataShareBitwiseOp::Or => word | operand,
@@ -6507,7 +7138,15 @@ fn execute_wave(
                             DataShareExchangeOp::CompareStore if word == operand => {
                                 second.expect("CMPST has DATA1")
                             }
-                            DataShareExchangeOp::CompareStore => word,
+                            DataShareExchangeOp::CompareStoreF32
+                                if !f32_nan(word)
+                                    && !f32_nan(operand)
+                                    && (word == operand || (word | operand) & 0x7fff_ffff == 0) =>
+                            {
+                                second.expect("CMPST F32 has DATA1")
+                            }
+                            DataShareExchangeOp::CompareStore
+                            | DataShareExchangeOp::CompareStoreF32 => word,
                             DataShareExchangeOp::Exchange => operand,
                         },
                         _ => unreachable!("only DS dword atomics reach this branch"),
