@@ -27,6 +27,10 @@ name = "gfx1030_identify"
 harness = false
 
 [[bench]]
+name = "pipeline_cache"
+harness = false
+
+[[bench]]
 name = "frame_multipass"
 harness = false
 

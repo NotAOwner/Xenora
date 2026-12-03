@@ -23,6 +23,8 @@ use objc2_metal::{
     MTLTextureUsage, MTLViewport,
 };
 
+use crate::cache_key::{AttachmentKey, BindingLayout, PipelineKey, ShaderIdentity, Specialization};
+
 use super::{
     DepthState, MetalError, NativeCompute, compile_options, complete_command, find_function,
     validate_source,
@@ -335,7 +337,12 @@ impl NativeCompute {
         pixels: usize,
     ) -> Result<Vec<f32>, MetalError> {
         autoreleasepool(|_| {
-            let (pipeline, _, _) = self.prepare_compute_pipeline(DEPTH_READBACK, "read_depth")?;
+            let depth_layout = BindingLayout::empty()
+                .with_texture(0)?
+                .with_buffer(1)?
+                .with_buffer(2)?;
+            let (pipeline, _, _) =
+                self.prepare_compute_pipeline(DEPTH_READBACK, "read_depth", depth_layout)?;
             let byte_len = pixels
                 .checked_mul(4)
                 .ok_or_else(|| MetalError::new("depth readback", "output byte length overflow"))?;
@@ -396,46 +403,51 @@ impl NativeCompute {
         vertex: &ProtocolObject<dyn objc2_metal::MTLFunction>,
         fragment: &ProtocolObject<dyn objc2_metal::MTLFunction>,
     ) -> Result<Retained<ProtocolObject<dyn MTLRenderPipelineState>>, MetalError> {
-        let descriptor = MTLRenderPipelineDescriptor::new();
-        descriptor.setVertexFunction(Some(vertex));
-        descriptor.setFragmentFunction(Some(fragment));
-        for (index, target) in pass.color_targets.iter().enumerate() {
-            // SAFETY: target count is bounded at four; these slots are valid.
-            unsafe {
-                descriptor
-                    .colorAttachments()
-                    .objectAtIndexedSubscript(index)
+        let key = graphics_pipeline_key(pass)?;
+        self.cached_render_pipeline(key, pass.source, pass.entries, || {
+            let descriptor = MTLRenderPipelineDescriptor::new();
+            descriptor.setVertexFunction(Some(vertex));
+            descriptor.setFragmentFunction(Some(fragment));
+            for (index, target) in pass.color_targets.iter().enumerate() {
+                // SAFETY: target count is bounded at four; these slots are valid.
+                unsafe {
+                    descriptor
+                        .colorAttachments()
+                        .objectAtIndexedSubscript(index)
+                }
+                .setPixelFormat(target.format.metal());
             }
-            .setPixelFormat(target.format.metal());
-        }
-        descriptor.setDepthAttachmentPixelFormat(if pass.clear_depth.is_some() {
-            DEPTH_FORMAT
-        } else {
-            MTLPixelFormat::Invalid
-        });
-        let mut reflection: Option<Retained<MTLAutoreleasedRenderPipelineReflection>> = None;
-        let pipeline = self
-            .device
-            .newRenderPipelineStateWithDescriptor_options_reflection_error(
-                &descriptor,
-                MTLPipelineOption::BindingInfo,
-                Some(&mut reflection),
-            )
-            .map_err(|error| {
+            descriptor.setDepthAttachmentPixelFormat(if pass.clear_depth.is_some() {
+                DEPTH_FORMAT
+            } else {
+                MTLPixelFormat::Invalid
+            });
+            // The key holds the exact bound slots, so a cached pipeline has
+            // already passed this reflection check for an equal layout.
+            let mut reflection: Option<Retained<MTLAutoreleasedRenderPipelineReflection>> = None;
+            let pipeline = self
+                .device
+                .newRenderPipelineStateWithDescriptor_options_reflection_error(
+                    &descriptor,
+                    MTLPipelineOption::BindingInfo,
+                    Some(&mut reflection),
+                )
+                .map_err(|error| {
+                    MetalError::new(
+                        "newRenderPipelineStateWithDescriptor",
+                        error.localizedDescription().to_string(),
+                    )
+                })?;
+            let reflection = reflection.ok_or_else(|| {
                 MetalError::new(
                     "newRenderPipelineStateWithDescriptor",
-                    error.localizedDescription().to_string(),
+                    "pipeline reflection was unavailable",
                 )
             })?;
-        let reflection = reflection.ok_or_else(|| {
-            MetalError::new(
-                "newRenderPipelineStateWithDescriptor",
-                "pipeline reflection was unavailable",
-            )
-        })?;
-        validate_reflected_bindings(pass, &reflection)?;
-        super::render::verify_render_validation(&pipeline)?;
-        Ok(pipeline)
+            validate_reflected_bindings(pass, &reflection)?;
+            super::render::verify_render_validation(&pipeline)?;
+            Ok(pipeline)
+        })
     }
 
     fn graphics_depth_state(
@@ -539,6 +551,46 @@ fn validate_stage_bindings(
         }
     }
     Ok(())
+}
+
+/// Binding-aware identity of one graphics-pass pipeline.
+///
+/// Descriptor values are deliberately absent: changing a constant buffer's
+/// bytes or a target's clear color keeps the same key. Changing an active
+/// constant slot, an attachment format or the validation mode changes it.
+fn graphics_pipeline_key(pass: &GraphicsPass<'_>) -> Result<PipelineKey, MetalError> {
+    let mut vertex_layout = BindingLayout::empty().with_buffer(VERTEX_POSITION_SLOT)?;
+    for binding in pass.vertex_constants {
+        vertex_layout = vertex_layout.with_buffer(binding.slot)?;
+    }
+    let mut fragment_layout = BindingLayout::empty();
+    for binding in pass.fragment_constants {
+        fragment_layout = fragment_layout.with_buffer(binding.slot)?;
+    }
+    let mut color_formats = [0_u16; MAX_GRAPHICS_COLOR_TARGETS];
+    for (index, target) in pass.color_targets.iter().enumerate() {
+        color_formats[index] = match target.format {
+            GraphicsColorFormat::Rgba8Unorm => 1,
+            GraphicsColorFormat::Rgba16Float => 2,
+        };
+    }
+    Ok(PipelineKey::render(
+        (
+            ShaderIdentity::new(pass.source, pass.entries[0]),
+            vertex_layout,
+        ),
+        (
+            ShaderIdentity::new(pass.source, pass.entries[1]),
+            fragment_layout,
+        ),
+        Specialization::current(crate::archive::current_shader_validation()),
+        AttachmentKey {
+            color_formats,
+            color_count: pass.color_targets.len() as u8,
+            depth_format: u16::from(pass.clear_depth.is_some()),
+            sample_count: 1,
+        },
+    ))
 }
 
 impl GraphicsPass<'_> {
