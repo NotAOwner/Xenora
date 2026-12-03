@@ -3568,6 +3568,27 @@ or a performance claim.
   with `waitUntilCompleted` so host and GPU accesses are cleanly ordered without
   staging copies or readback blits. Asynchronous guest-timeline pipelining and
   arbitrary caller-owned raw pointer borrowing remain outside this interface.
+- `NativeBuffer` is the non-zero-copy counterpart: a device-allocated shared
+  `MTLBuffer` of exactly 1..=`MAX_UMA_BUFFER_BYTES` bytes with checked
+  `write_words`/`read_words` helpers. It exists for bounded host-visible churn
+  and differential benchmarks; it makes no zero-copy claim.
+
+### Local memory-path and detiling observations
+
+- The `memory_compare` benchmark (Apple M1 Max, macOS 27.2.1, Xcode 27.2,
+  Metal validation off, lightly loaded host) timed rounds of 16 allocations of
+  64 KiB, each written, read back and compared, over 30 samples after three
+  warm-up rounds, in two runs. Round medians were 0.098 ms for placement
+  `HeapArena` sub-allocation (about 10,200 MiB/s of payload), 0.111 to
+  0.113 ms for `UmaSharedBuffer` (about 8,900 MiB/s) and 0.248 to 0.249 ms for
+  raw device `NativeBuffer` churn (about 4,000 MiB/s). These are host round
+  times, not GPU time.
+- The same benchmark compared 512×512 RDNA 2 tiled BC1 and BC7 detiling
+  (16,384 blocks, 4 KiB and 64 KiB swizzles) with the independent CPU
+  `linearize_cpu` reference, asserting equal bytes. CPU medians were 0.123 to
+  0.154 ms per call and GPU `detile_tiled_bc` medians 0.352 to 0.436 ms. The
+  GPU call compiles its pipeline and creates a command buffer every time, so at
+  this size a one-shot GPU detile is slower than the CPU.
 
 ## Persistent compute pipeline binary archives (`xenora_metal::archive`)
 
