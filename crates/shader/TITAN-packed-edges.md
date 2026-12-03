@@ -29,7 +29,7 @@ Host Apple M1 Max, macOS 27.2.1, `aarch64-apple-darwin`, LLVM 23.1.6. The test e
 | `MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked --offline --target aarch64-apple-darwin -j 2 -p xenora-semantic-review --test titan_packed_edges -- --ignored --exact native_packed_edges_match_in_compute_vertex_and_pixel_stages --nocapture --test-threads=1` | 1 passed; 34 compute readbacks, 1,190 words, 132 renders and 2,112 pixel comparisons including mismatch controls |
 | `cargo clippy --locked --offline --target aarch64-apple-darwin -j 2 -p xenora-semantic-review --test titan_packed_edges -- -D warnings` | Passed |
 | `cargo fmt --all -- --check`, `git diff --check` | Passed |
-| Reassemble with native `llvm-mc -triple=amdgcn-amd-amdhsa -mcpu=gfx1030 -mattr=+wavefrontsize32 -I fixtures/rdna2 -filetype=obj`, extract `.text` using native `llvm-objcopy -O binary --only-section=.text`, compare with `cmp` | All 14 passed |
+| Reassemble with native `llvm-mc -triple=amdgcn-amd-amdhsa -mcpu=gfx1030 -mattr=+wavefrontsize32 -I fixtures/rdna2/titan-packed-edges-fixtures -filetype=obj`, extract `.text` using native `llvm-objcopy -O binary --only-section=.text`, compare with `cmp` | All 14 passed |
 | `scripts/audit/status.py --check` with Python 3.12 and `scripts/audit/dependencies.sh` | Passed |
 
 The M1 Max readback is class A local synthetic evidence. The specification-derived expectations are class B evidence within the stated desktop architecture and numerical contracts. LLVM encoding comparison is class E. Independent release acceptance remains pending. There is no measured translation-performance change, Xbox hardware verification or commercial game execution from this batch.
@@ -37,3 +37,9 @@ The M1 Max readback is class A local synthetic evidence. The specification-deriv
 ## Integration
 
 The shared fixture assembly list and stage-specific coverage records can include these witnesses once the relevant file owners coordinate integration. Until then the new originals have explicit standalone reassembly instructions. The batch leaves the shared changelog, Cargo.lock, generated documentation, decoder, references, production compiler, Metal backend and guest runtime untouched under the TITAN isolation rules.
+
+## Isolated fixture directory
+
+The original TITAN sources and checked-in binaries reside under `fixtures/rdna2/titan-packed-edges-fixtures/`. The repository’s central fixture manifest expects every direct `fixtures/rdna2/*.s`/`.bin` pair, so the dedicated subdirectory keeps the new fixtures independent of that shared list. The existing assembly audit is unchanged, and the original TITAN pairs retain the standalone native LLVM reassembly commands above.
+
+After relocation, `PYTHONDONTWRITEBYTECODE=1 python3.12 -m unittest discover -s tests/audit -p test_assemble_fixture.py` passed all three unchanged fixture-publication audit tests. Fresh native LLVM assembly of every relocated binary matched the checked-in bytes. 4 CPU tests passed; the native test remained ignored in this CPU run. The path-only follow-up changes no shader instruction bytes, production semantics or numeric expectations.

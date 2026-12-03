@@ -10,27 +10,48 @@ use xenora_shader::{
     VERTEX_ENTRY_POINT, compile, compile_graphics,
 };
 
-const ADD: &[u8] = include_bytes!("../../../fixtures/rdna2/titan-packed-edges-add-vs.bin");
-const MUL: &[u8] = include_bytes!("../../../fixtures/rdna2/titan-packed-edges-mul-vs.bin");
-const MIN: &[u8] = include_bytes!("../../../fixtures/rdna2/titan-packed-edges-min-vs.bin");
-const MAX: &[u8] = include_bytes!("../../../fixtures/rdna2/titan-packed-edges-max-vs.bin");
-const FMA: &[u8] = include_bytes!("../../../fixtures/rdna2/titan-packed-edges-fma-vs.bin");
-const ADD_SELECT_NEG: &[u8] =
-    include_bytes!("../../../fixtures/rdna2/titan-packed-edges-add-select-neg-vs.bin");
-const ADD_SELECT_CLAMP: &[u8] =
-    include_bytes!("../../../fixtures/rdna2/titan-packed-edges-add-select-clamp-vs.bin");
-const MUL_CLAMP: &[u8] =
-    include_bytes!("../../../fixtures/rdna2/titan-packed-edges-mul-clamp-vs.bin");
-const FMA_SELECT_NEG: &[u8] =
-    include_bytes!("../../../fixtures/rdna2/titan-packed-edges-fma-select-neg-vs.bin");
-const ADD_ALIAS_SRC1: &[u8] =
-    include_bytes!("../../../fixtures/rdna2/titan-packed-edges-add-alias-src1-vs.bin");
-const FMA_ALIAS_SRC2: &[u8] =
-    include_bytes!("../../../fixtures/rdna2/titan-packed-edges-fma-alias-src2-vs.bin");
-const FMA_HI_SELECT: &[u8] =
-    include_bytes!("../../../fixtures/rdna2/titan-packed-edges-fma-hi-select-vs.bin");
-const CS: &[u8] = include_bytes!("../../../fixtures/rdna2/titan-packed-edges-cs-shell.bin");
-const PS: &[u8] = include_bytes!("../../../fixtures/rdna2/titan-packed-edges-ps-shell.bin");
+const ADD: &[u8] = include_bytes!(
+    "../../../fixtures/rdna2/titan-packed-edges-fixtures/titan-packed-edges-add-vs.bin"
+);
+const MUL: &[u8] = include_bytes!(
+    "../../../fixtures/rdna2/titan-packed-edges-fixtures/titan-packed-edges-mul-vs.bin"
+);
+const MIN: &[u8] = include_bytes!(
+    "../../../fixtures/rdna2/titan-packed-edges-fixtures/titan-packed-edges-min-vs.bin"
+);
+const MAX: &[u8] = include_bytes!(
+    "../../../fixtures/rdna2/titan-packed-edges-fixtures/titan-packed-edges-max-vs.bin"
+);
+const FMA: &[u8] = include_bytes!(
+    "../../../fixtures/rdna2/titan-packed-edges-fixtures/titan-packed-edges-fma-vs.bin"
+);
+const ADD_SELECT_NEG: &[u8] = include_bytes!(
+    "../../../fixtures/rdna2/titan-packed-edges-fixtures/titan-packed-edges-add-select-neg-vs.bin"
+);
+const ADD_SELECT_CLAMP: &[u8] = include_bytes!(
+    "../../../fixtures/rdna2/titan-packed-edges-fixtures/titan-packed-edges-add-select-clamp-vs.bin"
+);
+const MUL_CLAMP: &[u8] = include_bytes!(
+    "../../../fixtures/rdna2/titan-packed-edges-fixtures/titan-packed-edges-mul-clamp-vs.bin"
+);
+const FMA_SELECT_NEG: &[u8] = include_bytes!(
+    "../../../fixtures/rdna2/titan-packed-edges-fixtures/titan-packed-edges-fma-select-neg-vs.bin"
+);
+const ADD_ALIAS_SRC1: &[u8] = include_bytes!(
+    "../../../fixtures/rdna2/titan-packed-edges-fixtures/titan-packed-edges-add-alias-src1-vs.bin"
+);
+const FMA_ALIAS_SRC2: &[u8] = include_bytes!(
+    "../../../fixtures/rdna2/titan-packed-edges-fixtures/titan-packed-edges-fma-alias-src2-vs.bin"
+);
+const FMA_HI_SELECT: &[u8] = include_bytes!(
+    "../../../fixtures/rdna2/titan-packed-edges-fixtures/titan-packed-edges-fma-hi-select-vs.bin"
+);
+const CS: &[u8] = include_bytes!(
+    "../../../fixtures/rdna2/titan-packed-edges-fixtures/titan-packed-edges-cs-shell.bin"
+);
+const PS: &[u8] = include_bytes!(
+    "../../../fixtures/rdna2/titan-packed-edges-fixtures/titan-packed-edges-ps-shell.bin"
+);
 const CONSTANT_VS: &[u8] = include_bytes!("../../../fixtures/rdna2/x9-constant-vs.bin");
 const VARYING_PS: &[u8] = include_bytes!("../../../fixtures/rdna2/x9-varying-ps.bin");
 const CS_OP: usize = 28;
