@@ -264,6 +264,16 @@ test = "cargo test --locked -p xenora-loader --features gpu-tests --test guest_t
 uncertainty = "One original guest program, a 2 by 2 R8G8B8A8 texture, one triangle and a point sampler on one Apple GPU. The deterministic software reference rasteriser and the native Metal path produced the same pixels. No console hardware was observed and no commercial-title compatibility is claimed."
 
 [[claim]]
+id = "CLAIM-GUEST-FRAME-METAL"
+class = "A"
+claim = "An original guest PE32+ program rendered three animated frames of a shadowed, instanced, mipmapped three-pass scene at 1280 by 720 through the synthetic frame pipeline, collected them with a timeline fence, and every pixel an independent ray caster could decide matched the native Metal readback within one step of 1/255."
+sources = ["crates/loader/tests/guest_frame_scene.rs", "fixtures/pe/frame-scene.c", "docs/runtime/guest-frame.md"]
+retrieved = "2026-12-02"
+architecture = "Apple M1 Max, macOS 27.2.1, macOS SDK 27.2, Rust 1.100.0, Homebrew clang 23.1.6"
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_frame_scene -- --nocapture"
+uncertainty = "One original scene and one Apple GPU. The programs are authored for a synthetic interface, undecided boundary pixels are excluded from the ray-cast comparison, and a bounded number of edge pixels may differ from the software reference. No console hardware was observed and no commercial-title compatibility is claimed."
+
+[[claim]]
 id = "CLAIM-GUEST-CPP-PATH"
 class = "A"
 claim = "An original mingw-w64 C++ guest program ran through the loader and the ARM64 dynamic binary translation at four optimisation levels, created a second guest thread, read a thread-local variable per thread, wrote and read back a file, and ended with its own exit status."

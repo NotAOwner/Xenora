@@ -18,6 +18,8 @@ exact revision and known limitations.
 
 ### Added
 
+- Added an original PE32+ 3D scene fixture for the synthetic frame pipeline (`fixtures/pe/frame-scene.c`): three animated frames of a shadow pass with indexed, instanced cubes, a shadowed mipmapped ground updated through an upload buffer, and a 1280 by 720 composite, submitted asynchronously and collected with a fence. An independent ray caster checks every decided pixel on the software reference and native Metal, and the two backends are compared pixel by pixel with a documented edge tolerance. Recorded as `guest-frame-pipeline` in the status registry; independent acceptance is pending (#2648).
+
 - The synthetic guest frame pipeline submits command lists asynchronously: `XenoraFrameExecuteAsync` signals a timeline fence when a submission is collected, `XenoraFrameWaitFence` blocks with a bounded timeout, queue signals stay ordered behind pending work, and nothing a pending submission uses can be destroyed. The native backend orders its command buffers on one Metal shared-event timeline through detachable `MetalTimeline` tickets. A `frame_multipass` benchmark times multi-pass frames only after they match the software reference (#2648).
 
 - Added a second original RTL unwind ABI guest bound through the exact `api-ms-win-core-rtlsupport-l1-1-0.dll` module. It statically imports `RtlCaptureContext`, `RtlLookupFunctionEntry` and `RtlVirtualUnwind` there and passes context capture, function lookup and one-frame virtual unwind after relocation at two image bases, while the existing Kernel32-bound witness and its bytes are preserved (#1706).
