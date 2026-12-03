@@ -422,7 +422,7 @@ pub enum Instruction {
         resource: u8,
         width: BufferStoreWidth,
     },
-    /// Typed-buffer formatted read in the tightly packed 32-bit synthetic subset.
+    /// Typed-buffer formatted read in the tightly packed typed-buffer synthetic subset.
     TypedBufferLoad {
         data: u8,
         index: u8,
@@ -430,7 +430,7 @@ pub enum Instruction {
         width: TypedBufferWidth,
         format: TypedBufferFormat,
     },
-    /// Typed-buffer formatted write in the tightly packed 32-bit synthetic subset.
+    /// Typed-buffer formatted write in the tightly packed typed-buffer synthetic subset.
     TypedBufferStore {
         data: u8,
         index: u8,
@@ -2482,17 +2482,18 @@ impl TypedBufferWidth {
         }
     }
 
-    /// Payload size in bytes for the tightly packed 32-bit formats in the
-    /// initial typed-buffer subset.
+    /// Size of the non-D16 register payload in bytes. Normalized formats may
+    /// occupy fewer memory bytes; use the format's memory word count for addressing.
     pub const fn payload_bytes(self) -> u8 {
         self.components() * 4
     }
 }
 
-/// A supported 32-bit typed-buffer memory format (AMD RDNA 2 ISA guide §8.2.8
-/// Table 47). FLOAT, UINT and SINT are bit-preserving for non-D16 32-bit
-/// memory elements; the distinction is still validated because it is part of
-/// the instruction contract.
+/// A supported typed-buffer memory format (AMD RDNA 2 ISA guide §8.2.8
+/// Table 47). The 32-bit FLOAT, UINT and SINT forms are bit-preserving for
+/// non-D16 memory elements. The normalized forms in this bounded slice use
+/// 8- or 16-bit components packed into whole dwords; narrower sub-dword
+/// records remain outside the synthetic ABI.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TypedBufferFormat {
     /// `BUF_FMT_32_UINT` (format 20).
@@ -2501,12 +2502,24 @@ pub enum TypedBufferFormat {
     Sint32,
     /// `BUF_FMT_32_FLOAT` (format 22).
     Float32,
+    /// `BUF_FMT_16_16_UNORM` (format 23).
+    Unorm16x2,
+    /// `BUF_FMT_16_16_SNORM` (format 24).
+    Snorm16x2,
+    /// `BUF_FMT_8_8_8_8_UNORM` (format 56).
+    Unorm8x4,
+    /// `BUF_FMT_8_8_8_8_SNORM` (format 57).
+    Snorm8x4,
     /// `BUF_FMT_32_32_UINT` (format 62).
     Uint32x2,
     /// `BUF_FMT_32_32_SINT` (format 63).
     Sint32x2,
     /// `BUF_FMT_32_32_FLOAT` (format 64).
     Float32x2,
+    /// `BUF_FMT_16_16_16_16_UNORM` (format 65).
+    Unorm16x4,
+    /// `BUF_FMT_16_16_16_16_SNORM` (format 66).
+    Snorm16x4,
     /// `BUF_FMT_32_32_32_32_UINT` (format 75).
     Uint32x4,
     /// `BUF_FMT_32_32_32_32_SINT` (format 76).
@@ -2516,15 +2529,21 @@ pub enum TypedBufferFormat {
 }
 
 impl TypedBufferFormat {
-    /// Decode the seven-bit MTBUF FORMAT field for the supported 32-bit subset.
+    /// Decode the seven-bit MTBUF FORMAT field for the supported subset.
     pub const fn from_field(field: u8) -> Option<Self> {
         match field {
             20 => Some(Self::Uint32),
             21 => Some(Self::Sint32),
             22 => Some(Self::Float32),
+            23 => Some(Self::Unorm16x2),
+            24 => Some(Self::Snorm16x2),
+            56 => Some(Self::Unorm8x4),
+            57 => Some(Self::Snorm8x4),
             62 => Some(Self::Uint32x2),
             63 => Some(Self::Sint32x2),
             64 => Some(Self::Float32x2),
+            65 => Some(Self::Unorm16x4),
+            66 => Some(Self::Snorm16x4),
             75 => Some(Self::Uint32x4),
             76 => Some(Self::Sint32x4),
             77 => Some(Self::Float32x4),
@@ -2536,9 +2555,53 @@ impl TypedBufferFormat {
     pub const fn components(self) -> u8 {
         match self {
             Self::Uint32 | Self::Sint32 | Self::Float32 => 1,
-            Self::Uint32x2 | Self::Sint32x2 | Self::Float32x2 => 2,
-            Self::Uint32x4 | Self::Sint32x4 | Self::Float32x4 => 4,
+            Self::Unorm16x2
+            | Self::Snorm16x2
+            | Self::Uint32x2
+            | Self::Sint32x2
+            | Self::Float32x2 => 2,
+            Self::Unorm8x4
+            | Self::Snorm8x4
+            | Self::Unorm16x4
+            | Self::Snorm16x4
+            | Self::Uint32x4
+            | Self::Sint32x4
+            | Self::Float32x4 => 4,
         }
+    }
+
+    /// Bits occupied by one memory component.
+    pub const fn component_bits(self) -> u8 {
+        match self {
+            Self::Unorm8x4 | Self::Snorm8x4 => 8,
+            Self::Unorm16x2 | Self::Snorm16x2 | Self::Unorm16x4 | Self::Snorm16x4 => 16,
+            _ => 32,
+        }
+    }
+
+    /// Whether this format uses normalized floating-point conversion.
+    pub const fn normalized(self) -> bool {
+        matches!(
+            self,
+            Self::Unorm16x2
+                | Self::Snorm16x2
+                | Self::Unorm8x4
+                | Self::Snorm8x4
+                | Self::Unorm16x4
+                | Self::Snorm16x4
+        )
+    }
+
+    /// Whether normalized conversion is signed.
+    pub const fn signed_normalized(self) -> bool {
+        matches!(self, Self::Snorm16x2 | Self::Snorm8x4 | Self::Snorm16x4)
+    }
+
+    /// Whole-dword memory words occupied by one tightly packed record. This
+    /// slice intentionally accepts only normalized layouts whose payload is a
+    /// whole number of dwords.
+    pub const fn memory_words(self) -> u8 {
+        self.components() * self.component_bits() / 32
     }
 
     /// LLVM/AMD buffer-format name.
@@ -2547,9 +2610,15 @@ impl TypedBufferFormat {
             Self::Uint32 => "BUF_FMT_32_UINT",
             Self::Sint32 => "BUF_FMT_32_SINT",
             Self::Float32 => "BUF_FMT_32_FLOAT",
+            Self::Unorm16x2 => "BUF_FMT_16_16_UNORM",
+            Self::Snorm16x2 => "BUF_FMT_16_16_SNORM",
+            Self::Unorm8x4 => "BUF_FMT_8_8_8_8_UNORM",
+            Self::Snorm8x4 => "BUF_FMT_8_8_8_8_SNORM",
             Self::Uint32x2 => "BUF_FMT_32_32_UINT",
             Self::Sint32x2 => "BUF_FMT_32_32_SINT",
             Self::Float32x2 => "BUF_FMT_32_32_FLOAT",
+            Self::Unorm16x4 => "BUF_FMT_16_16_16_16_UNORM",
+            Self::Snorm16x4 => "BUF_FMT_16_16_16_16_SNORM",
             Self::Uint32x4 => "BUF_FMT_32_32_32_32_UINT",
             Self::Sint32x4 => "BUF_FMT_32_32_32_32_SINT",
             Self::Float32x4 => "BUF_FMT_32_32_32_32_FLOAT",

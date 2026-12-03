@@ -38,8 +38,21 @@ claims = ["CLAIM-GUEST-GRAPHICS-METAL", "CLAIM-GUEST-TEXTURED-METAL"]
 architecture = "arm64 macOS"
 semantics = "Guest programs author graphics commands that render through the translated gfx1030 vertex and pixel stages, and bind their own texture for a sampled draw"
 metal_mapping = "Native Metal offscreen rendering behind the guest graphics service boundary"
-limitations = "One instance per textured or indexed draw (a flat non-indexed draw of any positive instance count draws the image of one instance; zero instances draw nothing), a float4 position per vertex at the bound stride plus an optional float4 texture coordinate for a textured draw, R8G8B8A8 render targets and textures of at most 64 by 64 pixels, a point sampler with clamp addressing, and synchronous draw execution and readback. Flat, textured and indexed draws are triangle lists. Constant buffers, upload and readback heaps, render target views and depth views are not yet exposed to the guest."
+limitations = "One instance per textured or indexed draw (a flat non-indexed draw of any positive instance count draws the image of one instance; zero instances draw nothing), a float4 position per vertex at the bound stride plus an optional float4 texture coordinate for a textured draw, R8G8B8A8 render targets and textures of at most 64 by 64 pixels, a point sampler with clamp addressing, and synchronous draw execution and readback. Flat, textured and indexed draws are triangle lists. This command path does not expose constant buffers, upload and readback heaps, render target views or depth views; the separate synthetic frame pipeline (guest-frame-pipeline) does."
 test = "cargo test --locked -p xenora-loader --features gpu-tests --test guest_graphics_path --test guest_textured_path"
+
+[[feature]]
+id = "guest-frame-pipeline"
+implementation = "implemented"
+correctness = "guest-scene-readback-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-GUEST-FRAME-METAL"]
+architecture = "arm64 macOS"
+semantics = "A synthetic Direct3D 12-shaped guest pipeline: upload, default and readback heaps, constant buffer, shader resource, render target and depth-stencil views, mipmapped textures, instanced multi-pass rendering, asynchronous command lists and timeline fences"
+metal_mapping = "Authored Metal programs executing a backend-independent frame description on one shared-event timeline"
+limitations = "A synthetic ABI, not Direct3D 12, with three authored programs instead of translated console shaders; triangle lists, one colour target, a bounded stencil subset, D24S8 depth kept as float, targets up to 1920 by 1080, textures up to 2048 by 2048, 128 MiB per context and eight pending submissions. No game or Xbox execution."
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_frame_scene --test frame_metal"
 
 [[feature]]
 id = "guest-cpp-path"
@@ -65,6 +78,20 @@ semantics = "Original PE32+ XAudio2 and WASAPI render clients with scheduled aud
 metal_mapping = "Not applicable; native CoreAudio output and headless PCM capture"
 limitations = "Bounded Windows audio interfaces and codecs; no effects, capture, XMA decoding, physical waveform measurement or Xbox execution. Independent acceptance remains pending."
 test = "cargo test --locked -p xenora-loader --test guest_audio_stream; explicit CoreAudio tests in guest_xaudio2_callbacks and guest_audio_stream"
+
+
+[[feature]]
+id = "host-streaming"
+implementation = "implemented"
+correctness = "native-gpu-batch-suite-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-DSTORAGE-HOST-M1", "CLAIM-DSTORAGE-GPU-BATCH-M1"]
+architecture = "arm64 macOS"
+semantics = "Host DirectStorage-style prioritized batches decode bounded independent stored, zlib, raw DEFLATE and raw LZ4 requests through Metal compute into zero-copy shared output"
+metal_mapping = "One bounded Metal compute invocation per independent request over page-aligned shared memory"
+limitations = "Host middleware only; no COM or guest registration, authentic Xbox ABI, GPU-private or texture destination, LZ4-frame/GDeflate GPU decoding, recall of dispatched GPU work or commercial-title evidence. Independent acceptance remains pending."
+test = "cargo test --locked -p xenora-streaming; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-streaming --features gpu-tests --test gpu_pipeline -- --test-threads=1"
 
 [[feature]]
 id = "xbox-execution"
@@ -6290,9 +6317,9 @@ llvm = "three-way passed"
 
 [[instruction]]
 form = "tbuffer_load_format_xy"
-encoding = "MTBUF, non-D16, aligned pair data, VGPR record index, four normal SGPRs, `idxen`, zero offsets and control bits clear; format limited to `BUF_FMT_32_32_UINT`, `BUF_FMT_32_32_SINT` or `BUF_FMT_32_32_FLOAT`; tightly packed structured-buffer synthetic ABI"
+encoding = "MTBUF, non-D16, aligned pair data, VGPR record index, four normal SGPRs, `idxen`, zero offsets and control bits clear; format limited to `BUF_FMT_32_32_UINT`, `BUF_FMT_32_32_SINT`, `BUF_FMT_32_32_FLOAT`, `BUF_FMT_16_16_UNORM` or `BUF_FMT_16_16_SNORM`; tightly packed structured-buffer synthetic ABI"
 representation = "8 B"
-lowering = "MSL all-or-nothing tightly packed structured-buffer two-word load"
+lowering = "MSL all-or-nothing structured-buffer load, widened record address, optional packed UNORM/SNORM conversion"
 reference = "implemented"
 cpu = "fixture verified"
 gpu = "acceptance pending"
@@ -6302,9 +6329,9 @@ llvm = "three-way passed"
 
 [[instruction]]
 form = "tbuffer_load_format_xyzw"
-encoding = "MTBUF, non-D16, aligned quartet data, VGPR record index, four normal SGPRs, `idxen`, zero offsets and control bits clear; format limited to `BUF_FMT_32_32_32_32_UINT`, `BUF_FMT_32_32_32_32_SINT` or `BUF_FMT_32_32_32_32_FLOAT`; tightly packed structured-buffer synthetic ABI"
+encoding = "MTBUF, non-D16, aligned quartet data, VGPR record index, four normal SGPRs, `idxen`, zero offsets and control bits clear; format limited to `BUF_FMT_32_32_32_32_UINT`, `BUF_FMT_32_32_32_32_SINT`, `BUF_FMT_32_32_32_32_FLOAT`, `BUF_FMT_8_8_8_8_UNORM`, `BUF_FMT_8_8_8_8_SNORM`, `BUF_FMT_16_16_16_16_UNORM` or `BUF_FMT_16_16_16_16_SNORM`; tightly packed structured-buffer synthetic ABI"
 representation = "8 B"
-lowering = "MSL all-or-nothing tightly packed structured-buffer four-word load"
+lowering = "MSL all-or-nothing structured-buffer load, widened record address, optional packed UNORM/SNORM conversion"
 reference = "implemented"
 cpu = "fixture verified"
 gpu = "acceptance pending"
@@ -6326,9 +6353,9 @@ llvm = "three-way passed"
 
 [[instruction]]
 form = "tbuffer_store_format_xy"
-encoding = "MTBUF, non-D16, aligned pair data, VGPR record index, four normal SGPRs, `idxen`, zero offsets and control bits clear; format limited to `BUF_FMT_32_32_UINT`, `BUF_FMT_32_32_SINT` or `BUF_FMT_32_32_FLOAT`; tightly packed structured-buffer synthetic ABI"
+encoding = "MTBUF, non-D16, aligned pair data, VGPR record index, four normal SGPRs, `idxen`, zero offsets and control bits clear; format limited to `BUF_FMT_32_32_UINT`, `BUF_FMT_32_32_SINT`, `BUF_FMT_32_32_FLOAT`, `BUF_FMT_16_16_UNORM` or `BUF_FMT_16_16_SNORM`; tightly packed structured-buffer synthetic ABI"
 representation = "8 B"
-lowering = "MSL all-or-nothing tightly packed structured-buffer two-word store"
+lowering = "MSL all-or-nothing structured-buffer store, widened record address, optional packed UNORM/SNORM conversion"
 reference = "implemented"
 cpu = "fixture verified"
 gpu = "acceptance pending"
@@ -6338,9 +6365,9 @@ llvm = "three-way passed"
 
 [[instruction]]
 form = "tbuffer_store_format_xyzw"
-encoding = "MTBUF, non-D16, aligned quartet data, VGPR record index, four normal SGPRs, `idxen`, zero offsets and control bits clear; format limited to `BUF_FMT_32_32_32_32_UINT`, `BUF_FMT_32_32_32_32_SINT` or `BUF_FMT_32_32_32_32_FLOAT`; tightly packed structured-buffer synthetic ABI"
+encoding = "MTBUF, non-D16, aligned quartet data, VGPR record index, four normal SGPRs, `idxen`, zero offsets and control bits clear; format limited to `BUF_FMT_32_32_32_32_UINT`, `BUF_FMT_32_32_32_32_SINT`, `BUF_FMT_32_32_32_32_FLOAT`, `BUF_FMT_8_8_8_8_UNORM`, `BUF_FMT_8_8_8_8_SNORM`, `BUF_FMT_16_16_16_16_UNORM` or `BUF_FMT_16_16_16_16_SNORM`; tightly packed structured-buffer synthetic ABI"
 representation = "8 B"
-lowering = "MSL all-or-nothing tightly packed structured-buffer four-word store"
+lowering = "MSL all-or-nothing structured-buffer store, widened record address, optional packed UNORM/SNORM conversion"
 reference = "implemented"
 cpu = "fixture verified"
 gpu = "acceptance pending"
