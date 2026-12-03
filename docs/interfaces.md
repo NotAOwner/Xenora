@@ -3208,10 +3208,15 @@ A separate DirectStorage-style host model in the same crate adds memory-only
 half-capacity request submission, cancellation tags, fence/event/status markers
 and first-failure records. It decodes independent zlib, raw DEFLATE, raw LZ4 and
 LZ4-frame payloads. Focused tests include 10,000-cycle queue and request churn
-with post-cycle budget checks. The model is caller-driven and deterministic,
-has no COM or guest registration, no GPU destination and no authentic Xbox
-`IDStorage*X` ABI. Its exact boundary and unsupported contracts are documented
-in
+with post-cycle budget checks. The optional Metal batch path executes up to 64
+consecutive compatible requests from the priority-selected queue in one
+synchronous compute dispatch, with 16 MiB aggregate input and output budgets,
+zero-copy shared input/output allocations, logical in-flight cancellation and
+per-request error isolation. It supports stored bytes, zlib, raw DEFLATE and
+raw LZ4 blocks; LZ4 frames remain CPU-only. The model is caller-driven and
+deterministic, has no COM or guest registration, no GPU-private or texture
+destination and no authentic Xbox `IDStorage*X` ABI. Its exact boundary and
+unsupported contracts are documented in
 [DirectStorage-style host streaming](runtime/directstorage.md).
 
 The crate also decodes the public tiled GDeflate container on the CPU. The original scalar implementation validates the container and tile table, independent 64 KiB pages, 32-lane packet scheduling, stored/static/dynamic Huffman blocks and DEFLATE64 length and distance extensions. Input is limited to 128 MiB and output to 64 MiB. Test vectors are independently authored plaintext compressed out-of-tree by the public Microsoft/NVIDIA reference compressor. Focused negative stress covers exhaustive short prefixes, deterministic byte corruption and 10,000 repeated decode cycles. This is not guest registration, GPU decompression, an authentic Xbox ABI or commercial-title compatibility; GDeflate integration with the DirectStorage host queue remains a separate task.
@@ -3219,7 +3224,9 @@ The crate also decodes the public tiled GDeflate container on the CPU. The origi
 The optional `metal-staging` feature publishes an `UmaSharedBuffer` only upon
 successful CPU decode. The separate `metal-codecs` feature runs exact archive
 decoding on Metal compute with 16 MiB aggregate input/output limits and bounded
-chunk work. The `metal-io` feature loads Apple-compressed zlib and LZ4 files
+chunk work. The same codec kernel also executes bounded DirectStorage-style
+request batches selected by queue priority. The `metal-io` feature loads
+Apple-compressed zlib and LZ4 files
 through native Metal I/O, with runtime capability checks, up to sixteen active
 requests and a ten-second completion deadline. Native I/O uses Apple's own
 compression container. That path has experienced intermittent low-priority LZ4
