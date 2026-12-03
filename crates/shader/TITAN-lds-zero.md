@@ -21,7 +21,7 @@ Host Apple M1 Max, macOS 27.2.1, `aarch64-apple-darwin`. The debug and release e
 | `cargo test --locked --offline --target aarch64-apple-darwin -j 2 -p xenora-shader` | 136 passed, 0 failed, 0 ignored |
 | `cargo clippy --locked --offline --target aarch64-apple-darwin -j 2 -p xenora-semantic-review --test titan_lds_zero -- -D warnings` and equivalent `--release` command | Passed in debug and release configurations |
 | `cargo fmt --all -- --check`, `git diff --check`, `scripts/assemble-fixture.sh --check`, `scripts/audit/status.py --check` (Python 3.12), `scripts/audit/dependencies.sh` | Passed |
-| Reassemble with native `llvm-mc -triple=amdgcn-amd-amdhsa -mcpu=gfx1030 -mattr=+wavefrontsize32 -I fixtures/rdna2 -filetype=obj`, extract `.text` with `llvm-objcopy -O binary --only-section=.text`, compare using `cmp` | Four original fixture byte matches |
+| Reassemble with native `llvm-mc -triple=amdgcn-amd-amdhsa -mcpu=gfx1030 -mattr=+wavefrontsize32 -I fixtures/rdna2/titan-lds-zero-fixtures -filetype=obj`, extract `.text` with `llvm-objcopy -O binary --only-section=.text`, compare using `cmp` | Four original fixture byte matches |
 
 ## Correctness-gated timing
 
@@ -51,3 +51,9 @@ env -u MTL_DEBUG_LAYER -u MTL_SHADER_VALIDATION TITAN_LDS_BASELINE="$PWD/artifac
 Class A local native synthetic readback and measurement on Apple M1 Max. The operand model is grounded in [AMD RDNA 2 document 70648, §§6.4 and 12.13](https://www.amd.com/content/dam/amd/en/documents/radeon-tech-docs/instruction-set-architectures/rdna2-shader-instruction-set-architecture.pdf), with later public [AMD RDNA 4 chapter 13 §13.3](https://docs.amd.com/api/khub/documents/uQpkEvk3pv~kfAb2x~j4uw/content#page=167) supporting the synthetic NaN rule. LLVM encoding evidence is class E. Independent release acceptance, other Apple GPU generations, Xbox hardware and game execution remain unverified.
 
 The shared fixture assembly list and changelog are deferred to coordinated integration. No changes in the guest runtime, decoder, references, shared compiler Rust files, Metal backend, Cargo.lock or generated documentation.
+
+## Isolated fixture directory
+
+The original TITAN sources and checked-in binaries reside under `fixtures/rdna2/titan-lds-zero-fixtures/`. The repository’s central fixture manifest expects every direct `fixtures/rdna2/*.s`/`.bin` pair, so the dedicated subdirectory keeps the new fixtures independent of that shared list. The existing assembly audit is unchanged, and the original TITAN pairs retain the standalone native LLVM reassembly commands above.
+
+After relocation, `PYTHONDONTWRITEBYTECODE=1 python3.12 -m unittest discover -s tests/audit -p test_assemble_fixture.py` passed all three unchanged fixture-publication audit tests. Fresh native LLVM assembly of every relocated binary matched the checked-in bytes. 1 CPU differential test passed; the native test remained ignored in this CPU run. The path-only follow-up changes no shader instruction bytes, production semantics or numeric expectations.

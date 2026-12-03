@@ -7,11 +7,16 @@ mod independent_ref;
 use xenora_metal::NativeCompute;
 use xenora_shader::{Architecture::Gfx1030, ENTRY_POINT, compile};
 
-const STATIC: &[u8] = include_bytes!("../../../fixtures/rdna2/titan-lds-zero-static.bin");
-const DYNAMIC: &[u8] = include_bytes!("../../../fixtures/rdna2/titan-lds-zero-dynamic.bin");
-const DYNAMIC_UPDATED: &[u8] =
-    include_bytes!("../../../fixtures/rdna2/titan-lds-zero-dynamic-updated.bin");
-const DYNAMIC_OLD: &[u8] = include_bytes!("../../../fixtures/rdna2/titan-lds-zero-dynamic-old.bin");
+const STATIC: &[u8] =
+    include_bytes!("../../../fixtures/rdna2/titan-lds-zero-fixtures/titan-lds-zero-static.bin");
+const DYNAMIC: &[u8] =
+    include_bytes!("../../../fixtures/rdna2/titan-lds-zero-fixtures/titan-lds-zero-dynamic.bin");
+const DYNAMIC_UPDATED: &[u8] = include_bytes!(
+    "../../../fixtures/rdna2/titan-lds-zero-fixtures/titan-lds-zero-dynamic-updated.bin"
+);
+const DYNAMIC_OLD: &[u8] = include_bytes!(
+    "../../../fixtures/rdna2/titan-lds-zero-fixtures/titan-lds-zero-dynamic-old.bin"
+);
 
 #[derive(Clone, Copy, Debug)]
 enum Readback {
