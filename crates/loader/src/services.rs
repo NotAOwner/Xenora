@@ -5687,8 +5687,10 @@ pub(crate) mod handlers {
     // The Itanium C++ ABI guard protocol lives in `services/cxx_abi.rs`.
     pub(crate) use super::cxx_abi::{cxx_guard_abort, cxx_guard_acquire, cxx_guard_release};
 
-    /// GetDateFormatEx: the date in the caller's picture or the numeric short
-    /// default, returning the required length in UTF-16 units.
+    /// GetDateFormatEx: the date in the caller's picture or the selected locale
+    /// candidate, returning the required length in UTF-16 units. The reserved
+    /// calendar argument must be null.
+    #[allow(clippy::too_many_arguments)] // mirrors the seven-argument Win32 contract
     pub fn get_date_format_ex(
         context: &mut ServiceContext<'_>,
         locale: u64,
@@ -5697,6 +5699,7 @@ pub(crate) mod handlers {
         picture: u64,
         buffer: u64,
         capacity: u32,
+        calendar: u64,
     ) -> Outcome<u32> {
         super::datetime::get_date_format_ex(
             context.state,
@@ -5708,6 +5711,7 @@ pub(crate) mod handlers {
             picture,
             buffer,
             capacity,
+            calendar,
         )
     }
 

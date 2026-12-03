@@ -3470,13 +3470,13 @@ pub static SERVICES: [ServiceMetadata; 1150] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "GetDateFormatEx",
-        parameters: &[Parameter { name: "locale", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "time", kind: "ptr" }, Parameter { name: "picture", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "u32" }],
+        parameters: &[Parameter { name: "locale", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "time", kind: "ptr" }, Parameter { name: "picture", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "u32" }, Parameter { name: "calendar", kind: "ptr" }],
         result: "u32",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-datetime-l1-1-1.dll"],
-        failure: "0 with ERROR_INVALID_PARAMETER for unsupported flags, a longdate or alt-calendar request, an unsupported locale or an invalid date; 0 with ERROR_INSUFFICIENT_BUFFER when the capacity is too small",
-        reference: "winnls.h GetDateFormatEx",
-        tests: &["runtime_datetime::date_uses_the_numeric_short_picture_and_reports_its_size", "runtime_datetime::explicit_pictures_are_formatted_with_quotes_and_escapes", "runtime_datetime::unsupported_pictures_locales_and_dates_fail_explicitly"],
+        failure: "0 with ERROR_INVALID_FLAGS for unknown or contradictory flags, 0 with ERROR_INVALID_PARAMETER for a non-null reserved calendar, an unsupported locale, an unmodelled era, alternate-calendar, right-to-left, year-month or month-day request, an out-of-range date or a negative capacity, 0 with ERROR_INSUFFICIENT_BUFFER for a small or null buffer; stops the guest for memory that faults",
+        reference: "datetimeapi.h GetDateFormatEx",
+        tests: &["runtime_datetime::date_uses_the_numeric_short_picture_and_reports_its_size", "runtime_datetime::explicit_pictures_are_formatted_with_quotes_and_escapes", "runtime_datetime::weekday_and_month_names_are_computed_from_the_date", "runtime_datetime::date_flags_calendars_and_capacities_are_refused_explicitly", "runtime_datetime::null_date_uses_the_injected_guest_clock"],
     },
     ServiceMetadata {
         library: "kernel32.dll",
@@ -3485,9 +3485,9 @@ pub static SERVICES: [ServiceMetadata; 1150] = [
         result: "u32",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-datetime-l1-1-1.dll"],
-        failure: "0 with ERROR_INVALID_PARAMETER for unsupported flags, an unsupported locale or an invalid time; 0 with ERROR_INSUFFICIENT_BUFFER when the capacity is too small",
-        reference: "winnls.h GetTimeFormatEx",
-        tests: &["runtime_datetime::time_honours_seconds_marker_and_24_hour_flags"],
+        failure: "0 with ERROR_INVALID_FLAGS for unknown flags, 0 with ERROR_INVALID_PARAMETER for an unsupported locale, an invalid time or a negative capacity, 0 with ERROR_INSUFFICIENT_BUFFER for a small or null buffer; stops the guest for memory that faults",
+        reference: "datetimeapi.h GetTimeFormatEx",
+        tests: &["runtime_datetime::time_honours_seconds_marker_and_24_hour_flags", "runtime_datetime::time_minutes_and_null_time_follow_the_documented_rules"],
     },
     ServiceMetadata {
         library: "kernel32.dll",
@@ -15412,8 +15412,9 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a3 = call.u64(3)?;
         let a4 = call.u64(4)?;
         let a5 = call.u32(5)?;
+        let a6 = call.u64(6)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
-        let result: u32 = handlers::get_date_format_ex(&mut context, a0, a1, a2, a3, a4, a5)?;
+        let result: u32 = handlers::get_date_format_ex(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
