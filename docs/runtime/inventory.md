@@ -12,16 +12,16 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 2074 |
-| Typed registry services | 1155 |
+| Canonical services | 2081 |
+| Typed registry services | 1162 |
 | Manual code registrations | 919 |
 | Canonical libraries | 68 |
-| Implemented | 423 |
-| Partial | 1572 |
+| Implemented | 424 |
+| Partial | 1578 |
 | Stub | 79 |
 | Data-import services | 23 |
-| Aliases of every kind | 1210 |
-| API-set aliases | 990 |
+| Aliases of every kind | 1212 |
+| API-set aliases | 992 |
 | Ordinal aliases | 36 |
 | Statuses never explicitly set | 19 |
 | Duplicate canonical registrations | 0 |
@@ -32,12 +32,12 @@ independent acceptance or compatibility claims.
 | Library | Family | Total | Typed | Manual | Data | Implemented | Partial | Stub | Implicit status |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | <code>acphal.dll</code> | <code>other</code> | 9 | 0 | 9 | 0 | 0 | 9 | 0 | 0 |
-| <code>advapi32.dll</code> | <code>windows-system</code> | 33 | 33 | 0 | 0 | 3 | 30 | 0 | 0 |
+| <code>advapi32.dll</code> | <code>windows-system</code> | 35 | 35 | 0 | 0 | 3 | 32 | 0 | 0 |
 | <code>amd_fidelityfx_loader_xbox.dll</code> | <code>other</code> | 4 | 0 | 4 | 0 | 0 | 4 | 0 | 0 |
 | <code>api-ms-win-core-psm-appnotify-l1-1-0.dll</code> | <code>windows-system</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>api-ms-win-core-psm-appnotify-l1-1-1.dll</code> | <code>windows-system</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>api-ms-win-crt-private-l1-1-0.dll</code> | <code>c-runtime</code> | 2 | 0 | 2 | 0 | 2 | 0 | 0 | 0 |
-| <code>bcrypt.dll</code> | <code>other</code> | 10 | 10 | 0 | 0 | 4 | 6 | 0 | 0 |
+| <code>bcrypt.dll</code> | <code>other</code> | 15 | 15 | 0 | 0 | 5 | 10 | 0 | 0 |
 | <code>bink2scarlett.dll</code> | <code>other</code> | 27 | 0 | 27 | 0 | 0 | 27 | 0 | 0 |
 | <code>chad.dll</code> | <code>other</code> | 5 | 0 | 5 | 0 | 0 | 5 | 0 | 0 |
 | <code>combase.dll</code> | <code>other</code> | 57 | 57 | 0 | 0 | 24 | 33 | 0 | 0 |
@@ -107,7 +107,7 @@ metadata, are in `inventory.json`.
 
 | Alias kind | Count |
 | --- | --- |
-| API-set | 990 |
+| API-set | 992 |
 | Ordinal | 36 |
 | Other module | 184 |
 

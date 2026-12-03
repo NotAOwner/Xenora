@@ -7718,6 +7718,41 @@ service bcrypt.dll BCryptGenRandom(provider: ptr, buffer: ptr, length: u64, flag
     test runtime_bcrypt::system_preferred_rng_and_algorithm_pseudo_handle_work_without_opening
     test runtime_bcrypt::invalid_generation_leaves_buffers_and_foreign_handles_untouched
 
+service bcrypt.dll BCryptSetProperty(object: handle, property: ptr, input: ptr, input_length: u32, flags: u64) -> u64
+    handler bcrypt_set_property
+    status partial
+    fails STATUS_INVALID_PARAMETER for nonzero flags, a null or unreadable value, or an unknown chaining-mode string; STATUS_INVALID_HANDLE for a foreign object; STATUS_NOT_SUPPORTED for a non-AES provider or for CBC, ECB and CFB values, which Xenora does not implement
+    ref bcrypt.h BCryptSetProperty
+    test runtime_bcrypt_gcm::bcrypt_aes_gcm_rejects_bad_modes_tags_and_buffers
+
+service bcrypt.dll BCryptGenerateSymmetricKey(algorithm: handle, key: ptr, object: ptr, object_length: u32, secret: ptr, secret_length: u32, flags: u64) -> u64
+    handler bcrypt_generate_symmetric_key
+    status partial
+    fails STATUS_INVALID_PARAMETER for nonzero flags, a null output, inconsistent object arguments or a secret length other than 16, 24 or 32 bytes; STATUS_INVALID_HANDLE for a non-AES provider; STATUS_NOT_SUPPORTED until BCRYPT_CHAIN_MODE_GCM was set; STATUS_BUFFER_TOO_SMALL below the published key-object length; STATUS_NO_MEMORY at the process key table
+    ref bcrypt.h BCryptGenerateSymmetricKey
+    test runtime_bcrypt_gcm::bcrypt_aes_gcm_lifecycle_and_size_queries
+
+service bcrypt.dll BCryptEncrypt(key: handle, input: ptr, input_length: u32, padding: ptr, iv: ptr, iv_length: u32, output: ptr, output_length: u32, result: ptr, flags: u64) -> u64
+    handler bcrypt_encrypt
+    status partial
+    fails STATUS_INVALID_PARAMETER for nonzero flags, a nonzero pbIV, malformed authenticated cipher info, missing result storage or an unwritable tag; STATUS_INVALID_HANDLE for a foreign key; STATUS_NOT_SUPPORTED without authenticated cipher info or outside the AES-GCM path; STATUS_BUFFER_TOO_SMALL for a short output; a null output answers the required ciphertext size
+    ref bcrypt.h BCryptEncrypt
+    test runtime_bcrypt_gcm::bcrypt_aes_gcm_matches_published_nist_vectors
+
+service bcrypt.dll BCryptDecrypt(key: handle, input: ptr, input_length: u32, padding: ptr, iv: ptr, iv_length: u32, output: ptr, output_length: u32, result: ptr, flags: u64) -> u64
+    handler bcrypt_decrypt
+    status partial
+    fails STATUS_AUTH_TAG_MISMATCH when the supplied tag does not verify, with no plaintext written; STATUS_INVALID_PARAMETER for nonzero flags, a nonzero pbIV, malformed authenticated cipher info, missing result storage or an unreadable tag; STATUS_INVALID_HANDLE for a foreign key; STATUS_NOT_SUPPORTED without authenticated cipher info or outside the AES-GCM path; STATUS_BUFFER_TOO_SMALL for a short output; a null output answers the required plaintext size
+    ref bcrypt.h BCryptDecrypt
+    test runtime_bcrypt_gcm::bcrypt_aes_gcm_rejects_bad_modes_tags_and_buffers
+
+service bcrypt.dll BCryptDestroyKey(key: handle) -> u64
+    handler bcrypt_destroy_key
+    status implemented
+    fails STATUS_INVALID_HANDLE for a foreign or already destroyed key
+    ref bcrypt.h BCryptDestroyKey
+    test runtime_bcrypt_gcm::bcrypt_aes_gcm_lifecycle_and_size_queries
+
 service bcrypt.dll BCryptCloseAlgorithmProvider(provider: ptr, flags: u64) -> u64
     handler bcrypt_close_algorithm_provider
     status partial
@@ -8262,6 +8297,23 @@ service advapi32.dll RegQueryValueExA(key: u64, name: ptr, reserved: u64, type_o
     ref winreg.h RegQueryValueExA
     alias api-ms-win-core-registry-l1-1-0.dll
     test runtime_guest_registry_settings::guest_registry_settings_round_trip_and_fresh_sessions
+
+service advapi32.dll RegEnumKeyExW(key: handle, index: u32, name: ptr, name_size: ptr, reserved: ptr, class: ptr, class_size: ptr, last_write: ptr) -> u64
+    handler reg_enum_key_ex_w
+    status partial
+    fails ERROR_INVALID_PARAMETER for a non-null reserved argument, a missing name or size pointer, or a class buffer without its size; ERROR_ACCESS_DENIED without KEY_ENUMERATE_SUB_KEYS; ERROR_MORE_DATA when the name or class buffer is short and the required size is written; ERROR_NO_MORE_ITEMS past the last direct subkey; invalid guest memory may fault
+    ref winreg.h RegEnumKeyExW
+    alias api-ms-win-core-registry-l1-1-0.dll
+    test runtime_registry_enum::reg_enum_key_ex_enumerates_direct_subkeys_and_sizes
+    test runtime_registry_enum::reg_enum_key_ex_validates_access_reserved_class_and_end
+
+service advapi32.dll RegEnumKeyExA(key: handle, index: u32, name: ptr, name_size: ptr, reserved: ptr, class: ptr, class_size: ptr, last_write: ptr) -> u64
+    handler reg_enum_key_ex_a
+    status partial
+    fails ERROR_INVALID_PARAMETER for a non-null reserved argument, a missing name or size pointer, a class buffer without its size, or a stored subkey spelling that is not ASCII in the narrow form; ERROR_ACCESS_DENIED without KEY_ENUMERATE_SUB_KEYS; ERROR_MORE_DATA when the name or class buffer is short and the required size is written; ERROR_NO_MORE_ITEMS past the last direct subkey; invalid guest memory may fault
+    ref winreg.h RegEnumKeyExA
+    alias api-ms-win-core-registry-l1-1-0.dll
+    test runtime_registry_enum::reg_enum_key_ex_ansi_and_last_write_contract
 
 service advapi32.dll RegCloseKey(key: u64) -> u64
     handler reg_close_key

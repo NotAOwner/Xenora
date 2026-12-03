@@ -3216,6 +3216,19 @@ the requested query or set access for that operation. Size-only queries report
 four bytes. A short data buffer returns `ERROR_MORE_DATA` and the required size.
 Missing keys and values return `ERROR_FILE_NOT_FOUND`.
 
+`RegEnumKeyExW/A` enumerate the direct subkeys of an open key by zero-based
+index in the model's deterministic name order. Enumeration needs
+`KEY_ENUMERATE_SUB_KEYS`; a predefined current-user root also enumerates its
+top-level keys. The name buffer receives the subkey name including its
+terminator, and `lpcchName` reports the required size in characters before an
+`ERROR_MORE_DATA` result and the stored character count without the terminator
+after success. Past the last subkey the call returns `ERROR_NO_MORE_ITEMS`.
+`lpReserved` must be null, and an optional class buffer receives the empty
+class. The synthetic hive records no per-key last-write time, so a requested
+`FILETIME` is the epoch. The narrow form uses the stored ASCII spelling and
+refuses a non-ASCII name rather than inventing an ANSI code page. The
+case-normalizing model stores names in uppercase.
+
 The store is isolated from the host and starts empty for a fresh guest.
 It supports up to 128 keys including the root, 256 DWORD values, 128 live
 handles and 32 key levels. Name reads are bounded to 1,024 UTF-8 bytes or UTF-16
