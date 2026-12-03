@@ -39,7 +39,12 @@ static inline uint xenora_lds_f32_add(uint a, uint b) {
         return abs_b == infinity && a != b ? 0xffc00000u : a;
     }
     if (abs_b == infinity) { return b; }
-    if ((abs_a | abs_b) == 0u) { return a & b; }
+    // A single zero is an exact identity even for subnormal operands. The
+    // equal-zero case keeps a negative sign only if both zeros are negative.
+    if (min(abs_a, abs_b) == 0u) {
+        if (abs_a == abs_b) { return a & b; }
+        return abs_a == 0u ? b : a;
+    }
 
     // Align the smaller magnitude. A bit below the rounding position can
     // only affect the final tie, so reduce all discarded bits to one sticky bit.
