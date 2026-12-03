@@ -18,6 +18,8 @@ exact revision and known limitations.
 
 ### Added
 
+- The synthetic guest frame pipeline submits command lists asynchronously: `XenoraFrameExecuteAsync` signals a timeline fence when a submission is collected, `XenoraFrameWaitFence` blocks with a bounded timeout, queue signals stay ordered behind pending work, and nothing a pending submission uses can be destroyed. The native backend orders its command buffers on one Metal shared-event timeline through detachable `MetalTimeline` tickets. A `frame_multipass` benchmark times multi-pass frames only after they match the software reference (#2648).
+
 - Added a second original RTL unwind ABI guest bound through the exact `api-ms-win-core-rtlsupport-l1-1-0.dll` module. It statically imports `RtlCaptureContext`, `RtlLookupFunctionEntry` and `RtlVirtualUnwind` there and passes context capture, function lookup and one-frame virtual unwind after relocation at two image bases, while the existing Kernel32-bound witness and its bytes are preserved (#1706).
 
 - Added the five MSVCP STL threadpool work exports (`__std_create_threadpool_work`, `__std_submit_threadpool_work`, `__std_bulk_submit_threadpool_work`, `__std_wait_for_threadpool_work_callbacks` and `__std_close_threadpool_work`) as exact bindings over the existing Win32 work-object state and callback dispatcher. Bulk submission counts are stored as counted queue entries rather than host allocation proportional to the count, with overflow checked before queued work changes. An original compiled witness using both STL and Win32 imports covers callback arguments, invocation count, callback resubmission, cancellation, overflow preservation and close; callbacks still run only while a guest waits under the existing Partial scheduler model (#1780).

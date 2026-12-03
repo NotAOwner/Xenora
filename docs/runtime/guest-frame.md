@@ -71,7 +71,9 @@ if that pointer is not writable.
 | `XenoraFrameSetIndexBuffer` | `list`, `resource`, `offset`, `size`, `format` | `R16_UINT` (57) or `R32_UINT` (42). |
 | `XenoraFrameDrawInstanced` | `list`, `vertexCount`, `instanceCount`, `startVertex`, `startInstance` | A triangle list of up to 4096 instances. |
 | `XenoraFrameDrawIndexedInstanced` | `list`, `indexCount`, `instanceCount`, `startIndex`, `baseVertex`, `startInstance` | An indexed triangle list, instanced the same way. |
-| `XenoraFrameExecute` | `queue`, `list` | Executes a closed list and writes the readback buffers before returning. |
+| `XenoraFrameExecute` | `queue`, `list` | Executes a closed list and writes the readback buffers before returning. Earlier asynchronous submissions complete first. |
+| `XenoraFrameExecuteAsync` | `queue`, `list`, `fence`, `value` | Submits a closed list without waiting; its completion writes the readback buffers and signals the fence. |
+| `XenoraFrameWaitFence` | `fence`, `value`, `timeoutMs` | Blocks for at most `timeoutMs`, up to 10,000, until the fence reaches `value`; `ERROR_TIMEOUT` otherwise. |
 
 A footprint is `{u64 buffer, u64 offset, u32 rowPitch, u32 mipLevel, u64 texture}`.
 The offset is a multiple of 512 and the row pitch a multiple of 256, as for
@@ -166,6 +168,27 @@ constant buffer views are read when the list executes, as descriptor tables are
 in Direct3D 12. A resource, heap or pipeline state that a recording list names
 cannot be destroyed. A view of a destroyed resource is stale and fails the list
 that uses it. A device cannot be destroyed while any frame object of it exists.
+
+## Asynchronous submission and fences
+
+`XenoraFrameExecuteAsync` plans and submits a list as the synchronous call
+does, so states change and upload buffers are read at submission, and returns
+while the backend may still be working. A submission completes only when it is
+collected: by `XenoraFrameWaitFence`, by `XenoraGetFenceCompletedValue`, which
+collects whatever has finished, by `XenoraQueueSignal` on its queue, which waits
+for the queue's submissions first so that signals stay ordered, or by a later
+synchronous execution. Collection applies the readback writes and then signals
+the fence, in submission order. Because the guest observes completion only
+through these calls, it never sees a readback buffer before the fence value
+that covers it.
+
+Values on one fence may not decrease. At most eight submissions are pending in a
+context; a ninth first collects the finished ones and fails with
+`E_OUTOFMEMORY` if none has. Resources a pending submission uses, its fence and
+its queue cannot be destroyed. A submission that fails in the backend never
+signals. On Metal every command buffer of the frame backend is ordered on one
+shared-event timeline, and fences are Metal shared events when the CLI installs
+them.
 
 ## Backends
 

@@ -29681,6 +29681,16 @@
       "source": "manual",
       "status": "implemented",
       "status_explicit": true,
+      "symbol": "XenoraFrameExecuteAsync"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
       "symbol": "XenoraFrameGetInfo"
     },
     {
@@ -29842,6 +29852,16 @@
       "status": "implemented",
       "status_explicit": true,
       "symbol": "XenoraFrameUnmap"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "XenoraFrameWaitFence"
     },
     {
       "data_import": false,
@@ -33017,13 +33037,13 @@
   "summary": {
     "aliases": 1210,
     "api_set_aliases": 990,
-    "canonical_services": 2072,
+    "canonical_services": 2074,
     "data_import_services": 23,
     "duplicate_registrations": 0,
-    "implemented": 421,
+    "implemented": 423,
     "implicit_status_services": 19,
     "libraries": 68,
-    "manual_services": 917,
+    "manual_services": 919,
     "ordinal_aliases": 36,
     "partial": 1572,
     "structural_consistency_findings": 6,
