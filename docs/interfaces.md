@@ -24,6 +24,19 @@ wait. A multi-wave dispatch uses a threadgroup width divisible by 32.
 
 The native backend exposes `NativeCompute::new()` and `run_words(source, entry, input)` for trusted MSL. It binds input at index 0 and output at index 1, dispatches one invocation per word and returns owned readback after completion. The output is poison-filled in that legacy path as a write-coverage diagnostic. Compute translation exposes `CompiledShader::compute_output`: `LaneLocal` uses `run_words`, `SharedIndexed` requires `run_words_zeroed` to initialize the shared MUBUF output, and `FlatAperture` requires `run_words_flat` for a four-word-per-invocation output. Graphics translation has no compute output contract. `run_words_profiled` returns the same output plus measured library, pipeline, GPU and host durations for the benchmark harness; those timings are single submissions, not distributions. The caller runs generated MSL in a bounded child process. Raw MSL is a trusted developer input. Errors report the operation and backend detail. Across other stages, diagnostics carry a stage, error kind, optional byte offset and human-readable context.
 
+## Typed formatted buffer contract
+
+Non-D16 MTBUF compute fixtures use a tightly packed synthetic structured
+buffer with zero base and format-sized records of one, two or four dwords.
+The format determines the packed memory width independently of the number of
+data VGPRs. Supported normalized formats convert packed 8- or 16-bit signed
+or unsigned values to binary32 and back under the documented bounded
+conversion rules in [Typed formatted buffers](shaders/buffer-memory.md#typed-formatted-buffers).
+Record indices are scaled in widened arithmetic. Every component of an
+out-of-range formatted load returns zero, and the complete out-of-range
+store is dropped. Statically proved output footprints must remain disjoint.
+The backend uses the existing zero-initialized shared indexed output contract.
+
 ## Flat memory contract
 
 Compute fixtures using FLAT or GLOBAL memory forms address a synthetic flat space through the 64-bit per-lane VGPR pair. The high word selects an aperture: zero is the dispatch input, one is the output. The output aperture holds `4 * grid` words, zero-initialized before dispatch; input reads past the input words return zero. The low word must be a compile-time lane-affine byte offset proven aligned to the access width, in range for every dispatch size, and lane-disjoint for stores; anything else is rejected at compile time. Both CPU references fault explicitly on aperture, alignment, range and overlap violations, the Metal lowering carries the same bounds, v0 is the immutable dispatch lane index in these programs, and FLAT forms cannot be mixed with MUBUF or sampled-texture contracts in one program.
@@ -3562,6 +3575,27 @@ or a performance claim.
   with `waitUntilCompleted` so host and GPU accesses are cleanly ordered without
   staging copies or readback blits. Asynchronous guest-timeline pipelining and
   arbitrary caller-owned raw pointer borrowing remain outside this interface.
+- `NativeBuffer` is the non-zero-copy counterpart: a device-allocated shared
+  `MTLBuffer` of exactly 1..=`MAX_UMA_BUFFER_BYTES` bytes with checked
+  `write_words`/`read_words` helpers. It exists for bounded host-visible churn
+  and differential benchmarks; it makes no zero-copy claim.
+
+### Local memory-path and detiling observations
+
+- The `memory_compare` benchmark (Apple M1 Max, macOS 27.2.1, Xcode 27.2,
+  Metal validation off, lightly loaded host) timed rounds of 16 allocations of
+  64 KiB, each written, read back and compared, over 30 samples after three
+  warm-up rounds, in two runs. Round medians were 0.098 ms for placement
+  `HeapArena` sub-allocation (about 10,200 MiB/s of payload), 0.111 to
+  0.113 ms for `UmaSharedBuffer` (about 8,900 MiB/s) and 0.248 to 0.249 ms for
+  raw device `NativeBuffer` churn (about 4,000 MiB/s). These are host round
+  times, not GPU time.
+- The same benchmark compared 512×512 RDNA 2 tiled BC1 and BC7 detiling
+  (16,384 blocks, 4 KiB and 64 KiB swizzles) with the independent CPU
+  `linearize_cpu` reference, asserting equal bytes. CPU medians were 0.123 to
+  0.154 ms per call and GPU `detile_tiled_bc` medians 0.352 to 0.436 ms. The
+  GPU call compiles its pipeline and creates a command buffer every time, so at
+  this size a one-shot GPU detile is slower than the CPU.
 
 ## Persistent compute pipeline binary archives (`xenora_metal::archive`)
 
