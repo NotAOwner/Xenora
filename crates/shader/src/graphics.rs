@@ -565,6 +565,49 @@ fn lift(
                 registers[usize::from(dst)] =
                     Some(ir.push(Some(offset), Op::Unary(op.base().lowering(), read(src)?)));
             }
+            Instruction::VectorAluVop3 {
+                op,
+                dst,
+                src0,
+                src1,
+            } if !exporting
+                && matches!(op.base().lowering(), VectorLowering::Binary(operation) if !operation.is_float()
+                    && !operation.is_f16()
+                    && !operation.is_pkrtz()
+                    && !operation.is_pack_f16()) =>
+            {
+                if stage == Stage::Pixel && dst < 2 {
+                    return Err(error("pixel VGPRs 0 and 1 are reserved for interpolation"));
+                }
+                let op = op.base();
+                let VectorLowering::Binary(operation) = op.lowering() else {
+                    unreachable!("the guard selected an integer binary lowering");
+                };
+                let (left, right) = if op.swaps_sources() {
+                    (read(src1)?, read(src0)?)
+                } else {
+                    (read(src0)?, read(src1)?)
+                };
+                registers[usize::from(dst)] =
+                    Some(ir.push(Some(offset), Op::IntegerBinary(operation, left, right)));
+            }
+            Instruction::VectorBinaryVop3 {
+                op,
+                dst,
+                src0,
+                src1,
+            } if !exporting => {
+                if stage == Stage::Pixel && dst < 2 {
+                    return Err(error("pixel VGPRs 0 and 1 are reserved for interpolation"));
+                }
+                let VectorLowering::Binary(operation) = op.lowering() else {
+                    return Err(error("VOP3 with a lane condition is unsupported"));
+                };
+                registers[usize::from(dst)] = Some(ir.push(
+                    Some(offset),
+                    Op::IntegerBinary(operation, read(src0)?, read(src1)?),
+                ));
+            }
             Instruction::VectorUnary {
                 op,
                 dst,
