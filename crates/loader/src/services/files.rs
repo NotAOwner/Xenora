@@ -349,7 +349,32 @@ fn remove_directory(objects: &mut super::ObjectState, path: &str) -> Result<(), 
     Ok(())
 }
 
-fn move_file(objects: &mut super::ObjectState, source: &str, target: &str) -> Result<(), u32> {
+/// Moves a file inside the drive: `MoveFile` and `MoveFileEx`, of either
+/// width. Every refusal is decided before anything changes, so a failed
+/// replacement leaves the destination's bytes, times and attributes exactly
+/// as they were (#1477). `replace` selects the documented
+/// `MOVEFILE_REPLACE_EXISTING` behavior: an existing file target is replaced,
+/// while an existing directory target is refused instead of removed
+/// ([Microsoft MoveFileExW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw)).
+fn move_file(
+    objects: &mut super::ObjectState,
+    source: &str,
+    target: &str,
+    replace: bool,
+) -> Result<(), u32> {
+    // A rename to the same path leaves the entry unchanged. The MoveFileEx
+    // page states no separate same-name rule; keeping the entry is the only
+    // outcome that preserves the documented postcondition, that the file
+    // exists at the requested name, instead of deleting it.
+    if source == target {
+        if objects.files.contains_key(source)
+            || objects.hardlinks.contains_key(source)
+            || objects.symlinks.contains_key(source)
+        {
+            return Ok(());
+        }
+        return Err(FILE_NOT_FOUND);
+    }
     if [parent(source), parent(target)]
         .into_iter()
         .any(|path| !path.is_empty() && !objects.directories.contains(path))
@@ -359,13 +384,17 @@ fn move_file(objects: &mut super::ObjectState, source: &str, target: &str) -> Re
     if objects.directories.contains(source) {
         return Err(ERROR_NOT_SUPPORTED);
     }
-    if !objects.files.contains_key(source) && !objects.hardlinks.contains_key(source) {
+    if !objects.files.contains_key(source)
+        && !objects.hardlinks.contains_key(source)
+        && !objects.symlinks.contains_key(source)
+    {
         return Err(FILE_NOT_FOUND);
     }
-    if objects.files.contains_key(target)
+    let target_exists = objects.files.contains_key(target)
         || objects.directories.contains(target)
         || objects.hardlinks.contains_key(target)
-    {
+        || objects.symlinks.contains_key(target);
+    if target_exists && !replace {
         return Err(ALREADY_EXISTS);
     }
     if objects
@@ -374,6 +403,27 @@ fn move_file(objects: &mut super::ObjectState, source: &str, target: &str) -> Re
         .any(|object| matches!(object, GuestObject::File(file) if file.path == source))
     {
         return Err(SHARING_VIOLATION);
+    }
+    if target_exists {
+        // An existing directory is never replaced by a file move.
+        if objects.directories.contains(target) {
+            return Err(ERROR_ACCESS_DENIED);
+        }
+        // A destination held open refuses the replacement and survives it.
+        if objects
+            .handles
+            .values()
+            .any(|object| matches!(object, GuestObject::File(file) if file.path == target))
+        {
+            return Err(SHARING_VIOLATION);
+        }
+        if objects.drive_is_readonly(target) {
+            return Err(ERROR_ACCESS_DENIED);
+        }
+        // Every refusal has been decided above, so removing the old
+        // destination now cannot fail on drive state that was just checked.
+        let removed = objects.drive_remove(target);
+        debug_assert!(removed, "preflight guarantees the destination is removable");
     }
     objects.drive_rename(source, target);
     Ok(())
@@ -3142,10 +3192,12 @@ pub(super) fn move_file_ex_typed(
         return state.fail(teb, INVALID_NAME, 0);
     };
     let mut objects = state.objects.lock().expect("guest object state");
-    if flags & REPLACE_EXISTING != 0 {
-        objects.drive_remove(&target);
-    }
-    match move_file(&mut objects, &source, &target) {
+    match move_file(
+        &mut objects,
+        &source,
+        &target,
+        flags & REPLACE_EXISTING != 0,
+    ) {
         Ok(()) => Ok(1),
         Err(error) => state.fail(teb, error, 0),
     }
@@ -3171,7 +3223,7 @@ pub(super) fn move_file_typed(
         return state.fail(teb, INVALID_NAME, 0);
     };
     let mut objects = state.objects.lock().expect("guest object state");
-    match move_file(&mut objects, &source, &target) {
+    match move_file(&mut objects, &source, &target, false) {
         Ok(()) => Ok(1),
         Err(error) => state.fail(teb, error, 0),
     }
