@@ -625,6 +625,18 @@ fn read_graphics_scalar(
     }
 }
 
+fn read_graphics_scalar_pair(
+    scalars: &[Option<u32>; GRAPHICS_SGPRS],
+    register: u8,
+) -> Result<u64, &'static str> {
+    if !register.is_multiple_of(2) {
+        return Err("graphics wide scalar source must be an even SGPR pair");
+    }
+    let low = read_graphics_scalar(scalars, ScalarSource::Register(register))?;
+    let high = read_graphics_scalar(scalars, ScalarSource::Register(register + 1))?;
+    Ok(u64::from(low) | (u64::from(high) << 32))
+}
+
 fn lift(
     stage: Stage,
     decoded: &[DecodedInstruction],
@@ -686,6 +698,33 @@ fn lift(
                 if let Some(flag) = flag {
                     scc = Some(flag);
                 }
+            }
+            Instruction::ScalarCompare { op, src0, src1 } if !exporting => {
+                let result = if op.width() == 64 {
+                    let (ScalarSource::Register(first), ScalarSource::Register(second)) =
+                        (src0, src1)
+                    else {
+                        return Err(error("graphics wide scalar comparison requires SGPR pairs"));
+                    };
+                    let left = read_graphics_scalar_pair(&scalars, first).map_err(error)?;
+                    let right = read_graphics_scalar_pair(&scalars, second).map_err(error)?;
+                    op.test_bits(left, right)
+                } else {
+                    op.test(read_scalar(src0)?, read_scalar(src1)?)
+                };
+                scc = Some(result);
+            }
+            Instruction::ScalarBitTest { op, src0, src1 } if !exporting => {
+                let value = if op.width() == 64 {
+                    read_graphics_scalar_pair(&scalars, src0).map_err(error)?
+                } else {
+                    u64::from(read_scalar(ScalarSource::Register(src0))?)
+                };
+                let index = read_scalar(ScalarSource::Register(src1))?;
+                scc = Some(op.test_bits(value, index));
+            }
+            Instruction::ScalarImmediateCompare { op, src, simm16 } if !exporting => {
+                scc = Some(op.test(read_scalar(ScalarSource::Register(src))?, simm16));
             }
             Instruction::ScalarImmediate { op, dst, simm16 } if !exporting => {
                 let slot = scalar_index(dst).map_err(error)?;

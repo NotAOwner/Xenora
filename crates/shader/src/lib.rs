@@ -64,9 +64,10 @@ pub struct CompileOptions {
     /// operations whose operands are already `const.u32` with a single
     /// constant. Selections between equal constant dwords fold regardless
     /// of their mask.
-    /// Floating-point ops fold only when the existing exact positive-normal
-    /// rules accept the result. Loads, stores, mask production and branch
-    /// control operations are never folded.
+    /// The bounded binary32/integer conversion forms fold for every dword.
+    /// Other floating-point ops retain their existing folding restrictions.
+    /// Loads, stores, mask production and branch control operations are never
+    /// folded.
     pub fold_constants: bool,
     /// Reuse the first result of an equivalent pure vector unary, binary or
     /// integer ternary or packed integer expression, or a pure mask selection.
@@ -8850,29 +8851,40 @@ fn int_to_f32_expression(op: VectorUnary, src: &str) -> String {
 
 fn eval_unary(operator: VectorUnary, source: u32) -> Option<u32> {
     Some(match operator {
-        // Not folded: constant sources still run the MSL above, so the
-        // translator has one implementation of these forms.
+        // These conversions have fully defined results for every source
+        // dword in the bounded mode. Rust integer-to-float casts round to
+        // nearest even; float-to-integer casts truncate and saturate, with
+        // NaN mapped to zero. Binary64 represents every finite binary32
+        // source exactly, including the half-integer rounding boundaries.
+        VectorUnary::ConvertI32ToF32 => ((source as i32) as f32).to_bits(),
+        VectorUnary::ConvertU32ToF32 => (source as f32).to_bits(),
+        VectorUnary::ConvertUbyte0ToF32 => ((source & 0xff) as f32).to_bits(),
+        VectorUnary::ConvertUbyte1ToF32 => (((source >> 8) & 0xff) as f32).to_bits(),
+        VectorUnary::ConvertUbyte2ToF32 => (((source >> 16) & 0xff) as f32).to_bits(),
+        VectorUnary::ConvertUbyte3ToF32 => ((source >> 24) as f32).to_bits(),
+        VectorUnary::ConvertI4ToF32 => {
+            let nibble = (source & 15) as i32;
+            let signed = if nibble >= 8 { nibble - 16 } else { nibble };
+            ((signed as f32) / 16.0).to_bits()
+        }
+        VectorUnary::ConvertF32ToU32 => f32::from_bits(source) as u32,
+        VectorUnary::ConvertF32ToI32 => f32::from_bits(source) as i32 as u32,
+        VectorUnary::ConvertRpiF32ToI32 => {
+            (f64::from(f32::from_bits(source)) + 0.5).floor() as i32 as u32
+        }
+        VectorUnary::ConvertFlrF32ToI32 => f64::from(f32::from_bits(source)).floor() as i32 as u32,
+        // Preserve the MSL path for floating and binary16 results whose
+        // complete bit-level contract has not been validated for folding.
         VectorUnary::TruncateF32
         | VectorUnary::CeilingF32
         | VectorUnary::RoundNearestEvenF32
         | VectorUnary::FloorF32
-        | VectorUnary::ConvertI32ToF32
-        | VectorUnary::ConvertU32ToF32
-        | VectorUnary::ConvertUbyte0ToF32
-        | VectorUnary::ConvertUbyte1ToF32
-        | VectorUnary::ConvertUbyte2ToF32
-        | VectorUnary::ConvertUbyte3ToF32
         | VectorUnary::ConvertF16ToF32
         | VectorUnary::ConvertF32ToF16
         | VectorUnary::ConvertU16ToF16
         | VectorUnary::ConvertI16ToF16
         | VectorUnary::ConvertF16ToU16
         | VectorUnary::ConvertF16ToI16
-        | VectorUnary::ConvertF32ToU32
-        | VectorUnary::ConvertF32ToI32
-        | VectorUnary::ConvertRpiF32ToI32
-        | VectorUnary::ConvertFlrF32ToI32
-        | VectorUnary::ConvertI4ToF32
         | VectorUnary::TruncateF16
         | VectorUnary::FloorF16
         | VectorUnary::CeilingF16
@@ -9489,18 +9501,18 @@ mod tests {
             assert!(!expression.contains("as_type"), "float op in {operation:?}");
             assert!(eval_unary(operation, 0x3fc0_0000).is_none());
         }
-        for operation in [
-            VectorUnary::ConvertI32ToF32,
-            VectorUnary::ConvertU32ToF32,
-            VectorUnary::ConvertUbyte0ToF32,
-            VectorUnary::ConvertUbyte1ToF32,
-            VectorUnary::ConvertUbyte2ToF32,
-            VectorUnary::ConvertUbyte3ToF32,
+        for (operation, expected) in [
+            (VectorUnary::ConvertI32ToF32, 0x4b80_0000),
+            (VectorUnary::ConvertU32ToF32, 0x4b80_0000),
+            (VectorUnary::ConvertUbyte0ToF32, 0x3f80_0000),
+            (VectorUnary::ConvertUbyte1ToF32, 0),
+            (VectorUnary::ConvertUbyte2ToF32, 0),
+            (VectorUnary::ConvertUbyte3ToF32, 0x3f80_0000),
         ] {
             let expression = Op::Unary(operation, Value(0)).expression(&|v| v.to_string(), "", "");
             assert!(!expression.contains("as_type"), "float op in {operation:?}");
             assert!(!expression.contains("float"), "float op in {operation:?}");
-            assert!(eval_unary(operation, 0x0100_0001).is_none());
+            assert_eq!(eval_unary(operation, 0x0100_0001), Some(expected));
         }
     }
 

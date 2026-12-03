@@ -107,7 +107,7 @@ retired prototype's fixture and coverage record is in
 - [Structured startup reports](testing/startup-reports.md) — Interpret the CLI worker’s live startup stages and termination details.
 - [Gate A: a compiled C program](testing/gate-a.md) — The two milestones, what the A1 and A2 tests check and what they do not show.
 - [Application fixture runner](../scripts/compat/README.md) — Run selected original fixture tests and compare their recorded outcomes.
-- [Mutation testing](testing/mutation.md) and [benchmark protocol](testing/benchmarks.md) — Test sensitivity, benchmark inputs, and timing requirements.
+- [Mutation testing](testing/mutation.md), [fuzzing](testing/fuzzing.md) and [benchmark protocol](testing/benchmarks.md) — Test sensitivity, fuzz targets and seed corpora, benchmark inputs, and timing requirements.
 
 ## Research and engineering decisions
 
