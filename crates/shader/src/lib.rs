@@ -60,17 +60,18 @@ pub struct CompiledShader {
 /// constants are not rewritten, and duplicate pure expressions are not reused.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CompileOptions {
-    /// Replace pure vector unary/binary or integer ternary operations whose
-    /// operands are already `const.u32` with a single constant. Selections
-    /// between equal constant dwords fold regardless of their mask.
+    /// Replace pure vector unary/binary, integer ternary or packed integer
+    /// operations whose operands are already `const.u32` with a single
+    /// constant. Selections between equal constant dwords fold regardless
+    /// of their mask.
     /// Floating-point ops fold only when the existing exact positive-normal
     /// rules accept the result. Loads, stores, mask production and branch
     /// control operations are never folded.
     pub fold_constants: bool,
     /// Reuse the first result of an equivalent pure vector unary, binary or
-    /// integer ternary expression or a pure mask selection. Equivalence is
-    /// the same operation and ordered operands, including the selection mask
-    /// and branch test. Vector expression constants compare by bit pattern.
+    /// integer ternary or packed integer expression, or a pure mask selection.
+    /// Equivalence includes the operation, ordered operands, packed modifiers,
+    /// selection mask and branch test. Vector expression constants compare by bit pattern.
     /// Repeated selections require the same SSA operands; a single selection
     /// between equal values reuses that value. Loads, stores, constant
     /// definitions, mask production and branch control are never reused.
@@ -7881,8 +7882,9 @@ fn lift(decoded: &[DecodedInstruction], code_len: usize) -> Result<Vec<(usize, O
     })
 }
 
-/// Reuse the first equivalent pure vector unary, binary, integer ternary
-/// or mask selection. A selection between identical values reuses that value.
+/// Reuse the first equivalent pure vector unary, binary, integer ternary,
+/// packed integer or mask selection. A selection between identical values
+/// reuses that value.
 ///
 /// Equivalence is the operation plus its operand values in order. Constant
 /// operands match by bit pattern, so two temps folded to the same `const.u32`
@@ -8406,6 +8408,9 @@ enum PureExpr {
     Unary(VectorUnary, usize),
     Binary(Binary, usize, usize),
     Ternary(VectorTernary, usize, usize, usize),
+    Packed(VectorPacked, usize, usize, PackedSelect),
+    PackedMad(VectorPacked, usize, usize, usize, PackedSelect),
+    PackedDot(VectorPacked, usize, usize, usize),
     MergeLanes(u32, usize, usize),
     MergeRuntime(usize, usize, usize),
     JoinRuntime(&'static str, usize, usize, usize),
@@ -8417,6 +8422,22 @@ fn pure_expr(operation: Op) -> Option<PureExpr> {
         Op::Binary(operator, left, right) => Some(PureExpr::Binary(operator, left.0, right.0)),
         Op::Ternary(operator, first, second, third) if is_integer_ternary(operator) => {
             Some(PureExpr::Ternary(operator, first.0, second.0, third.0))
+        }
+        Op::Packed {
+            op,
+            first,
+            second,
+            select,
+        } => Some(PureExpr::Packed(op, first.0, second.0, select)),
+        Op::PackedMad {
+            op,
+            first,
+            second,
+            third,
+            select,
+        } => Some(PureExpr::PackedMad(op, first.0, second.0, third.0, select)),
+        Op::PackedDot(op, first, second, third) => {
+            Some(PureExpr::PackedDot(op, first.0, second.0, third.0))
         }
         Op::MergeLanes {
             mask,
@@ -8486,6 +8507,50 @@ fn fold_constant_ops(operations: &mut [(usize, Op)]) {
                     _ => None,
                 }
             }
+            Op::Packed {
+                op,
+                first,
+                second,
+                select,
+            } => {
+                match (
+                    const_value(operations, first),
+                    const_value(operations, second),
+                ) {
+                    (Some(first), Some(second)) => eval_packed_integer(op, first, second, select),
+                    _ => None,
+                }
+            }
+            Op::PackedMad {
+                op,
+                first,
+                second,
+                third,
+                select,
+            } => {
+                match (
+                    const_value(operations, first),
+                    const_value(operations, second),
+                    const_value(operations, third),
+                ) {
+                    (Some(first), Some(second), Some(third)) => {
+                        eval_packed_mad(op, first, second, third, select)
+                    }
+                    _ => None,
+                }
+            }
+            Op::PackedDot(op, first, second, third) => {
+                match (
+                    const_value(operations, first),
+                    const_value(operations, second),
+                    const_value(operations, third),
+                ) {
+                    (Some(first), Some(second), Some(third)) => {
+                        eval_packed_dot(op, first, second, third)
+                    }
+                    _ => None,
+                }
+            }
             operation => selection_choices(operation).and_then(|(first, second)| {
                 let first = const_value(operations, first)?;
                 let second = const_value(operations, second)?;
@@ -8496,6 +8561,117 @@ fn fold_constant_ops(operations: &mut [(usize, Op)]) {
             operations[index].1 = Op::Constant(bits);
         }
     }
+}
+
+// OP_SEL selects a source half independently for each result half.
+fn selected_integer_half(bits: u32, select: PackedSelect, source: usize, high: bool) -> u16 {
+    if select.selects(source, high) {
+        (bits >> 16) as u16
+    } else {
+        bits as u16
+    }
+}
+
+fn eval_packed_integer(
+    op: VectorPacked,
+    first: u32,
+    second: u32,
+    select: PackedSelect,
+) -> Option<u32> {
+    let half = |high| {
+        let a = selected_integer_half(first, select, 0, high);
+        let b = selected_integer_half(second, select, 1, high);
+        let (unsigned_a, unsigned_b) = (i64::from(a), i64::from(b));
+        let (signed_a, signed_b) = (i64::from(a as i16), i64::from(b as i16));
+        let exact = match op {
+            VectorPacked::AddU16 => unsigned_a + unsigned_b,
+            VectorPacked::AddI16 => signed_a + signed_b,
+            VectorPacked::SubU16 => unsigned_a - unsigned_b,
+            VectorPacked::SubI16 => signed_a - signed_b,
+            VectorPacked::MultiplyLowU16 => unsigned_a * unsigned_b,
+            VectorPacked::MinU16 => unsigned_a.min(unsigned_b),
+            VectorPacked::MaxU16 => unsigned_a.max(unsigned_b),
+            VectorPacked::MinI16 => signed_a.min(signed_b),
+            VectorPacked::MaxI16 => signed_a.max(signed_b),
+            VectorPacked::ShiftLeftB16 => unsigned_b << (a & 15),
+            VectorPacked::ShiftRightB16 => unsigned_b >> (a & 15),
+            VectorPacked::ArithmeticShiftRightI16 => signed_b >> (a & 15),
+            _ => return None,
+        };
+        let result = if select.clamp {
+            match op {
+                VectorPacked::AddI16 | VectorPacked::SubI16 => exact.clamp(-32768, 32767),
+                VectorPacked::AddU16 | VectorPacked::SubU16 => exact.clamp(0, 65535),
+                _ => return None,
+            }
+        } else {
+            exact
+        };
+        Some(result as u16)
+    };
+    Some(u32::from(half(false)?) | (u32::from(half(true)?) << 16))
+}
+
+fn eval_packed_mad(
+    op: VectorPacked,
+    first: u32,
+    second: u32,
+    third: u32,
+    select: PackedSelect,
+) -> Option<u32> {
+    let signed = match op {
+        VectorPacked::MultiplyAddI16 => true,
+        VectorPacked::MultiplyAddU16 => false,
+        _ => return None,
+    };
+    let half = |high| {
+        let operand = |bits, source| {
+            let value = selected_integer_half(bits, select, source, high);
+            if signed {
+                i64::from(value as i16)
+            } else {
+                i64::from(value)
+            }
+        };
+        let exact = operand(first, 0) * operand(second, 1) + operand(third, 2);
+        let result = if select.clamp {
+            if signed {
+                exact.clamp(-32768, 32767)
+            } else {
+                exact.clamp(0, 65535)
+            }
+        } else {
+            exact
+        };
+        result as u16
+    };
+    Some(u32::from(half(false)) | (u32::from(half(true)) << 16))
+}
+
+fn eval_packed_dot(op: VectorPacked, first: u32, second: u32, third: u32) -> Option<u32> {
+    let (width, signed) = match op {
+        VectorPacked::Dot2I16 => (16, true),
+        VectorPacked::Dot2U16 => (16, false),
+        VectorPacked::Dot4I8 => (8, true),
+        VectorPacked::Dot4U8 => (8, false),
+        VectorPacked::Dot8I4 => (4, true),
+        VectorPacked::Dot8U4 => (4, false),
+        _ => return None,
+    };
+    let mask = (1u32 << width) - 1;
+    let lane = |word, index| {
+        let bits = (word >> (index * width)) & mask;
+        if signed && bits & (1u32 << (width - 1)) != 0u32 {
+            i64::from(bits) - (1i64 << width)
+        } else {
+            i64::from(bits)
+        }
+    };
+    let mut exact = i64::from(third);
+    for index in 0..32 / width {
+        exact += lane(first, index) * lane(second, index);
+    }
+    Some(exact as u32)
 }
 
 fn is_integer_ternary(operation: VectorTernary) -> bool {
