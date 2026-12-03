@@ -18,6 +18,8 @@ exact revision and known limitations.
 
 ### Added
 
+- Strengthened the original three-image Microsoft EH3 scalar witness so the executable inspects and mutates the integer caught **by value** after a provider-DLL throw. This closes the remaining cross-image by-value evidence gap; scalar rethrow, nested lifetime, class metadata boundary, malformed table and non-C++ control evidence was already present on main (#1549).
+
 - Added the five MSVCP STL threadpool work exports (`__std_create_threadpool_work`, `__std_submit_threadpool_work`, `__std_bulk_submit_threadpool_work`, `__std_wait_for_threadpool_work_callbacks` and `__std_close_threadpool_work`) as exact bindings over the existing Win32 work-object state and callback dispatcher. Bulk submission counts are stored as counted queue entries rather than host allocation proportional to the count, with overflow checked before queued work changes. An original compiled witness using both STL and Win32 imports covers callback arguments, invocation count, callback resubmission, cancellation, overflow preservation and close; callbacks still run only while a guest waits under the existing Partial scheduler model (#1780).
 
 - Guests can create multi-level 2D textures on the guest command path with `XenoraCreateTexture2DFromDesc` (the Win64 `D3D12_RESOURCE_DESC`, RGBA8 or BC1, up to eight levels) and views of a chosen mip range with `XenoraCreateShaderResourceViewFromDesc`; the single-level calls are unchanged. A compiled guest drew levels 0, 1 and 2 of an RGBA8 chain and level 1 of a BC1 chain with hand-derived pixels on the software reference and native Metal on an Apple M1 Max; independent acceptance is pending (#2564).
