@@ -24,7 +24,7 @@ pub use compute::{
     ConstantBufferBinding, DepthCompare, DepthDraw, DepthFill, DepthOutput, DepthPass, DepthState,
     GraphicsColorFormat, GraphicsColorTarget, GraphicsPass, GraphicsPassDraw, GraphicsPassOutput,
     GuestBuffer, GuestBufferView, IndexBuffer, IndexedDraw, IndexedPass, MetalError, NativeCompute,
-    RunProfile, Submission, SubmissionGate,
+    RunProfile, Submission, SubmissionGate, validate_msl_source,
 };
 
 #[cfg(all(target_arch = "aarch64", target_os = "macos"))]

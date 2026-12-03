@@ -3041,6 +3041,19 @@ that every backend performs every check in the same place.
   memory contracts, and Metal runtimes lacking residency sets. Verified locally on
   Apple Silicon only; no Xbox, DRM, or game execution is claimed.
 
+### CPU-side Metal validation surfaces
+
+- `GraphicsPass::validate_contract` runs the same bounded render-pass checks as
+  the render path (source and entry bounds, dimensions, color-target count and
+  clear range, draw and finite-position limits, depth-attachment consistency and
+  constant-buffer slots) without creating any Metal object. CPU-only tools and
+  fuzz targets can call it directly.
+- `xenora_metal::validate_msl_source` exposes the source and entry-name check
+  used before pipeline compilation: nonempty source of at most 64 KiB and
+  nonempty entry names. It performs no compilation and touches no device.
+- Neither function allocates GPU handles or validates shader syntax; Metal
+  compilation remains the authority on MSL correctness.
+
 ### Texture staging and transfer limits
 
 - A `StagingBudget` must be a nonzero multiple of the four-byte RGBA8 texel
