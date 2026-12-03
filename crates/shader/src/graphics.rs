@@ -3,7 +3,7 @@
 use std::fmt::Write;
 
 use xenora_decoder::{
-    DecodedInstruction, ExportTarget, Instruction, InterpolationPhase, PackedSelect,
+    DecodedInstruction, ExportTarget, Instruction, InterpolationPhase, PackedSelect, ScalarSource,
     VectorF16TernaryVop3Op, VectorF16Vop3Op, VectorPackedOp, VectorSource, VectorUnaryOp,
 };
 
@@ -602,6 +602,29 @@ fn uses_float_int(stage: &StageIr) -> bool {
     })
 }
 
+// s0-s7 and s8-s11 are reserved for the synthetic texture/sampler ABI.
+const GRAPHICS_SGPRS: usize = 106;
+
+fn scalar_index(register: u8) -> Result<usize, &'static str> {
+    if (12..=105).contains(&register) {
+        Ok(usize::from(register))
+    } else {
+        Err("graphics scalar registers s0-s11 and special registers are reserved")
+    }
+}
+
+fn read_graphics_scalar(
+    scalars: &[Option<u32>; GRAPHICS_SGPRS],
+    source: ScalarSource,
+) -> Result<u32, &'static str> {
+    match source {
+        ScalarSource::Immediate(bits) => Ok(bits),
+        ScalarSource::Register(register) => {
+            scalars[scalar_index(register)?].ok_or("graphics scalar source is uninitialized")
+        }
+    }
+}
+
 fn lift(
     stage: Stage,
     decoded: &[DecodedInstruction],
@@ -609,6 +632,8 @@ fn lift(
 ) -> Result<StageIr, CompileError> {
     let mut ir = StageIr::default();
     let mut registers = [None; 256];
+    let mut scalars = [None; GRAPHICS_SGPRS];
+    let mut scc = None;
     if stage == Stage::Vertex {
         let (positions, remaining) = registers.split_at_mut(4);
         for (slots, input) in [
@@ -634,7 +659,50 @@ fn lift(
             registers[usize::from(register)]
                 .ok_or_else(|| error("source VGPR is uninitialized or reserved"))
         };
+        let read_scalar = |source| read_graphics_scalar(&scalars, source).map_err(error);
+        let read_scc =
+            || scc.ok_or_else(|| error("graphics scalar operation reads uninitialized SCC"));
         match instruction {
+            Instruction::ScalarUnary { op, dst, src } if !exporting && !op.writes_exec() => {
+                let dst = scalar_index(dst).map_err(error)?;
+                // The guard excludes every operation with implicit EXEC semantics.
+                let (value, _, flag) = op.evaluate(read_scalar(src)?, u32::MAX);
+                scalars[dst] = Some(value);
+                if let Some(flag) = flag {
+                    scc = Some(flag);
+                }
+            }
+            Instruction::ScalarAlu {
+                op,
+                dst,
+                src0,
+                src1,
+            } if !exporting => {
+                let dst = scalar_index(dst).map_err(error)?;
+                let (first, second) = (read_scalar(src0)?, read_scalar(src1)?);
+                let scc_in = if op.reads_scc() { read_scc()? } else { false };
+                let (value, flag) = op.evaluate(first, second, scc_in);
+                scalars[dst] = Some(value);
+                if let Some(flag) = flag {
+                    scc = Some(flag);
+                }
+            }
+            Instruction::ScalarImmediate { op, dst, simm16 } if !exporting => {
+                let slot = scalar_index(dst).map_err(error)?;
+                let scc_in = if op.reads_scc() { read_scc()? } else { false };
+                let old = if op.reads_dst() {
+                    read_scalar(ScalarSource::Register(dst))?
+                } else {
+                    0
+                };
+                let (value, flag) = op.evaluate(old, simm16, scc_in);
+                if let Some(value) = value {
+                    scalars[slot] = Some(value);
+                }
+                if let Some(flag) = flag {
+                    scc = Some(flag);
+                }
+            }
             Instruction::VectorUnaryVop3 { op, dst, src }
                 if !exporting && graphics_unary(op.base()) =>
             {
@@ -936,8 +1004,9 @@ fn lift(
                     VectorSource::Immediate(_) => {
                         return Err(error("graphics move requires finite FP32 bits"));
                     }
-                    VectorSource::Scalar(_) => {
-                        return Err(error("graphics move from an SGPR is unsupported"));
+                    VectorSource::Scalar(register) => {
+                        let bits = read_scalar(ScalarSource::Register(register))?;
+                        ir.push(Some(offset), Op::Constant(bits))
                     }
                     VectorSource::Dpp(_) => {
                         return Err(error("DPP-modified source is unsupported in MSL"));
@@ -1000,9 +1069,10 @@ fn lift(
             Instruction::VectorAlu {
                 op,
                 dst,
-                src0: VectorSource::Register(src0),
+                src0,
                 src1,
             } if !exporting
+                && matches!(src0, VectorSource::Register(_) | VectorSource::Scalar(_))
                 && matches!(op.lowering(), VectorLowering::Binary(operation) if !operation.is_float()
                     && !operation.is_f16()
                     && !operation.is_pkrtz()
@@ -1014,10 +1084,21 @@ fn lift(
                 let VectorLowering::Binary(operation) = op.lowering() else {
                     unreachable!("the guard selected a binary lowering");
                 };
-                let value = ir.push(
-                    Some(offset),
-                    Op::IntegerBinary(operation, read(src0)?, read(src1)?),
-                );
+                let first = match src0 {
+                    VectorSource::Register(register) => read(register)?,
+                    VectorSource::Scalar(register) => {
+                        let bits = read_scalar(ScalarSource::Register(register))?;
+                        ir.push(Some(offset), Op::Constant(bits))
+                    }
+                    _ => unreachable!("the guard selected a VGPR or known SGPR source"),
+                };
+                let second = read(src1)?;
+                let (left, right) = if op.swaps_sources() {
+                    (second, first)
+                } else {
+                    (first, second)
+                };
+                let value = ir.push(Some(offset), Op::IntegerBinary(operation, left, right));
                 registers[usize::from(dst)] = Some(value);
             }
             Instruction::Interpolate {
