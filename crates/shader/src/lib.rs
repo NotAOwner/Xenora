@@ -61,15 +61,19 @@ pub struct CompiledShader {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CompileOptions {
     /// Replace pure vector unary/binary or integer ternary operations whose
-    /// operands are already `const.u32` with a single constant. Floating-point ops fold only when
-    /// the existing exact positive-normal rules accept the result. Loads,
-    /// stores, lane masks, merges and branches are never folded.
+    /// operands are already `const.u32` with a single constant. Selections
+    /// between equal constant dwords fold regardless of their mask.
+    /// Floating-point ops fold only when the existing exact positive-normal
+    /// rules accept the result. Loads, stores, mask production and branch
+    /// control operations are never folded.
     pub fold_constants: bool,
     /// Reuse the first result of an equivalent pure vector unary, binary or
-    /// integer ternary expression. Equivalence is the same operation and the
-    /// same operand values in the same order; constant operands compare by bit pattern.
-    /// Loads, stores, constants, lane masks, merges, branches and other
-    /// mask-dependent or side-effecting ops are never reused.
+    /// integer ternary expression or a pure mask selection. Equivalence is
+    /// the same operation and ordered operands, including the selection mask
+    /// and branch test. Vector expression constants compare by bit pattern.
+    /// Repeated selections require the same SSA operands; a single selection
+    /// between equal values reuses that value. Loads, stores, constant
+    /// definitions, mask production and branch control are never reused.
     pub eliminate_common_subexpressions: bool,
 }
 
@@ -7877,15 +7881,17 @@ fn lift(decoded: &[DecodedInstruction], code_len: usize) -> Result<Vec<(usize, O
     })
 }
 
-/// Reuse the first equivalent pure vector unary, binary or integer ternary.
+/// Reuse the first equivalent pure vector unary, binary, integer ternary
+/// or mask selection. A selection between identical values reuses that value.
 ///
 /// Equivalence is the operation plus its operand values in order. Constant
 /// operands match by bit pattern, so two temps folded to the same `const.u32`
-/// compare equal. That match only selects reuse: an op that is kept keeps
+/// compare equal for vector operations and equal selection choices. Repeated
+/// selections retain exact SSA operand identities. A kept operation retains
 /// its own constant operands, so a shader with no repeat compiles unchanged.
-/// Loads, stores, the constant definitions themselves, lane masks, merges,
-/// branches and other mask-dependent or side-effecting ops are never
-/// candidates. A reused definition stays at its index as `reuse.u32`.
+/// Loads, stores, constant definitions, mask production, branch control and
+/// other side-effecting ops are never candidates. A reused definition stays
+/// at its index as `reuse.u32`.
 fn eliminate_common_subexpressions(operations: &mut [(usize, Op)]) {
     let mut expr_alias = vec![None; operations.len()];
     let mut const_bits: HashMap<u32, usize> = HashMap::new();
@@ -7897,27 +7903,25 @@ fn eliminate_common_subexpressions(operations: &mut [(usize, Op)]) {
             const_bits.entry(bits).or_insert(index);
             continue;
         }
-        let canonical = match current {
-            Op::Unary(operator, source) => Op::Unary(
-                operator,
-                equivalent_value(&expr_alias, &const_bits, operations, source),
-            ),
-            Op::Binary(operator, left, right) => Op::Binary(
-                operator,
-                equivalent_value(&expr_alias, &const_bits, operations, left),
-                equivalent_value(&expr_alias, &const_bits, operations, right),
-            ),
-            Op::Ternary(operator, first, second, third) if is_integer_ternary(operator) => {
-                Op::Ternary(
-                    operator,
-                    equivalent_value(&expr_alias, &const_bits, operations, first),
-                    equivalent_value(&expr_alias, &const_bits, operations, second),
-                    equivalent_value(&expr_alias, &const_bits, operations, third),
-                )
-            }
-            other => other,
-        };
         let rewritten = map_uses(current, |value| reused_value(&expr_alias, value));
+        let canonical = if let Some((first, second)) = selection_choices(rewritten) {
+            let first = equivalent_value(&expr_alias, &const_bits, operations, first);
+            let second = equivalent_value(&expr_alias, &const_bits, operations, second);
+            if first.0 == second.0 {
+                expr_alias[index] = Some(first.0);
+                operations[index].1 = Op::Reuse(first);
+                continue;
+            }
+            // A repeated predicated write must have the same SSA choices
+            // and mask, not just separately defined equal constants.
+            rewritten
+        } else if pure_expr(current).is_some() {
+            map_uses(current, |value| {
+                equivalent_value(&expr_alias, &const_bits, operations, value)
+            })
+        } else {
+            current
+        };
         if let Some(key) = pure_expr(canonical) {
             if let Some(&(_, first)) = seen.iter().find(|(seen_key, _)| *seen_key == key) {
                 expr_alias[index] = Some(first);
@@ -8402,6 +8406,9 @@ enum PureExpr {
     Unary(VectorUnary, usize),
     Binary(Binary, usize, usize),
     Ternary(VectorTernary, usize, usize, usize),
+    MergeLanes(u32, usize, usize),
+    MergeRuntime(usize, usize, usize),
+    JoinRuntime(&'static str, usize, usize, usize),
 }
 
 fn pure_expr(operation: Op) -> Option<PureExpr> {
@@ -8411,6 +8418,38 @@ fn pure_expr(operation: Op) -> Option<PureExpr> {
         Op::Ternary(operator, first, second, third) if is_integer_ternary(operator) => {
             Some(PureExpr::Ternary(operator, first.0, second.0, third.0))
         }
+        Op::MergeLanes {
+            mask,
+            active,
+            inactive,
+        } => Some(PureExpr::MergeLanes(mask, active.0, inactive.0)),
+        Op::MergeRuntime {
+            mask,
+            active,
+            inactive,
+        } => Some(PureExpr::MergeRuntime(mask.0, active.0, inactive.0)),
+        Op::JoinRuntime {
+            test,
+            mask,
+            fallthrough,
+            taken,
+        } => Some(PureExpr::JoinRuntime(test, mask.0, fallthrough.0, taken.0)),
+        _ => None,
+    }
+}
+
+// Selection between two identical SSA values is independent of the mask.
+fn selection_choices(operation: Op) -> Option<(Value, Value)> {
+    match operation {
+        Op::MergeLanes {
+            active, inactive, ..
+        }
+        | Op::MergeRuntime {
+            active, inactive, ..
+        } => Some((active, inactive)),
+        Op::JoinRuntime {
+            fallthrough, taken, ..
+        } => Some((fallthrough, taken)),
         _ => None,
     }
 }
@@ -8418,7 +8457,8 @@ fn pure_expr(operation: Op) -> Option<PureExpr> {
 /// Replace pure constant expressions with `Op::Constant` in place.
 ///
 /// Operands stay addressable by their original `Value` indices so later uses
-/// need no rewrite. Side-effecting and mask-dependent ops are left unchanged.
+/// need no rewrite. A selection with two equal constants is independent of
+/// its mask. Side-effecting ops and other mask-dependent ops stay unchanged.
 fn fold_constant_ops(operations: &mut [(usize, Op)]) {
     for index in 0..operations.len() {
         let folded = match operations[index].1 {
@@ -8446,7 +8486,11 @@ fn fold_constant_ops(operations: &mut [(usize, Op)]) {
                     _ => None,
                 }
             }
-            _ => None,
+            operation => selection_choices(operation).and_then(|(first, second)| {
+                let first = const_value(operations, first)?;
+                let second = const_value(operations, second)?;
+                (first == second).then_some(first)
+            }),
         };
         if let Some(bits) = folded {
             operations[index].1 = Op::Constant(bits);
