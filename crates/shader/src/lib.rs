@@ -12,7 +12,7 @@ pub use xenora_decoder::Architecture;
 use xenora_decoder::{
     BufferLoadWidth, BufferStoreWidth, CompareRelation, DataShareArithmeticOp, DataShareBitwiseOp,
     DataShareExchangeOp, DataShareMinMaxOp, DataSharePairStride, DataShareReadWidth,
-    DataShareWriteWidth, Signedness, SoppControlOp,
+    DataShareWriteWidth, Signedness, SoppControlOp, TypedBufferFormat,
 };
 use xenora_decoder::{
     DecodeError, DecodedInstruction, Instruction, PackedSelect, ScalarSource, ScalarUnaryOp,
@@ -337,21 +337,23 @@ enum Op {
         value: Value,
         component: u8,
     },
-    /// One component of an MTBUF typed-buffer read. `address` is already the
-    /// record index scaled to dwords. Unlike component-wise MUBUF accesses,
-    /// formatted typed-buffer accesses are all-or-nothing.
+    /// One register component of an MTBUF typed-buffer read. `record` is
+    /// the unscaled 32-bit VGPR record index. The memory word offset is
+    /// computed in 64 bits so an out-of-range record cannot wrap into range.
+    /// Formatted accesses are all-or-nothing.
     TypedBufferLoad {
-        address: Value,
+        record: Value,
         component: u8,
-        components: u8,
+        memory_words: u8,
+        format: TypedBufferFormat,
     },
-    /// One component of an MTBUF typed-buffer write under the same
-    /// all-or-nothing bounds rule as [`Op::TypedBufferLoad`].
+    /// One complete MTBUF typed-buffer write. The first `format.components()`
+    /// values supply the record; normalized components are packed into whole
+    /// memory words before storing.
     TypedBufferStore {
-        address: Value,
-        value: Value,
-        component: u8,
-        components: u8,
+        record: Value,
+        values: [Value; 4],
+        format: TypedBufferFormat,
     },
     /// Indexed wrapping unsigned add in the output buffer.
     BufferAtomicAdd {
@@ -672,8 +674,16 @@ impl Op {
             | Self::ImageStoreBarrier => Vec::new(),
             Self::BufferLoad { address, .. } => vec![address],
             Self::BufferStore { address, value, .. } => vec![address, value],
-            Self::TypedBufferLoad { address, .. } => vec![address],
-            Self::TypedBufferStore { address, value, .. } => vec![address, value],
+            Self::TypedBufferLoad { record, .. } => vec![record],
+            Self::TypedBufferStore {
+                record,
+                values,
+                format,
+            } => {
+                let mut operands = vec![record];
+                operands.extend_from_slice(&values[..usize::from(format.components())]);
+                operands
+            }
             Self::BufferAtomicAdd { address, value } => vec![address, value],
             Self::BufferAtomicCmpSwap {
                 address,
@@ -861,13 +871,36 @@ impl Op {
                 format!("{word} < grid ? input[{word}] : 0u")
             }
             Self::TypedBufferLoad {
-                address,
+                record,
                 component,
-                components,
+                memory_words,
+                format,
             } => {
-                let base = format!("ulong({})", name(address));
-                let word = format!("({base} + {component}ul)");
-                format!("{base} + {components}ul <= ulong(grid) ? input[{word}] : 0u")
+                let base = format!("(ulong({}) * {memory_words}ul)", name(record));
+                let in_range = format!("{base} + {memory_words}ul <= ulong(grid)");
+                if !format.normalized() {
+                    let word = format!("({base} + {component}ul)");
+                    return format!("{in_range} ? input[{word}] : 0u");
+                }
+                let component_bits = format.component_bits();
+                let per_word = 32 / component_bits;
+                let word_offset = component / per_word;
+                let shift = (component % per_word) * component_bits;
+                let mask = (1_u32 << u32::from(component_bits)) - 1;
+                let word = format!("({base} + {word_offset}ul)");
+                let mut raw = format!("input[{word}]");
+                if shift != 0 {
+                    raw = format!("({raw} >> {shift}u)");
+                }
+                raw = format!("({raw} & 0x{mask:x}u)");
+                let helper = match (component_bits, format.signed_normalized()) {
+                    (8, false) => "xenora_mtbuf_unorm8_load",
+                    (8, true) => "xenora_mtbuf_snorm8_load",
+                    (16, false) => "xenora_mtbuf_unorm16_load",
+                    (16, true) => "xenora_mtbuf_snorm16_load",
+                    _ => unreachable!(),
+                };
+                format!("{in_range} ? {helper}({raw}) : 0u")
             }
             Self::TypedBufferStore { .. }
             | Self::BufferStore { .. }
@@ -2066,6 +2099,16 @@ pub fn compile_with(
     if image_stores {
         helpers.push_str(IMAGE_STORE_HELPERS);
     }
+    let typed_normalized = operations.iter().any(|(_, operation)| {
+        matches!(
+            operation,
+            Op::TypedBufferLoad { format, .. } | Op::TypedBufferStore { format, .. }
+                if format.normalized()
+        )
+    });
+    if typed_normalized {
+        helpers.push_str(MTBUF_NORM_HELPERS);
+    }
     if dots {
         helpers.push_str(DOT_HELPERS);
     }
@@ -2786,29 +2829,69 @@ pub fn compile_with(
                 )
             }
             Op::TypedBufferLoad {
-                address, component, ..
+                record,
+                component,
+                memory_words,
+                ..
             } => (
-                format!("{dest} = tbuffer.load.u32 input[{address} + {component}]"),
+                format!(
+                    "{dest} = tbuffer.load.u32 input[record {record}, {memory_words} words, component {component}]"
+                ),
                 format!("uint {dest} = {};", operation.expression(&thread, "", "")),
             ),
             Op::TypedBufferStore {
-                address,
-                value,
-                component,
-                components,
+                record,
+                values,
+                format,
             } => {
-                let base = format!("ulong({address})");
-                let word = format!("({base} + {component}ul)");
-                let store = if atomics {
-                    format!(
-                        "atomic_store_explicit(&output[{word}], {value}, memory_order_relaxed);"
-                    )
-                } else {
-                    format!("output[{word}] = {value};")
-                };
+                let memory_words = format.memory_words();
+                let base = format!("(ulong({record}) * {memory_words}ul)");
+                let component_bits = format.component_bits();
+                let per_word = usize::from(32 / component_bits);
+                let mut stores = Vec::new();
+                let values = &values[..usize::from(format.components())];
+                for (word_offset, word_values) in values.chunks_exact(per_word).enumerate() {
+                    let stored_value = if format.normalized() {
+                        let helper = match (component_bits, format.signed_normalized()) {
+                            (8, false) => "xenora_mtbuf_unorm8_store",
+                            (8, true) => "xenora_mtbuf_snorm8_store",
+                            (16, false) => "xenora_mtbuf_unorm16_store",
+                            (16, true) => "xenora_mtbuf_snorm16_store",
+                            _ => unreachable!(),
+                        };
+                        word_values
+                            .iter()
+                            .enumerate()
+                            .map(|(component, value)| {
+                                let shift = component * usize::from(component_bits);
+                                format!("({helper}({value}) << {shift}u)")
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" | ")
+                    } else {
+                        word_values[0].to_string()
+                    };
+                    let word = format!("({base} + {word_offset}ul)");
+                    let store = if atomics {
+                        format!(
+                            "atomic_store_explicit(&output[{word}], ({stored_value}), memory_order_relaxed);"
+                        )
+                    } else {
+                        format!("output[{word}] = {stored_value};")
+                    };
+                    stores.push(store);
+                }
+                let stores = stores.join(" ");
+                let sources = values
+                    .iter()
+                    .map(Value::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 (
-                    format!("tbuffer.store.u32 output[{address} + {component}], {value}"),
-                    format!("if ({base} + {components}ul <= ulong(grid)) {{ {store} }}"),
+                    format!(
+                        "tbuffer.store.u32 output[record {record}, {memory_words} words], {sources}"
+                    ),
+                    format!("if ({base} + {memory_words}ul <= ulong(grid)) {{ {stores} }}"),
                 )
             }
             Op::BufferAtomicAdd { address, value } => (
@@ -3477,6 +3560,70 @@ static inline uint xenora_med3_f32(uint a, uint b, uint c) {
     return xenora_f32_max(a, b);
 }
 ";
+
+/// The bounded normalized MTBUF model returns binary32 quotients, clamping
+/// the most-negative SNORM representation to -1. Stores clamp to the format
+/// range, multiply in binary32, round to nearest-even and map NaNs to zero.
+/// The AMD format table and normalized float return type do not specify the
+/// exact conversion rounding or NaN behavior for MTBUF.
+const MTBUF_NORM_HELPERS: &str = r#"static inline uint xenora_mtbuf_unorm8_load(uint raw) {
+    return as_type<uint>(float(raw) / 255.0f);
+}
+static inline uint xenora_mtbuf_snorm8_load(uint raw) {
+    int value = int(raw);
+    if (raw >= 128u) {
+        value -= 256;
+    }
+    return as_type<uint>(max(float(value) / 127.0f, -1.0f));
+}
+static inline uint xenora_mtbuf_unorm16_load(uint raw) {
+    return as_type<uint>(float(raw) / 65535.0f);
+}
+static inline uint xenora_mtbuf_snorm16_load(uint raw) {
+    int value = int(raw);
+    if (raw >= 32768u) {
+        value -= 65536;
+    }
+    return as_type<uint>(max(float(value) / 32767.0f, -1.0f));
+}
+static inline bool xenora_mtbuf_nan(uint bits) {
+    return (bits & 0x7f800000u) == 0x7f800000u && (bits & 0x007fffffu) != 0u;
+}
+static inline uint xenora_mtbuf_unorm8_store(uint bits) {
+    float value = as_type<float>(bits);
+    if (xenora_mtbuf_nan(bits) || value <= 0.0f) {
+        return 0u;
+    }
+    if (value >= 1.0f) {
+        return 255u;
+    }
+    return uint(rint(value * 255.0f));
+}
+static inline uint xenora_mtbuf_snorm8_store(uint bits) {
+    if (xenora_mtbuf_nan(bits)) {
+        return 0u;
+    }
+    float value = clamp(as_type<float>(bits), -1.0f, 1.0f);
+    return uint(int(rint(value * 127.0f))) & 0xffu;
+}
+static inline uint xenora_mtbuf_unorm16_store(uint bits) {
+    float value = as_type<float>(bits);
+    if (xenora_mtbuf_nan(bits) || value <= 0.0f) {
+        return 0u;
+    }
+    if (value >= 1.0f) {
+        return 65535u;
+    }
+    return uint(rint(value * 65535.0f));
+}
+static inline uint xenora_mtbuf_snorm16_store(uint bits) {
+    if (xenora_mtbuf_nan(bits)) {
+        return 0u;
+    }
+    float value = clamp(as_type<float>(bits), -1.0f, 1.0f);
+    return uint(int(rint(value * 32767.0f))) & 0xffffu;
+}
+"#;
 
 /// MSL conversion for Xenora's bounded RGBA8 typed-store contract. The input
 /// is clamped, scaled and rounded to nearest-even; the result is nudged into
@@ -5088,27 +5235,20 @@ fn lift(decoded: &[DecodedInstruction], code_len: usize) -> Result<Vec<(usize, O
                 continue;
             }
             Instruction::TypedBufferLoad {
-                data, index, width, ..
+                data,
+                index,
+                width,
+                format,
+                ..
             } => {
                 let components = width.components();
+                let memory_words = format.memory_words();
                 if data == 0 || pending_load.is_some() {
                     return Err(error(
                         "load writes the index register or another vector-memory read is outstanding",
                     ));
                 }
                 let raw_index = read(index)?;
-                let mut address = raw_index;
-                if components != 1 {
-                    let factor = Value(operations.len());
-                    operations.push((offset, Op::Constant(u32::from(components))));
-                    facts.push(KnownBits::constant(u32::from(components)));
-                    address = Value(operations.len());
-                    operations.push((
-                        offset,
-                        Op::Binary(Binary::Vector(VectorBinary::MulUnsigned), raw_index, factor),
-                    ));
-                    facts.push(KnownBits::UNKNOWN);
-                }
                 let mut writes = Vec::new();
                 for component in 0..components {
                     let slot = usize::from(data) + usize::from(component);
@@ -5128,9 +5268,10 @@ fn lift(decoded: &[DecodedInstruction], code_len: usize) -> Result<Vec<(usize, O
                     operations.push((
                         offset,
                         Op::TypedBufferLoad {
-                            address,
+                            record: raw_index,
                             component,
-                            components,
+                            memory_words,
+                            format,
                         },
                     ));
                     facts.push(KnownBits::UNKNOWN);
@@ -5143,9 +5284,14 @@ fn lift(decoded: &[DecodedInstruction], code_len: usize) -> Result<Vec<(usize, O
                 continue;
             }
             Instruction::TypedBufferStore {
-                data, index, width, ..
+                data,
+                index,
+                width,
+                format,
+                ..
             } => {
                 let components = width.components();
+                let memory_words = format.memory_words();
                 if stored {
                     return Err(error("only one output store is supported"));
                 }
@@ -5157,18 +5303,22 @@ fn lift(decoded: &[DecodedInstruction], code_len: usize) -> Result<Vec<(usize, O
                         error("output store index is not a provably affine lane expression")
                     })?
                 };
-                let shift = components.trailing_zeros();
-                let base = raw_affine
-                    .scale(shift)
-                    .ok_or_else(|| error("typed output store index overflows affine proof"))?;
-                if !self_disjoint(base, components) {
+                // The VGPR affine expression is already proven not to wrap.
+                // The record stride is applied to its memory address in u64,
+                // matching the widened address calculation emitted in MSL.
+                let stride = u64::from(memory_words);
+                let base = AffineIndex {
+                    coefficient: raw_affine.coefficient * stride,
+                    constant: raw_affine.constant * stride,
+                };
+                if !self_disjoint(base, memory_words) {
                     return Err(error(
                         "typed output store lanes are not statically disjoint",
                     ));
                 }
                 let footprint = MemoryFootprint {
                     base,
-                    width: components,
+                    width: memory_words,
                 };
                 if atomic_footprints
                     .iter()
@@ -5179,34 +5329,19 @@ fn lift(decoded: &[DecodedInstruction], code_len: usize) -> Result<Vec<(usize, O
                     ));
                 }
                 normal_footprints.push(footprint);
-                let mut address = raw_index;
-                if components != 1 {
-                    let factor = Value(operations.len());
-                    operations.push((offset, Op::Constant(u32::from(components))));
-                    facts.push(KnownBits::constant(u32::from(components)));
-                    address = Value(operations.len());
-                    operations.push((
-                        offset,
-                        Op::Binary(Binary::Vector(VectorBinary::MulUnsigned), raw_index, factor),
-                    ));
-                    facts.push(KnownBits::UNKNOWN);
+                let mut values = [read(data)?; 4];
+                for component in 1..components {
+                    values[usize::from(component)] = read(data + component)?;
                 }
-                let mut values = Vec::new();
-                for component in 0..components {
-                    values.push(read(data + component)?);
-                }
-                for (component, value) in values.into_iter().enumerate() {
-                    operations.push((
-                        offset,
-                        Op::TypedBufferStore {
-                            address,
-                            value,
-                            component: component as u8,
-                            components,
-                        },
-                    ));
-                    facts.push(KnownBits::UNKNOWN);
-                }
+                operations.push((
+                    offset,
+                    Op::TypedBufferStore {
+                        record: raw_index,
+                        values,
+                        format,
+                    },
+                ));
+                facts.push(KnownBits::UNKNOWN);
                 stored = true;
                 store_pending = true;
                 continue;
@@ -7826,24 +7961,24 @@ fn map_uses(operation: Op, map: impl Fn(Value) -> Value) -> Op {
             component,
         },
         Op::TypedBufferLoad {
-            address,
+            record,
             component,
-            components,
+            memory_words,
+            format,
         } => Op::TypedBufferLoad {
-            address: map(address),
+            record: map(record),
             component,
-            components,
+            memory_words,
+            format,
         },
         Op::TypedBufferStore {
-            address,
-            value,
-            component,
-            components,
+            record,
+            values,
+            format,
         } => Op::TypedBufferStore {
-            address: map(address),
-            value: map(value),
-            component,
-            components,
+            record: map(record),
+            values: values.map(&map),
+            format,
         },
         Op::BufferAtomicAdd { address, value } => Op::BufferAtomicAdd {
             address: map(address),

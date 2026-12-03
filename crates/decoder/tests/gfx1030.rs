@@ -5,17 +5,19 @@ use std::process::{Command, Stdio};
 use xenora_decoder::{
     Architecture, BufferLoadWidth, BufferStoreWidth, CompareRelation, DecodeError, DecodeErrorKind,
     DecodedInstruction, Dpp16Control, DppKind, DppSource, Instruction, PackedSelect, ScalarAluOp,
-    ScalarImmediateOp, ScalarSource, ScalarUnaryOp, VectorAluOp, VectorAluVop3Op,
-    VectorBinaryVop3Op, VectorCompareOp, VectorCompareVop3Op, VectorF16TernaryVop3Op,
-    VectorF16Vop3Op, VectorFloatAluVop3Op, VectorIntegerTernaryVop3Op, VectorPackedOp,
-    VectorSource, VectorTernaryVop3Op, VectorUnaryOp, VectorUnaryVop3Op, decode, decode_at,
+    ScalarImmediateOp, ScalarSource, ScalarUnaryOp, TypedBufferFormat, VectorAluOp,
+    VectorAluVop3Op, VectorBinaryVop3Op, VectorCompareOp, VectorCompareVop3Op,
+    VectorF16TernaryVop3Op, VectorF16Vop3Op, VectorFloatAluVop3Op, VectorIntegerTernaryVop3Op,
+    VectorPackedOp, VectorSource, VectorTernaryVop3Op, VectorUnaryOp, VectorUnaryVop3Op, decode,
+    decode_at,
 };
 use xenora_isa::semantics::Signedness;
 use xenora_ref::{
     BranchCondition, BufferLoadWidth as RefLoadWidth, BufferStoreWidth as RefStoreWidth,
     CompareSource, CompareWidth, Comparison, Op, PackedAlu, PackedDot, PackedF16, ScalarAlu,
-    ScalarImmediate, ScalarUnary, ScratchLoadKind, ScratchStoreKind, Source, VectorAlu, VectorF16,
-    VectorF16Triple, VectorFloat, VectorInteger, VectorIntegerTernary, VectorUnary,
+    ScalarImmediate, ScalarUnary, ScratchLoadKind, ScratchStoreKind, Source, TypedBufferConversion,
+    VectorAlu, VectorF16, VectorF16Triple, VectorFloat, VectorInteger, VectorIntegerTernary,
+    VectorUnary,
 };
 
 const FIXTURE: &[u8] = include_bytes!("../../../fixtures/rdna2/add.bin");
@@ -1092,6 +1094,18 @@ fn reference_vector_integer(op: VectorAluOp) -> VectorInteger {
     }
 }
 
+fn reference_typed_conversion(format: TypedBufferFormat) -> TypedBufferConversion {
+    use TypedBufferFormat::*;
+    match format {
+        Uint32 | Sint32 | Float32 | Uint32x2 | Sint32x2 | Float32x2 | Uint32x4 | Sint32x4
+        | Float32x4 => TypedBufferConversion::Identity,
+        Unorm8x4 => TypedBufferConversion::Unorm8,
+        Snorm8x4 => TypedBufferConversion::Snorm8,
+        Unorm16x2 | Unorm16x4 => TypedBufferConversion::Unorm16,
+        Snorm16x2 | Snorm16x4 => TypedBufferConversion::Snorm16,
+    }
+}
+
 fn reference_op(instruction: Instruction) -> Op {
     match instruction {
         Instruction::BufferLoad {
@@ -1135,24 +1149,28 @@ fn reference_op(instruction: Instruction) -> Op {
             index,
             resource,
             width,
-            ..
+            format,
         } => Op::TypedLoad {
             data,
             index,
             resource,
             components: width.components(),
+            memory_words: format.memory_words(),
+            conversion: reference_typed_conversion(format),
         },
         Instruction::TypedBufferStore {
             data,
             index,
             resource,
             width,
-            ..
+            format,
         } => Op::TypedStore {
             data,
             index,
             resource,
             components: width.components(),
+            memory_words: format.memory_words(),
+            conversion: reference_typed_conversion(format),
         },
         Instruction::BufferAtomicAdd {
             data,
@@ -2978,6 +2996,51 @@ fn mtbuf32_fixtures_match_llvm() {
     }
     assert_eq!(count, 15);
     eprintln!("{count} three-way MTBUF fixture instruction comparisons");
+}
+
+#[test]
+#[ignore = "requires LLVM with the gfx1030 AMDGPU target"]
+fn mtbuf_normalized_and_bounds_fixtures_match_llvm() {
+    let mut forms = std::collections::BTreeSet::new();
+    let mut count = 0;
+    for fixture in [
+        include_bytes!("../../../fixtures/rdna2/mtbuf-unorm-16x2-load.bin").as_slice(),
+        include_bytes!("../../../fixtures/rdna2/mtbuf-unorm-16x2-store.bin").as_slice(),
+        include_bytes!("../../../fixtures/rdna2/mtbuf-snorm-16x2-load.bin").as_slice(),
+        include_bytes!("../../../fixtures/rdna2/mtbuf-snorm-16x2-store.bin").as_slice(),
+        include_bytes!("../../../fixtures/rdna2/mtbuf-unorm-8x4-load.bin").as_slice(),
+        include_bytes!("../../../fixtures/rdna2/mtbuf-unorm-8x4-store.bin").as_slice(),
+        include_bytes!("../../../fixtures/rdna2/mtbuf-snorm-8x4-load.bin").as_slice(),
+        include_bytes!("../../../fixtures/rdna2/mtbuf-snorm-8x4-store.bin").as_slice(),
+        include_bytes!("../../../fixtures/rdna2/mtbuf-unorm-16x4-load.bin").as_slice(),
+        include_bytes!("../../../fixtures/rdna2/mtbuf-unorm-16x4-store.bin").as_slice(),
+        include_bytes!("../../../fixtures/rdna2/mtbuf-snorm-16x4-load.bin").as_slice(),
+        include_bytes!("../../../fixtures/rdna2/mtbuf-snorm-16x4-store.bin").as_slice(),
+        include_bytes!("../../../fixtures/rdna2/mtbuf-unorm-16x2-indexed-load.bin").as_slice(),
+        include_bytes!("../../../fixtures/rdna2/mtbuf-snorm-16x2-indexed-load.bin").as_slice(),
+        include_bytes!("../../../fixtures/rdna2/mtbuf-unorm-8x4-indexed-load.bin").as_slice(),
+        include_bytes!("../../../fixtures/rdna2/mtbuf-snorm-8x4-indexed-load.bin").as_slice(),
+        include_bytes!("../../../fixtures/rdna2/mtbuf-unorm-16x4-indexed-load.bin").as_slice(),
+        include_bytes!("../../../fixtures/rdna2/mtbuf-snorm-16x4-indexed-load.bin").as_slice(),
+        include_bytes!("../../../fixtures/rdna2/mtbuf32-indexed-load-xy.bin").as_slice(),
+        include_bytes!("../../../fixtures/rdna2/mtbuf32-bound-store-xy.bin").as_slice(),
+        include_bytes!("../../../fixtures/rdna2/mtbuf32-wide-store-xy.bin").as_slice(),
+        include_bytes!("../../../fixtures/rdna2/mtbuf32-indexed-load-xyzw.bin").as_slice(),
+        include_bytes!("../../../fixtures/rdna2/mtbuf32-bound-store-xyzw.bin").as_slice(),
+        include_bytes!("../../../fixtures/rdna2/mtbuf32-wide-store-xyzw.bin").as_slice(),
+    ] {
+        count += compare_against_llvm(fixture, &mut forms);
+    }
+    for form in [
+        "tbuffer_load_format_xy",
+        "tbuffer_load_format_xyzw",
+        "tbuffer_store_format_xy",
+        "tbuffer_store_format_xyzw",
+    ] {
+        assert!(forms.contains(form), "missing {form}");
+    }
+    assert_eq!(count, 182);
+    eprintln!("{count} three-way normalized MTBUF and record bounds comparisons");
 }
 
 #[test]
