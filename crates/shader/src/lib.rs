@@ -60,14 +60,14 @@ pub struct CompiledShader {
 /// constants are not rewritten, and duplicate pure expressions are not reused.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CompileOptions {
-    /// Replace pure vector unary/binary ops whose operands are already
-    /// `const.u32` with a single constant. Floating-point ops fold only when
+    /// Replace pure vector unary/binary or integer ternary operations whose
+    /// operands are already `const.u32` with a single constant. Floating-point ops fold only when
     /// the existing exact positive-normal rules accept the result. Loads,
     /// stores, lane masks, merges and branches are never folded.
     pub fold_constants: bool,
-    /// Reuse the first result of an equivalent pure vector unary or binary
-    /// expression. Equivalence is the same operation and the same operand
-    /// values in the same order; constant operands compare by bit pattern.
+    /// Reuse the first result of an equivalent pure vector unary, binary or
+    /// integer ternary expression. Equivalence is the same operation and the
+    /// same operand values in the same order; constant operands compare by bit pattern.
     /// Loads, stores, constants, lane masks, merges, branches and other
     /// mask-dependent or side-effecting ops are never reused.
     pub eliminate_common_subexpressions: bool,
@@ -7877,7 +7877,7 @@ fn lift(decoded: &[DecodedInstruction], code_len: usize) -> Result<Vec<(usize, O
     })
 }
 
-/// Reuse the first equivalent pure vector unary or binary.
+/// Reuse the first equivalent pure vector unary, binary or integer ternary.
 ///
 /// Equivalence is the operation plus its operand values in order. Constant
 /// operands match by bit pattern, so two temps folded to the same `const.u32`
@@ -7907,6 +7907,14 @@ fn eliminate_common_subexpressions(operations: &mut [(usize, Op)]) {
                 equivalent_value(&expr_alias, &const_bits, operations, left),
                 equivalent_value(&expr_alias, &const_bits, operations, right),
             ),
+            Op::Ternary(operator, first, second, third) if is_integer_ternary(operator) => {
+                Op::Ternary(
+                    operator,
+                    equivalent_value(&expr_alias, &const_bits, operations, first),
+                    equivalent_value(&expr_alias, &const_bits, operations, second),
+                    equivalent_value(&expr_alias, &const_bits, operations, third),
+                )
+            }
             other => other,
         };
         let rewritten = map_uses(current, |value| reused_value(&expr_alias, value));
@@ -8393,12 +8401,16 @@ fn map_uses(operation: Op, map: impl Fn(Value) -> Value) -> Op {
 enum PureExpr {
     Unary(VectorUnary, usize),
     Binary(Binary, usize, usize),
+    Ternary(VectorTernary, usize, usize, usize),
 }
 
 fn pure_expr(operation: Op) -> Option<PureExpr> {
     match operation {
         Op::Unary(operator, source) => Some(PureExpr::Unary(operator, source.0)),
         Op::Binary(operator, left, right) => Some(PureExpr::Binary(operator, left.0, right.0)),
+        Op::Ternary(operator, first, second, third) if is_integer_ternary(operator) => {
+            Some(PureExpr::Ternary(operator, first.0, second.0, third.0))
+        }
         _ => None,
     }
 }
@@ -8422,12 +8434,93 @@ fn fold_constant_ops(operations: &mut [(usize, Op)]) {
                     _ => None,
                 }
             }
+            Op::Ternary(operator, first, second, third) => {
+                match (
+                    const_value(operations, first),
+                    const_value(operations, second),
+                    const_value(operations, third),
+                ) {
+                    (Some(first), Some(second), Some(third)) => {
+                        eval_integer_ternary(operator, first, second, third)
+                    }
+                    _ => None,
+                }
+            }
             _ => None,
         };
         if let Some(bits) = folded {
             operations[index].1 = Op::Constant(bits);
         }
     }
+}
+
+fn is_integer_ternary(operation: VectorTernary) -> bool {
+    match operation {
+        VectorTernary::Med3F32
+        | VectorTernary::FmaF16
+        | VectorTernary::Min3F16
+        | VectorTernary::Max3F16
+        | VectorTernary::Med3F16 => false,
+        VectorTernary::BfeU32
+        | VectorTernary::BfeI32
+        | VectorTernary::BfiB32
+        | VectorTernary::LshlAddU32
+        | VectorTernary::AddLshlU32
+        | VectorTernary::Add3U32
+        | VectorTernary::LshlOrB32
+        | VectorTernary::AndOrB32
+        | VectorTernary::Or3B32
+        | VectorTernary::AlignBitB32
+        | VectorTernary::AlignByteB32
+        | VectorTernary::Min3I32
+        | VectorTernary::Min3U32
+        | VectorTernary::Max3I32
+        | VectorTernary::Max3U32
+        | VectorTernary::Med3I32
+        | VectorTernary::Med3U32 => true,
+    }
+}
+
+/// Evaluate only the exact dword integer domain the ternary MSL supports.
+fn eval_integer_ternary(operation: VectorTernary, a: u32, b: u32, c: u32) -> Option<u32> {
+    Some(match operation {
+        VectorTernary::BfeU32 => (a >> (b & 31)) & ((1u32 << (c & 31)) - 1),
+        VectorTernary::BfeI32 => {
+            let width = c & 31;
+            if width == 0 {
+                0
+            } else {
+                let field = ((a as i32 >> (b & 31)) as u32) & ((1u32 << width) - 1);
+                let shift = 32 - width;
+                (((field << shift) as i32) >> shift) as u32
+            }
+        }
+        VectorTernary::BfiB32 => (a & b) | (!a & c),
+        VectorTernary::LshlAddU32 => (a << (b & 31)).wrapping_add(c),
+        VectorTernary::AddLshlU32 => a.wrapping_add(b) << (c & 31),
+        VectorTernary::Add3U32 => a.wrapping_add(b).wrapping_add(c),
+        VectorTernary::LshlOrB32 => (a << (b & 31)) | c,
+        VectorTernary::AndOrB32 => (a & b) | c,
+        VectorTernary::Or3B32 => a | b | c,
+        VectorTernary::AlignBitB32 => (((u64::from(a) << 32) | u64::from(b)) >> (c & 31)) as u32,
+        VectorTernary::AlignByteB32 => ((u64::from(a) << 32) | u64::from(b))
+            .checked_shr(8 * (c & 31))
+            .unwrap_or(0) as u32,
+        VectorTernary::Min3I32 => (a as i32).min(b as i32).min(c as i32) as u32,
+        VectorTernary::Min3U32 => a.min(b).min(c),
+        VectorTernary::Max3I32 => (a as i32).max(b as i32).max(c as i32) as u32,
+        VectorTernary::Max3U32 => a.max(b).max(c),
+        VectorTernary::Med3I32 => {
+            let (a, b, c) = (a as i32, b as i32, c as i32);
+            a.min(b).max(a.max(b).min(c)) as u32
+        }
+        VectorTernary::Med3U32 => a.min(b).max(a.max(b).min(c)),
+        VectorTernary::Med3F32
+        | VectorTernary::FmaF16
+        | VectorTernary::Min3F16
+        | VectorTernary::Max3F16
+        | VectorTernary::Med3F16 => return None,
+    })
 }
 
 fn const_value(operations: &[(usize, Op)], value: Value) -> Option<u32> {
