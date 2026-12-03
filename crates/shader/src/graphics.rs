@@ -121,6 +121,82 @@ impl StageIr {
         self.values.push((offset, op));
         value
     }
+
+    // Every operand was checked by the lift and precedes its SSA user. Walk
+    // backward from exports and interface operations without renumbering the
+    // values, so the full diagnostic IR retains its original offsets and names.
+    fn live_values(&self) -> Vec<bool> {
+        let mut live = vec![false; self.values.len()];
+        for export in self
+            .position
+            .iter()
+            .chain(self.parameters.iter().flatten())
+            .chain(self.colors.iter().flatten())
+            .chain(self.depth.iter())
+        {
+            for value in export.values {
+                live[value.0] = true;
+            }
+        }
+        for (index, &(_, op)) in self.values.iter().enumerate().rev() {
+            // Keep the existing input/interpolation and sampled-resource ABI.
+            // A sample is retained even if none of its channels reaches an export.
+            if matches!(
+                op,
+                Op::VertexInput(..) | Op::Interpolate(..) | Op::Sample2d { .. }
+            ) {
+                live[index] = true;
+            }
+            if !live[index] {
+                continue;
+            }
+            let mut mark = |value: Value| live[value.0] = true;
+            match op {
+                Op::VertexInput(..) | Op::Constant(..) | Op::Interpolate(..) => {}
+                Op::Unary(_, source) | Op::SampleChannel { sample: source, .. } => mark(source),
+                Op::Binary(_, first, second) | Op::IntegerBinary(_, first, second) => {
+                    mark(first);
+                    mark(second);
+                }
+                Op::IntegerTernary(_, first, second, third)
+                | Op::F16Fma(first, second, third)
+                | Op::F16Min3(first, second, third)
+                | Op::F16Max3(first, second, third)
+                | Op::F16Med3(first, second, third)
+                | Op::PackedDot(_, first, second, third) => {
+                    mark(first);
+                    mark(second);
+                    mark(third);
+                }
+                Op::PackedInteger {
+                    first,
+                    second,
+                    third,
+                    ..
+                }
+                | Op::PackedF16 {
+                    first,
+                    second,
+                    third,
+                    ..
+                } => {
+                    mark(first);
+                    mark(second);
+                    if let Some(third) = third {
+                        mark(third);
+                    }
+                }
+                Op::Sample2d { u, v, lod, .. } => {
+                    mark(u);
+                    mark(v);
+                    if let Some(lod) = lod {
+                        mark(lod);
+                    }
+                }
+            }
+        }
+        live
+    }
 }
 
 /// Compiles a linked synthetic gfx1030 pipeline with one through four
@@ -1085,6 +1161,7 @@ fn lift(
 }
 
 fn emit_values(stage: &StageIr, ir: &mut String, msl: &mut String) {
+    let live = stage.live_values();
     if stage
         .values
         .iter()
@@ -1302,7 +1379,9 @@ fn emit_values(stage: &StageIr, ir: &mut String, msl: &mut String) {
         } else {
             "float"
         };
-        let _ = writeln!(msl, "    {ty} {value} = {expression};");
+        if live[index] {
+            let _ = writeln!(msl, "    {ty} {value} = {expression};");
+        }
     }
 }
 
