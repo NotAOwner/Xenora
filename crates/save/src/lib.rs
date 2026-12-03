@@ -28,6 +28,11 @@ pub const DEFAULT_QUOTA_BYTES: u64 = 256 * 1024 * 1024;
 pub const MAX_CONTAINER_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_CONTAINERS: usize = 1024;
 pub const MAX_BLOBS_PER_CONTAINER: usize = 1024;
+/// Maximum bytes of one session key. Session keys stay short enough that
+/// their directory name never needs chunking.
+pub const MAX_SESSION_NAME_BYTES: usize = 60;
+/// Directory below a shared host root holding one directory per session.
+const SESSIONS_DIRECTORY: &str = "sessions";
 const MAX_NAME_DEPTH: usize = 32;
 const SNAPSHOT_MAGIC: &[u8; 8] = b"XNSAVE01";
 const SNAPSHOT_VERSION: u32 = 1;
@@ -50,6 +55,8 @@ pub enum SaveError {
     CorruptContainer(String),
     TooManyContainers,
     TooManyBlobs,
+    InvalidSessionName,
+    SessionNotFound,
     Io(io::ErrorKind),
     PoisonedLock,
 }
@@ -77,6 +84,8 @@ impl fmt::Display for SaveError {
                 f.write_str("save provider container count exceeds its bound")
             }
             Self::TooManyBlobs => f.write_str("save container blob count exceeds its bound"),
+            Self::InvalidSessionName => f.write_str("invalid save session key"),
+            Self::SessionNotFound => f.write_str("save session does not exist"),
             Self::Io(kind) => write!(f, "save storage I/O error: {kind:?}"),
             Self::PoisonedLock => f.write_str("save storage lock is poisoned"),
         }
@@ -114,6 +123,17 @@ fn valid_blob_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MAX_BLOB_NAME_BYTES
         && name.bytes().all(|byte| (0x20..=0x7e).contains(&byte))
+}
+
+fn valid_session_name(name: &str) -> bool {
+    // Session keys become exactly one host directory name below the shared
+    // root, so they exclude separators, dots and every other host-sensitive
+    // character. The 60-byte bound keeps the name inside one filename.
+    !name.is_empty()
+        && name.len() <= MAX_SESSION_NAME_BYTES
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -566,6 +586,94 @@ impl SaveProvider {
 
     pub fn open_with_default_quota(root: impl AsRef<Path>) -> Result<Self> {
         Self::open(root, DEFAULT_QUOTA_BYTES)
+    }
+
+    /// Opens a session-scoped provider below one shared host root.
+    ///
+    /// Each validated session key owns an isolated container namespace and an
+    /// independent quota below `<root>/sessions/<session>`. The shared-root
+    /// provider from [`SaveProvider::open`] and every other session keep
+    /// separate namespaces. A symlinked session directory is refused.
+    pub fn open_session(root: impl AsRef<Path>, session: &str, quota_bytes: u64) -> Result<Self> {
+        if !valid_session_name(session) {
+            return Err(SaveError::InvalidSessionName);
+        }
+        let sessions = root.as_ref().join(SESSIONS_DIRECTORY);
+        if let Ok(metadata) = fs::symlink_metadata(&sessions)
+            && metadata.file_type().is_symlink()
+        {
+            return Err(SaveError::InvalidSessionName);
+        }
+        let base = sessions.join(session);
+        if let Ok(metadata) = fs::symlink_metadata(&base)
+            && metadata.file_type().is_symlink()
+        {
+            return Err(SaveError::InvalidSessionName);
+        }
+        Self::open(&base, quota_bytes)
+    }
+
+    /// Lists the session keys that exist below one shared host root, in
+    /// deterministic order. Unexpected entries make the listing fail closed.
+    pub fn list_sessions(root: impl AsRef<Path>) -> Result<Vec<String>> {
+        let sessions = root.as_ref().join(SESSIONS_DIRECTORY);
+        if let Ok(metadata) = fs::symlink_metadata(&sessions)
+            && metadata.file_type().is_symlink()
+        {
+            return Err(SaveError::InvalidSessionName);
+        }
+        let entries = match fs::read_dir(&sessions) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(io_error(error)),
+        };
+        let mut names = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(io_error)?;
+            if entry.file_type().map_err(io_error)?.is_symlink() {
+                return Err(SaveError::InvalidSessionName);
+            }
+            let name = entry.file_name();
+            let Some(text) = name.to_str() else {
+                return Err(SaveError::InvalidSessionName);
+            };
+            if !entry.file_type().map_err(io_error)?.is_dir() || !valid_session_name(text) {
+                return Err(SaveError::InvalidSessionName);
+            }
+            names.push(text.to_owned());
+        }
+        names.sort();
+        Ok(names)
+    }
+
+    /// Removes one session's whole namespace below a shared host root. The
+    /// caller must ensure no provider for that session is still open. A
+    /// missing session reports [`SaveError::SessionNotFound`].
+    pub fn delete_session(root: impl AsRef<Path>, session: &str) -> Result<()> {
+        if !valid_session_name(session) {
+            return Err(SaveError::InvalidSessionName);
+        }
+        let sessions = root.as_ref().join(SESSIONS_DIRECTORY);
+        if let Ok(metadata) = fs::symlink_metadata(&sessions)
+            && metadata.file_type().is_symlink()
+        {
+            return Err(SaveError::InvalidSessionName);
+        }
+        let base = sessions.join(session);
+        match fs::symlink_metadata(&base) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(SaveError::InvalidSessionName);
+            }
+            Ok(metadata) if !metadata.is_dir() => {
+                return Err(SaveError::SessionNotFound);
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(SaveError::SessionNotFound);
+            }
+            Err(error) => return Err(io_error(error)),
+        }
+        fs::remove_dir_all(&base).map_err(io_error)
     }
 
     pub fn close(&self) {

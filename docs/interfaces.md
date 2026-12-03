@@ -3297,6 +3297,11 @@ fields as well as blob entries; failures leave the prior committed snapshot
 unchanged and corrupt snapshots fail closed. Concurrent commits for one
 provider are serialized.
 
+Providers can also be scoped to validated session keys below one shared host
+root. Each session owns an isolated container namespace and an independent
+quota; sessions are listed deterministically, deleted whole with a
+missing-session error, and symlinked session storage is refused.
+
 The host API additionally caps one serialized container at 64 MiB, each
 container at 1024 blobs and one provider at 1024 committed containers. Blob
 names are bounded to printable ASCII because the reviewed public pages do not
@@ -3323,6 +3328,15 @@ XUIDs and the built-in `XenoraLocal`/`en-US`/`US` values are deterministic
 synthetic defaults, not host-account facts. See `docs/runtime/profiles.md`;
 run the suite with `cargo test --locked -p xenora-profile`.
 
+A persistent local guest profile keeps one bounded display name (default
+`Guest`) plus typed settings and preferences (boolean, `u32`, `u64`, `i64`,
+UTF-8 text, opaque bytes) in one dedicated host directory. Explicit saves
+serialize the original integrity-checked `XNPROF01` format through a
+synchronized temporary file and an atomic rename; corrupt stored data fails
+closed and symlinked storage is refused. Bounds are 256 settings, 64 KiB per
+variable-size value and a 1 MiB serialized profile. This is not a guest
+`XUser` guest ABI and involves no account or network identity.
+
 ### Read-only package VFS
 
 The independent `xenora-package-vfs` crate maps bounded Windows-style drive
@@ -3336,10 +3350,19 @@ memory budget. Handles close independently and expire when the VFS closes.
 Tests include deterministic adversarial path inputs and 10,000-cycle open/close
 churn.
 
-This is not guest Win32 file-service registration, writable storage, package
-compression/encryption, or an authentic Xbox package format. Unicode lowercase
-matching is a documented host approximation rather than exact NTFS case-mapping
-evidence. See `docs/runtime/package-vfs.md`; run the suite with
+A `UserOverlayVfs` adds one isolated writable user overlay above the same mount
+table. The overlay is a complete shadow tree resolved per complete path before
+the package fallback; writes are confined to the overlay through a synchronized
+temporary file and an atomic rename, keep one overlay entry per virtual path
+across letter case, and are bounded by the 64 MiB file, 4096-file and 256 MiB
+total overlay budgets. Deletes shadow both layers with whiteout markers until a
+new write lifts them. Marker and temporary namespace names are refused as
+virtual components, and symlinks are rejected at construction and on use.
+
+This is not guest Win32 file-service registration, writable guest storage,
+package compression/encryption, or an authentic Xbox package format. Unicode
+lowercase matching is a documented host approximation rather than exact NTFS
+case-mapping evidence. See `docs/runtime/package-vfs.md`; run the suite with
 `cargo test --locked -p xenora-package-vfs`.
 
 ### Chunked streaming acceptance guest
