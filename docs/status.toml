@@ -67,6 +67,19 @@ limitations = "Bounded Windows audio interfaces and codecs; no effects, capture,
 test = "cargo test --locked -p xenora-loader --test guest_audio_stream; explicit CoreAudio tests in guest_xaudio2_callbacks and guest_audio_stream"
 
 [[feature]]
+id = "host-media-av"
+implementation = "implemented"
+correctness = "native-hardware-av-sync-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-HOST-MEDIA-SYNC", "CLAIM-HOST-MEDIA-NATIVE-M1"]
+architecture = "arm64 macOS"
+semantics = "Original local PCM16 WAV input, H.264 compressed-sample reading and hardware-required synchronous VideoToolbox decode synchronized by an audio sample clock"
+metal_mapping = "Not applicable; native VideoToolbox decode rather than Metal rendering"
+limitations = "Host-only original MOV/MP4/M4V and WAV fixtures. One H.264 video track, one frame per compressed sample, no independent pixel-value comparison, compressed audio, AAC, embedded MOV audio, seek, network input, Media Foundation ABI, guest registration, renderer integration, real-time guarantee, protected content, Windows or Xbox behavior. Independent acceptance remains pending."
+test = "cargo test --locked -p xenora-media"
+
+[[feature]]
 id = "xbox-execution"
 implementation = "unsupported"
 correctness = "untested"
