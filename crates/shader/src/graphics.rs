@@ -9,7 +9,8 @@ use xenora_decoder::{
 
 use super::{
     Architecture, Binary, CompileError, CompiledShader, Value, VectorBinary, VectorLowering,
-    VectorUnary, decode_fixture, unary_expression, vector_expression,
+    VectorTernary, VectorUnary, decode_fixture, ternary_expression, unary_expression,
+    vector_expression,
 };
 
 /// Entry point of the translated vertex stage.
@@ -51,6 +52,8 @@ enum Op {
     /// A VOP2 integer or bitwise operation on the raw dword bits of two
     /// values, kept in a dword SSA slot like `Unary`.
     IntegerBinary(VectorBinary, Value, Value),
+    /// A default-field three-input VOP3 integer operation on raw dwords.
+    IntegerTernary(VectorTernary, Value, Value, Value),
     /// A VOP2 binary16 fused multiply-add whose addend is the old
     /// destination value.
     F16Fma(Value, Value, Value),
@@ -608,6 +611,22 @@ fn lift(
                     Op::IntegerBinary(operation, read(src0)?, read(src1)?),
                 ));
             }
+            Instruction::VectorIntegerTernaryVop3 {
+                op,
+                dst,
+                src0,
+                src1,
+                src2,
+            } if !exporting => {
+                if stage == Stage::Pixel && dst < 2 {
+                    return Err(error("pixel VGPRs 0 and 1 are reserved for interpolation"));
+                }
+                let (first, second, third) = (read(src0)?, read(src1)?, read(src2)?);
+                registers[usize::from(dst)] = Some(ir.push(
+                    Some(offset),
+                    Op::IntegerTernary(op.lowering(), first, second, third),
+                ));
+            }
             Instruction::VectorUnary {
                 op,
                 dst,
@@ -1130,6 +1149,18 @@ fn emit_values(stage: &StageIr, ir: &mut String, msl: &mut String) {
                         operator,
                         &format!("as_type<uint>({left})"),
                         &format!("as_type<uint>({right})")
+                    )
+                ),
+            ),
+            Op::IntegerTernary(operator, first, second, third) => (
+                format!("ternary.{operator:?} {first}, {second}, {third}"),
+                format!(
+                    "as_type<float>({})",
+                    ternary_expression(
+                        operator,
+                        &format!("as_type<uint>({first})"),
+                        &format!("as_type<uint>({second})"),
+                        &format!("as_type<uint>({third})"),
                     )
                 ),
             ),

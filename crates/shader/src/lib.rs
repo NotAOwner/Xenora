@@ -958,69 +958,7 @@ impl Op {
                 vector_expression(operation, &left, &right)
             }
             Self::Ternary(operation, first, second, third) => {
-                let (first, second, third) = (name(first), name(second), name(third));
-                match operation {
-                    VectorTernary::Med3F32 => {
-                        format!("xenora_med3_f32({first}, {second}, {third})")
-                    }
-                    VectorTernary::BfeU32 => {
-                        format!("(({first} >> ({second} & 31u)) & ((1u << ({third} & 31u)) - 1u))")
-                    }
-                    VectorTernary::BfeI32 => format!(
-                        "(((as_type<uint>(as_type<int>({first}) >> ({second} & 31u)) & ((1u << ({third} & 31u)) - 1u)) ^ (1u << ((({third} & 31u) + 31u) & 31u))) - (1u << ((({third} & 31u) + 31u) & 31u)))"
-                    ),
-                    VectorTernary::BfiB32 => {
-                        format!("(({first} & {second}) | (~{first} & {third}))")
-                    }
-                    VectorTernary::LshlAddU32 => {
-                        format!("(({first} << ({second} & 31u)) + {third})")
-                    }
-                    VectorTernary::AddLshlU32 => {
-                        format!("(({first} + {second}) << ({third} & 31u))")
-                    }
-                    VectorTernary::Add3U32 => format!("{first} + {second} + {third}"),
-                    VectorTernary::LshlOrB32 => {
-                        format!("(({first} << ({second} & 31u)) | {third})")
-                    }
-                    VectorTernary::AndOrB32 => format!("(({first} & {second}) | {third})"),
-                    VectorTernary::Or3B32 => format!("({first} | {second} | {third})"),
-                    VectorTernary::AlignBitB32 => format!(
-                        "uint((((ulong({first}) << 32u) | ulong({second})) >> ({third} & 31u)))"
-                    ),
-                    VectorTernary::AlignByteB32 => format!(
-                        "(8u * ({third} & 31u)) >= 64u ? 0u : uint((((ulong({first}) << 32u) | ulong({second})) >> min(8u * ({third} & 31u), 63u)))"
-                    ),
-                    VectorTernary::Min3I32 => format!(
-                        "as_type<uint>(min(min(as_type<int>({first}), as_type<int>({second})), as_type<int>({third})))"
-                    ),
-                    VectorTernary::Min3U32 => format!("min(min({first}, {second}), {third})"),
-                    VectorTernary::Max3I32 => format!(
-                        "as_type<uint>(max(max(as_type<int>({first}), as_type<int>({second})), as_type<int>({third})))"
-                    ),
-                    VectorTernary::Max3U32 => format!("max(max({first}, {second}), {third})"),
-                    VectorTernary::Med3I32 => {
-                        let x = format!("min(as_type<int>({first}), as_type<int>({second}))");
-                        let y = format!("max(as_type<int>({first}), as_type<int>({second}))");
-                        format!("as_type<uint>(max({x}, min({y}, as_type<int>({third}))))")
-                    }
-                    VectorTernary::Med3U32 => {
-                        let x = format!("min({first}, {second})");
-                        let y = format!("max({first}, {second})");
-                        format!("max({x}, min({y}, {third}))")
-                    }
-                    VectorTernary::FmaF16 => format!(
-                        "xenora_f16_fma(({first}) & 0xffffu, ({second}) & 0xffffu, ({third}) & 0xffffu)"
-                    ),
-                    VectorTernary::Min3F16 => format!(
-                        "xenora_f16_min(xenora_f16_min(({first}) & 0xffffu, ({second}) & 0xffffu), ({third}) & 0xffffu)"
-                    ),
-                    VectorTernary::Max3F16 => format!(
-                        "xenora_f16_max(xenora_f16_max(({first}) & 0xffffu, ({second}) & 0xffffu), ({third}) & 0xffffu)"
-                    ),
-                    VectorTernary::Med3F16 => format!(
-                        "xenora_f16_med3(({first}) & 0xffffu, ({second}) & 0xffffu, ({third}) & 0xffffu)"
-                    ),
-                }
+                ternary_expression(operation, &name(first), &name(second), &name(third))
             }
             Self::Packed {
                 op,
@@ -1663,6 +1601,72 @@ fn dot_helper_name(operation: VectorPacked) -> &'static str {
         VectorPacked::Dot8I4 => "dot8_i4",
         VectorPacked::Dot8U4 => "dot8_u4",
         _ => unreachable!("only the six dot products use the dot template"),
+    }
+}
+
+/// Shared MSL expression for three-input operations on raw dword words.
+fn ternary_expression(operation: VectorTernary, first: &str, second: &str, third: &str) -> String {
+    match operation {
+        VectorTernary::Med3F32 => {
+            format!("xenora_med3_f32({first}, {second}, {third})")
+        }
+        VectorTernary::BfeU32 => {
+            format!("(({first} >> ({second} & 31u)) & ((1u << ({third} & 31u)) - 1u))")
+        }
+        VectorTernary::BfeI32 => format!(
+            "(((as_type<uint>(as_type<int>({first}) >> ({second} & 31u)) & ((1u << ({third} & 31u)) - 1u)) ^ (1u << ((({third} & 31u) + 31u) & 31u))) - (1u << ((({third} & 31u) + 31u) & 31u)))"
+        ),
+        VectorTernary::BfiB32 => {
+            format!("(({first} & {second}) | (~{first} & {third}))")
+        }
+        VectorTernary::LshlAddU32 => {
+            format!("(({first} << ({second} & 31u)) + {third})")
+        }
+        VectorTernary::AddLshlU32 => {
+            format!("(({first} + {second}) << ({third} & 31u))")
+        }
+        VectorTernary::Add3U32 => format!("{first} + {second} + {third}"),
+        VectorTernary::LshlOrB32 => {
+            format!("(({first} << ({second} & 31u)) | {third})")
+        }
+        VectorTernary::AndOrB32 => format!("(({first} & {second}) | {third})"),
+        VectorTernary::Or3B32 => format!("({first} | {second} | {third})"),
+        VectorTernary::AlignBitB32 => {
+            format!("uint((((ulong({first}) << 32u) | ulong({second})) >> ({third} & 31u)))")
+        }
+        VectorTernary::AlignByteB32 => format!(
+            "(8u * ({third} & 31u)) >= 64u ? 0u : uint((((ulong({first}) << 32u) | ulong({second})) >> min(8u * ({third} & 31u), 63u)))"
+        ),
+        VectorTernary::Min3I32 => format!(
+            "as_type<uint>(min(min(as_type<int>({first}), as_type<int>({second})), as_type<int>({third})))"
+        ),
+        VectorTernary::Min3U32 => format!("min(min({first}, {second}), {third})"),
+        VectorTernary::Max3I32 => format!(
+            "as_type<uint>(max(max(as_type<int>({first}), as_type<int>({second})), as_type<int>({third})))"
+        ),
+        VectorTernary::Max3U32 => format!("max(max({first}, {second}), {third})"),
+        VectorTernary::Med3I32 => {
+            let x = format!("min(as_type<int>({first}), as_type<int>({second}))");
+            let y = format!("max(as_type<int>({first}), as_type<int>({second}))");
+            format!("as_type<uint>(max({x}, min({y}, as_type<int>({third}))))")
+        }
+        VectorTernary::Med3U32 => {
+            let x = format!("min({first}, {second})");
+            let y = format!("max({first}, {second})");
+            format!("max({x}, min({y}, {third}))")
+        }
+        VectorTernary::FmaF16 => format!(
+            "xenora_f16_fma(({first}) & 0xffffu, ({second}) & 0xffffu, ({third}) & 0xffffu)"
+        ),
+        VectorTernary::Min3F16 => format!(
+            "xenora_f16_min(xenora_f16_min(({first}) & 0xffffu, ({second}) & 0xffffu), ({third}) & 0xffffu)"
+        ),
+        VectorTernary::Max3F16 => format!(
+            "xenora_f16_max(xenora_f16_max(({first}) & 0xffffu, ({second}) & 0xffffu), ({third}) & 0xffffu)"
+        ),
+        VectorTernary::Med3F16 => format!(
+            "xenora_f16_med3(({first}) & 0xffffu, ({second}) & 0xffffu, ({third}) & 0xffffu)"
+        ),
     }
 }
 
