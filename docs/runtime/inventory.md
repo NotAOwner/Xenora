@@ -12,12 +12,12 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 2065 |
-| Typed registry services | 1150 |
+| Canonical services | 2070 |
+| Typed registry services | 1155 |
 | Manual code registrations | 915 |
 | Canonical libraries | 68 |
 | Implemented | 419 |
-| Partial | 1567 |
+| Partial | 1572 |
 | Stub | 79 |
 | Data-import services | 23 |
 | Aliases of every kind | 1210 |
@@ -54,7 +54,7 @@ independent acceptance or compatibility claims.
 | <code>mfreadwrite.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>msvcp140.dll</code> | <code>other</code> | 302 | 217 | 85 | 12 | 51 | 251 | 0 | 0 |
 | <code>msvcp140_2.dll</code> | <code>other</code> | 12 | 2 | 10 | 0 | 2 | 10 | 0 | 0 |
-| <code>msvcp140_atomic_wait.dll</code> | <code>other</code> | 2 | 2 | 0 | 0 | 0 | 2 | 0 | 0 |
+| <code>msvcp140_atomic_wait.dll</code> | <code>other</code> | 7 | 7 | 0 | 0 | 0 | 7 | 0 | 0 |
 | <code>msvcp140_codecvt_ids.dll</code> | <code>other</code> | 4 | 4 | 0 | 4 | 0 | 4 | 0 | 0 |
 | <code>msvcrt.dll</code> | <code>c-runtime</code> | 39 | 30 | 9 | 7 | 13 | 26 | 0 | 7 |
 | <code>ntdll.dll</code> | <code>other</code> | 20 | 20 | 0 | 0 | 16 | 4 | 0 | 0 |
