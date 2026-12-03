@@ -16,6 +16,10 @@ exact revision and known limitations.
 
 ### Added
 
+- Added original compiler-driven VCRUNTIME pure-virtual witnesses covering compiler-emitted `_purecall` dispatch, the default terminal path, handler replacement and clearing, termination with status 3 after a returning handler, and preservation of an explicit callback-initiated exit status 42 (#1435).
+
+- Added original relocated EXE/DLL witnesses for the VCRUNTIME exception-message record services. They cover independent owned copies, borrowed messages, empty records, repeated destruction of cleared storage, invalid null/self storage controls, guest-heap release through a use-after-destroy control, and service use from both sides of the module boundary at two package placements (#1739).
+
 - The synthetic guest frame pipeline renders to render-target and depth-stencil views (`R8G8B8A8`, `B8G8R8A8`, `R16G16B16A16_FLOAT`, `D32_FLOAT`, and `D24_UNORM_S8_UINT` kept as float depth on Apple GPUs) up to 1920 by 1080, with depth and a bounded stencil state, face culling, multi-pass render-to-texture and depth sampled in a later pass, real instanced draws with a per-instance stream and Direct3D `SV_InstanceID` semantics, and a shadowed program (#2648).
 
 - The synthetic guest frame pipeline samples textures: mip chains uploaded level by level or a rectangle at a time from upload buffers, shader resource views over a mip range, `D3D12_SAMPLER_DESC` samplers with point or linear filtering, wrap, mirror, clamp, border and mirror-once addressing and level-of-detail limits, and a textured program with explicit or implicit levels. `xenora-texture` gains a linear filter that `MetalSampler` maps to Metal. Thirty sampler combinations matched the software reference on an Apple M1 Max (point cases exactly, filtered cases within one 1/255 step) with Metal API and shader validation; independent acceptance is pending (#2648).
