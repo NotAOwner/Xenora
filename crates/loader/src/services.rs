@@ -40,6 +40,7 @@ mod crt_probe_strings;
 mod crt_scan;
 mod crt_startup;
 mod crt_streams;
+mod crt_wcstok;
 mod crt_wformat;
 mod crt_wide;
 mod cxx;
@@ -564,6 +565,10 @@ pub struct ServicesState {
     /// process can never equal a handle in another's table.
     pub(crate) cng: Mutex<advapi::CngState>,
     pub(crate) crt_strtok_position: Mutex<u64>,
+    /// The scan position of `wcstok` called with a null context, which is the
+    /// path the UCRT header's `_wcstok` inline takes. The secure export and
+    /// the context-bearing form never read it.
+    pub(crate) crt_wcstok_position: Mutex<u64>,
     pub(crate) safer_levels: Mutex<advapi::SaferLevels>,
     pub(crate) msvc_lockit_slots: Mutex<Option<u64>>,
     /// Per-process locale and sparse iostream state.
@@ -781,6 +786,7 @@ impl ServicesState {
             crt_rand_ucrt: crt_legacy::RandState::default(),
             crt_umask: Mutex::new(0),
             crt_strtok_position: Mutex::new(0),
+            crt_wcstok_position: Mutex::new(0),
             safer_levels: Mutex::new(advapi::SaferLevels::default()),
             provisioned_modules: Mutex::new(None),
             last_errors: Mutex::default(),
