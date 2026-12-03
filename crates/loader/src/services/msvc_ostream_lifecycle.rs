@@ -28,6 +28,23 @@
 //! complete object through the `??_D` virtual-base destructor, and `delete`
 //! through virtual-table slot 0 with the deleting flag in EDX.
 //!
+//! The same header declares the non-adding `basic_ostream(_Uninitialized, bool)`
+//! constructor for the `char`, `wchar_t` and `unsigned short` specializations.
+//! Its body only calls `ios_base::_Addstd` when the `bool` is true; the `bool`
+//! is false from `basic_iostream`, which constructs the shared virtual base
+//! itself. A standalone object therefore gets exactly the empty virtual-base
+//! default constructor — state, format flags, precision, locale, fill, buffer,
+//! tie and callbacks all zero — rather than `basic_ios::init(nullptr)`, which
+//! is the only path that stores `skipws | dec`, precision six and an allocated
+//! classic locale. An inherited object keeps the base it was given: state,
+//! locale, fill and buffer are untouched and only this class's virtual-table
+//! word is installed.
+//! `_Addstd` would claim a global standard-stream slot that Xenora's synthesized
+//! standard streams do not own, so it stays an explicit refusal.
+//!
+//! The `unsigned short` specialization shares the object layout and destruction
+//! paths; only its decorated symbols and its two-byte fill member differ.
+//!
 //! The vbtable and the one-slot virtual table are synthesized once per registry
 //! in guest heap memory. Their run-time type information word is zero, so
 //! `typeid` and `dynamic_cast` on these objects are unsupported. Standard
@@ -37,7 +54,9 @@
 
 use std::sync::{Arc, Mutex};
 
-use super::msvc_ios_lifecycle::{BASIC_IOS_LAST_FIELD, destroy_basic_ios, field, initialize};
+use super::msvc_ios_lifecycle::{
+    BASIC_IOS_LAST_FIELD, default_construct_basic_ios, destroy_basic_ios, field, initialize,
+};
 use super::msvc_ios_storage::Storage;
 use super::msvc_locale::Shared as LocaleShared;
 use crate::cpu::ExitReason;
@@ -59,6 +78,19 @@ const WIDE_DTOR: &str = "??1?$basic_ostream@_WU?$char_traits@_W@std@@@std@@UEAA@
 const WIDE_VBASE_DTOR: &str = "??_D?$basic_ostream@_WU?$char_traits@_W@std@@@std@@QEAAXXZ";
 const WIDE_VBTABLE: &str = "??_8?$basic_ostream@_WU?$char_traits@_W@std@@@std@@7B@";
 const WIDE_DELETING_DTOR: &str = "??_G?$basic_ostream@_WU?$char_traits@_W@std@@@std@@UEAAPEAXI@Z";
+const UNINITIALIZED_CTOR: &str =
+    "??0?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAA@W4_Uninitialized@1@_N@Z";
+const WIDE_UNINITIALIZED_CTOR: &str =
+    "??0?$basic_ostream@_WU?$char_traits@_W@std@@@std@@QEAA@W4_Uninitialized@1@_N@Z";
+/// `char_traits<unsigned short>`: the `unsigned short` element specialization
+/// the pinned header also explicitly instantiates.
+const USHORT_CTOR: &str = "??0?$basic_ostream@GU?$char_traits@G@std@@@std@@QEAA@PEAV?$basic_streambuf@GU?$char_traits@G@std@@@1@_N@Z";
+const USHORT_UNINITIALIZED_CTOR: &str =
+    "??0?$basic_ostream@GU?$char_traits@G@std@@@std@@QEAA@W4_Uninitialized@1@_N@Z";
+const USHORT_DTOR: &str = "??1?$basic_ostream@GU?$char_traits@G@std@@@std@@UEAA@XZ";
+const USHORT_VBASE_DTOR: &str = "??_D?$basic_ostream@GU?$char_traits@G@std@@@std@@QEAAXXZ";
+const USHORT_VBTABLE: &str = "??_8?$basic_ostream@GU?$char_traits@G@std@@@std@@7B@";
+const USHORT_DELETING_DTOR: &str = "??_G?$basic_ostream@GU?$char_traits@G@std@@@std@@UEAAPEAXI@Z";
 
 /// Offset of the virtual `basic_ios` base in a complete `basic_ostream<char>`.
 const IOS: u64 = 16;
@@ -167,6 +199,65 @@ fn construct(
     Ok(object)
 }
 
+/// `basic_ostream(_Uninitialized, addit)` with the hidden most-derived flag.
+/// The body does nothing when `addit` is false: the most-derived path owns the
+/// virtual `basic_ios` default construction, and an inherited path leaves the
+/// already constructed base untouched. Both paths then install this class's
+/// virtual-table word at the base and its construction vtordisp, exactly as the
+/// compiler emits around the call.
+fn construct_uninitialized(
+    memory: &mut GuestMemory,
+    tables: Tables,
+    object: u64,
+    addit: bool,
+    most_derived: bool,
+    wide_fill: bool,
+) -> Result<u64, ExitReason> {
+    // `_Addstd` would own a global standard-stream slot; refuse before any
+    // mutation, as the `_Uninitialized` body's only conditional would.
+    if addit {
+        return Err(LIMIT);
+    }
+    let (ios, displacement) = if most_derived {
+        // The whole complete object must be mapped before the first write.
+        memory.read_u64(object).map_err(ExitReason::MemoryFault)?;
+        let ios = field(object, IOS)?;
+        default_construct_basic_ios(memory, ios, wide_fill)?;
+        (ios, IOS as i32)
+    } else {
+        // A derived constructor already built the virtual base through the
+        // vbtable it installed; only this class's vtable word is ours.
+        let vbtable = memory.read_u64(object).map_err(ExitReason::MemoryFault)?;
+        let displacement = memory
+            .read_u32(field(vbtable, 4)?)
+            .map_err(ExitReason::MemoryFault)? as i32;
+        (
+            object
+                .checked_add_signed(i64::from(displacement))
+                .ok_or(ExitReason::MemoryFault(MemoryError::Overflow))?,
+            displacement,
+        )
+    };
+    let vtordisp = ios
+        .checked_sub(VTORDISP_BEFORE_IOS)
+        .ok_or(ExitReason::MemoryFault(MemoryError::Overflow))?;
+    // Validate the vtordisp word before the mutation below; the default
+    // construction above already validated the whole `basic_ios` span.
+    memory.read_u32(vtordisp).map_err(ExitReason::MemoryFault)?;
+    if most_derived {
+        memory
+            .write_u64(object, tables.vbtable)
+            .map_err(ExitReason::MemoryFault)?;
+    }
+    memory
+        .write_u64(ios, tables.vftable)
+        .map_err(ExitReason::MemoryFault)?;
+    memory
+        .write_u32(vtordisp, displacement.wrapping_sub(IOS as i32) as u32)
+        .map_err(ExitReason::MemoryFault)?;
+    Ok(object)
+}
+
 /// `~basic_ostream` at the virtual base: the body is empty, so only the
 /// virtual-table word is restored to this class's table for the remaining
 /// base destruction, which the caller performs.
@@ -223,6 +314,7 @@ fn delete(
 /// share the object-layout and locale lifecycle primitives.
 struct Specialization {
     ctor: &'static str,
+    uninitialized_ctor: &'static str,
     dtor: &'static str,
     vbase_dtor: &'static str,
     vbtable: &'static str,
@@ -281,6 +373,24 @@ fn register_specialization(
             )
         },
     );
+    let unimported = Arc::clone(&slot);
+    let wide_fill = specialization.wide_fill;
+    registry.register_with_status(
+        MODULE,
+        specialization.uninitialized_ctor,
+        ServiceStatus::Partial,
+        move |args, _, memory| {
+            let tables = tables(&unimported, memory, entry).map_err(ExitReason::MemoryFault)?;
+            construct_uninitialized(
+                memory,
+                tables,
+                args.rcx,
+                args.r8 as u8 != 0,
+                args.r9 as u32 != 0,
+                wide_fill,
+            )
+        },
+    );
     let shared = Arc::clone(&slot);
     registry.register_with_status(
         MODULE,
@@ -308,6 +418,7 @@ pub(super) fn register(
     for specialization in [
         Specialization {
             ctor: CTOR,
+            uninitialized_ctor: UNINITIALIZED_CTOR,
             dtor: DTOR,
             vbase_dtor: VBASE_DTOR,
             vbtable: VBTABLE,
@@ -316,10 +427,23 @@ pub(super) fn register(
         },
         Specialization {
             ctor: WIDE_CTOR,
+            uninitialized_ctor: WIDE_UNINITIALIZED_CTOR,
             dtor: WIDE_DTOR,
             vbase_dtor: WIDE_VBASE_DTOR,
             vbtable: WIDE_VBTABLE,
             deleting_dtor: WIDE_DELETING_DTOR,
+            wide_fill: true,
+        },
+        // `unsigned short` is the header's third explicit instantiation. Its
+        // element is two bytes wide, so it uses the wide fill member and the
+        // same layout and destruction paths as `wchar_t`.
+        Specialization {
+            ctor: USHORT_CTOR,
+            uninitialized_ctor: USHORT_UNINITIALIZED_CTOR,
+            dtor: USHORT_DTOR,
+            vbase_dtor: USHORT_VBASE_DTOR,
+            vbtable: USHORT_VBTABLE,
+            deleting_dtor: USHORT_DELETING_DTOR,
             wide_fill: true,
         },
     ] {
