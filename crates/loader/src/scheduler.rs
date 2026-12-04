@@ -464,6 +464,41 @@ impl Scheduler {
         }
     }
 
+    /// Dispatch completion only means that every admitted lease ended. A
+    /// thread created suspended is intentionally not admitted, so the service
+    /// table remains authoritative for that terminal distinction.
+    fn parallel_dispatch_complete_outcome(&self) -> Outcome {
+        let table = self.state.threads.lock().expect("guest thread table");
+        if table.threads.is_empty() {
+            return Outcome::AllThreadsExited;
+        }
+        if table
+            .threads
+            .values()
+            .any(|thread| thread.suspend == 0 && thread.run == RunState::Ready)
+        {
+            return Outcome::Fault {
+                thread: table
+                    .threads
+                    .iter()
+                    .find(|(_, thread)| thread.suspend == 0 && thread.run == RunState::Ready)
+                    .map_or(0, |(&id, _)| id),
+                reason: ExitReason::ServiceAbiViolation,
+                rip: 0,
+            };
+        }
+        let mut blocked = Vec::new();
+        let mut suspended = Vec::new();
+        for (&id, thread) in &table.threads {
+            if thread.suspend > 0 {
+                suspended.push(id);
+            } else {
+                blocked.push(id);
+            }
+        }
+        Outcome::Deadlock { blocked, suspended }
+    }
+
     fn parallel_worker(
         &self,
         worker: usize,
@@ -505,7 +540,7 @@ impl Scheduler {
                     return;
                 }
                 Ok(crate::parallel::dispatch::Claim::Complete) => {
-                    shared.record(Outcome::AllThreadsExited);
+                    shared.record(self.parallel_dispatch_complete_outcome());
                     return;
                 }
                 Ok(crate::parallel::dispatch::Claim::Cancelled) | Err(_) => return,

@@ -303,9 +303,6 @@ impl Options {
         if parallel_workers.is_some() && !package.is_empty() {
             return Err("--parallel-workers does not yet apply to --package execution".into());
         }
-        if parallel_workers.is_some() && !program {
-            return Err("--parallel-workers requires --pe <executable>".into());
-        }
         environment.validate()?;
         if (worker && startup_report) || (!worker && report_fd.is_some()) {
             return Err("invalid startup report option for this runner".into());
@@ -397,6 +394,7 @@ pub fn command(args: impl IntoIterator<Item = OsString>) -> ExitCode {
         options.program
     } else {
         options.digest.is_some()
+            || options.parallel_workers.is_some()
             || !options.arguments.is_empty()
             || !options.package.is_empty()
             || !options.modules.is_empty()
@@ -1430,6 +1428,40 @@ mod tests {
         let guest = parse(&["--", "--export-guest-file", "source", "output"]).unwrap();
         assert!(guest.export.is_none());
         assert_eq!(guest.arguments, ["--export-guest-file", "source", "output"]);
+    }
+
+    #[test]
+    fn parallel_worker_options_are_checked() {
+        let parse = |extra: &[&str]| {
+            Options::parse(
+                ["--pe", "fixture.exe", "--experimental"]
+                    .into_iter()
+                    .chain(extra.iter().copied())
+                    .map(OsString::from),
+            )
+        };
+        assert_eq!(
+            parse(&["--parallel-workers", "2"])
+                .unwrap()
+                .parallel_workers,
+            Some(2)
+        );
+        assert_eq!(
+            parse(&["--worker", "--program", "--parallel-workers", "64"])
+                .unwrap()
+                .parallel_workers,
+            Some(64)
+        );
+        for invalid in [
+            &["--parallel-workers"][..],
+            &["--parallel-workers", "0"][..],
+            &["--parallel-workers", "65"][..],
+            &["--parallel-workers", "two"][..],
+            &["--parallel-workers", "2", "--parallel-workers", "2"][..],
+            &["--parallel-workers", "2", "--package", "dll.dll"][..],
+        ] {
+            assert!(parse(invalid).is_err(), "{invalid:?}");
+        }
     }
 
     #[test]
