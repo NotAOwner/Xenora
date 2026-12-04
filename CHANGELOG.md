@@ -34,6 +34,7 @@ exact revision and known limitations.
 
 ### Added
 
+- Added partial `kernel32.dll!HeapWalk` for the existing guest-memory heap model (#2670). It enumerates distinct live fixed blocks owned by the selected private or process heap in address order, writes the 40-byte Win64 busy entry with the exact tracked size, and reports `ERROR_NO_MORE_ITEMS` on exhaustion without modifying the entry. Local ARM64 tests cover interleaved cursors, ownership, allocation lifecycle, shared-base markers and failed output validation. Native heap arena/free entries, locking and low-fragmentation heap policy remain pending.
 - Enabled both compiled `WSASocketW` UDP loopback regression cases in the ordinary loader suite (#2673). The merged Win64 DWORD width correction (#2662) lets the original guest create UDP sockets, deliver both datagrams and close its resources at scheduler quanta 1 and 64. The separate overlapped socket IOCP witnesses remain opt-in pending production completion support.
 - The translated triangle, depth, indexed and blend fixture passes now reuse cached render pipelines keyed by source, entry names, bindings, attachment formats and blend state, and the synthetic frame backend uses `BindingTable` so that a draw re-encodes only the descriptor slots that changed (`MetalFrameBackend::binding_stats`). Metal tests under API and shader validation compare cached pixels with hand-derived values and the software reference and count the skipped slots; independent acceptance is pending (#2435).
 

@@ -12,12 +12,12 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 2097 |
+| Canonical services | 2098 |
 | Typed registry services | 1162 |
-| Manual code registrations | 935 |
+| Manual code registrations | 936 |
 | Canonical libraries | 68 |
 | Implemented | 425 |
-| Partial | 1593 |
+| Partial | 1594 |
 | Stub | 79 |
 | Data-import services | 24 |
 | Aliases of every kind | 1214 |
@@ -45,7 +45,7 @@ independent acceptance or compatibility claims.
 | <code>d3d12_xs.dll</code> | <code>other</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>gameinput.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>iphlpapi.dll</code> | <code>other</code> | 27 | 27 | 0 | 0 | 20 | 7 | 0 | 0 |
-| <code>kernel32.dll</code> | <code>windows-system</code> | 375 | 322 | 53 | 0 | 20 | 349 | 6 | 4 |
+| <code>kernel32.dll</code> | <code>windows-system</code> | 376 | 322 | 54 | 0 | 20 | 350 | 6 | 4 |
 | <code>libgcc_s_seh-1.dll</code> | <code>c++-support</code> | 1 | 0 | 1 | 0 | 1 | 0 | 0 | 0 |
 | <code>libhttpclient.gdk.dll</code> | <code>other</code> | 58 | 0 | 58 | 0 | 0 | 58 | 0 | 0 |
 | <code>libstdc++-6.dll</code> | <code>c++-support</code> | 18 | 3 | 15 | 0 | 15 | 3 | 0 | 0 |
