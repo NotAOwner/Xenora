@@ -5989,6 +5989,71 @@ pub(crate) mod handlers {
         Ok(())
     }
 
+    /// `__std_atomic_wait_direct`: the Microsoft STL satellite forwards here.
+    pub fn std_atomic_wait_direct(
+        context: &mut ServiceContext<'_>,
+        storage: u64,
+        comparand: u64,
+        size: u64,
+        remaining_timeout: u32,
+    ) -> Outcome<bool> {
+        super::synch::std_atomic_wait_direct(
+            context.state,
+            context.memory,
+            context.teb,
+            storage,
+            comparand,
+            size,
+            remaining_timeout,
+        )
+    }
+
+    /// `__std_atomic_notify_one_direct`: wake one waiter, like
+    /// `WakeByAddressSingle`.
+    pub fn std_atomic_notify_one_direct(
+        context: &mut ServiceContext<'_>,
+        storage: u64,
+    ) -> Outcome<()> {
+        super::synch::std_atomic_notify_one_direct(context.state, storage);
+        Ok(())
+    }
+
+    /// `__std_atomic_notify_all_direct`: wake every waiter, like
+    /// `WakeByAddressAll`.
+    pub fn std_atomic_notify_all_direct(
+        context: &mut ServiceContext<'_>,
+        storage: u64,
+    ) -> Outcome<()> {
+        super::synch::std_atomic_notify_all_direct(context.state, storage);
+        Ok(())
+    }
+
+    /// `__std_execution_wait_on_uchar`: infinite one-byte wait with a
+    /// by-value comparand.
+    pub fn std_execution_wait_on_uchar(
+        context: &mut ServiceContext<'_>,
+        address: u64,
+        compare: u32,
+    ) -> Outcome<()> {
+        super::synch::std_execution_wait_on_uchar(
+            context.state,
+            context.memory,
+            context.teb,
+            address,
+            compare,
+        )
+    }
+
+    /// `__std_execution_wake_by_address_all`: wake every waiter on the byte
+    /// address.
+    pub fn std_execution_wake_by_address_all(
+        context: &mut ServiceContext<'_>,
+        address: u64,
+    ) -> Outcome<()> {
+        super::synch::std_execution_wake_by_address_all(context.state, address);
+        Ok(())
+    }
+
     /// WakeByAddressAll: wake every wait parked on the address.
     pub fn wake_by_address_all(context: &mut ServiceContext<'_>, address: u64) -> Outcome<()> {
         super::synch::wake_by_address(context.state, address, true);

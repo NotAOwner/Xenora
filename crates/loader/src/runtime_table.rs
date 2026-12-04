@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1162] = [
+pub static SERVICES: [ServiceMetadata; 1167] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -5569,6 +5569,61 @@ pub static SERVICES: [ServiceMetadata; 1162] = [
         failure: "never; waking an address nobody waits on is a documented no-op",
         reference: "synchapi.h WakeByAddressAll",
         tests: &["guest_address_wait::compiled_guest_waits_and_wakes_under_the_scheduler"],
+    },
+    ServiceMetadata {
+        library: "msvcp140_atomic_wait.dll",
+        symbol: "__std_atomic_wait_direct",
+        parameters: &[Parameter { name: "storage", kind: "ptr" }, Parameter { name: "comparand", kind: "ptr" }, Parameter { name: "size", kind: "u64" }, Parameter { name: "remaining_timeout", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "forwards the Win32 address wait: FALSE with ERROR_INVALID_PARAMETER for a width outside 1, 2, 4 or 8, FALSE with ERROR_TIMEOUT when the deadline expires, FALSE with ERROR_NOT_SUPPORTED when no scheduler is attached, and a memory fault for an unreadable comparand",
+        reference: "https://github.com/microsoft/STL/blob/0cabaf3c7e0a73fe3040aabce40cd8833e80392b/stl/src/atomic_wait.cpp",
+        tests: &["guest_atomic_wait_direct::compiled_guest_mixes_win32_and_stl_address_waits"],
+    },
+    ServiceMetadata {
+        library: "msvcp140_atomic_wait.dll",
+        symbol: "__std_atomic_notify_one_direct",
+        parameters: &[Parameter { name: "storage", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "never; waking an address nobody waits on is a documented no-op",
+        reference: "https://github.com/microsoft/STL/blob/0cabaf3c7e0a73fe3040aabce40cd8833e80392b/stl/src/atomic_wait.cpp",
+        tests: &["guest_atomic_wait_direct::compiled_guest_mixes_win32_and_stl_address_waits"],
+    },
+    ServiceMetadata {
+        library: "msvcp140_atomic_wait.dll",
+        symbol: "__std_atomic_notify_all_direct",
+        parameters: &[Parameter { name: "storage", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "never; waking an address nobody waits on is a documented no-op",
+        reference: "https://github.com/microsoft/STL/blob/0cabaf3c7e0a73fe3040aabce40cd8833e80392b/stl/src/atomic_wait.cpp",
+        tests: &["guest_atomic_wait_direct::compiled_guest_mixes_win32_and_stl_address_waits"],
+    },
+    ServiceMetadata {
+        library: "msvcp140_atomic_wait.dll",
+        symbol: "__std_execution_wait_on_uchar",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "compare", kind: "u32" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "a memory fault for an unreadable address and ERROR_NOT_SUPPORTED when a blocking wait has no scheduler; only the low byte of the by-value comparand is used",
+        reference: "https://github.com/microsoft/STL/blob/0cabaf3c7e0a73fe3040aabce40cd8833e80392b/stl/src/parallel_algorithms.cpp",
+        tests: &["guest_atomic_wait_direct::compiled_guest_mixes_win32_and_stl_address_waits"],
+    },
+    ServiceMetadata {
+        library: "msvcp140_atomic_wait.dll",
+        symbol: "__std_execution_wake_by_address_all",
+        parameters: &[Parameter { name: "address", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "never; waking an address nobody waits on is a documented no-op",
+        reference: "https://github.com/microsoft/STL/blob/0cabaf3c7e0a73fe3040aabce40cd8833e80392b/stl/src/parallel_algorithms.cpp",
+        tests: &["guest_atomic_wait_direct::compiled_guest_mixes_win32_and_stl_address_waits"],
     },
     ServiceMetadata {
         library: "kernel32.dll",
@@ -17187,6 +17242,50 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a0 = call.u64(0)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let () = handlers::wake_by_address_all(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("msvcp140_atomic_wait.dll", "__std_atomic_wait_direct", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::std_atomic_wait_direct(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("msvcp140_atomic_wait.dll", "__std_atomic_notify_one_direct", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::std_atomic_notify_one_direct(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("msvcp140_atomic_wait.dll", "__std_atomic_notify_all_direct", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::std_atomic_notify_all_direct(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("msvcp140_atomic_wait.dll", "__std_execution_wait_on_uchar", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::std_execution_wait_on_uchar(&mut context, a0, a1)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("msvcp140_atomic_wait.dll", "__std_execution_wake_by_address_all", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::std_execution_wake_by_address_all(&mut context, a0)?;
         Ok(0)
     });
     let s = state.clone();
