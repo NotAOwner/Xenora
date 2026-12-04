@@ -44,7 +44,7 @@ pub use presentation::{
 pub use sampler::MetalSampler;
 
 #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
-pub use frame::MetalFrameBackend;
+pub use frame::{BindingStats, MetalFrameBackend};
 
 pub use texture_detile::{
     MAX_DETILE_BLOCKS, MAX_DETILE_BYTES, MAX_DETILE_DIMENSION, MAX_DETILE_SUBRESOURCES,

@@ -3035,6 +3035,13 @@ that every backend performs every check in the same place.
   are still refused when their validation mode differs; the in-memory key adds
   the layout and specialization fields that Metal's archive lookup does not
   expose. No cross-process cache is part of this contract.
+- The graphics pass, the translated and hosted triangle and the depth, indexed
+  and blend fixture passes all use the render cache; blend keys hold the exact
+  write mask and blend equation. The synthetic frame backend keeps its own
+  pipeline map and tracks what each render encoder holds with `BindingTable`:
+  a draw encodes only the descriptor slots whose buffer range, inline bytes,
+  texture view or sampler changed, and `MetalFrameBackend::binding_stats`
+  counts encoded and skipped slots.
 - Native offscreen triangle, blend, indexed and depth fixture passes accept
   at most 4096 output pixels. The newer constant-buffer/multi-target graphics
   pass is instead bounded by dimensions of 1920×1080, four color targets and
