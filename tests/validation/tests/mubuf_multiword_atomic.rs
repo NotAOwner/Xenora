@@ -36,7 +36,7 @@ mod harness;
 mod independent_ref;
 
 use harness::{Case, Rejection, words};
-use xenora_shader::{Architecture, CompileError, compile};
+use xenora_shader::{Architecture, CompileError, ComputeOutputMemory, compile};
 
 /// `s_waitcnt vmcnt(0)`.
 const WAIT_READ: u32 = 0xbf8c_3f70;
@@ -496,7 +496,16 @@ fn mubuf_multiword_atomic_matches_the_guide_on_native_metal() {
     assert_eq!(std::env::var("MTL_DEBUG_LAYER").as_deref(), Ok("1"));
     assert_eq!(std::env::var("MTL_SHADER_VALIDATION").as_deref(), Ok("1"));
     let cases = cases();
-    let (failures, programs) = harness::check_metal(&cases);
+    for case in &cases {
+        let shader = compile(Architecture::Gfx1030, &case.code).unwrap();
+        assert_eq!(
+            shader.compute_output,
+            Some(ComputeOutputMemory::SharedIndexed),
+            "{} must use the zero-initialized shared output image",
+            case.label,
+        );
+    }
+    let (failures, programs) = harness::check_metal_zeroed(&cases);
     failures.assert_none("native Metal disagrees with the guide");
     eprintln!(
         "mubuf_multiword_atomic: {} Metal cases in {programs} programs",

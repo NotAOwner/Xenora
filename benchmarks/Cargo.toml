@@ -19,8 +19,21 @@ xenora-ref = { path = "../crates/ref" }
 xenora-metal = { path = "../crates/metal" }
 
 [dev-dependencies]
+xenora-frame = { path = "../crates/frame" }
 xenora-isa = { path = "../crates/isa" }
 
 [[bench]]
 name = "gfx1030_identify"
+harness = false
+
+[[bench]]
+name = "pipeline_cache"
+harness = false
+
+[[bench]]
+name = "frame_multipass"
+harness = false
+
+[[bench]]
+name = "memory_compare"
 harness = false

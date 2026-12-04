@@ -8,6 +8,8 @@ use xenora_loader::services::{MockClock, ServicesState, register_standard_servic
 use xenora_loader::startup::{StartupLayout, run_synthetic_startup};
 
 const PE: &[u8] = include_bytes!("../../../fixtures/pe/rtl-unwind-abi/rtl-unwind-abi.exe");
+const API_SET_PE: &[u8] =
+    include_bytes!("../../../fixtures/pe/rtl-unwind-abi/rtl-unwind-api-set.exe");
 
 #[test]
 fn compiled_guest_captures_and_unwinds_one_relocated_frame() {
@@ -46,6 +48,48 @@ fn compiled_guest_captures_and_unwinds_one_relocated_frame() {
             run.execution.exit_reason,
             ExitReason::ProcessExit(0),
             "guest unwind check failed at image base {image_base:#x}"
+        );
+    }
+}
+
+#[test]
+fn exact_rtlsupport_api_set_imports_capture_lookup_and_unwind_the_same_frame() {
+    let report = probe_pe_bytes(API_SET_PE, &ProbeConfig::default()).unwrap();
+    assert_eq!(report.import_error, None);
+    for symbol in [
+        "RtlCaptureContext",
+        "RtlLookupFunctionEntry",
+        "RtlVirtualUnwind",
+    ] {
+        assert_eq!(
+            report
+                .imports
+                .iter()
+                .filter(|entry| entry.dll == "api-ms-win-core-rtlsupport-l1-1-0.dll"
+                    && entry.symbol == symbol)
+                .count(),
+            1,
+            "exact import api-ms-win-core-rtlsupport-l1-1-0.dll!{symbol}"
+        );
+    }
+
+    for image_base in [0x1_5000_0000, 0x2_5000_0000] {
+        let state = Arc::new(ServicesState::new(Arc::new(MockClock::new(0))));
+        let mut registry = ImportRegistry::new();
+        register_standard_services(&mut registry, state);
+        let layout = StartupLayout {
+            image_base,
+            stack_top: 0x2_0001_0000,
+            tls_base: 0x3_0000_0000,
+        };
+        let run = run_synthetic_startup(API_SET_PE, layout, registry, 100_000).unwrap();
+        assert_eq!(run.bound_imports, 4);
+        assert_ne!(run.relocations.delta, 0);
+        assert!(run.relocations.applied_dir64 > 0);
+        assert_eq!(
+            run.execution.exit_reason,
+            ExitReason::ProcessExit(0),
+            "API-set guest unwind check failed at image base {image_base:#x}"
         );
     }
 }
