@@ -12,16 +12,16 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 2081 |
+| Canonical services | 2083 |
 | Typed registry services | 1162 |
-| Manual code registrations | 919 |
+| Manual code registrations | 921 |
 | Canonical libraries | 68 |
-| Implemented | 424 |
-| Partial | 1578 |
+| Implemented | 425 |
+| Partial | 1579 |
 | Stub | 79 |
 | Data-import services | 23 |
-| Aliases of every kind | 1212 |
-| API-set aliases | 992 |
+| Aliases of every kind | 1214 |
+| API-set aliases | 994 |
 | Ordinal aliases | 36 |
 | Statuses never explicitly set | 19 |
 | Duplicate canonical registrations | 0 |
@@ -61,7 +61,7 @@ independent acceptance or compatibility claims.
 | <code>oleaut32.dll</code> | <code>other</code> | 20 | 20 | 0 | 0 | 10 | 10 | 0 | 0 |
 | <code>psapi.dll</code> | <code>windows-system</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>rpcrt4.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
-| <code>ucrtbase.dll</code> | <code>c-runtime</code> | 357 | 331 | 26 | 0 | 116 | 241 | 0 | 2 |
+| <code>ucrtbase.dll</code> | <code>c-runtime</code> | 359 | 331 | 28 | 0 | 117 | 242 | 0 | 2 |
 | <code>user32.dll</code> | <code>other</code> | 16 | 0 | 16 | 0 | 0 | 16 | 0 | 0 |
 | <code>vcruntime140.dll</code> | <code>other</code> | 17 | 1 | 16 | 0 | 0 | 17 | 0 | 0 |
 | <code>vcruntime140_1.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
@@ -107,7 +107,7 @@ metadata, are in `inventory.json`.
 
 | Alias kind | Count |
 | --- | --- |
-| API-set | 992 |
+| API-set | 994 |
 | Ordinal | 36 |
 | Other module | 184 |
 
