@@ -264,6 +264,16 @@ test = "cargo test --locked -p xenora-loader --features gpu-tests --test guest_t
 uncertainty = "One original guest program, a 2 by 2 R8G8B8A8 texture, one triangle and a point sampler on one Apple GPU. The deterministic software reference rasteriser and the native Metal path produced the same pixels. No console hardware was observed and no commercial-title compatibility is claimed."
 
 [[claim]]
+id = "CLAIM-GUEST-TRANSLATED-METAL"
+class = "A"
+claim = "A synthetic test invoked the production xenora_graphics.dll service handlers through the standard import registry, compiled translated gfx1030 vertex and pixel binaries into a graphics pipeline, bound a root b0 constant buffer, texture, sampler and D32 depth target, and executed one indexed multi-triangle draw at 512 by 512 on native Metal. Every colour byte and depth word matched both the deterministic software reference and an independently derived analytic expectation."
+sources = ["crates/loader/tests/translated_guest_path.rs", "docs/runtime/guest-graphics.md"]
+retrieved = "2026-12-04"
+architecture = "Apple M1 Max, macOS 27.2.1, Command Line Tools SDK 27.2, Rust 1.100.0, Apple clang 21.0.0"
+test = "cargo test --locked -p xenora-loader --features gpu-tests --test translated_guest_path -- --nocapture --test-threads=1"
+uncertainty = "One bounded synthetic scene and one Apple GPU. The test calls the service handlers directly rather than running a PE through the ARM64 DBT; it covers one instance of a triangle-list draw, pixel t0/s0, one root b0 CBV, D32 depth without stencil and the translated shader subset used by the fixtures. No console hardware was observed and no commercial-title compatibility is claimed."
+
+[[claim]]
 id = "CLAIM-GUEST-FRAME-METAL"
 class = "A"
 claim = "An original guest PE32+ program rendered three animated frames of a shadowed, instanced, mipmapped three-pass scene at 1280 by 720 through the synthetic frame pipeline, collected them with a timeline fence, and every pixel an independent ray caster could decide matched the native Metal readback within one step of 1/255."

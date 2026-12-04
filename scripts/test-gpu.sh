@@ -36,6 +36,8 @@ timeout 30s cargo test --locked -p xenora-metal --test sampler_address_modes -- 
 cargo test --locked -p xenora --lib --no-run
 timeout 30s cargo test --locked -p xenora --lib hosted_sampler -- \
     --ignored --nocapture --test-threads=1
+timeout 30s cargo test --locked -p xenora --lib production_translated_adapter -- \
+    --ignored --nocapture --test-threads=1
 
 # Packed and aligned block-compressed uploads must return the expected Metal pixels.
 cargo test --locked -p xenora-metal --features gpu-tests --test packed_bc_upload --no-run
@@ -134,7 +136,7 @@ timeout 30s cargo test --locked -p xenora-loader --features gpu-tests --test gra
 # Native fences, compiled guest frames, submission lifetimes and threaded draws.
 for target in graphics_fences guest_graphics_fences guest_graphics_path \
     guest_textured_path hosted_graphics_path shared_resource_lifecycle \
-    threaded_guest_application; do
+    threaded_guest_application translated_guest_path; do
     cargo test --locked -p xenora-loader --features gpu-tests --test "$target" --no-run
     timeout 30s cargo test --locked -p xenora-loader --features gpu-tests --test "$target" -- \
         --nocapture --test-threads=1

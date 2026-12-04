@@ -132,6 +132,9 @@ pub enum GraphicsError {
     InvalidScissorRect,
     Memory(MemoryError),
     DeviceCreationFailure(String),
+    /// A translated RDNA2 shader pair failed validation or compilation while
+    /// creating a graphics pipeline state.
+    ShaderCompilation(String),
     BackendError(String),
     NativeMetalRequired,
     /// An index buffer format other than DXGI `R16_UINT` (57) or `R32_UINT` (42).
@@ -178,6 +181,12 @@ impl std::fmt::Display for GraphicsError {
             Self::InvalidScissorRect => write!(f, "invalid scissor rectangle bounds"),
             Self::Memory(e) => write!(f, "guest memory error: {e}"),
             Self::DeviceCreationFailure(msg) => write!(f, "device creation failure: {msg}"),
+            Self::ShaderCompilation(msg) => {
+                write!(
+                    f,
+                    "translated shader validation or compilation failed: {msg}"
+                )
+            }
             Self::BackendError(msg) => write!(f, "metal backend error: {msg}"),
             Self::NativeMetalRequired => write!(
                 f,
@@ -661,8 +670,9 @@ impl RootSignature {
 
     /// Admit a validated RTS0 layout to the current bounded runtime. Tables
     /// may contain multiple SRV or sampler descriptors and additional unused
-    /// tables, but CBV/UAV ranges, root constants and root descriptors remain
-    /// explicit errors because no executable shader binding consumes them yet.
+    /// tables and one direct root CBV descriptor for b0, but CBV/UAV ranges, root
+    /// constants and other root descriptors remain explicit errors because no
+    /// executable shader binding consumes them yet.
     fn from_model(device: GraphicsHandle, model: Rts0RootSignature) -> Result<Self, GraphicsError> {
         model
             .validate()
@@ -1639,7 +1649,7 @@ impl GraphicsContext {
             vertex_shader,
             pixel_shader,
         )
-        .map_err(|error| GraphicsError::BackendError(error.to_string()))?;
+        .map_err(|error| GraphicsError::ShaderCompilation(error.to_string()))?;
         let handle = self.allocate_handle();
         self.pipelines.insert(
             handle,
@@ -2547,8 +2557,9 @@ impl GraphicsContext {
     /// The current executable shader ABI still requires pixel-visible `t0`
     /// and `s0`, but descriptor tables may contain bounded multi-descriptor
     /// SRV or sampler ranges and additional unused tables. Unsupported root
-    /// constants, root descriptors, CBV/UAV ranges, static samplers and root
-    /// flags fail rather than being ignored.
+    /// constants, root descriptors other than one direct vertex-or-all-visible b0
+    /// CBV, CBV/UAV ranges, static samplers and root flags fail rather than
+    /// being ignored.
     pub fn create_root_signature_rts0(
         &mut self,
         device: GraphicsHandle,
@@ -2931,7 +2942,7 @@ impl GraphicsContext {
         let mut depth_clear = 1.0f32;
         let mut depth_test = true;
         let mut depth_write = true;
-        let mut translated_depth_draws = 0usize;
+        let mut translated_draws = 0usize;
 
         // A draw renders one triangle into a fresh backend image. Compose only
         // its covered pixels into the bound target so earlier draws survive;
@@ -3321,9 +3332,9 @@ impl GraphicsContext {
                         }
                         let target = target_handle.ok_or(GraphicsError::InvalidDescriptor)?;
                         let index_count = (*index_count_per_instance as usize) / 3 * 3;
-                        if depth_target.is_some() && translated_depth_draws != 0 {
+                        if translated_draws != 0 {
                             return Err(GraphicsError::Unsupported(
-                                "more than one translated depth draw in a command list",
+                                "more than one translated draw in a command list",
                             ));
                         }
                         let output = self.execute_translated_indexed_draw(
@@ -3394,8 +3405,8 @@ impl GraphicsContext {
                             {
                                 bytes.copy_from_slice(&value.to_le_bytes());
                             }
-                            translated_depth_draws += 1;
                         }
+                        translated_draws += 1;
                         rendered_output = Some((viewport, output.color));
                         pending_clear = false;
                         draw_count += 1;

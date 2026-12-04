@@ -111,7 +111,9 @@ fn is_invalid_handle(error: &GraphicsError) -> bool {
 /// violation is `E_ACCESSDENIED`, and any other error is `E_FAIL`.
 fn binding_hresult(error: &GraphicsError) -> u64 {
     match error {
-        GraphicsError::InvalidDescriptor | GraphicsError::Unsupported(_) => invalid_arg(),
+        GraphicsError::InvalidDescriptor
+        | GraphicsError::ShaderCompilation(_)
+        | GraphicsError::Unsupported(_) => invalid_arg(),
         GraphicsError::ResourceLifetimeViolation => access_denied(),
         _ => hresult(error),
     }
@@ -1419,7 +1421,7 @@ fn xenora_create_depth_stencil(
         |handle| graphics.create_depth_stencil(handle, width, height),
     ) {
         Ok(resource) => resource,
-        Err(error) => return Ok(hresult(&error)),
+        Err(error) => return Ok(binding_hresult(&error)),
     };
     if memory.write_u64(out, resource.to_u64()).is_err() {
         return Ok(invalid_arg());
@@ -1481,7 +1483,7 @@ fn xenora_create_graphics_pipeline_state(
     );
     let pipeline = match pipeline {
         Ok(pipeline) => pipeline,
-        Err(error) => return Ok(hresult(&error)),
+        Err(error) => return Ok(binding_hresult(&error)),
     };
     if memory.write_u64(out, pipeline.to_u64()).is_err() {
         return Ok(invalid_arg());
@@ -1515,7 +1517,7 @@ fn two_handle_command(
     );
     match result {
         Ok(()) => Ok(ok()),
-        Err(error) => Ok(hresult(&error)),
+        Err(error) => Ok(binding_hresult(&error)),
     }
 }
 
@@ -1550,7 +1552,7 @@ fn xenora_set_graphics_root_constant_buffer_view(
     );
     match result {
         Ok(()) => Ok(ok()),
-        Err(error) => Ok(hresult(&error)),
+        Err(error) => Ok(binding_hresult(&error)),
     }
 }
 
@@ -1581,7 +1583,7 @@ fn xenora_set_depth_stencil_target(
     );
     match result {
         Ok(()) => Ok(ok()),
-        Err(error) => Ok(hresult(&error)),
+        Err(error) => Ok(binding_hresult(&error)),
     }
 }
 
@@ -1609,7 +1611,7 @@ fn xenora_clear_depth_stencil_view(
     );
     match result {
         Ok(()) => Ok(ok()),
-        Err(error) => Ok(hresult(&error)),
+        Err(error) => Ok(binding_hresult(&error)),
     }
 }
 
@@ -1630,7 +1632,7 @@ fn xenora_set_depth_stencil_state(
     );
     match result {
         Ok(()) => Ok(ok()),
-        Err(error) => Ok(hresult(&error)),
+        Err(error) => Ok(binding_hresult(&error)),
     }
 }
 
