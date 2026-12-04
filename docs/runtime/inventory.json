@@ -19051,7 +19051,47 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "??0?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAA@W4_Uninitialized@1@_N@Z"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "msvcp140.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "??0?$basic_ostream@GU?$char_traits@G@std@@@std@@QEAA@PEAV?$basic_streambuf@GU?$char_traits@G@std@@@1@_N@Z"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "msvcp140.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "??0?$basic_ostream@GU?$char_traits@G@std@@@std@@QEAA@W4_Uninitialized@1@_N@Z"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "msvcp140.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "??0?$basic_ostream@_WU?$char_traits@_W@std@@@std@@QEAA@PEAV?$basic_streambuf@_WU?$char_traits@_W@std@@@1@_N@Z"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "msvcp140.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "??0?$basic_ostream@_WU?$char_traits@_W@std@@@std@@QEAA@W4_Uninitialized@1@_N@Z"
     },
     {
       "data_import": false,
@@ -19212,6 +19252,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "??1?$basic_ostream@DU?$char_traits@D@std@@@std@@UEAA@XZ"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "msvcp140.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "??1?$basic_ostream@GU?$char_traits@G@std@@@std@@UEAA@XZ"
     },
     {
       "data_import": false,
@@ -19791,6 +19841,16 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "??_8?$basic_ostream@GU?$char_traits@G@std@@@std@@7B@"
+    },
+    {
+      "data_import": true,
+      "family": "other",
+      "kind": "name",
+      "library": "msvcp140.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "??_8?$basic_ostream@_WU?$char_traits@_W@std@@@std@@7B@"
     },
     {
@@ -19812,6 +19872,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "??_D?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAAXXZ"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "msvcp140.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "??_D?$basic_ostream@GU?$char_traits@G@std@@@std@@QEAAXXZ"
     },
     {
       "data_import": false,
@@ -31521,6 +31591,16 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "??_G?$basic_ostream@GU?$char_traits@G@std@@@std@@UEAAPEAXI@Z"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_msvcp140_vtables.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "??_G?$basic_ostream@_WU?$char_traits@_W@std@@@std@@UEAAPEAXI@Z"
     },
     {
@@ -33167,15 +33247,15 @@
   "summary": {
     "aliases": 1214,
     "api_set_aliases": 994,
-    "canonical_services": 2083,
-    "data_import_services": 23,
+    "canonical_services": 2091,
+    "data_import_services": 24,
     "duplicate_registrations": 0,
     "implemented": 425,
     "implicit_status_services": 19,
     "libraries": 68,
-    "manual_services": 921,
+    "manual_services": 929,
     "ordinal_aliases": 36,
-    "partial": 1579,
+    "partial": 1587,
     "structural_consistency_findings": 6,
     "stub": 79,
     "typed_registry_entries": 1162,
