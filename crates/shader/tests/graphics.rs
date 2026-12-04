@@ -51,6 +51,132 @@ fn compiles_image_sample_lz_in_pixel_shader_and_emits_msl_texture_sampling() {
 }
 
 #[test]
+fn compiles_smem_constant_buffer_loads_into_metal_constant_buffers() {
+    let pixel = include_bytes!("../../../fixtures/rdna2/x9-cbv-ps.bin");
+    let compiled = compile_graphics(Gfx1030, CONSTANT_VS, pixel).expect("compile CBV fixture");
+
+    assert_eq!(compiled.graphics_constant_buffer_bytes, [16, 0, 0, 0]);
+    assert!(
+        compiled.ir.contains("load.cbv0.u32 byte 0x0"),
+        "{}",
+        compiled.ir
+    );
+    assert!(
+        compiled
+            .msl
+            .contains("constant uint* xenora_cbv0 [[buffer(0)]]"),
+        "{}",
+        compiled.msl
+    );
+    assert!(
+        compiled.msl.contains("as_type<float>(xenora_cbv0[0])"),
+        "{}",
+        compiled.msl
+    );
+    assert!(
+        compiled.msl.contains("as_type<float>(xenora_cbv0[3])"),
+        "{}",
+        compiled.msl
+    );
+}
+
+#[test]
+fn compiles_smem_dword_and_dwordx2_constant_buffer_loads() {
+    let dword = [
+        0x0e, 0x0b, 0x20, 0xf4, 0x10, 0x00, 0x00, 0xfa, 0x7f, 0xc0, 0x8c, 0xbf, 0x2c, 0x02, 0x04,
+        0x7e, 0x80, 0x02, 0x06, 0x7e, 0x80, 0x02, 0x08, 0x7e, 0xf2, 0x02, 0x0a, 0x7e, 0x0f, 0x18,
+        0x00, 0xf8, 0x02, 0x03, 0x04, 0x05, 0x00, 0x00, 0x81, 0xbf,
+    ];
+    let dwordx2 = [
+        0x10, 0x0b, 0x24, 0xf4, 0x20, 0x00, 0x00, 0xfa, 0x7f, 0xc0, 0x8c, 0xbf, 0x2c, 0x02, 0x04,
+        0x7e, 0x2d, 0x02, 0x06, 0x7e, 0x80, 0x02, 0x08, 0x7e, 0xf2, 0x02, 0x0a, 0x7e, 0x0f, 0x18,
+        0x00, 0xf8, 0x02, 0x03, 0x04, 0x05, 0x00, 0x00, 0x81, 0xbf,
+    ];
+
+    let dword = compile_graphics(Gfx1030, CONSTANT_VS, &dword).expect("compile dword load");
+    assert_eq!(dword.graphics_constant_buffer_bytes, [20, 0, 0, 0]);
+    assert!(dword.ir.contains("load.cbv0.u32 byte 0x10"));
+
+    let dwordx2 = compile_graphics(Gfx1030, CONSTANT_VS, &dwordx2).expect("compile dwordx2 load");
+    assert_eq!(dwordx2.graphics_constant_buffer_bytes, [0, 40, 0, 0]);
+    assert!(dwordx2.ir.contains("load.cbv1.u32 byte 0x20"));
+    assert!(dwordx2.ir.contains("load.cbv1.u32 byte 0x24"));
+}
+
+fn graphics_verify_reason(error: &CompileError) -> &'static str {
+    let CompileError::GraphicsStage { error, .. } = error else {
+        panic!("expected a graphics stage error, got {error:?}")
+    };
+    let CompileError::Verify { reason, .. } = error.as_ref() else {
+        panic!("expected a graphics verification error, got {error:?}")
+    };
+    reason
+}
+
+#[test]
+fn compiles_s_load_constant_buffer_form() {
+    let pixel = [
+        0x12, 0x0b, 0x08, 0xf4, 0x30, 0x00, 0x00, 0xfa, 0x7f, 0xc0, 0x8c, 0xbf, 0x2c, 0x02, 0x04,
+        0x7e, 0x2d, 0x02, 0x06, 0x7e, 0x2e, 0x02, 0x08, 0x7e, 0x2f, 0x02, 0x0a, 0x7e, 0x0f, 0x18,
+        0x00, 0xf8, 0x02, 0x03, 0x04, 0x05, 0x00, 0x00, 0x81, 0xbf,
+    ];
+
+    let compiled = compile_graphics(Gfx1030, CONSTANT_VS, &pixel).expect("compile s_load fixture");
+    assert_eq!(compiled.graphics_constant_buffer_bytes, [0, 0, 64, 0]);
+    assert!(compiled.ir.contains("load.cbv2.u32 byte 0x30"));
+    assert!(compiled.ir.contains("load.cbv2.u32 byte 0x3c"));
+    assert!(compiled.disassembly.contains("s_load_dwordx4"));
+}
+
+#[test]
+fn rejects_invalid_smem_constant_buffer_uses() {
+    let valid = include_bytes!("../../../fixtures/rdna2/x9-cbv-ps.bin");
+
+    let mut unaligned = valid.to_vec();
+    unaligned[4] = 2;
+    let error = compile_graphics(Gfx1030, CONSTANT_VS, &unaligned).unwrap_err();
+    assert!(
+        graphics_verify_reason(&error).contains("aligned"),
+        "{error:?}"
+    );
+
+    let mut out_of_bounds = valid.to_vec();
+    out_of_bounds[4] = 0xfc;
+    out_of_bounds[5] = 0x0f;
+    let error = compile_graphics(Gfx1030, CONSTANT_VS, &out_of_bounds).unwrap_err();
+    assert!(
+        graphics_verify_reason(&error).contains("4096-byte"),
+        "{error:?}"
+    );
+
+    let mut wrong_resource = valid.to_vec();
+    wrong_resource[0] &= 0xc0;
+    let error = compile_graphics(Gfx1030, CONSTANT_VS, &wrong_resource).unwrap_err();
+    assert!(
+        graphics_verify_reason(&error).contains("CBV ABI"),
+        "{error:?}"
+    );
+
+    let mut descriptor_overwrite = valid.to_vec();
+    let first = u32::from_le_bytes(descriptor_overwrite[..4].try_into().unwrap());
+    let first = (first & !(0x7f << 6)) | (28 << 6);
+    descriptor_overwrite[..4].copy_from_slice(&first.to_le_bytes());
+    let error = compile_graphics(Gfx1030, CONSTANT_VS, &descriptor_overwrite).unwrap_err();
+    assert!(
+        graphics_verify_reason(&error).contains("descriptor"),
+        "{error:?}"
+    );
+
+    let mut missing_wait = valid.to_vec();
+    missing_wait.drain(8..12);
+    let error = compile_graphics(Gfx1030, CONSTANT_VS, &missing_wait).unwrap_err();
+    assert!(
+        graphics_verify_reason(&error).contains("uninitialized"),
+        "{error:?}"
+    );
+}
+
+#[test]
 fn links_constant_and_varying_graphics_fixtures() {
     let constant = compile_graphics(Gfx1030, CONSTANT_VS, CONSTANT_PS).unwrap();
     assert!(

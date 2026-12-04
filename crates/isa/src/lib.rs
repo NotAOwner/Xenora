@@ -511,6 +511,18 @@ pub enum Instruction {
         soffset: Option<u8>,
         dwords: u8,
     },
+    /// SMEM `s_load_dword`, `_x2` and `_x4`: `dwords` consecutive words into
+    /// SGPRs from `dst`, at a byte offset from the 64-bit scalar address pair
+    /// beginning at `resource`.
+    ScalarMemoryLoad {
+        dst: u8,
+        resource: u8,
+        /// Unsigned 20-bit immediate byte offset.
+        offset: u32,
+        /// SGPR holding a further unsigned byte offset; `None` encodes `null`.
+        soffset: Option<u8>,
+        dwords: u8,
+    },
     /// `s_waitcnt lgkmcnt(0)`.
     WaitScalarLoad,
     /// `s_waitcnt_vscnt null, 0`.
@@ -1187,6 +1199,9 @@ impl Instruction {
             Self::ScalarBufferLoad { dwords: 1, .. } => "s_buffer_load_dword",
             Self::ScalarBufferLoad { dwords: 2, .. } => "s_buffer_load_dwordx2",
             Self::ScalarBufferLoad { .. } => "s_buffer_load_dwordx4",
+            Self::ScalarMemoryLoad { dwords: 1, .. } => "s_load_dword",
+            Self::ScalarMemoryLoad { dwords: 2, .. } => "s_load_dwordx2",
+            Self::ScalarMemoryLoad { .. } => "s_load_dwordx4",
             Self::WaitStore => "s_waitcnt_vscnt",
             Self::MoveB32 { .. } => "v_mov_b32_e32",
             Self::VectorUnary { op, .. } => op.assembly_name(),
@@ -1859,8 +1874,20 @@ impl fmt::Display for Instruction {
                 offset,
                 soffset,
                 dwords,
+            }
+            | Self::ScalarMemoryLoad {
+                dst,
+                resource,
+                offset,
+                soffset,
+                dwords,
             } => {
-                let last = u16::from(resource) + 3;
+                let width = if matches!(self, Self::ScalarBufferLoad { .. }) {
+                    3
+                } else {
+                    1
+                };
+                let last = u16::from(resource) + width;
                 if dwords == 1 {
                     write!(formatter, " s{dst}")?;
                 } else {
