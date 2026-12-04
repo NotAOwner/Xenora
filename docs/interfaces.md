@@ -2497,6 +2497,15 @@ palette interpolation down. This layout is specific to Xenora fixtures. The bloc
 
 `TiledBc1::linearize` strips the tile padding from one selected subresource
 while retaining complete compressed blocks at logical image edges.
+`cargo run --release -p xenora-texture --example bc1_linearize_bench` is the
+bounded CPU benchmark for this path: it first re-derives the documented 2x2
+tile layout independently and checks sampled blocks of a deterministic
+2048x2048-texel payload plus an odd 20x12-texel footprint, verifies
+`decode_bc1` against hand-worked Direct3D palette arithmetic, and only then
+times seven fixed `linearize` and decode samples after two warm-ups, printing
+per-run medians, minima and maxima. The payload, dimensions and sample count
+are fixed so runs are comparable on one machine; the printed numbers are
+host observations, not formal benchmark results and not GPU measurements.
 `NativeCompute::read_tiled_bc1` checks the pixel budget and the Metal device's
 BC texture capability, then uploads the selected blocks as a single
 BC1 RGBA texture. A fixed Metal compute kernel reads each texel and returns
@@ -2531,6 +2540,24 @@ BC1/BC4 (8-byte blocks) and BC2/BC3/BC5/BC6H/BC7 (16-byte blocks). Hardware
 mip-tail packing, non-zero pipe/bank XOR seeds, depth/stencil tiling, and other
 swizzle forms remain outside the contract. `TiledBcUpload::linearize_cpu` is
 the separate CPU comparison path for one subresource.
+
+### BC6H CPU block decoding
+
+`xenora_texture::decode_bc6h_ufloat` and `decode_bc6h_sfloat` expand one
+16-byte BC6H block to 16 row-major half-float RGB texels. All fourteen
+defined modes decode: the four single-subset modes, the ten two-subset
+(Microsoft modes 1 to 10) modes with their per-mode endpoint bit layouts,
+32-pattern partition table and two anchor texels that store two index bits,
+and the four reserved modes return zero as the specification requires.
+Two-subset endpoints follow the transform, sign-extension and unquantization
+rules of the Khronos Data Format specification, three-bit indices use the
+3-bit weight row, and signed data keeps the documented negative-zero and
+-infinity edge behaviour. Expectations come from hand-worked arithmetic and
+from a known-answer file produced by a separate clean-room Python reference
+decoder written from the same public specification, not by this crate; the
+error type retains its `UnsupportedMode` variant for source compatibility
+but the decoder is total over the defined modes. Agreement with the
+specification is not agreement with console hardware.
 
 `NativeCompute::detile_tiled_bc` performs the transform in Metal compute. One
 command buffer contains one bounded dispatch per mip/layer. The trusted MSL
