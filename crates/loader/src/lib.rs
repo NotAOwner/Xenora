@@ -30,6 +30,7 @@ pub mod module_store;
 pub mod module_tls;
 pub mod output_path;
 pub mod package;
+pub mod parallel;
 pub mod pe;
 pub mod probe;
 pub mod reloc;

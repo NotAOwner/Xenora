@@ -14,6 +14,15 @@ use std::fmt;
 use std::sync::atomic::{Ordering, fence};
 use std::sync::{Mutex, MutexGuard};
 
+/// Process-wide serialization point for the loader's first conservative
+/// shared guest-memory implementation. Native register-only translation
+/// execution does not take this lock; every checked guest-memory access,
+/// compilation probe and serialized service boundary in parallel mode does.
+/// Keeping it process-wide is deliberate: it also orders independent parallel
+/// test runs in one host process, at the cost of additional contention.
+#[allow(dead_code)] // Integration tests include this file directly for private-state tests.
+pub(crate) static PARALLEL_MEMORY_LOCK: Mutex<()> = Mutex::new(());
+
 use crate::{CpuState, ExitReason, GuestMemory, Interpreter, MemoryError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

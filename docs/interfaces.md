@@ -2715,6 +2715,51 @@ the import registry was built with, because the scheduler finds the guest's
 threads through it. A guest that exits the process still reports its own exit
 status.
 
+### Opt-in native parallel guest execution
+
+`Scheduler::run_parallel` and `run_synthetic_startup_scheduled_parallel` are
+experimental opt-in entry points; `xenora run --parallel-workers <1..=64>`
+selects them for a single executable. The deterministic cooperative scheduler
+described above remains the default and is unchanged. Parallel mode is not
+schedule-deterministic: ready-thread order, wait retry timing and the aggregate
+instruction cutoff may differ between runs. Package startup does not yet accept
+the option.
+
+The first integration uses one bounded native lease per guest thread and one
+worker-local DBT engine and JIT arena per native worker; immutable translations
+are not shared across workers. Every checked guest-memory access, atomic or
+interpreter fallback, compilation/source-validation probe, fault transition
+and host-service dispatch passes through a conservative process-wide memory
+serialization boundary. Native translated arithmetic and other register-only
+work executes outside that lock and may overlap on independent Apple Silicon
+cores. Runtime services remain serialized by their existing state locks. This
+is therefore a correctness-oriented memory model, not a page-granular or
+lock-free guest-memory model, and no throughput improvement is promised.
+
+Current parallel limitations are explicit: executable-page mutation and
+cross-modifying code are not yet synchronized with a shared retirement gate;
+audio pumping is not integrated into native idle dispatch; thread priority and
+affinity requests are not yet modeled beyond admission eligibility; and the
+instruction budget is an opt-in scheduling ceiling rather than the cooperative
+scheduler's exact deterministic cutoff. Workloads that rely on self-modifying
+executable memory must use the cooperative scheduler. Timed and event waits use
+host deadlines plus a monotonic service-signal generation, but their ordering
+remains a deliberate conservative integration boundary rather than a formally
+verified realtime synchronizer.
+
+The fixed-total multicore workload passes correctly with one, two, four and
+eight native workers in local debug tests. Parallel-mode coverage also passes
+for the lock-free-ring, MPMC-ring, Peterson/futex and mixed Win32/STL
+atomic-wait witnesses. A local release sample on one Apple M1 Max (32 GiB,
+macOS 27.2.1, ten logical cores; identical 65,536-item input, quantum 64,
+startup included, five samples per point) had cooperative medians of 21.96,
+21.96, 22.59 and 23.92 ms for one, two, four and eight guest workers,
+compared with parallel medians of 21.99, 39.06, 44.83 and 56.09 ms for the
+same counts as native workers. Thus the current conservative memory boundary
+is measurably slower for this memory-writing workload and must not be cited as
+a speedup. It establishes real concurrent execution capability, not yet an
+efficient page-granular memory model.
+
 A hosted C++ guest additionally needs the C++ runtime services. `libstdc++-6.dll`
 provides the scalar and array `operator new` and `operator delete` imports,
 which reuse the same guest heap the C runtime's `malloc` and `free` use,

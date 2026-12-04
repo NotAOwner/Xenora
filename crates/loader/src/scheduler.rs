@@ -17,7 +17,9 @@ use crate::imports::ImportRegistry;
 use crate::memory::GuestMemory;
 use crate::services::ServicesState;
 use crate::services::threads::{RunState, THREAD_RETURN, ThreadNotification, prepare_worker_exit};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Default instructions a thread runs before the next one gets a turn.
 pub const DEFAULT_QUANTUM: usize = 1024;
@@ -82,7 +84,7 @@ enum SliceEngine<'a> {
 impl SliceEngine<'_> {
     fn imports(&self) -> Option<&ImportRegistry> {
         match self {
-            Self::Dbt(engine) => engine.import_registry.as_ref(),
+            Self::Dbt(engine) => engine.import_registry.as_deref(),
             Self::Interpreter { registry, .. } => Some(registry),
         }
     }
@@ -166,6 +168,75 @@ impl SliceEngine<'_> {
     }
 }
 
+/// A raw shared guest-memory pointer for the opt-in parallel runner. Every
+/// access is mediated by the same conservative lock used by DBT helpers.
+#[derive(Clone, Copy)]
+struct SharedMemoryPtr {
+    pointer: *mut GuestMemory,
+}
+
+// SAFETY: the pointer is only an opaque capability. Parallel code materializes
+// references solely while holding PARALLEL_MEMORY_LOCK.
+unsafe impl Send for SharedMemoryPtr {}
+// SAFETY: as for Send; shared ownership of the capability does not itself
+// permit unsynchronized access.
+unsafe impl Sync for SharedMemoryPtr {}
+
+fn with_parallel_memory<R>(
+    memory: SharedMemoryPtr,
+    operation: impl FnOnce(&mut GuestMemory) -> R,
+) -> R {
+    let _guard = crate::parallel::shared_memory::PARALLEL_MEMORY_LOCK
+        .lock()
+        .expect("parallel guest memory lock");
+    // SAFETY: the guard above is the shared-memory exclusion boundary and the
+    // scheduler keeps the addressed GuestMemory alive for the scoped run.
+    unsafe { operation(&mut *memory.pointer) }
+}
+
+/// Per-turn reporting state used by the parallel copy of the scheduler's
+/// thread-ending logic. Counts are merged into atomics by the worker.
+struct ParallelTurn {
+    instructions: usize,
+    main: CpuState,
+    wake_generation: u64,
+}
+
+/// Send wrapper for a worker-owned DBT engine. Each engine is moved to exactly
+/// one worker and never shared; its raw JIT pointers therefore do not cross a
+/// concurrent mutable access boundary.
+struct SendEngine(DbtEngine);
+
+// SAFETY: ownership is unique for the lifetime of the worker thread.
+unsafe impl Send for SendEngine {}
+
+/// Counters and terminal state shared by the bounded native workers of one
+/// opt-in parallel run.
+struct ParallelShared {
+    dispatch: Arc<crate::parallel::dispatch::Dispatch>,
+    memory: SharedMemoryPtr,
+    instructions: AtomicUsize,
+    turns: AtomicUsize,
+    peak_threads: AtomicUsize,
+    clock_started: Instant,
+    clock_advanced: AtomicU64,
+    outcome: Mutex<Option<Outcome>>,
+    main: Mutex<CpuState>,
+}
+
+impl ParallelShared {
+    fn record(&self, outcome: Outcome) {
+        let mut terminal = self.outcome.lock().expect("parallel outcome");
+        if terminal.is_none() {
+            *terminal = Some(outcome);
+        }
+    }
+
+    fn terminal(&self) -> bool {
+        self.outcome.lock().expect("parallel outcome").is_some()
+    }
+}
+
 impl Scheduler {
     /// `quantum` is at least one instruction; a turn ends at the first block
     /// boundary that reaches it.
@@ -214,6 +285,311 @@ impl Scheduler {
             main,
             budget,
         )
+    }
+
+    /// Run guest threads on independent native workers. This is explicitly
+    /// opt-in and is not schedule-deterministic: ready-thread order, wait
+    /// retry timing and the aggregate instruction cutoff may differ between
+    /// runs. The deterministic cooperative [`Self::run`] remains unchanged.
+    ///
+    /// Every worker owns an independent DBT engine and JIT arena. Guest-memory
+    /// access, service dispatch, translation probes and fault transitions use
+    /// the conservative checked shared-memory boundary; register-only native
+    /// translation execution proceeds outside that lock. Runtime service calls
+    /// remain serialized internally by their existing state locks.
+    ///
+    /// `template` supplies the import registry and execution-policy settings
+    /// cloned into worker-local engines. Persistent-cache state is not shared.
+    pub fn run_parallel(
+        &self,
+        template: &DbtEngine,
+        memory: &mut GuestMemory,
+        main: &CpuState,
+        budget: usize,
+        worker_count: usize,
+    ) -> Result<ScheduleReport, ExitReason> {
+        if worker_count == 0 || worker_count > crate::parallel::dispatch::MAX_WORKERS {
+            return Err(ExitReason::ServiceAbiViolation);
+        }
+        let dispatch = Arc::new(
+            crate::parallel::dispatch::Dispatch::new(worker_count)
+                .map_err(|_| ExitReason::ServiceAbiViolation)?,
+        );
+        let mut engines = Vec::with_capacity(worker_count);
+        for _ in 0..worker_count {
+            engines.push(SendEngine(
+                template
+                    .new_parallel_worker()
+                    .map_err(|_| ExitReason::JitCacheExhausted)?,
+            ));
+        }
+
+        let main_id = self.state.attach_scheduler(main, memory)?;
+        dispatch
+            .submit(main_id, 0, dispatch.affinity_mask())
+            .map_err(|_| ExitReason::ServiceAbiViolation)?;
+        let shared = Arc::new(ParallelShared {
+            dispatch,
+            memory: SharedMemoryPtr {
+                pointer: memory as *mut GuestMemory,
+            },
+            instructions: AtomicUsize::new(0),
+            turns: AtomicUsize::new(0),
+            peak_threads: AtomicUsize::new(1),
+            clock_started: Instant::now(),
+            clock_advanced: AtomicU64::new(0),
+            outcome: Mutex::new(None),
+            main: Mutex::new(main.clone()),
+        });
+
+        std::thread::scope(|scope| {
+            for (worker, engine) in engines.into_iter().enumerate() {
+                let shared = Arc::clone(&shared);
+                scope.spawn(move || {
+                    self.parallel_worker(worker, engine, shared, main_id, budget);
+                });
+            }
+        });
+
+        let instructions = shared.instructions.load(Ordering::Relaxed);
+        let outcome = shared
+            .outcome
+            .lock()
+            .expect("parallel outcome")
+            .clone()
+            .unwrap_or(Outcome::AllThreadsExited);
+        let outcome = if instructions >= budget
+            && matches!(
+                outcome,
+                Outcome::AllThreadsExited | Outcome::Deadlock { .. } | Outcome::BudgetExhausted
+            ) {
+            Outcome::BudgetExhausted
+        } else {
+            outcome
+        };
+        let report = ScheduleReport {
+            outcome,
+            instructions,
+            turns: shared.turns.load(Ordering::Relaxed),
+            peak_threads: shared.peak_threads.load(Ordering::Relaxed),
+            main: shared.main.lock().expect("parallel main state").clone(),
+        };
+        let continues = report.outcome == Outcome::BudgetExhausted;
+        self.state
+            .detach_scheduler(memory, continues.then_some(&report.main));
+        self.state.detach_audio_pump(continues);
+        Ok(report)
+    }
+
+    /// Mirror service-side thread creation into bounded native dispatch. The
+    /// service table remains authoritative for CPU state and suspension;
+    /// dispatch only owns admission and exclusive leases.
+    fn parallel_mirror_threads(&self, shared: &ParallelShared) {
+        let table = self.state.threads.lock().expect("guest thread table");
+        shared
+            .peak_threads
+            .fetch_max(table.threads.len(), Ordering::Relaxed);
+        for (&id, thread) in &table.threads {
+            if thread.suspend == 0 && matches!(thread.run, RunState::Ready) {
+                match shared
+                    .dispatch
+                    .submit(id, 0, shared.dispatch.affinity_mask())
+                {
+                    Ok(()) => {}
+                    Err(crate::parallel::dispatch::DispatchError::DuplicateGuest)
+                    | Err(crate::parallel::dispatch::DispatchError::Closed) => {}
+                    Err(_) => {
+                        shared.record(Outcome::Fault {
+                            thread: id,
+                            reason: ExitReason::ServiceAbiViolation,
+                            rip: thread.cpu.as_ref().map_or(0, |cpu| cpu.rip),
+                        });
+                        let _ = shared.dispatch.cancel();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Keep deterministic injected clocks moving in parallel mode. The guest
+    /// clock is deliberately host-time based in this nondeterministic mode:
+    /// one worker wins each advancement and all workers observe the same
+    /// monotonic count, rather than jumping directly to a deadline while a
+    /// signal retry is still pending.
+    fn parallel_clock_tick(&self, shared: &ParallelShared) {
+        let elapsed =
+            u64::try_from(shared.clock_started.elapsed().as_nanos() / 100).unwrap_or(u64::MAX);
+        loop {
+            let advanced = shared.clock_advanced.load(Ordering::SeqCst);
+            if elapsed <= advanced {
+                return;
+            }
+            let delta = elapsed - advanced;
+            if shared
+                .clock_advanced
+                .compare_exchange(advanced, elapsed, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                let before = {
+                    let table = self.state.threads.lock().expect("guest thread table");
+                    (table.next_deadline(), self.state.clock.performance_count())
+                };
+                self.state.clock.advance_parallel(delta);
+                let after = self.state.clock.performance_count();
+                if before
+                    .0
+                    .is_some_and(|deadline| before.1 < deadline && deadline <= after)
+                {
+                    self.parallel_wake_waiters(shared);
+                }
+                return;
+            }
+        }
+    }
+
+    /// Seal admission when only untimed externally wakeable work remains. The
+    /// dispatch primitive still owns the resulting deadlock observation.
+    fn parallel_idle_tick(&self, shared: &ParallelShared) {
+        if shared.dispatch.idle().unwrap_or(false) {
+            let _ = shared.dispatch.seal_if_idle();
+        }
+    }
+
+    /// Wake every admitted waiter after the service boundary observed a
+    /// signal. Extra wakeups are safe: every wait is a checked retry probe.
+    fn parallel_wake_waiters(&self, shared: &ParallelShared) {
+        let table = self.state.threads.lock().expect("guest thread table");
+        for &id in table.threads.keys() {
+            let _ = shared.dispatch.wake(id);
+        }
+    }
+
+    fn parallel_worker(
+        &self,
+        worker: usize,
+        engine: SendEngine,
+        shared: Arc<ParallelShared>,
+        main_id: u32,
+        budget: usize,
+    ) {
+        let mut engine = engine.0;
+        loop {
+            if shared.terminal() {
+                let _ = shared.dispatch.cancel();
+                return;
+            }
+            self.parallel_clock_tick(&shared);
+            self.parallel_mirror_threads(&shared);
+            self.parallel_idle_tick(&shared);
+            let claim = shared
+                .dispatch
+                .claim(worker, Instant::now() + Duration::from_millis(2));
+            let lease = match claim {
+                Ok(crate::parallel::dispatch::Claim::Work(lease)) => lease,
+                Ok(crate::parallel::dispatch::Claim::Timeout) => continue,
+                Ok(crate::parallel::dispatch::Claim::Deadlocked) => {
+                    let (blocked, suspended) = {
+                        let table = self.state.threads.lock().expect("guest thread table");
+                        let mut blocked = Vec::new();
+                        let mut suspended = Vec::new();
+                        for (&id, thread) in &table.threads {
+                            if thread.suspend > 0 {
+                                suspended.push(id);
+                            } else {
+                                blocked.push(id);
+                            }
+                        }
+                        (blocked, suspended)
+                    };
+                    shared.record(Outcome::Deadlock { blocked, suspended });
+                    return;
+                }
+                Ok(crate::parallel::dispatch::Claim::Complete) => {
+                    shared.record(Outcome::AllThreadsExited);
+                    return;
+                }
+                Ok(crate::parallel::dispatch::Claim::Cancelled) | Err(_) => return,
+            };
+
+            if shared.instructions.load(Ordering::Relaxed) >= budget {
+                shared.record(Outcome::BudgetExhausted);
+                let _ = shared.dispatch.cancel();
+                let _ = lease.complete();
+                return;
+            }
+
+            let id = lease.id();
+            let suspended = {
+                let table = self.state.threads.lock().expect("guest thread table");
+                table
+                    .threads
+                    .get(&id)
+                    .is_none_or(|thread| thread.suspend != 0)
+            };
+            if suspended {
+                let _ = lease.block(None);
+                continue;
+            }
+
+            shared.turns.fetch_add(1, Ordering::Relaxed);
+            let mut turn = ParallelTurn {
+                instructions: 0,
+                main: shared.main.lock().expect("parallel main state").clone(),
+                wake_generation: 0,
+            };
+            let stop = self.run_parallel_thread(
+                &mut engine,
+                shared.memory,
+                id,
+                main_id,
+                self.quantum,
+                &mut turn,
+            );
+            shared
+                .instructions
+                .fetch_add(turn.instructions, Ordering::Relaxed);
+            if id == main_id {
+                *shared.main.lock().expect("parallel main state") = turn.main;
+            }
+
+            // Retry waiters only when a service-side signal or yield happened
+            // during this slice. The monotonic generation is never consumed by
+            // another worker, unlike the cooperative scalar switch latch.
+            if self.state.hooks.wake_generation() != turn.wake_generation {
+                self.parallel_wake_waiters(&shared);
+            }
+            self.parallel_mirror_threads(&shared);
+
+            match stop {
+                Stop::Outcome(outcome) => {
+                    shared.record(outcome);
+                    let _ = shared.dispatch.cancel();
+                    let _ = lease.complete();
+                    return;
+                }
+                Stop::Ended => {
+                    let _ = lease.complete();
+                }
+                Stop::Blocked => {
+                    let deadline = {
+                        let mut table = self.state.threads.lock().expect("guest thread table");
+                        let sequence = table.ticket();
+                        if let Some(thread) = table.threads.get_mut(&id) {
+                            thread.run = RunState::Blocked(sequence);
+                        }
+                        table.deadline_of(id).map(|deadline| {
+                            let now = self.state.clock.performance_count();
+                            let remaining = deadline.saturating_sub(now);
+                            Instant::now() + Duration::from_nanos(remaining.saturating_mul(100))
+                        })
+                    };
+                    let _ = lease.block(deadline);
+                }
+                Stop::Notification | Stop::Preempted { .. } => {
+                    let _ = lease.yield_ready();
+                }
+            }
+        }
     }
 
     fn run_with_engine(
@@ -441,6 +817,218 @@ impl Scheduler {
             }
         }
         Turn::Stop(Outcome::Deadlock { blocked, suspended })
+    }
+
+    fn run_parallel_thread(
+        &self,
+        engine: &mut DbtEngine,
+        memory: SharedMemoryPtr,
+        id: u32,
+        main_id: u32,
+        limit: usize,
+        report: &mut ParallelTurn,
+    ) -> Stop {
+        let (mut cpu, attach_cutoff) = {
+            let mut table = self.state.threads.lock().expect("guest thread table");
+            let Some(thread) = table.threads.get_mut(&id) else {
+                return Stop::Ended;
+            };
+            let Some(cpu) = thread.cpu.take() else {
+                return Stop::Ended;
+            };
+            (cpu, thread.attach_cutoff.take())
+        };
+        let catalog = engine
+            .import_registry
+            .as_deref()
+            .map(|registry| registry.module_catalog.clone());
+        let modules = catalog.as_ref().and_then(|catalog| catalog.get());
+        let started = if let (Some(cutoff), Some(modules)) = (attach_cutoff, modules) {
+            match with_parallel_memory(memory, |memory| {
+                begin_notification(modules, &mut cpu, memory, Some(cutoff), None)
+            }) {
+                Ok(notification) => notification,
+                Err(reason) => {
+                    return Stop::Outcome(Outcome::Fault {
+                        thread: id,
+                        reason,
+                        rip: cpu.rip,
+                    });
+                }
+            }
+        } else {
+            None
+        };
+        if let Some(notification) = started {
+            let mut table = self.state.threads.lock().expect("guest thread table");
+            table
+                .threads
+                .get_mut(&id)
+                .expect("running guest thread")
+                .notification = Some(notification);
+        }
+        self.state.hooks.take_switch();
+        report.wake_generation = self.state.hooks.wake_generation();
+        let result = engine.run_slice_parallel(&mut cpu, memory.pointer, limit);
+        // The engine does not count a call that stops it.
+        let stopped = matches!(
+            result.exit_reason,
+            ExitReason::GuestYield
+                | ExitReason::GuestBlocked
+                | ExitReason::GuestThreadExited
+                | ExitReason::CallbackReturned
+                | ExitReason::PersistentCacheRejected
+        );
+        report.instructions += result.instructions_executed + usize::from(stopped);
+        let rip = cpu.rip;
+        let returned =
+            (rip == THREAD_RETURN && id != main_id).then(|| cpu.get(Register::Rax) as u32);
+        let run_fls_cleanup =
+            returned.is_some() && self.state.has_thread_fls_callbacks(cpu.gs_base);
+        if id == main_id {
+            report.main = cpu.clone();
+        }
+        {
+            // Memory is the outermost lock in parallel mode. Service dispatch
+            // already uses memory -> thread-table order; taking the table first
+            // here would deadlock against a concurrent service call.
+            let _memory_guard = crate::parallel::shared_memory::PARALLEL_MEMORY_LOCK
+                .lock()
+                .expect("parallel guest memory lock");
+            // SAFETY: the guard above is the shared-memory exclusion boundary.
+            let memory = unsafe { &mut *memory.pointer };
+            let mut table = self.state.threads.lock().expect("guest thread table");
+            let Some(thread) = table.threads.get_mut(&id) else {
+                return Stop::Ended;
+            };
+            if let Some(mut notification) = thread.notification.take() {
+                if let Some(code) = thread.exit {
+                    if let Some(modules) = modules {
+                        modules.end_thread_notification();
+                    }
+                    drop(table);
+                    self.state.end_thread(id, code, memory);
+                    return Stop::Ended;
+                }
+                if rip == crate::tls::TLS_CALLBACK_RETURN {
+                    if thread.suspend != 0 || !notification.valid_return(&cpu) {
+                        return Stop::Outcome(Outcome::Fault {
+                            thread: id,
+                            reason: ExitReason::ServiceAbiViolation,
+                            rip,
+                        });
+                    }
+                    match notification.next(&mut cpu, memory) {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            if let Some(modules) = modules {
+                                modules.end_thread_notification();
+                            }
+                            if id == main_id {
+                                report.main = cpu.clone();
+                            }
+                            if let Some(code) = notification.exit {
+                                drop(table);
+                                self.state.end_thread(id, code, memory);
+                                return Stop::Ended;
+                            }
+                            thread.cpu = Some(cpu);
+                            return Stop::Preempted { front: true };
+                        }
+                        Err(reason) => {
+                            return Stop::Outcome(Outcome::Fault {
+                                thread: id,
+                                reason,
+                                rip,
+                            });
+                        }
+                    }
+                } else if !matches!(
+                    result.exit_reason,
+                    ExitReason::StepLimitExceeded | ExitReason::GuestYield
+                ) || thread.suspend != 0
+                {
+                    let reason = if matches!(
+                        result.exit_reason,
+                        ExitReason::GuestBlocked
+                            | ExitReason::GuestYield
+                            | ExitReason::StepLimitExceeded
+                    ) {
+                        ExitReason::ServiceAbiViolation
+                    } else {
+                        result.exit_reason
+                    };
+                    return Stop::Outcome(Outcome::Fault {
+                        thread: id,
+                        reason,
+                        rip,
+                    });
+                }
+                thread.notification = Some(notification);
+                if id == main_id {
+                    report.main = cpu.clone();
+                }
+                thread.cpu = Some(cpu);
+                return Stop::Notification;
+            }
+
+            if let Some(code) = thread.exit.or(returned.filter(|_| !run_fls_cleanup)) {
+                if (thread.clean_exit || returned.is_some())
+                    && let Some(modules) = modules
+                {
+                    match begin_notification(modules, &mut cpu, memory, None, Some(code)) {
+                        Ok(Some(notification)) => {
+                            thread.notification = Some(notification);
+                            thread.exit = None;
+                            if id == main_id {
+                                report.main = cpu.clone();
+                            }
+                            thread.cpu = Some(cpu);
+                            return Stop::Notification;
+                        }
+                        Ok(None) => {}
+                        Err(reason) => {
+                            return Stop::Outcome(Outcome::Fault {
+                                thread: id,
+                                reason,
+                                rip,
+                            });
+                        }
+                    }
+                }
+                drop(table);
+                self.state.end_thread(id, code, memory);
+                return Stop::Ended;
+            }
+            if let Some(code) = returned {
+                if let Err(reason) =
+                    prepare_worker_exit(engine.import_registry.as_deref(), &mut cpu, memory, code)
+                {
+                    return Stop::Outcome(Outcome::Fault {
+                        thread: id,
+                        reason,
+                        rip,
+                    });
+                }
+                thread.cpu = Some(cpu);
+                return Stop::Preempted { front: true };
+            }
+            thread.cpu = Some(cpu);
+        }
+        match result.exit_reason {
+            ExitReason::StepLimitExceeded => Stop::Preempted { front: false },
+            // Do not consume the service signal here: the worker uses it to
+            // wake leases already parked in native dispatch. Parallel mode has
+            // no deterministic front-of-queue credit to preserve.
+            ExitReason::GuestYield => Stop::Preempted { front: true },
+            ExitReason::GuestBlocked => Stop::Blocked,
+            ExitReason::Halt if id == main_id => Stop::Outcome(Outcome::Halted),
+            reason => Stop::Outcome(Outcome::Fault {
+                thread: id,
+                reason,
+                rip,
+            }),
+        }
     }
 
     fn run_thread(
