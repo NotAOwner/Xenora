@@ -758,31 +758,30 @@ fn translated_indexed_mvp_texture_depth_scene() {
     // Object-space positions are exactly twice the intended clip positions;
     // the matrix halves x/y exactly. Vertices 0..3 are the background quad at
     // z=1/2 and vertices 4..7 are the foreground quad at z=1/4.
+    // One oversized background triangle plus two foreground triangles. The
+    // foreground rectangle is 255 pixels wide and 256 pixels high in the
+    // 512x512 comparison target, so no triangle diagonal passes through a
+    // pixel centre; the smaller 8x8 smoke target uses the same proportional
+    // geometry only as a backend execution check.
     let positions = [
         [-2.0, -2.0, 0.5, 1.0],
-        [2.0, -2.0, 0.5, 1.0],
-        [-2.0, 2.0, 0.5, 1.0],
-        [2.0, 2.0, 0.5, 1.0],
+        [6.0, -2.0, 0.5, 1.0],
+        [-2.0, 6.0, 0.5, 1.0],
         [-1.0, -1.0, 0.25, 1.0],
-        [1.0, -1.0, 0.25, 1.0],
+        [0.9921875, -1.0, 0.25, 1.0],
         [-1.0, 1.0, 0.25, 1.0],
-        [1.0, 1.0, 0.25, 1.0],
+        [0.9921875, 1.0, 0.25, 1.0],
     ];
-    let mut attributes = [
+    let attributes = [
         [0.0, 1.0, 0.0, 1.0],
-        [1.0, 1.0, 0.0, 1.0],
-        [0.0, 0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0, 1.0],
+        [2.0, 1.0, 0.0, 1.0],
+        [0.0, -1.0, 0.0, 1.0],
         [0.75, 0.75, 0.0, 1.0],
         [0.75, 0.75, 0.0, 1.0],
         [0.75, 0.75, 0.0, 1.0],
         [0.75, 0.75, 0.0, 1.0],
     ];
-    // The vertex shader forwards the position input unchanged as parameters in
-    // this ABI only when it is v4-v7; the attributes above are those inputs.
-    // Keep the foreground UV constant at the center of the white texel.
-    attributes[4..].fill([0.75, 0.75, 0.0, 1.0]);
-    let indices = [0_u16, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7];
+    let indices = [0_u16, 1, 2, 3, 4, 5, 5, 4, 6];
     let mut matrix = [0_u8; 256];
     for (index, value) in [
         0.5_f32, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
@@ -797,7 +796,7 @@ fn translated_indexed_mvp_texture_depth_scene() {
         .render_translated_indexed(&xenora_metal::TranslatedIndexedScene {
             source: &compiled.msl,
             entries: ENTRIES,
-            extent: [8, 8],
+            extent: [512, 512],
             clear_color: CLEAR,
             positions: &positions,
             attributes: &attributes,
@@ -825,14 +824,14 @@ fn translated_indexed_mvp_texture_depth_scene() {
     let white = [255, 255, 255, 255];
     let mut expected = Vec::new();
     let mut expected_depth = Vec::new();
-    for y in 0..8 {
-        for x in 0..8 {
-            let foreground = (2..=5).contains(&x) && (2..=5).contains(&y);
+    for y in 0..512 {
+        for x in 0..512 {
+            let foreground = (128..383).contains(&x) && (128..384).contains(&y);
             let color = if foreground {
                 white
-            } else if y < 4 {
-                if x < 4 { red } else { green }
-            } else if x < 4 {
+            } else if y < 256 {
+                if x < 256 { red } else { green }
+            } else if x < 256 {
                 blue
             } else {
                 white
@@ -844,7 +843,7 @@ fn translated_indexed_mvp_texture_depth_scene() {
     assert_eq!(output.color, expected);
     assert_eq!(output.depth.as_deref(), Some(expected_depth.as_slice()));
     println!(
-        "device={} checked 64 colors and 64 depth values from a translated indexed MVP texture scene",
+        "device={} checked 262144 colors and 262144 depth values from a translated indexed MVP texture scene",
         gpu.device_name()
     );
 }
