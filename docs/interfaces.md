@@ -2974,7 +2974,7 @@ value). `offset` returns `None` rather than carry into the next heap. CPU and
 GPU handles are separate spaces. A textured non-indexed `DrawInstanced`
 draws one instance of a triangle list with start instance 0, starting at any
 vertex. Fewer than three vertices or zero instances draw nothing. The sampled texture must be in `COMMON` or a read-only state that includes
-`PIXEL_SHADER_RESOURCE`. The software reference draws at most 4096 pixels. Each vertex record holds a float4 position
+`PIXEL_SHADER_RESOURCE`. The software reference draws at most 262,144 pixels. Each vertex record holds a float4 position
 at byte 0 and a float4 texture coordinate at byte 16, with a stride of at
 least 32. A textured indexed draw uses the resolved index and base vertex
 for both position and texture coordinate. Both paths render every complete

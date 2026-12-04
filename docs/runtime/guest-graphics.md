@@ -52,7 +52,7 @@ before creating the object.
 | `XenoraCreateCommandList` | `device`, `allocator`, `listType`, `ppList` | Creates a recording command list. `listType` must be `0`. |
 | `XenoraCreateBuffer` | `device`, `guestAddr`, `byteLength`, `ppResource` | Creates a buffer whose contents are the `byteLength` guest bytes at `guestAddr`. |
 | `XenoraCreateRenderTarget` | `device`, `width`, `height`, `ppResource` | Creates an `R8G8B8A8_UNORM` two-dimensional render target. |
-| `XenoraCreateDepthStencil` | `device`, `width`, `height`, `ppResource` | Creates a `D32_FLOAT` depth resource. Stencil bits, stencil operations and other depth formats are not supported. |
+| `XenoraCreateDepthStencil` | `device`, `width`, `height`, `ppResource` | Creates a `D32_FLOAT` depth resource with each dimension in `1..=512`. Stencil bits, stencil operations and other depth formats are not supported. |
 | `XenoraCreateTexture2D` | `device`, `width`, `height`, `format`, `guestAddr`, `ppResource` | Creates a single-level 2D texture from tightly packed `R8G8B8A8_UNORM` texels (28) or `BC1_UNORM` blocks (71) at `guestAddr`. `guestAddr` may be `0` for a texture with no guest backing. |
 | `XenoraCreateTexture2DFromDesc` | `device`, `guestDesc`, `ppResource` | Creates a 2D texture with one to eight mip levels from an 8-byte aligned, 64-byte guest block: the Win64 `D3D12_RESOURCE_DESC` (56 bytes) followed by Xenora's extension, the `u64` guest address of the tightly packed mip chain, level 0 first (`0` for none). See [Mip chains](#mip-chains). |
 | `XenoraSetVertexBuffer` | `list`, `slot`, `resource`, `offset`, `stride` | Binds a vertex buffer at `slot`, which must be `0`. `stride` is the size of one vertex record in bytes and must be at least 16. |
@@ -75,7 +75,7 @@ before creating the object.
 | `XenoraSetDescriptorHeaps` | `list`, `srvHeap`, `samplerHeap` | Binds at most one heap of each type. A heap of `0` means no heap of that type. |
 | `XenoraSetGraphicsRootSignature` | `list`, `rootSignature` | Binds the root signature. |
 | `XenoraSetGraphicsRootDescriptorTable` | `list`, `rootParameterIndex`, `heap`, `slot` | Binds the descriptor table for one root parameter. |
-| `XenoraCreateGraphicsPipelineState` | `device`, `rootSignature`, `vsAddress`, `vsBytes`, `psAddress`, `psBytes`, `ppPipeline` | Compiles the bounded gfx1030 vertex/pixel pair with `xenora-shader` at creation time and writes a pipeline handle. Shader verification or compilation failure returns an error; nothing is deferred silently to draw time. |
+| `XenoraCreateGraphicsPipelineState` | `device`, `rootSignature`, `vsAddress`, `vsBytes`, `psAddress`, `psBytes`, `ppPipeline` | Compiles the bounded gfx1030 vertex/pixel pair with `xenora-shader` at creation time and writes a pipeline handle. Each shader image is a nonzero whole-DWORD guest span of 4 through 1,024 bytes. Shader verification or compilation failure returns `E_INVALIDARG`; nothing is deferred silently to draw time. |
 | `XenoraSetPipelineState` | `list`, `pipeline` | Binds a translated graphics pipeline. |
 | `XenoraSetGraphicsRootConstantBufferView` | `list`, `rootParameterIndex`, `address` | Binds a direct root `b0` constant buffer view. The address must be nonzero and 256-byte aligned. Execution reads only the byte extent proven by shader compilation, rounded to a 256-byte binding and bounded by 4 KiB. |
 | `XenoraSetDepthStencilTarget` | `list`, `resource` | Binds a `D32_FLOAT` depth target; `0` unbinds it. |
