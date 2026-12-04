@@ -40,6 +40,7 @@ mod crt_probe_strings;
 mod crt_scan;
 mod crt_startup;
 mod crt_streams;
+mod crt_wcstok;
 mod crt_wformat;
 mod crt_wide;
 mod cxx;
@@ -131,6 +132,7 @@ use crate::cpu::ExitReason;
 use crate::imports::{ImportRegistry, ServiceStatus};
 use crate::memory::{
     ALLOCATION_GRANULARITY, GuestMemory, MemoryError, MemoryPermissions, ProtectionError,
+    SparsePageStorage, USER_MAX_END, USER_MIN_ADDRESS, VirtualError,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -161,8 +163,12 @@ const MAX_OBJECT_HANDLES: usize = 1024;
 const DUPLICATE_SAME_ACCESS: u32 = 2;
 const HANDLE_API: &str = "api-ms-win-core-handle-l1-1-0.dll";
 const PAGE_SIZE: u64 = 4096;
+const MEM_COMMIT: u32 = 0x1000;
+const MEM_RESERVE: u32 = 0x2000;
 const MEM_COMMIT_RESERVE: u32 = 0x3000;
+const MEM_DECOMMIT: u32 = 0x4000;
 const MEM_RELEASE: u32 = 0x8000;
+const PAGE_GUARD: u32 = 0x0100;
 const ERROR_NOACCESS: u32 = 998;
 const KERNEL32: &str = "kernel32.dll";
 const SYSINFO_API: &str = "api-ms-win-core-sysinfo-l1-1-0.dll";
@@ -266,8 +272,9 @@ enum GuestObject {
     },
     FileMapping {
         size: u64,
-        backing: Arc<Mutex<Vec<u8>>>,
+        backing: Arc<Mutex<SparsePageStorage>>,
         protection: u32,
+        charged_capacity: u64,
     },
     CompletionPort(Arc<Mutex<iocp::CompletionPort>>),
     Pipe {
@@ -304,9 +311,15 @@ impl ChildProcess {
     }
 }
 
+pub(super) struct MappingViewEntry {
+    pub(super) length: u64,
+    pub(super) backing: Arc<Mutex<SparsePageStorage>>,
+    pub(super) charged_capacity: u64,
+}
+
 /// The live views of file mappings machine-wide: guest base address to
 /// view length, the object's backing store and whether the view is copy-on-write.
-type MappingViews = BTreeMap<u64, (u64, Arc<Mutex<Vec<u8>>>, bool)>;
+type MappingViews = BTreeMap<u64, MappingViewEntry>;
 
 #[derive(Default)]
 struct ObjectState {
@@ -316,7 +329,7 @@ struct ObjectState {
     handles: BTreeMap<u64, GuestObject>,
     /// Pending launches and open handles own the process objects.
     child_processes: BTreeMap<u32, Weak<ChildProcess>>,
-    files: BTreeMap<String, Vec<u8>>,
+    files: BTreeMap<String, Arc<Mutex<SparsePageStorage>>>,
     /// Per-file times as Windows FILETIMEs: creation, access, write. An
     /// entry appears when the file does and moves with it; a file without
     /// one reports the fixed Unix epoch, the answer of a drive that does
@@ -552,6 +565,10 @@ pub struct ServicesState {
     /// process can never equal a handle in another's table.
     pub(crate) cng: Mutex<advapi::CngState>,
     pub(crate) crt_strtok_position: Mutex<u64>,
+    /// The scan position of `wcstok` called with a null context, which is the
+    /// path the UCRT header's `_wcstok` inline takes. The secure export and
+    /// the context-bearing form never read it.
+    pub(crate) crt_wcstok_position: Mutex<u64>,
     pub(crate) safer_levels: Mutex<advapi::SaferLevels>,
     pub(crate) msvc_lockit_slots: Mutex<Option<u64>>,
     /// Per-process locale and sparse iostream state.
@@ -769,6 +786,7 @@ impl ServicesState {
             crt_rand_ucrt: crt_legacy::RandState::default(),
             crt_umask: Mutex::new(0),
             crt_strtok_position: Mutex::new(0),
+            crt_wcstok_position: Mutex::new(0),
             safer_levels: Mutex::new(advapi::SaferLevels::default()),
             provisioned_modules: Mutex::new(None),
             last_errors: Mutex::default(),
@@ -932,7 +950,7 @@ impl ServicesState {
             Some((name.to_owned(), Arc::new(bytes.to_vec())));
         if let Some(key) = ObjectState::drive_path(name.as_bytes()) {
             let mut objects = self.objects.lock().expect("guest object state");
-            if objects.drive_file(&key).is_none()
+            if objects.drive_file_len(&key).is_none()
                 && objects.drive_create(&key)
                 && objects.drive_write(&key, 0, bytes) != Some(true)
             {
@@ -1123,9 +1141,7 @@ impl ServicesState {
         self.objects
             .lock()
             .expect("guest object state")
-            .files
-            .get(name)
-            .cloned()
+            .drive_file_bytes(name)
     }
 
     /// Reserve the first status before entering guest shutdown callbacks.
@@ -1395,7 +1411,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     }
     registry.hooks = Some(Arc::clone(&state.hooks));
     threads::register(registry, &state);
-    static_cxx::register(registry);
+    static_cxx::register(registry, Arc::clone(&state));
     msvc_stl::register(registry, &state);
     msvc_thread::register(registry, &state);
     msvc_mutex::register(registry, &state);
@@ -2260,6 +2276,53 @@ pub(crate) mod handlers {
     /// _getpid: the same identifier as GetCurrentProcessId.
     pub fn getpid(context: &mut ServiceContext<'_>) -> Outcome<u64> {
         super::crt_legacy::getpid_typed(context.state)
+    }
+
+    pub(crate) fn std_create_threadpool_work(
+        context: &mut ServiceContext<'_>,
+        callback: u64,
+        context_argument: u64,
+        _environment: u64,
+    ) -> Outcome<u64> {
+        super::threadpool::std_create_threadpool_work(
+            context.state,
+            context.teb,
+            callback,
+            context_argument,
+        )
+    }
+
+    pub(crate) fn std_submit_threadpool_work(
+        context: &mut ServiceContext<'_>,
+        work: u64,
+    ) -> Outcome<()> {
+        super::threadpool::std_submit_threadpool_work(context.state, context.teb, work)
+    }
+
+    pub(crate) fn std_bulk_submit_threadpool_work(
+        context: &mut ServiceContext<'_>,
+        work: u64,
+        count: u64,
+    ) -> Outcome<()> {
+        super::threadpool::std_bulk_submit_threadpool_work(context.state, context.teb, work, count)
+    }
+
+    pub(crate) fn std_close_threadpool_work(
+        context: &mut ServiceContext<'_>,
+        work: u64,
+    ) -> Outcome<()> {
+        super::threadpool::std_close_threadpool_work(context.state, context.teb, work)
+    }
+
+    pub(crate) fn std_wait_for_threadpool_work_callbacks(
+        state: &Arc<ServicesState>,
+        _memory: &mut GuestMemory,
+        _teb: u64,
+        _scratch: u64,
+        work: u64,
+        cancel: bool,
+    ) -> Result<crate::imports::CallbackStart, ExitReason> {
+        super::threadpool::std_wait_for_threadpool_work_callbacks(state, work, cancel)
     }
 
     pub(crate) use super::static_cxx::{
@@ -3300,6 +3363,118 @@ pub(crate) mod handlers {
             result_length,
             flags,
         )
+    }
+
+    /// BCryptSetProperty sets the authenticated chaining mode on an AES provider.
+    pub fn bcrypt_set_property(
+        context: &mut ServiceContext<'_>,
+        object: u64,
+        property: u64,
+        input: u64,
+        input_length: u32,
+        flags: u64,
+    ) -> Outcome<u64> {
+        super::advapi::bcrypt_set_property_typed(
+            context.state,
+            context.memory,
+            object,
+            property,
+            input,
+            input_length,
+            flags,
+        )
+    }
+
+    /// BCryptGenerateSymmetricKey creates one bounded AES key object.
+    #[allow(clippy::too_many_arguments)] // Catalog adapter preserves the guest ABI.
+    pub fn bcrypt_generate_symmetric_key(
+        context: &mut ServiceContext<'_>,
+        algorithm: u64,
+        output: u64,
+        object: u64,
+        object_length: u32,
+        secret: u64,
+        secret_length: u32,
+        flags: u64,
+    ) -> Outcome<u64> {
+        super::advapi::bcrypt_generate_symmetric_key_typed(
+            context.state,
+            context.memory,
+            algorithm,
+            output,
+            object,
+            object_length,
+            secret,
+            secret_length,
+            flags,
+        )
+    }
+
+    /// BCryptEncrypt performs one-shot AES-GCM authenticated encryption.
+    #[allow(clippy::too_many_arguments)] // Catalog adapter preserves the guest ABI.
+    pub fn bcrypt_encrypt(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        input: u64,
+        input_length: u32,
+        padding: u64,
+        iv: u64,
+        iv_length: u32,
+        output: u64,
+        output_length: u32,
+        result: u64,
+        flags: u64,
+    ) -> Outcome<u64> {
+        super::advapi::bcrypt_encrypt_typed(
+            context.state,
+            context.memory,
+            key,
+            input,
+            input_length,
+            padding,
+            iv,
+            iv_length,
+            output,
+            output_length,
+            result,
+            flags,
+        )
+    }
+
+    /// BCryptDecrypt verifies the tag and decrypts one-shot AES-GCM data.
+    #[allow(clippy::too_many_arguments)] // Catalog adapter preserves the guest ABI.
+    pub fn bcrypt_decrypt(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        input: u64,
+        input_length: u32,
+        padding: u64,
+        iv: u64,
+        iv_length: u32,
+        output: u64,
+        output_length: u32,
+        result: u64,
+        flags: u64,
+    ) -> Outcome<u64> {
+        super::advapi::bcrypt_decrypt_typed(
+            context.state,
+            context.memory,
+            key,
+            input,
+            input_length,
+            padding,
+            iv,
+            iv_length,
+            output,
+            output_length,
+            result,
+            flags,
+        )
+    }
+
+    /// BCryptDestroyKey destroys one key handle.
+    pub fn bcrypt_destroy_key(context: &mut ServiceContext<'_>, key: u64) -> Outcome<u64> {
+        super::advapi::bcrypt_destroy_key_typed(context.state, context.memory, key)
     }
 
     /// CreateToolhelp32Snapshot opens the process enumeration.
@@ -4980,6 +5155,66 @@ pub(crate) mod handlers {
         )
     }
 
+    /// RegEnumKeyExW enumerates one direct subkey of an open key.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_enum_key_ex_w(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        index: u32,
+        name: u64,
+        name_size: u64,
+        reserved: u64,
+        class: u64,
+        class_size: u64,
+        last_write: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_enum_key_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            index,
+            name,
+            name_size,
+            reserved,
+            class,
+            class_size,
+            last_write,
+            true,
+        )
+    }
+
+    /// RegEnumKeyExA enumerates one direct subkey through the narrow form.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_enum_key_ex_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        index: u32,
+        name: u64,
+        name_size: u64,
+        reserved: u64,
+        class: u64,
+        class_size: u64,
+        last_write: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_enum_key_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            index,
+            name,
+            name_size,
+            reserved,
+            class,
+            class_size,
+            last_write,
+            false,
+        )
+    }
+
     /// RegCloseKey releases the handle and answers the error directly.
     pub fn reg_close_key(context: &mut ServiceContext<'_>, key: u64) -> Outcome<u64> {
         Ok(super::registry::reg_close_typed(context.state, key))
@@ -5677,8 +5912,10 @@ pub(crate) mod handlers {
     // The Itanium C++ ABI guard protocol lives in `services/cxx_abi.rs`.
     pub(crate) use super::cxx_abi::{cxx_guard_abort, cxx_guard_acquire, cxx_guard_release};
 
-    /// GetDateFormatEx: the date in the caller's picture or the numeric short
-    /// default, returning the required length in UTF-16 units.
+    /// GetDateFormatEx: the date in the caller's picture or the selected locale
+    /// candidate, returning the required length in UTF-16 units. The reserved
+    /// calendar argument must be null.
+    #[allow(clippy::too_many_arguments)] // mirrors the seven-argument Win32 contract
     pub fn get_date_format_ex(
         context: &mut ServiceContext<'_>,
         locale: u64,
@@ -5687,6 +5924,7 @@ pub(crate) mod handlers {
         picture: u64,
         buffer: u64,
         capacity: u32,
+        calendar: u64,
     ) -> Outcome<u32> {
         super::datetime::get_date_format_ex(
             context.state,
@@ -5698,6 +5936,7 @@ pub(crate) mod handlers {
             picture,
             buffer,
             capacity,
+            calendar,
         )
     }
 
@@ -6638,11 +6877,27 @@ pub(crate) mod handlers {
     }
 
     pub fn fclose(context: &mut ServiceContext<'_>, stream: u64) -> Outcome<i32> {
+        // A standard descriptor may wrap a socket through `_dup2`. Capture
+        // the endpoints this close can orphan before the tables are taken;
+        // the one still referenced afterwards is the one that stays open.
+        let standard_sockets: Vec<u64> = if stream == 0 {
+            Vec::new()
+        } else {
+            [0u32, 1, 2]
+                .into_iter()
+                .filter_map(|fd| context.state.crt_streams().descriptor_socket(fd))
+                .collect()
+        };
         let outcome = {
             let mut streams = context.state.crt_streams();
             let mut drive = context.state.objects.lock().expect("guest object state");
             streams.close(context.memory, &mut drive, stream)
         };
+        if matches!(&outcome, Ok(Ok(0))) {
+            for socket in standard_sockets {
+                close_orphaned_socket(context, socket);
+            }
+        }
         or_errno(context, outcome)
     }
 
@@ -6825,12 +7080,42 @@ pub(crate) mod handlers {
         or_errno(context, outcome)
     }
 
+    fn close_orphaned_socket(context: &mut ServiceContext<'_>, socket: u64) {
+        // The stream and object tables are not held here: `close_socket`
+        // signals an associated event, which locks the object table.
+        if context.state.crt_streams().socket_is_referenced(socket) {
+            return;
+        }
+        let state = Arc::clone(context.state);
+        let mut net = context.state.winsock();
+        let _ = net.close_socket(&state, socket);
+    }
+
     pub fn _close(context: &mut ServiceContext<'_>, fd: i32) -> Outcome<i32> {
+        // A socket descriptor owns a Winsock endpoint, not a kernel object.
+        // The descriptor is resolved before the tables are taken so the
+        // endpoint can be destroyed after they are dropped: the socket close
+        // signals an associated event, which locks the object table, and
+        // taking that table while this call holds the stream and object
+        // guards would be a lock cycle.
+        let socket = if fd >= 0 {
+            context.state.crt_streams().descriptor_socket(fd as u32)
+        } else {
+            None
+        };
         let outcome = {
             let mut streams = context.state.crt_streams();
             let mut drive = context.state.objects.lock().expect("guest object state");
             streams.close_descriptor(context.memory, &mut drive, fd)
         };
+        if matches!(&outcome, Ok(Ok(0)))
+            && let Some(socket) = socket
+        {
+            // Only the last descriptor of a socket destroys it, so a `_dup`
+            // keeps the endpoint alive after the descriptor it came from is
+            // closed.
+            close_orphaned_socket(context, socket);
+        }
         or_errno(context, outcome)
     }
 
@@ -6840,6 +7125,48 @@ pub(crate) mod handlers {
         buffer: u64,
         count: u32,
     ) -> Outcome<i32> {
+        if fd >= 0
+            && let Some(socket) = context.state.crt_streams().descriptor_socket(fd as u32)
+        {
+            // The UCRT reads nothing for a zero count and never touches the
+            // endpoint's queued data. A stale descriptor still fails, as it
+            // does for any other read.
+            if count == 0 {
+                if context.state.winsock().is_socket(socket) {
+                    return or_errno(context, Ok(Ok(0)));
+                }
+                return or_errno(context, Ok(Err(crt_streams::Failed(-1, crt_files::EBADF))));
+            }
+            // A wrapped socket reads from the same loopback queues the recv
+            // service drains. The machine never blocks a guest turn, so an
+            // empty queue is reported as `EAGAIN`, not as end of file.
+            let received = {
+                let mut net = context.state.winsock();
+                net.receive_bytes(
+                    &Arc::clone(context.state),
+                    socket,
+                    context.memory,
+                    buffer,
+                    count as usize,
+                )
+            };
+            let received = match received {
+                Ok(received) => received,
+                Err(error) => {
+                    return or_errno(
+                        context,
+                        Ok(Err(crt_streams::Failed(-1, winsock::crt_errno(error)))),
+                    );
+                }
+            };
+            if received.truncated {
+                return or_errno(
+                    context,
+                    Ok(Err(crt_streams::Failed(-1, crt_files::EMSGSIZE))),
+                );
+            }
+            return or_errno(context, Ok(Ok(received.copied as i32)));
+        }
         let outcome = {
             let mut streams = context.state.crt_streams();
             let drive = context.state.objects.lock().expect("guest object state");
@@ -6854,6 +7181,66 @@ pub(crate) mod handlers {
         buffer: u64,
         count: u32,
     ) -> Outcome<i32> {
+        if fd >= 0
+            && let Some(socket) = context.state.crt_streams().descriptor_socket(fd as u32)
+        {
+            let stream = {
+                let net = context.state.winsock();
+                net.is_stream_socket(socket)
+            };
+            let stream = match stream {
+                Ok(stream) => stream,
+                Err(error) => {
+                    return or_errno(
+                        context,
+                        Ok(Err(crt_streams::Failed(-1, winsock::crt_errno(error)))),
+                    );
+                }
+            };
+            // A datagram is one message: it is never split across sends, and
+            // one larger than the documented message limit is refused before
+            // it is materialised. A byte stream is copied in bounded chunks
+            // so a guest count cannot size one host allocation.
+            let total_limit = count as usize;
+            if !stream && total_limit > winsock::MAX_DATAGRAM {
+                return or_errno(
+                    context,
+                    Ok(Err(crt_streams::Failed(-1, crt_files::EMSGSIZE))),
+                );
+            }
+            let mut total = 0usize;
+            let mut chunk = [0u8; 65_536];
+            while total < total_limit {
+                let take = (total_limit - total).min(chunk.len());
+                context
+                    .memory
+                    .read_bytes(buffer + total as u64, &mut chunk[..take])
+                    .map_err(ExitReason::MemoryFault)?;
+                let sent = {
+                    let mut net = context.state.winsock();
+                    net.send_bytes(&Arc::clone(context.state), socket, &chunk[..take])
+                };
+                match sent {
+                    Ok(0) => break,
+                    Ok(written) => {
+                        total += written;
+                        if written < take {
+                            break;
+                        }
+                    }
+                    Err(error) => {
+                        if total == 0 {
+                            return or_errno(
+                                context,
+                                Ok(Err(crt_streams::Failed(-1, winsock::crt_errno(error)))),
+                            );
+                        }
+                        break;
+                    }
+                }
+            }
+            return or_errno(context, Ok(Ok(total as i32)));
+        }
         let outcome = {
             let mut streams = context.state.crt_streams();
             let mut drive = context.state.objects.lock().expect("guest object state");
@@ -7157,11 +7544,25 @@ pub(crate) mod handlers {
     }
 
     pub fn _dup2(context: &mut ServiceContext<'_>, fd: i32, target: i32) -> Outcome<i32> {
+        // `_dup2` closes the target first, exactly as `_close` does. Resolve
+        // the endpoint it may own before the tables are taken, so the last
+        // reference can destroy it after they are dropped: the socket close
+        // signals an associated event, which locks the object table.
+        let replaced_socket = if fd >= 0 && target >= 0 && fd != target {
+            context.state.crt_streams().descriptor_socket(target as u32)
+        } else {
+            None
+        };
         let outcome = {
             let mut streams = context.state.crt_streams();
             let mut drive = context.state.objects.lock().expect("guest object state");
             streams.duplicate_descriptor2(context.memory, &mut drive, fd, target)
         };
+        if matches!(&outcome, Ok(Ok(_)))
+            && let Some(socket) = replaced_socket
+        {
+            close_orphaned_socket(context, socket);
+        }
         or_errno(context, outcome)
     }
 
@@ -7198,13 +7599,29 @@ pub(crate) mod handlers {
         osfhandle: u64,
         flags: i32,
     ) -> Outcome<i32> {
-        let outcome = {
-            let drive = context.state.objects.lock().expect("guest object state");
-            context
-                .state
-                .crt_streams()
-                .open_osfhandle(&drive, osfhandle)
+        // A socket is a kernel handle on Windows, but here it lives in the
+        // Winsock table rather than the object table. Resolve it first and
+        // drop the Winsock guard before the CRT tables are taken.
+        let socket = {
+            let net = context.state.winsock();
+            net.is_socket(osfhandle).then_some(osfhandle)
         };
+        let outcome = {
+            let mut streams = context.state.crt_streams();
+            match socket {
+                Some(socket) => match streams.open_socket_descriptor(socket) {
+                    Ok(fd) => Ok(Ok(fd as i32)),
+                    Err(errno) => Ok(Err(crt_streams::Failed(-1, errno))),
+                },
+                None => {
+                    let drive = context.state.objects.lock().expect("guest object state");
+                    streams.open_osfhandle(&drive, osfhandle)
+                }
+            }
+        };
+        // The stream-mode bits do not apply to a socket: its direction is a
+        // property of the endpoint, exactly as the pipe ends above ignore the
+        // append bit.
         let _ = flags;
         or_errno(context, outcome)
     }
@@ -8349,6 +8766,153 @@ pub(crate) mod handlers {
         arguments.initialize_environment(context.memory, &entries, &mut crt_environment)
     }
 
+    fn virtual_error_code(error: VirtualError) -> u32 {
+        match error {
+            VirtualError::InvalidParameter => ERROR_INVALID_PARAMETER,
+            VirtualError::InvalidAddress => ERROR_INVALID_ADDRESS,
+            VirtualError::OutOfMemory => ERROR_NOT_ENOUGH_MEMORY,
+        }
+    }
+
+    fn decode_virtual_protect(
+        protect: u32,
+        exec_error: u32,
+    ) -> Result<(MemoryPermissions, bool), u32> {
+        let guard = protect & PAGE_GUARD != 0;
+        let base = protect & !PAGE_GUARD;
+        match base {
+            0x01 if !guard => Ok((MemoryPermissions::NO_ACCESS, false)),
+            0x02 => Ok((MemoryPermissions::READ_ONLY, guard)),
+            0x04 => Ok((MemoryPermissions::READ_WRITE, guard)),
+            0x10 | 0x20 | 0x40 | 0x80 => Err(exec_error),
+            _ => Err(ERROR_INVALID_PARAMETER),
+        }
+    }
+
+    fn virtual_alloc_common(
+        context: &mut ServiceContext<'_>,
+        requested: u64,
+        size: u64,
+        kind: u32,
+        protect: u32,
+        requirements: Option<(u64, u64, u64)>,
+    ) -> Outcome<u64> {
+        let state = context.state;
+        if size == 0 {
+            return state.fail(context.teb, ERROR_INVALID_PARAMETER, 0);
+        }
+        // Executable allocations require guest translation cache invalidation.
+        let (permissions, guard) = match decode_virtual_protect(protect, ERROR_INVALID_PARAMETER) {
+            Ok(decoded) => decoded,
+            Err(error) => return state.fail(context.teb, error, 0),
+        };
+        let result = match kind {
+            MEM_RESERVE => {
+                if requested != 0 && requested < USER_MIN_ADDRESS {
+                    Err(VirtualError::InvalidAddress)
+                } else {
+                    context
+                        .memory
+                        .virtual_reserve(requested, size, protect, requirements)
+                }
+            }
+            MEM_COMMIT => {
+                if requirements.is_some() {
+                    Err(VirtualError::InvalidParameter)
+                } else {
+                    context
+                        .memory
+                        .virtual_commit(requested, size, permissions, guard)
+                }
+            }
+            MEM_COMMIT_RESERVE => context.memory.virtual_reserve_and_commit(
+                requested,
+                size,
+                protect,
+                permissions,
+                guard,
+                requirements,
+            ),
+            _ => return state.fail(context.teb, ERROR_INVALID_PARAMETER, 0),
+        };
+        match result {
+            Ok(address) => Ok(address),
+            Err(error) => state.fail(context.teb, virtual_error_code(error), 0),
+        }
+    }
+
+    fn parse_virtual_alloc2_requirements(
+        memory: &GuestMemory,
+        ext_params: u64,
+        param_count: u32,
+    ) -> Result<Option<(u64, u64, u64)>, u32> {
+        if param_count == 0 {
+            return if ext_params == 0 {
+                Ok(None)
+            } else {
+                Err(ERROR_INVALID_PARAMETER)
+            };
+        }
+        if ext_params == 0 || param_count > 64 {
+            return Err(ERROR_INVALID_PARAMETER);
+        }
+        let mut requirements: Option<(u64, u64, u64)> = None;
+        for index in 0..u64::from(param_count) {
+            let Some(entry) = index
+                .checked_mul(16)
+                .and_then(|off| ext_params.checked_add(off))
+            else {
+                return Err(ERROR_INVALID_PARAMETER);
+            };
+            if !memory.can_read(entry, 16) {
+                return Err(ERROR_INVALID_PARAMETER);
+            }
+            let raw_type = memory
+                .read_u64(entry)
+                .map_err(|_| ERROR_INVALID_PARAMETER)?;
+            let value = memory
+                .read_u64(entry + 8)
+                .map_err(|_| ERROR_INVALID_PARAMETER)?;
+            if (raw_type >> 8) != 0 {
+                return Err(ERROR_INVALID_PARAMETER);
+            }
+            match raw_type & 0xff {
+                1 => {
+                    if requirements.is_some() || value == 0 || !memory.can_read(value, 24) {
+                        return Err(ERROR_INVALID_PARAMETER);
+                    }
+                    let lowest = memory
+                        .read_u64(value)
+                        .map_err(|_| ERROR_INVALID_PARAMETER)?;
+                    let highest = memory
+                        .read_u64(value + 8)
+                        .map_err(|_| ERROR_INVALID_PARAMETER)?;
+                    let alignment = memory
+                        .read_u64(value + 16)
+                        .map_err(|_| ERROR_INVALID_PARAMETER)?;
+                    if alignment != 0
+                        && (alignment < ALLOCATION_GRANULARITY || !alignment.is_power_of_two())
+                    {
+                        return Err(ERROR_INVALID_PARAMETER);
+                    }
+                    if lowest != 0 && lowest < USER_MIN_ADDRESS {
+                        return Err(ERROR_INVALID_PARAMETER);
+                    }
+                    if highest != 0 && highest < lowest {
+                        return Err(ERROR_INVALID_PARAMETER);
+                    }
+                    if lowest >= USER_MAX_END {
+                        return Err(ERROR_INVALID_PARAMETER);
+                    }
+                    let clamped_highest = highest.min(USER_MAX_END - 1);
+                    requirements = Some((lowest, clamped_highest, alignment));
+                }
+                _ => return Err(ERROR_INVALID_PARAMETER),
+            }
+        }
+        Ok(requirements)
+    }
+
     pub fn virtual_alloc(
         context: &mut ServiceContext<'_>,
         requested: u64,
@@ -8356,41 +8920,42 @@ pub(crate) mod handlers {
         kind: u32,
         protect: u32,
     ) -> Outcome<u64> {
-        let state = context.state;
-        if size == 0 {
-            return state.fail(context.teb, ERROR_INVALID_PARAMETER, 0);
+        virtual_alloc_common(context, requested, size, kind, protect, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn virtual_alloc2(
+        context: &mut ServiceContext<'_>,
+        process: u64,
+        base_address: u64,
+        size: u64,
+        kind: u32,
+        protect: u32,
+        extended_parameters: u64,
+        parameter_count: u32,
+    ) -> Outcome<u64> {
+        if process != 0 && process != CURRENT_PROCESS {
+            let teb = context.teb;
+            let error = {
+                let objects = context.state.objects.lock().expect("guest object state");
+                match objects.handles.get(&process) {
+                    Some(GuestObject::Process | GuestObject::ChildProcess { .. }) => {
+                        ERROR_NOT_SUPPORTED
+                    }
+                    _ => ERROR_INVALID_HANDLE,
+                }
+            };
+            return context.state.fail(teb, error, 0);
         }
-        if kind != MEM_COMMIT_RESERVE {
-            return state.fail(context.teb, ERROR_NOT_SUPPORTED, 0);
-        }
-        // Executable allocations require guest translation cache invalidation.
-        let permissions = match protect {
-            0x01 => MemoryPermissions::NO_ACCESS,
-            0x02 => MemoryPermissions::READ_ONLY,
-            0x04 => MemoryPermissions::READ_WRITE,
-            _ => return state.fail(context.teb, ERROR_INVALID_PARAMETER, 0),
+        let requirements = match parse_virtual_alloc2_requirements(
+            context.memory,
+            extended_parameters,
+            parameter_count,
+        ) {
+            Ok(parsed) => parsed,
+            Err(error) => return context.state.fail(context.teb, error, 0),
         };
-        let base = requested & !(ALLOCATION_GRANULARITY - 1);
-        if requested != 0 && base == 0 {
-            return state.fail(context.teb, ERROR_INVALID_ADDRESS, 0);
-        }
-        let Some(size) = size
-            .checked_add(requested - base)
-            .and_then(|span| span.checked_next_multiple_of(PAGE_SIZE))
-            .and_then(|span| usize::try_from(span).ok())
-        else {
-            return state.fail(context.teb, ERROR_INVALID_PARAMETER, 0);
-        };
-        match context
-            .memory
-            .map_virtual_allocation(base, size, permissions)
-        {
-            Ok(address) => Ok(address),
-            Err(MemoryError::OverlappingRegion { .. } | MemoryError::Overflow) => {
-                state.fail(context.teb, ERROR_INVALID_ADDRESS, 0)
-            }
-            Err(_) => state.fail(context.teb, ERROR_NOT_ENOUGH_MEMORY, 0),
-        }
+        virtual_alloc_common(context, base_address, size, kind, protect, requirements)
     }
 
     pub fn virtual_free(
@@ -8400,16 +8965,15 @@ pub(crate) mod handlers {
         kind: u32,
     ) -> Outcome<bool> {
         let state = context.state;
-        if kind != MEM_RELEASE {
-            return state.fail(context.teb, ERROR_NOT_SUPPORTED, false);
+        let result = match kind {
+            MEM_RELEASE => context.memory.virtual_release(address, size),
+            MEM_DECOMMIT => context.memory.virtual_decommit(address, size),
+            _ => return state.fail(context.teb, ERROR_INVALID_PARAMETER, false),
+        };
+        match result {
+            Ok(()) => Ok(true),
+            Err(error) => state.fail(context.teb, virtual_error_code(error), false),
         }
-        if size != 0 {
-            return state.fail(context.teb, ERROR_INVALID_PARAMETER, false);
-        }
-        if !context.memory.release_virtual_allocation(address) {
-            return state.fail(context.teb, ERROR_INVALID_ADDRESS, false);
-        }
-        Ok(true)
     }
 
     fn protect_value(permissions: MemoryPermissions) -> u32 {
@@ -8439,10 +9003,8 @@ pub(crate) mod handlers {
         context.state.fail(context.teb, error, value)
     }
 
-    /// Change protection of committed pages. Xenora models page-granular
-    /// permissions but no guard pages, mapped-file access modes or executable
-    /// cache invalidation, so only the three non-executable base protections
-    /// accepted by `VirtualAlloc` are supported.
+    /// Change protection of committed pages, including one-shot `PAGE_GUARD`.
+    /// Executable cache invalidation remains unsupported.
     pub fn virtual_protect(
         context: &mut ServiceContext<'_>,
         address: u64,
@@ -8454,14 +9016,9 @@ pub(crate) mod handlers {
         if size == 0 || old.0 == 0 {
             return state.fail(context.teb, ERROR_INVALID_PARAMETER, false);
         }
-        let permissions = match protect {
-            0x01 => MemoryPermissions::NO_ACCESS,
-            0x02 => MemoryPermissions::READ_ONLY,
-            0x04 => MemoryPermissions::READ_WRITE,
-            0x10 | 0x20 | 0x40 | 0x80 => {
-                return state.fail(context.teb, ERROR_NOT_SUPPORTED, false);
-            }
-            _ => return state.fail(context.teb, ERROR_INVALID_PARAMETER, false),
+        let (permissions, guard) = match decode_virtual_protect(protect, ERROR_NOT_SUPPORTED) {
+            Ok(decoded) => decoded,
+            Err(error) => return state.fail(context.teb, error, false),
         };
         let Some(last) = address.checked_add(size - 1) else {
             return state.fail(context.teb, ERROR_INVALID_PARAMETER, false);
@@ -8473,9 +9030,9 @@ pub(crate) mod handlers {
         else {
             return state.fail(context.teb, ERROR_INVALID_PARAMETER, false);
         };
-        let previous = match context
+        let (previous, previous_guard) = match context
             .memory
-            .validate_committed_protection_range(start, end)
+            .validate_committed_protection_range_with_guard(start, end)
         {
             Ok(previous) => previous,
             Err(error) => return protection_failure(context, error, false),
@@ -8483,20 +9040,21 @@ pub(crate) mod handlers {
         if !context.memory.can_write(old.0, 4) {
             return state.fail(context.teb, ERROR_INVALID_ADDRESS, false);
         }
+        let previous_bits = protect_value(previous) | if previous_guard { PAGE_GUARD } else { 0 };
         // The old protection must be written before changing the pages: the
         // output variable is allowed to lie inside the range being made
         // inaccessible. Validation cannot become stale while this call owns
         // the guest memory, so the protection change cannot fail afterwards.
         if context
             .memory
-            .write_bytes(old.0, &protect_value(previous).to_le_bytes())
+            .write_bytes(old.0, &previous_bits.to_le_bytes())
             .is_err()
         {
             return state.fail(context.teb, ERROR_INVALID_ADDRESS, false);
         }
         match context
             .memory
-            .protect_committed_range(start, end, permissions)
+            .protect_committed_range_with_guard(start, end, permissions, guard)
         {
             Ok(_) => {}
             Err(error) => return protection_failure(context, error, false),
@@ -8504,9 +9062,7 @@ pub(crate) mod handlers {
         Ok(true)
     }
 
-    /// Query the committed region containing an address. Xenora's committed
-    /// regions are already uniform, so the reported size is the representable
-    /// region rather than a claim about Windows reservation bookkeeping.
+    /// Query committed, reserved, mapped, or free virtual address ranges.
     pub fn virtual_query(
         context: &mut ServiceContext<'_>,
         address: u64,
@@ -8517,28 +9073,22 @@ pub(crate) mod handlers {
         if length == 0 {
             return state.fail(context.teb, ERROR_INVALID_PARAMETER, 0);
         }
-        let Some(region) = context.memory.committed_region_info(address) else {
+        let Some(region) = context.memory.query_memory(address) else {
             return state.fail(context.teb, ERROR_INVALID_ADDRESS, 0);
         };
         let take = usize::try_from(length.min(48)).unwrap_or(48);
         if !context.memory.can_write(information.0, take) {
             return state.fail(context.teb, ERROR_INVALID_ADDRESS, 0);
         }
-        let protect = protect_value(region.permissions);
-        let kind: u32 = if region.image {
-            0x0100_0000
-        } else {
-            0x0002_0000
-        };
         let mut bytes = [0u8; 48];
         bytes[0..8].copy_from_slice(&region.base.to_le_bytes());
         bytes[8..16].copy_from_slice(&region.allocation_base.to_le_bytes());
-        bytes[16..20].copy_from_slice(&protect.to_le_bytes());
+        bytes[16..20].copy_from_slice(&region.allocation_protect.to_le_bytes());
         // bytes 20..24 are PartitionId and its alignment padding; zero here.
-        bytes[24..32].copy_from_slice(&(region.end - region.base).to_le_bytes());
-        bytes[32..36].copy_from_slice(&0x1000u32.to_le_bytes()); // MEM_COMMIT
-        bytes[36..40].copy_from_slice(&protect.to_le_bytes());
-        bytes[40..44].copy_from_slice(&kind.to_le_bytes());
+        bytes[24..32].copy_from_slice(&region.region_size.to_le_bytes());
+        bytes[32..36].copy_from_slice(&region.state.to_le_bytes());
+        bytes[36..40].copy_from_slice(&region.protect.to_le_bytes());
+        bytes[40..44].copy_from_slice(&region.kind.to_le_bytes());
         if context
             .memory
             .write_bytes(information.0, &bytes[..take])

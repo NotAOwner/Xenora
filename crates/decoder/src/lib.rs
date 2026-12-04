@@ -1779,7 +1779,7 @@ fn typed_buffer_operands(first: u32, second: u32) -> Result<(Instruction, u8), D
     let Some(format) = TypedBufferFormat::from_field(format_field) else {
         return Err(unsupported(
             mnemonic,
-            "expected a supported 32-bit UINT, SINT or FLOAT buffer format",
+            "expected a supported typed-buffer format in the dword-aligned subset",
         ));
     };
     if format.components() != width.components() {

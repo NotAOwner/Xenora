@@ -3,14 +3,15 @@
 `xenora-media` is an original host-side middleware core for deterministic
 timestamp synchronization. It uses an audio sample clock as the master clock
 and makes bounded decisions for decoded video frames supplied in presentation
-order. The crate is safe Rust, has no external dependencies and forbids unsafe
-code.
+order. The synchronization core is safe Rust. The crate also contains a narrow
+native media boundary in `native`; object ownership, CoreFoundation types and
+VideoToolbox calls are confined to that module rather than distributed through
+the synchronizer.
 
 This is not a Media Foundation implementation. It has no guest ABI, COM object,
-source reader, byte stream, codec, container parser, AVFoundation or
-VideoToolbox integration, protected-content path or Xbox compatibility claim.
-Its purpose is to provide a testable synchronization primitive that a future,
-separately coordinated media integration may use.
+`IMFSourceReader`, `IMFAttributes`, byte stream, protected-content path or Xbox
+compatibility claim. Its purpose is to provide testable host media primitives
+that a future, separately coordinated loader integration may use.
 
 ## Time and master clock
 
@@ -91,6 +92,72 @@ producer and clock threads. `close` expires subsequent operations. A poisoned
 lock is reported rather than hidden. The core performs bounded work per call;
 it does not spawn threads, sleep or block a UI or render thread.
 
+## Bounded PCM input
+
+`pcm::WavPcmReader` accepts original canonical RIFF/WAVE input containing
+integer PCM16 samples. The whole file is validated before any sample is exposed.
+The input is bounded to 64 MiB; mono and stereo streams between 8,000 and
+384,000 Hz are accepted. The reader checks the RIFF size, chunk truncation,
+duplicate `fmt` or `data` chunks, PCM format tag, bit depth, byte rate, block
+alignment and whole-frame data length. Unknown chunks, including odd-sized
+chunks with padding, are skipped without interpreting their contents.
+
+Blocks are bounded to 480,000 frames. Positions and durations are computed in
+100-nanosecond units with exact integer arithmetic rather than accumulated
+floating-point time. The reader exposes reset, end-of-stream and short final
+blocks explicitly. Compressed audio, floating-point WAV, extensible formats,
+more than two channels and embedded MP4 audio are not implemented.
+
+## Native VideoToolbox input
+
+`native::NativeVideoDecoder` is a host-only synchronous decoder for original
+local H.264 video. AVFoundation reads compressed samples from a regular local
+MOV, MP4 or M4V file; Xenora does not implement its own MP4 demuxer in this
+slice. The input file is bounded to 64 MiB and must have one video track. Each
+compressed sample must contain exactly one frame and at most 16 MiB. At most 64
+marker-only samples may be skipped. Encoded dimensions are bounded to 4096 in
+each axis.
+
+The decoder passes the compressed `CMSampleBuffer` directly to an explicit
+VideoToolbox decompression session. The session specification requires a
+hardware accelerated decoder and Xenora verifies the
+`UsingHardwareAcceleratedVideoDecoder` property after creation. Decode flags
+leave asynchronous and temporal processing disabled, so output completion is
+synchronous with the decode call. No decode thread or real-time playback loop
+is created.
+
+A frame is exposed only after validation shows that:
+
+- the compressed sample data was ready and its format is H.264 (`avc1`);
+- the decoded output exists and is backed by an IOSurface;
+- decoded dimensions match the encoded format description;
+- the output presentation timestamp and duration exactly match the compressed
+  sample after conversion to 100-nanosecond units;
+- the output pixel buffer is retained for at least as long as the public frame
+  metadata.
+
+The current evidence validates decode success, hardware selection, dimensions,
+IOSurface backing and timestamps. It does not yet compare decoded luminance or
+chroma sample values with an independent reference. H.265/HEVC, B-frame
+reordering, multi-frame samples, compressed audio, AAC, embedded PCM in MOV,
+seeking, streaming/network input, protected content and renderer integration
+remain unsupported.
+
+## A/V synchronization evidence
+
+The original fixtures in `fixtures/media` are synthetic and locally generated.
+The MOV contains six 16×16 H.264 frames at exact 30 Hz presentation times with
+frame reordering disabled. The WAV contains 9,600 stereo PCM16 frames at
+48,000 Hz, exactly 0.2 seconds. Every video frame boundary is exactly 1,600
+audio samples.
+
+The native integration test decodes all six frames through VideoToolbox on the
+host hardware and feeds their timestamps into `AvSynchronizer`. At each exact
+frame boundary the audio-master decision is `Present` with zero lateness. The
+test therefore checks frame-exact host synchronization without accumulating
+floating-point or truncation drift. It is not a real-time playback guarantee
+and does not use commercial media.
+
 ## Verification
 
 The crate tests cover exact non-accumulating clock conversion, hold, present,
@@ -104,12 +171,19 @@ extreme-duration inputs. The concurrency regression also bounds producer waits
 and yields in the consumer loop so scheduler starvation fails explicitly instead
 of hanging the test.
 
+PCM tests cover the repository fixture, exact positions and block boundaries,
+unknown odd-sized chunks, malformed formats, duplicate chunks, reset behavior
+and end of stream. Native tests cover hardware VideoToolbox decode of all six
+original frames, hardware-property verification, IOSurface backing, dimension
+validation, exact frame-boundary synchronization against the PCM sample clock,
+and rejection of wrong file shapes before decode.
+
 Local verification command:
 
 ```text
 cargo test --locked -p xenora-media
 ```
 
-Evidence is original synthetic timestamp input on Apple Silicon only. It does
-not establish decoder correctness, Windows behavior, Xbox behavior or
+Evidence is original synthetic media on Apple Silicon only. It does not
+establish independent pixel correctness, Windows behavior, Xbox behavior or
 commercial-title media compatibility.

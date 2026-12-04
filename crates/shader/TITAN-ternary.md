@@ -1,0 +1,29 @@
+# TITAN integer VOP3 ternary graphics lowering
+
+Issue [#2730](https://github.com/ranveersoni98/Xenora/issues/2730). The parent is `0bc5277e97e44635ddf6bd31c55cb3d20cf6bfdf`, after the MTBUF, graphics integer binary and LDS zero-identity PRs merged.
+
+The graphics compiler now accepts the 17 previously decoded default-field three-VGPR `VectorIntegerTernaryVop3` forms in both vertex and pixel stages. The forms are signed and unsigned bitfield extraction, bitfield insertion, bit and byte alignment, signed and unsigned minimum, maximum and median of three operands, `V_LSHL_ADD_U32`, `V_ADD_LSHL_U32`, `V_ADD3_U32`, `V_LSHL_OR_B32`, `V_AND_OR_B32`, and `V_OR3_B32`. The decoder is unchanged. Only existing default-field VGPR encodings are supported.
+
+Graphics lifting snapshots all three source values before updating the destination. Pixel VGPRs 0 and 1 remain reserved, all sources must be initialized, and arithmetic after export is refused. Floating ternary forms outside the existing graphics subset remain refused. The shared ternary expression builder uses the existing compute expressions unchanged (including floating and half formats), while graphics supplies raw dword values via `as_type<uint>` and reinterprets the result as `float` in the stage's register representation. Neither the guest bridge nor native Metal binding code changes.
+
+## Independent witnesses
+
+Both original stage listings contain 24 independent literal dword expectations. They cover signed/unsigned extrema, median ordering, zero-width and crossing-end bitfields, masked offsets and shift counts, byte alignment beyond the concatenation width, arithmetic overflow, bitwise selection, and aliased destinations in each of the three source positions. The dynamic shift-OR operand comes from the actual vertex input or interpolated pixel value, with a positive render at 0.25 and a deliberate mismatch at 0.5. The expected `0x7f345678` becomes `0x7e345678`, so the OR of exact XOR mismatches is nonzero. Only the final failure value is converted to a framebuffer channel; every dword comparison happens before that conversion. A separate failure render for each stage proves the witness observes actual input.
+
+Two independent reviewers derived each literal before auditing the production diff. Both agreed on all 24 words, operand ordering, aliasing, existing refusal guards, and identical compute expression strings. The public AMD RDNA 2 guide's signed bitfield pseudocode omits explicit final sign extension; the tested signed extraction follows the existing bounded compute semantics and the guide's stated signed operation. The byte alignment tests use the documented gfx1030 five-bit byte shift and zero result beyond 64 bits. No later-generation or Xbox semantics are inferred. Sources are AMD 70648, sections 12.7 and 12.12 and the VOP3 encoding table, and Apple MSL integer and bitcast rules (class B). [Public AMD guide](https://www.amd.com/content/dam/amd/en/documents/radeon-tech-docs/instruction-set-architectures/rdna2-shader-instruction-set-architecture.pdf) [Metal Shading Language](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf)
+
+## Verification
+
+- Native ARM64 LLVM 23.1.6 assembled and disassembled both original gfx1030 Wave32 stages. Fresh extraction matched the 704-byte vertex and 700-byte pixel binaries (class E).
+- Five compiler tests verify all 17 forms in both stages, 24 operations per stage, three uninitialized source fields, reserved pixel destinations/sources, all modifier bits and non-vector selectors, post-export refusal and the existing floating ternary refusal.
+- Relevant shader, ISA, decoder and production reference CPU tests passed 271 with 19 ignored. Focused semantic-review CPU targets passed six with five native tests ignored. The independent compute ternary suite, normalized MTBUF, prior graphics binary and LDS zero regressions were included.
+- All five enabled native semantic tests passed on Apple M1 Max, macOS 27.2.1, with API and shader validation and fault abort enabled (class A local readback). The new test executed four 4-by-4 renders, checking all 64 pixels against independently derived witness outcomes (including two mismatch controls). Graphics has no CPU reference VM entry point.
+- A standalone native ARM64 comparison program compiled all 222 existing/current fixture binaries with the previous and candidate shader libraries. The baseline's shader, ISA, decoder and reference source trees matched the exact merged parent. Both compilers accepted 188 and explicitly refused 34, and the complete 739,586-byte combined `Result<CompiledShader, CompileError>` debug output (MSL, IR, disassembly, metadata and errors) matched byte-for-byte. The comparison program and raw logs are in ignored `artifacts/titan/ternary/`.
+- Focused strict Clippy, workspace formatting, unchanged fixture manifest and its three publication tests, status and semantic table checks, claims and dependency audits passed. `file`, `lipo -archs` and `otool -L` checked the native test and comparison executables and LLVM tools.
+
+```sh
+cargo test --locked --target aarch64-apple-darwin -j 4 -p xenora-shader --test titan_graphics_ternary
+MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1 cargo test --locked --target aarch64-apple-darwin -j 4 -p xenora-semantic-review --test titan_graphics_ternary -- --ignored --test-threads=1
+```
+
+This adds stage-specific production coverage, with no change to aggregate decoded forms or shared generated status. Changelog and shared registry integration remain coordinated outside TITAN's isolated writable scope. Evidence is local synthetic validation on the named Apple host, with independent release acceptance pending. No Xbox hardware verification or commercial game execution is established.

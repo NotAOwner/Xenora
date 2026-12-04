@@ -31,7 +31,7 @@ pub use compute::{
     ConstantBufferBinding, DepthCompare, DepthDraw, DepthFill, DepthOutput, DepthPass, DepthState,
     GraphicsColorFormat, GraphicsColorTarget, GraphicsPass, GraphicsPassDraw, GraphicsPassOutput,
     GuestBuffer, GuestBufferView, IndexBuffer, IndexedDraw, IndexedPass, MetalError, NativeCompute,
-    PipelineCacheStats, RunProfile, Submission, SubmissionGate,
+    PipelineCacheStats, RunProfile, Submission, SubmissionGate, validate_msl_source,
 };
 
 #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
@@ -51,6 +51,10 @@ pub use texture_detile::{
     MetalBcDetileReport, MetalBcTexture,
 };
 
+pub use xenora_texture::{
+    BcFormat, SwizzleMode, TiledBcTextureDesc, TiledBcTextureLayout, TiledBcUpload,
+};
+
 pub use texture_pipeline::{
     BindingSlot, BoundSampledTexture, MetalRgba8Texture, Rgba8MipLevel,
     Rgba8TextureDesc as MetalRgba8TextureDesc,
@@ -60,12 +64,14 @@ pub mod timeline;
 
 pub use timeline::{
     MAX_TIMELINE_DEPENDENCIES, MAX_TIMELINE_IN_FLIGHT, MetalTimeline, MetalTimelineCompletion,
-    MetalTimelineDependency, MetalTimelineQueue, MetalTimelineSubmission,
+    MetalTimelineDependency, MetalTimelineQueue, MetalTimelineSubmission, MetalTimelineTicket,
 };
 
 pub mod uma;
 
-pub use uma::{APPLE_VM_PAGE_SIZE, MAX_UMA_BUFFER_BYTES, UmaRunTiming, UmaSharedBuffer};
+pub use uma::{
+    APPLE_VM_PAGE_SIZE, MAX_UMA_BUFFER_BYTES, NativeBuffer, UmaRunTiming, UmaSharedBuffer,
+};
 
 pub mod archive;
 

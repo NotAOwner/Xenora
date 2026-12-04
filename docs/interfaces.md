@@ -24,6 +24,19 @@ wait. A multi-wave dispatch uses a threadgroup width divisible by 32.
 
 The native backend exposes `NativeCompute::new()` and `run_words(source, entry, input)` for trusted MSL. It binds input at index 0 and output at index 1, dispatches one invocation per word and returns owned readback after completion. The output is poison-filled in that legacy path as a write-coverage diagnostic. Compute translation exposes `CompiledShader::compute_output`: `LaneLocal` uses `run_words`, `SharedIndexed` requires `run_words_zeroed` to initialize the shared MUBUF output, and `FlatAperture` requires `run_words_flat` for a four-word-per-invocation output. Graphics translation has no compute output contract. `run_words_profiled` returns the same output plus measured library, pipeline, GPU and host durations for the benchmark harness; those timings are single submissions, not distributions. The caller runs generated MSL in a bounded child process. Raw MSL is a trusted developer input. Errors report the operation and backend detail. Across other stages, diagnostics carry a stage, error kind, optional byte offset and human-readable context.
 
+## Typed formatted buffer contract
+
+Non-D16 MTBUF compute fixtures use a tightly packed synthetic structured
+buffer with zero base and format-sized records of one, two or four dwords.
+The format determines the packed memory width independently of the number of
+data VGPRs. Supported normalized formats convert packed 8- or 16-bit signed
+or unsigned values to binary32 and back under the documented bounded
+conversion rules in [Typed formatted buffers](shaders/buffer-memory.md#typed-formatted-buffers).
+Record indices are scaled in widened arithmetic. Every component of an
+out-of-range formatted load returns zero, and the complete out-of-range
+store is dropped. Statically proved output footprints must remain disjoint.
+The backend uses the existing zero-initialized shared indexed output contract.
+
 ## Flat memory contract
 
 Compute fixtures using FLAT or GLOBAL memory forms address a synthetic flat space through the 64-bit per-lane VGPR pair. The high word selects an aperture: zero is the dispatch input, one is the output. The output aperture holds `4 * grid` words, zero-initialized before dispatch; input reads past the input words return zero. The low word must be a compile-time lane-affine byte offset proven aligned to the access width, in range for every dispatch size, and lane-disjoint for stores; anything else is rejected at compile time. Both CPU references fault explicitly on aperture, alignment, range and overlap violations, the Metal lowering carries the same bounds, v0 is the immutable dispatch lane index in these programs, and FLAT forms cannot be mixed with MUBUF or sampled-texture contracts in one program.
@@ -2358,9 +2371,14 @@ Seeking is bounded to the declared duration, clears queued frames and requires
 the caller to feed replacement frames. Finite and infinite looping restart the
 clock at zero after end of input; zero-duration streams cannot loop. The type is
 internally synchronized, cloneable, closeable and performs bounded work per
-call. This interface does not expose Media Foundation COM objects, source
-readers, byte streams, codecs, containers, AVFoundation/VideoToolbox integration,
-DRM or protected content. It is original host middleware only, documented in
+call. The crate additionally exposes two bounded host media primitives: a
+canonical PCM16 WAV reader and a synchronous local H.264 decoder that uses
+AVFoundation sample reading plus explicit hardware-required VideoToolbox
+decode. These primitives validate original local fixtures and feed exact
+100-nanosecond timestamps into the synchronizer. They do not expose Media
+Foundation COM objects, `IMFSourceReader`, `IMFAttributes`, byte streams,
+guest codecs, compressed audio, seeking, DRM, protected content or renderer
+integration. They are original host middleware only, documented in
 [Host audio/video synchronization core](runtime/media-sync.md).
 
 ## Synthetic tiled textures
@@ -2780,10 +2798,17 @@ DMASK, NSA and cache/modifier bits are unsupported.
 
 `XenoraCreateTexture2D` and `XenoraCreateShaderResourceView` accept RGBA8
 (`R8G8B8A8_UNORM`, 28) and BC1 (`BC1_UNORM`, 71). The view must match the
-resource format. Guest BC1 textures have one mip and one layer; both dimensions
-must be multiples of four, at most 64. Each 4×4 block uses eight bytes, in
-row-major block order without padding. Native BC1 drawing requires a device
-with BC texture support; render targets remain RGBA8.
+resource format. Guest textures have one layer, at most 64 by 64 texels. Every
+BC1 level must have dimensions that are multiples of four. Each 4×4 block uses
+eight bytes, in row-major block order without padding. Native BC1 drawing
+requires a device with BC texture support; render targets remain RGBA8.
+
+`XenoraCreateTexture2DFromDesc` and `XenoraCreateShaderResourceViewFromDesc`
+add mip chains of up to eight levels, packed level 0 first, and views that start
+at a chosen level. A textured draw samples the view's most detailed level at
+level zero. See the
+[guest service reference](runtime/guest-graphics.md#mip-chains) for the accepted
+fields.
 
 `GraphicsContext` supports sampling one texture in the pixel stage through a
 D3D12-shaped binding. Its host API supports the sampler modes described below.
@@ -3055,6 +3080,19 @@ that every backend performs every check in the same place.
   figures depend on its state. Host observations, not guarantees; GPU time was
   not measured separately.
 
+### CPU-side Metal validation surfaces
+
+- `GraphicsPass::validate_contract` runs the same bounded render-pass checks as
+  the render path (source and entry bounds, dimensions, color-target count and
+  clear range, draw and finite-position limits, depth-attachment consistency and
+  constant-buffer slots) without creating any Metal object. CPU-only tools and
+  fuzz targets can call it directly.
+- `xenora_metal::validate_msl_source` exposes the source and entry-name check
+  used before pipeline compilation: nonempty source of at most 64 KiB and
+  nonempty entry names. It performs no compilation and touches no device.
+- Neither function allocates GPU handles or validates shader syntax; Metal
+  compilation remains the authority on MSL correctness.
+
 ### Texture staging and transfer limits
 
 - A `StagingBudget` must be a nonzero multiple of the four-byte RGBA8 texel
@@ -3190,6 +3228,19 @@ the requested query or set access for that operation. Size-only queries report
 four bytes. A short data buffer returns `ERROR_MORE_DATA` and the required size.
 Missing keys and values return `ERROR_FILE_NOT_FOUND`.
 
+`RegEnumKeyExW/A` enumerate the direct subkeys of an open key by zero-based
+index in the model's deterministic name order. Enumeration needs
+`KEY_ENUMERATE_SUB_KEYS`; a predefined current-user root also enumerates its
+top-level keys. The name buffer receives the subkey name including its
+terminator, and `lpcchName` reports the required size in characters before an
+`ERROR_MORE_DATA` result and the stored character count without the terminator
+after success. Past the last subkey the call returns `ERROR_NO_MORE_ITEMS`.
+`lpReserved` must be null, and an optional class buffer receives the empty
+class. The synthetic hive records no per-key last-write time, so a requested
+`FILETIME` is the epoch. The narrow form uses the stored ASCII spelling and
+refuses a non-ASCII name rather than inventing an ANSI code page. The
+case-normalizing model stores names in uppercase.
+
 The store is isolated from the host and starts empty for a fresh guest.
 It supports up to 128 keys including the root, 256 DWORD values, 128 live
 handles and 32 key levels. Name reads are bounded to 1,024 UTF-8 bytes or UTF-16
@@ -3229,10 +3280,15 @@ A separate DirectStorage-style host model in the same crate adds memory-only
 half-capacity request submission, cancellation tags, fence/event/status markers
 and first-failure records. It decodes independent zlib, raw DEFLATE, raw LZ4 and
 LZ4-frame payloads. Focused tests include 10,000-cycle queue and request churn
-with post-cycle budget checks. The model is caller-driven and deterministic,
-has no COM or guest registration, no GPU destination and no authentic Xbox
-`IDStorage*X` ABI. Its exact boundary and unsupported contracts are documented
-in
+with post-cycle budget checks. The optional Metal batch path executes up to 64
+consecutive compatible requests from the priority-selected queue in one
+synchronous compute dispatch, with 16 MiB aggregate input and output budgets,
+zero-copy shared input/output allocations, logical in-flight cancellation and
+per-request error isolation. It supports stored bytes, zlib, raw DEFLATE and
+raw LZ4 blocks; LZ4 frames remain CPU-only. The model is caller-driven and
+deterministic, has no COM or guest registration, no GPU-private or texture
+destination and no authentic Xbox `IDStorage*X` ABI. Its exact boundary and
+unsupported contracts are documented in
 [DirectStorage-style host streaming](runtime/directstorage.md).
 
 The crate also decodes the public tiled GDeflate container on the CPU. The original scalar implementation validates the container and tile table, independent 64 KiB pages, 32-lane packet scheduling, stored/static/dynamic Huffman blocks and DEFLATE64 length and distance extensions. Input is limited to 128 MiB and output to 64 MiB. Test vectors are independently authored plaintext compressed out-of-tree by the public Microsoft/NVIDIA reference compressor. Focused negative stress covers exhaustive short prefixes, deterministic byte corruption and 10,000 repeated decode cycles. This is not guest registration, GPU decompression, an authentic Xbox ABI or commercial-title compatibility; GDeflate integration with the DirectStorage host queue remains a separate task.
@@ -3240,7 +3296,9 @@ The crate also decodes the public tiled GDeflate container on the CPU. The origi
 The optional `metal-staging` feature publishes an `UmaSharedBuffer` only upon
 successful CPU decode. The separate `metal-codecs` feature runs exact archive
 decoding on Metal compute with 16 MiB aggregate input/output limits and bounded
-chunk work. The `metal-io` feature loads Apple-compressed zlib and LZ4 files
+chunk work. The same codec kernel also executes bounded DirectStorage-style
+request batches selected by queue priority. The `metal-io` feature loads
+Apple-compressed zlib and LZ4 files
 through native Metal I/O, with runtime capability checks, up to sixteen active
 requests and a ten-second completion deadline. Native I/O uses Apple's own
 compression container. That path has experienced intermittent low-priority LZ4
@@ -3263,6 +3321,11 @@ snapshot file replaced atomically. Its checksum covers the structural header
 fields as well as blob entries; failures leave the prior committed snapshot
 unchanged and corrupt snapshots fail closed. Concurrent commits for one
 provider are serialized.
+
+Providers can also be scoped to validated session keys below one shared host
+root. Each session owns an isolated container namespace and an independent
+quota; sessions are listed deterministically, deleted whole with a
+missing-session error, and symlinked session storage is refused.
 
 The host API additionally caps one serialized container at 64 MiB, each
 container at 1024 blobs and one provider at 1024 committed containers. Blob
@@ -3290,6 +3353,15 @@ XUIDs and the built-in `XenoraLocal`/`en-US`/`US` values are deterministic
 synthetic defaults, not host-account facts. See `docs/runtime/profiles.md`;
 run the suite with `cargo test --locked -p xenora-profile`.
 
+A persistent local guest profile keeps one bounded display name (default
+`Guest`) plus typed settings and preferences (boolean, `u32`, `u64`, `i64`,
+UTF-8 text, opaque bytes) in one dedicated host directory. Explicit saves
+serialize the original integrity-checked `XNPROF01` format through a
+synchronized temporary file and an atomic rename; corrupt stored data fails
+closed and symlinked storage is refused. Bounds are 256 settings, 64 KiB per
+variable-size value and a 1 MiB serialized profile. This is not a guest
+`XUser` guest ABI and involves no account or network identity.
+
 ### Read-only package VFS
 
 The independent `xenora-package-vfs` crate maps bounded Windows-style drive
@@ -3303,10 +3375,19 @@ memory budget. Handles close independently and expire when the VFS closes.
 Tests include deterministic adversarial path inputs and 10,000-cycle open/close
 churn.
 
-This is not guest Win32 file-service registration, writable storage, package
-compression/encryption, or an authentic Xbox package format. Unicode lowercase
-matching is a documented host approximation rather than exact NTFS case-mapping
-evidence. See `docs/runtime/package-vfs.md`; run the suite with
+A `UserOverlayVfs` adds one isolated writable user overlay above the same mount
+table. The overlay is a complete shadow tree resolved per complete path before
+the package fallback; writes are confined to the overlay through a synchronized
+temporary file and an atomic rename, keep one overlay entry per virtual path
+across letter case, and are bounded by the 64 MiB file, 4096-file and 256 MiB
+total overlay budgets. Deletes shadow both layers with whiteout markers until a
+new write lifts them. Marker and temporary namespace names are refused as
+virtual components, and symlinks are rejected at construction and on use.
+
+This is not guest Win32 file-service registration, writable guest storage,
+package compression/encryption, or an authentic Xbox package format. Unicode
+lowercase matching is a documented host approximation rather than exact NTFS
+case-mapping evidence. See `docs/runtime/package-vfs.md`; run the suite with
 `cargo test --locked -p xenora-package-vfs`.
 
 ### Chunked streaming acceptance guest
@@ -3589,6 +3670,27 @@ or a performance claim.
   with `waitUntilCompleted` so host and GPU accesses are cleanly ordered without
   staging copies or readback blits. Asynchronous guest-timeline pipelining and
   arbitrary caller-owned raw pointer borrowing remain outside this interface.
+- `NativeBuffer` is the non-zero-copy counterpart: a device-allocated shared
+  `MTLBuffer` of exactly 1..=`MAX_UMA_BUFFER_BYTES` bytes with checked
+  `write_words`/`read_words` helpers. It exists for bounded host-visible churn
+  and differential benchmarks; it makes no zero-copy claim.
+
+### Local memory-path and detiling observations
+
+- The `memory_compare` benchmark (Apple M1 Max, macOS 27.2.1, Xcode 27.2,
+  Metal validation off, lightly loaded host) timed rounds of 16 allocations of
+  64 KiB, each written, read back and compared, over 30 samples after three
+  warm-up rounds, in two runs. Round medians were 0.098 ms for placement
+  `HeapArena` sub-allocation (about 10,200 MiB/s of payload), 0.111 to
+  0.113 ms for `UmaSharedBuffer` (about 8,900 MiB/s) and 0.248 to 0.249 ms for
+  raw device `NativeBuffer` churn (about 4,000 MiB/s). These are host round
+  times, not GPU time.
+- The same benchmark compared 512×512 RDNA 2 tiled BC1 and BC7 detiling
+  (16,384 blocks, 4 KiB and 64 KiB swizzles) with the independent CPU
+  `linearize_cpu` reference, asserting equal bytes. CPU medians were 0.123 to
+  0.154 ms per call and GPU `detile_tiled_bc` medians 0.352 to 0.436 ms. The
+  GPU call compiles its pipeline and creates a command buffer every time, so at
+  this size a one-shot GPU detile is slower than the CPU.
 
 ## Persistent compute pipeline binary archives (`xenora_metal::archive`)
 
@@ -3676,6 +3778,9 @@ not backend objects: the loader resolves each vertex, index and constant range
 into an immutable `BufferSlice`, and gives default-heap contents a cache key
 that never names two contents. `SoftwareBackend` is the reference;
 `xenora_metal::frame::MetalFrameBackend` is the native implementation and
-shares no rendering code with it. The guest ABI is described in
+shares no rendering code with it. A `Submission` may complete later than the
+call that made it; the loader applies its readbacks and signals its fence only
+when it collects it. The Metal backend orders its submissions on a
+`MetalTimeline` and keeps a detached `MetalTimelineTicket` per submission. The guest ABI is described in
 [Guest frame pipeline](runtime/guest-frame.md). The programs are authored for
 Xenora; this interface makes no console compatibility claim.

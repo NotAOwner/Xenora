@@ -99,6 +99,70 @@ enum CmpSrc {
     Vgpr(u8),
 }
 
+/// Independent normalized conversion class for one typed-buffer component.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TypedConversion {
+    Identity,
+    Unorm8,
+    Snorm8,
+    Unorm16,
+    Snorm16,
+}
+
+impl TypedConversion {
+    fn width(self) -> u32 {
+        match self {
+            Self::Identity => 32,
+            Self::Unorm8 | Self::Snorm8 => 8,
+            Self::Unorm16 | Self::Snorm16 => 16,
+        }
+    }
+}
+
+// RDNA 2 guide §8.1.3 specifies float results for normalized data, and
+// Table 47 identifies the formats. Exact normalization, binary32 rounding,
+// saturation and NaN handling here define the bounded synthetic model.
+fn typed_load_convert(kind: TypedConversion, raw: u32) -> u32 {
+    // These small integer ratios cannot lie close enough to a binary32
+    // midpoint for the intermediate binary64 division to change rounding.
+    let ratio = match kind {
+        TypedConversion::Identity => return raw,
+        TypedConversion::Unorm8 => f64::from(raw as u8) / 255.0,
+        TypedConversion::Unorm16 => f64::from(raw as u16) / 65535.0,
+        TypedConversion::Snorm8 => f64::from(raw as i8).max(-127.0) / 127.0,
+        TypedConversion::Snorm16 => f64::from(raw as i16).max(-32767.0) / 32767.0,
+    };
+    (ratio as f32).to_bits()
+}
+
+fn typed_store_convert(kind: TypedConversion, bits: u32) -> u32 {
+    let (lower, scale) = match kind {
+        TypedConversion::Identity => return bits,
+        TypedConversion::Unorm8 => (0, 255),
+        TypedConversion::Unorm16 => (0, 65535),
+        TypedConversion::Snorm8 => (-1, 127),
+        TypedConversion::Snorm16 => (-1, 32767),
+    };
+    let value = f64::from(f32::from_bits(bits));
+    let quantized = if value.is_nan() {
+        0
+    } else if value < f64::from(lower) {
+        lower * scale
+    } else if value > 1.0 {
+        scale
+    } else {
+        // A binary32 significand times an integer of at most 16 bits fits
+        // exactly in binary64. Narrow once to reproduce binary32 multiplication
+        // before rounding to the nearest integer with even ties.
+        let product = f64::from((value * f64::from(scale)) as f32);
+        let floor = product.floor();
+        let fraction = product - floor;
+        let integer = floor as i32;
+        integer + i32::from(fraction > 0.5 || (fraction == 0.5 && integer % 2 != 0))
+    };
+    quantized.rem_euclid(1_i32 << kind.width()) as u32
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Insn {
     SMov(u8, Src),
@@ -210,18 +274,22 @@ enum Insn {
         index: u8,
         width: StoreWidth,
     },
-    /// Non-D16 MTBUF typed load in the tightly packed 32-bit subset. `index`
-    /// is a record index scaled by `components` dwords.
+    /// Non-D16 MTBUF typed load. `index` selects a tightly packed record
+    /// spanning `memory_words` dwords, returned in `components` VGPRs.
     TypedLoad {
         data: u8,
         index: u8,
         components: u8,
+        memory_words: u8,
+        conversion: TypedConversion,
     },
-    /// Non-D16 MTBUF typed store in the tightly packed 32-bit subset.
+    /// Non-D16 MTBUF typed store to a tightly packed record.
     TypedStore {
         data: u8,
         index: u8,
         components: u8,
+        memory_words: u8,
+        conversion: TypedConversion,
     },
     /// Indexed wrapping unsigned buffer add; GLC selects the old-value return.
     AtomicAdd {
@@ -652,8 +720,10 @@ impl WriteProof {
         let (dst, proof) = match insn {
             Insn::Store { index, width, .. } => return self.write(index, width.span(), offset),
             Insn::TypedStore {
-                index, components, ..
-            } => return self.write_scaled(index, components, offset),
+                index,
+                memory_words,
+                ..
+            } => return self.write_scaled(index, memory_words, offset),
             Insn::TypedLoad {
                 data, components, ..
             } => {
@@ -3610,6 +3680,8 @@ fn lane_step(
             data,
             index,
             components,
+            memory_words,
+            conversion,
         } => {
             if data == 0 || pending_read.is_some() {
                 return Err(format!("{offset:#x}: invalid or overlapping load"));
@@ -3622,12 +3694,21 @@ fn lane_step(
             } else {
                 read_v(index)?
             };
-            let base = u64::from(record.wrapping_mul(u32::from(components)));
-            let in_range = base + u64::from(components) <= input.len() as u64;
+            let base = u64::from(record) * u64::from(memory_words);
+            let end = base + u64::from(memory_words);
             let mut values = [0_u32; 4];
-            for component in 0..components {
-                if in_range {
-                    values[usize::from(component)] = input[(base + u64::from(component)) as usize];
+            if end <= input.len() as u64 {
+                // Reconstruct the complete little-endian record, then split it
+                // into format components independently of its VGPR span.
+                let mut packed = 0_u128;
+                for (word, &bits) in input[base as usize..end as usize].iter().enumerate() {
+                    packed |= u128::from(bits) << (32 * word);
+                }
+                let width = conversion.width();
+                let mask = (1_u128 << width) - 1;
+                for component in 0..components {
+                    let raw = ((packed >> (u32::from(component) * width)) & mask) as u32;
+                    values[usize::from(component)] = typed_load_convert(conversion, raw);
                 }
             }
             lane.pending_read = Some(PendingRead {
@@ -3645,6 +3726,8 @@ fn lane_step(
             data,
             index,
             components,
+            memory_words,
+            conversion,
         } => {
             if lane.store_executed {
                 return Err(format!("{offset:#x}: multiple output writes"));
@@ -3654,17 +3737,23 @@ fn lane_step(
             } else {
                 read_v(index)?
             };
-            let base = u64::from(record.wrapping_mul(u32::from(components)));
-            let in_range = base + u64::from(components) <= memory.len() as u64;
+            let base = u64::from(record) * u64::from(memory_words);
+            let end = base + u64::from(memory_words);
+            let mut packed = 0_u128;
             for component in 0..components {
                 let value = read_v(data + component)?;
-                if in_range {
-                    let word = (base + u64::from(component)) as usize;
+                let raw = typed_store_convert(conversion, value);
+                packed |= u128::from(raw) << (u32::from(component) * conversion.width());
+            }
+            if end <= memory.len() as u64 {
+                for word in base as usize..end as usize {
                     if normal_writes[word] || atomic_writes[word] {
                         return Err(format!("{offset:#x}: overlapping output memory writes"));
                     }
+                }
+                for (index, word) in (base as usize..end as usize).enumerate() {
                     normal_writes[word] = true;
-                    memory[word] = value;
+                    memory[word] = (packed >> (32 * index)) as u32;
                 }
             }
             lane.pending_write = true;
@@ -5294,8 +5383,9 @@ fn decode_one(code: &[u8], offset: usize) -> Result<(Insn, usize), String> {
     let fail = |detail: &str| format!("{offset:#x}: {detail}");
 
     // MTBUF encoding 111010: non-D16 x/xy/xyzw typed forms with IDXEN alone,
-    // zero offsets and cache-control bits clear. The initial subset accepts
-    // only component-count-matched 32-bit UINT/SINT/FLOAT formats.
+    // zero offsets and cache-control bits clear. Table 47 supplies the
+    // component-count-matched 32-bit identity formats and whole-dword
+    // 8/16-bit UNORM/SNORM formats selected below.
     if first >> 26 == 0b111010 {
         let second = word(code, offset + 4)?;
         let opcode = ((first >> 16) & 7) | (((second >> 21) & 1) << 3);
@@ -5306,15 +5396,20 @@ fn decode_one(code: &[u8], offset: usize) -> Result<(Insn, usize), String> {
             3 => 4,
             _ => 0,
         };
-        let supported_format = matches!(
-            (components, format),
-            (1, 20..=22) | (2, 62..=64) | (4, 75..=77)
-        );
+        let conversion = match (components, format) {
+            (1, 20..=22) | (2, 62..=64) | (4, 75..=77) => TypedConversion::Identity,
+            (2, 23) => TypedConversion::Unorm16,
+            (2, 24) => TypedConversion::Snorm16,
+            (4, 56) => TypedConversion::Unorm8,
+            (4, 57) => TypedConversion::Snorm8,
+            (4, 65) => TypedConversion::Unorm16,
+            (4, 66) => TypedConversion::Snorm16,
+            _ => return Err(fail("typed buffer operand outside synthetic ABI")),
+        };
         if opcode >= 8
             || matches!(opcode, 2 | 6)
             || first & 0xffff != 1 << 13
             || second & 0xffe0_0000 != 0x8000_0000
-            || !supported_format
         {
             return Err(fail("typed buffer operand outside synthetic ABI"));
         }
@@ -5329,17 +5424,23 @@ fn decode_one(code: &[u8], offset: usize) -> Result<(Insn, usize), String> {
         {
             return Err(fail("typed buffer operand outside synthetic ABI"));
         }
+        let payload_bits = u32::from(components) * conversion.width();
+        let memory_words = (payload_bits / 32) as u8;
         let insn = if load {
             Insn::TypedLoad {
                 data,
                 index,
                 components,
+                memory_words,
+                conversion,
             }
         } else {
             Insn::TypedStore {
                 data,
                 index,
                 components,
+                memory_words,
+                conversion,
             }
         };
         return Ok((insn, 8));
