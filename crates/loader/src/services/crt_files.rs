@@ -39,6 +39,12 @@ pub(super) const EDEADLOCK: u32 = 36;
 pub(super) const EMFILE: u32 = 24;
 pub(super) const ERANGE: u32 = 34;
 pub(super) const ENOSPC: u32 = 28;
+/// The socket transfer errors the descriptor path can report. The values are
+/// the Microsoft C runtime's, not the host's: `EAGAIN` 11, `EFAULT` 14 and
+/// `EMSGSIZE` 115.
+pub(super) const EAGAIN: u32 = 11;
+pub(super) const EFAULT: u32 = 14;
+pub(super) const EMSGSIZE: u32 = 115;
 
 /// The most streams `fopen` keeps open at once.
 pub(super) const MAX_OPEN_STREAMS: usize = 64;
@@ -207,6 +213,13 @@ enum Descriptor {
     /// A wrapped regular file. Duplicates and spawned children own a
     /// reference to the same handle and share its position in the drive.
     FileHandle(Arc<u64>),
+    /// A Winsock socket wrapped by `_open_osfhandle`. The socket table lives
+    /// on the service state, so this entry records the endpoint only; the
+    /// service layer routes reads, writes and the final close to it. Each
+    /// duplication is another entry for the same socket, and the socket is
+    /// destroyed when the last entry goes, so a `_dup` survives the close of
+    /// the descriptor it came from.
+    Socket(u64),
     /// `_dup` or `_dup2` made it from one of the three standard descriptors:
     /// the state is the standard stream's, which the runtime keeps outside
     /// the table - so the entry only records which one it is a copy of.
@@ -258,6 +271,13 @@ impl FileStreams {
                     Descriptor::Alias(other) => Descriptor::Alias(*other),
                     Descriptor::Handle(handle) => Descriptor::Handle(*handle),
                     Descriptor::FileHandle(handle) => Descriptor::FileHandle(Arc::clone(handle)),
+                    // A socket descriptor does not carry into a spawned
+                    // child. The Winsock table is process state and the
+                    // child starts with an empty one, so copying the entry
+                    // would leave a descriptor naming an endpoint the child
+                    // cannot see. Windows inherits a duplicated handle; this
+                    // machine cannot duplicate the endpoint itself.
+                    Descriptor::Socket(_) => return None,
                     Descriptor::Standard(fd) => Descriptor::Standard(*fd),
                     Descriptor::Owned(stream) => Descriptor::Owned(stream.clone()),
                     Descriptor::Shared(file) => Descriptor::Owned(self.open.get(file)?.clone()),
@@ -1257,6 +1277,9 @@ impl FileStreams {
                 if let Some(Descriptor::FileHandle(handle)) = self.descriptors.get(&fd) {
                     return self.insert_descriptor(Descriptor::FileHandle(Arc::clone(handle)));
                 }
+                if let Some(socket) = self.descriptor_socket(fd) {
+                    return self.insert_descriptor(Descriptor::Socket(socket));
+                }
                 self.insert_descriptor(Descriptor::Alias(fd))
             }
         }
@@ -1312,6 +1335,10 @@ impl FileStreams {
         } else if let Some(Descriptor::FileHandle(handle)) = self.descriptors.get(&fd) {
             self.descriptors
                 .insert(target, Descriptor::FileHandle(Arc::clone(handle)));
+        } else if let Some(socket) = self.descriptor_socket(fd) {
+            // A duplication of a socket wraps the same endpoint; the last
+            // descriptor to close is the one that destroys it.
+            self.descriptors.insert(target, Descriptor::Socket(socket));
         } else if self.descriptors.contains_key(&fd) {
             self.descriptors.insert(target, Descriptor::Alias(fd));
         } else {
@@ -1685,6 +1712,38 @@ impl FileStreams {
         self.insert_descriptor(descriptor)
     }
 
+    /// `_open_osfhandle` for a Winsock socket. The caller has already matched
+    /// the handle against the socket table, which this table cannot see; the
+    /// entry it records takes the CRT's ownership of the endpoint exactly as
+    /// a pipe entry does.
+    pub(super) fn open_socket_descriptor(&mut self, socket: u64) -> Result<u32, u32> {
+        self.insert_descriptor(Descriptor::Socket(socket))
+    }
+
+    /// The socket a descriptor wraps, following duplications. `None` for every
+    /// descriptor that is not a socket, which keeps the Win32 handle and file
+    /// streams on their existing paths.
+    pub(super) fn descriptor_socket(&self, fd: u32) -> Option<u64> {
+        let mut at = fd;
+        for _ in 0..MAX_DESCRIPTORS {
+            match self.descriptors.get(&at)? {
+                Descriptor::Alias(next) => at = *next,
+                Descriptor::Socket(socket) => return Some(*socket),
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// Whether any descriptor still wraps `socket`. The CRT close path asks
+    /// this after removing one entry: only the last reference destroys the
+    /// socket, so a duplication keeps it alive.
+    pub(super) fn socket_is_referenced(&self, socket: u64) -> bool {
+        self.descriptors
+            .keys()
+            .any(|fd| self.descriptor_socket(*fd) == Some(socket))
+    }
+
     /// `_get_osfhandle`: the kernel handle a descriptor wraps. One made by
     /// `_open_osfhandle` answers the handle it took ownership of. One the
     /// CRT opened itself synthesizes the kernel file object the real CRT
@@ -1703,6 +1762,9 @@ impl FileStreams {
         match self.descriptors.get(&fd) {
             Some(Descriptor::Handle(handle)) => return Ok(*handle),
             Some(Descriptor::FileHandle(handle)) => return Ok(**handle),
+            // A socket descriptor answers the SOCKET it wraps, exactly the
+            // inverse of `_open_osfhandle`: the Winsock verbs accept it again.
+            Some(Descriptor::Socket(socket)) => return Ok(*socket),
             Some(Descriptor::Owned(_) | Descriptor::Shared(_)) => {}
             _ => return Err(EBADF),
         }
@@ -1801,6 +1863,9 @@ impl FileStreams {
             // The copy alone closes: the standard stream is not the
             // table's to destroy.
             Some(Descriptor::Standard(_)) => true,
+            // The service layer closes the socket once the last descriptor
+            // of it is gone; removing this entry is all this table owns.
+            Some(Descriptor::Socket(_)) => true,
             Some(Descriptor::Shared(file)) => {
                 if let Some(stream) = self.open.remove(&file)
                     && let Some(backing) = &stream.pipe

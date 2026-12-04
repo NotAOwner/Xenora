@@ -149,10 +149,17 @@ fn unknown_scc_and_stage_local_scalar_state_are_enforced() {
 
 #[test]
 fn rejects_scalar_exec_control_and_post_export_and_reserved_pixel_vgpr() {
-    for word in [0xbe8c3c81, 0xbf820000] {
-        let vertex = inject(VARYING_VS, 0, &[word]);
-        assert_verify(&vertex, VARYING_PS, "vertex", 0, "unsupported");
-    }
+    let vertex = inject(VARYING_VS, 0, &[0xbe8c3c81]);
+    assert_verify(&vertex, VARYING_PS, "vertex", 0, "unsupported");
+    // A zero-displacement s_branch targets the next instruction and has
+    // no effect on the translated vertex program.
+    let vertex = inject(VARYING_VS, 0, &[0xbf820000]);
+    assert_eq!(
+        compile_graphics(Gfx1030, &vertex, VARYING_PS).unwrap().msl,
+        compile_graphics(Gfx1030, VARYING_VS, VARYING_PS)
+            .unwrap()
+            .msl,
+    );
     // s_cmp_eq_u32 1, 1 now initializes SCC in the bounded graphics lift.
     let vertex = inject(VARYING_VS, 0, &[0xbf068181]);
     assert!(compile_graphics(Gfx1030, &vertex, VARYING_PS).is_ok());

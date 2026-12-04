@@ -1411,7 +1411,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     }
     registry.hooks = Some(Arc::clone(&state.hooks));
     threads::register(registry, &state);
-    static_cxx::register(registry);
+    static_cxx::register(registry, Arc::clone(&state));
     msvc_stl::register(registry, &state);
     msvc_thread::register(registry, &state);
     msvc_mutex::register(registry, &state);
@@ -2276,6 +2276,53 @@ pub(crate) mod handlers {
     /// _getpid: the same identifier as GetCurrentProcessId.
     pub fn getpid(context: &mut ServiceContext<'_>) -> Outcome<u64> {
         super::crt_legacy::getpid_typed(context.state)
+    }
+
+    pub(crate) fn std_create_threadpool_work(
+        context: &mut ServiceContext<'_>,
+        callback: u64,
+        context_argument: u64,
+        _environment: u64,
+    ) -> Outcome<u64> {
+        super::threadpool::std_create_threadpool_work(
+            context.state,
+            context.teb,
+            callback,
+            context_argument,
+        )
+    }
+
+    pub(crate) fn std_submit_threadpool_work(
+        context: &mut ServiceContext<'_>,
+        work: u64,
+    ) -> Outcome<()> {
+        super::threadpool::std_submit_threadpool_work(context.state, context.teb, work)
+    }
+
+    pub(crate) fn std_bulk_submit_threadpool_work(
+        context: &mut ServiceContext<'_>,
+        work: u64,
+        count: u64,
+    ) -> Outcome<()> {
+        super::threadpool::std_bulk_submit_threadpool_work(context.state, context.teb, work, count)
+    }
+
+    pub(crate) fn std_close_threadpool_work(
+        context: &mut ServiceContext<'_>,
+        work: u64,
+    ) -> Outcome<()> {
+        super::threadpool::std_close_threadpool_work(context.state, context.teb, work)
+    }
+
+    pub(crate) fn std_wait_for_threadpool_work_callbacks(
+        state: &Arc<ServicesState>,
+        _memory: &mut GuestMemory,
+        _teb: u64,
+        _scratch: u64,
+        work: u64,
+        cancel: bool,
+    ) -> Result<crate::imports::CallbackStart, ExitReason> {
+        super::threadpool::std_wait_for_threadpool_work_callbacks(state, work, cancel)
     }
 
     pub(crate) use super::static_cxx::{
@@ -3316,6 +3363,118 @@ pub(crate) mod handlers {
             result_length,
             flags,
         )
+    }
+
+    /// BCryptSetProperty sets the authenticated chaining mode on an AES provider.
+    pub fn bcrypt_set_property(
+        context: &mut ServiceContext<'_>,
+        object: u64,
+        property: u64,
+        input: u64,
+        input_length: u32,
+        flags: u64,
+    ) -> Outcome<u64> {
+        super::advapi::bcrypt_set_property_typed(
+            context.state,
+            context.memory,
+            object,
+            property,
+            input,
+            input_length,
+            flags,
+        )
+    }
+
+    /// BCryptGenerateSymmetricKey creates one bounded AES key object.
+    #[allow(clippy::too_many_arguments)] // Catalog adapter preserves the guest ABI.
+    pub fn bcrypt_generate_symmetric_key(
+        context: &mut ServiceContext<'_>,
+        algorithm: u64,
+        output: u64,
+        object: u64,
+        object_length: u32,
+        secret: u64,
+        secret_length: u32,
+        flags: u64,
+    ) -> Outcome<u64> {
+        super::advapi::bcrypt_generate_symmetric_key_typed(
+            context.state,
+            context.memory,
+            algorithm,
+            output,
+            object,
+            object_length,
+            secret,
+            secret_length,
+            flags,
+        )
+    }
+
+    /// BCryptEncrypt performs one-shot AES-GCM authenticated encryption.
+    #[allow(clippy::too_many_arguments)] // Catalog adapter preserves the guest ABI.
+    pub fn bcrypt_encrypt(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        input: u64,
+        input_length: u32,
+        padding: u64,
+        iv: u64,
+        iv_length: u32,
+        output: u64,
+        output_length: u32,
+        result: u64,
+        flags: u64,
+    ) -> Outcome<u64> {
+        super::advapi::bcrypt_encrypt_typed(
+            context.state,
+            context.memory,
+            key,
+            input,
+            input_length,
+            padding,
+            iv,
+            iv_length,
+            output,
+            output_length,
+            result,
+            flags,
+        )
+    }
+
+    /// BCryptDecrypt verifies the tag and decrypts one-shot AES-GCM data.
+    #[allow(clippy::too_many_arguments)] // Catalog adapter preserves the guest ABI.
+    pub fn bcrypt_decrypt(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        input: u64,
+        input_length: u32,
+        padding: u64,
+        iv: u64,
+        iv_length: u32,
+        output: u64,
+        output_length: u32,
+        result: u64,
+        flags: u64,
+    ) -> Outcome<u64> {
+        super::advapi::bcrypt_decrypt_typed(
+            context.state,
+            context.memory,
+            key,
+            input,
+            input_length,
+            padding,
+            iv,
+            iv_length,
+            output,
+            output_length,
+            result,
+            flags,
+        )
+    }
+
+    /// BCryptDestroyKey destroys one key handle.
+    pub fn bcrypt_destroy_key(context: &mut ServiceContext<'_>, key: u64) -> Outcome<u64> {
+        super::advapi::bcrypt_destroy_key_typed(context.state, context.memory, key)
     }
 
     /// CreateToolhelp32Snapshot opens the process enumeration.
@@ -4996,6 +5155,66 @@ pub(crate) mod handlers {
         )
     }
 
+    /// RegEnumKeyExW enumerates one direct subkey of an open key.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_enum_key_ex_w(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        index: u32,
+        name: u64,
+        name_size: u64,
+        reserved: u64,
+        class: u64,
+        class_size: u64,
+        last_write: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_enum_key_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            index,
+            name,
+            name_size,
+            reserved,
+            class,
+            class_size,
+            last_write,
+            true,
+        )
+    }
+
+    /// RegEnumKeyExA enumerates one direct subkey through the narrow form.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_enum_key_ex_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        index: u32,
+        name: u64,
+        name_size: u64,
+        reserved: u64,
+        class: u64,
+        class_size: u64,
+        last_write: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_enum_key_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            index,
+            name,
+            name_size,
+            reserved,
+            class,
+            class_size,
+            last_write,
+            false,
+        )
+    }
+
     /// RegCloseKey releases the handle and answers the error directly.
     pub fn reg_close_key(context: &mut ServiceContext<'_>, key: u64) -> Outcome<u64> {
         Ok(super::registry::reg_close_typed(context.state, key))
@@ -5693,8 +5912,10 @@ pub(crate) mod handlers {
     // The Itanium C++ ABI guard protocol lives in `services/cxx_abi.rs`.
     pub(crate) use super::cxx_abi::{cxx_guard_abort, cxx_guard_acquire, cxx_guard_release};
 
-    /// GetDateFormatEx: the date in the caller's picture or the numeric short
-    /// default, returning the required length in UTF-16 units.
+    /// GetDateFormatEx: the date in the caller's picture or the selected locale
+    /// candidate, returning the required length in UTF-16 units. The reserved
+    /// calendar argument must be null.
+    #[allow(clippy::too_many_arguments)] // mirrors the seven-argument Win32 contract
     pub fn get_date_format_ex(
         context: &mut ServiceContext<'_>,
         locale: u64,
@@ -5703,6 +5924,7 @@ pub(crate) mod handlers {
         picture: u64,
         buffer: u64,
         capacity: u32,
+        calendar: u64,
     ) -> Outcome<u32> {
         super::datetime::get_date_format_ex(
             context.state,
@@ -5714,6 +5936,7 @@ pub(crate) mod handlers {
             picture,
             buffer,
             capacity,
+            calendar,
         )
     }
 
@@ -6654,11 +6877,27 @@ pub(crate) mod handlers {
     }
 
     pub fn fclose(context: &mut ServiceContext<'_>, stream: u64) -> Outcome<i32> {
+        // A standard descriptor may wrap a socket through `_dup2`. Capture
+        // the endpoints this close can orphan before the tables are taken;
+        // the one still referenced afterwards is the one that stays open.
+        let standard_sockets: Vec<u64> = if stream == 0 {
+            Vec::new()
+        } else {
+            [0u32, 1, 2]
+                .into_iter()
+                .filter_map(|fd| context.state.crt_streams().descriptor_socket(fd))
+                .collect()
+        };
         let outcome = {
             let mut streams = context.state.crt_streams();
             let mut drive = context.state.objects.lock().expect("guest object state");
             streams.close(context.memory, &mut drive, stream)
         };
+        if matches!(&outcome, Ok(Ok(0))) {
+            for socket in standard_sockets {
+                close_orphaned_socket(context, socket);
+            }
+        }
         or_errno(context, outcome)
     }
 
@@ -6841,12 +7080,42 @@ pub(crate) mod handlers {
         or_errno(context, outcome)
     }
 
+    fn close_orphaned_socket(context: &mut ServiceContext<'_>, socket: u64) {
+        // The stream and object tables are not held here: `close_socket`
+        // signals an associated event, which locks the object table.
+        if context.state.crt_streams().socket_is_referenced(socket) {
+            return;
+        }
+        let state = Arc::clone(context.state);
+        let mut net = context.state.winsock();
+        let _ = net.close_socket(&state, socket);
+    }
+
     pub fn _close(context: &mut ServiceContext<'_>, fd: i32) -> Outcome<i32> {
+        // A socket descriptor owns a Winsock endpoint, not a kernel object.
+        // The descriptor is resolved before the tables are taken so the
+        // endpoint can be destroyed after they are dropped: the socket close
+        // signals an associated event, which locks the object table, and
+        // taking that table while this call holds the stream and object
+        // guards would be a lock cycle.
+        let socket = if fd >= 0 {
+            context.state.crt_streams().descriptor_socket(fd as u32)
+        } else {
+            None
+        };
         let outcome = {
             let mut streams = context.state.crt_streams();
             let mut drive = context.state.objects.lock().expect("guest object state");
             streams.close_descriptor(context.memory, &mut drive, fd)
         };
+        if matches!(&outcome, Ok(Ok(0)))
+            && let Some(socket) = socket
+        {
+            // Only the last descriptor of a socket destroys it, so a `_dup`
+            // keeps the endpoint alive after the descriptor it came from is
+            // closed.
+            close_orphaned_socket(context, socket);
+        }
         or_errno(context, outcome)
     }
 
@@ -6856,6 +7125,48 @@ pub(crate) mod handlers {
         buffer: u64,
         count: u32,
     ) -> Outcome<i32> {
+        if fd >= 0
+            && let Some(socket) = context.state.crt_streams().descriptor_socket(fd as u32)
+        {
+            // The UCRT reads nothing for a zero count and never touches the
+            // endpoint's queued data. A stale descriptor still fails, as it
+            // does for any other read.
+            if count == 0 {
+                if context.state.winsock().is_socket(socket) {
+                    return or_errno(context, Ok(Ok(0)));
+                }
+                return or_errno(context, Ok(Err(crt_streams::Failed(-1, crt_files::EBADF))));
+            }
+            // A wrapped socket reads from the same loopback queues the recv
+            // service drains. The machine never blocks a guest turn, so an
+            // empty queue is reported as `EAGAIN`, not as end of file.
+            let received = {
+                let mut net = context.state.winsock();
+                net.receive_bytes(
+                    &Arc::clone(context.state),
+                    socket,
+                    context.memory,
+                    buffer,
+                    count as usize,
+                )
+            };
+            let received = match received {
+                Ok(received) => received,
+                Err(error) => {
+                    return or_errno(
+                        context,
+                        Ok(Err(crt_streams::Failed(-1, winsock::crt_errno(error)))),
+                    );
+                }
+            };
+            if received.truncated {
+                return or_errno(
+                    context,
+                    Ok(Err(crt_streams::Failed(-1, crt_files::EMSGSIZE))),
+                );
+            }
+            return or_errno(context, Ok(Ok(received.copied as i32)));
+        }
         let outcome = {
             let mut streams = context.state.crt_streams();
             let drive = context.state.objects.lock().expect("guest object state");
@@ -6870,6 +7181,66 @@ pub(crate) mod handlers {
         buffer: u64,
         count: u32,
     ) -> Outcome<i32> {
+        if fd >= 0
+            && let Some(socket) = context.state.crt_streams().descriptor_socket(fd as u32)
+        {
+            let stream = {
+                let net = context.state.winsock();
+                net.is_stream_socket(socket)
+            };
+            let stream = match stream {
+                Ok(stream) => stream,
+                Err(error) => {
+                    return or_errno(
+                        context,
+                        Ok(Err(crt_streams::Failed(-1, winsock::crt_errno(error)))),
+                    );
+                }
+            };
+            // A datagram is one message: it is never split across sends, and
+            // one larger than the documented message limit is refused before
+            // it is materialised. A byte stream is copied in bounded chunks
+            // so a guest count cannot size one host allocation.
+            let total_limit = count as usize;
+            if !stream && total_limit > winsock::MAX_DATAGRAM {
+                return or_errno(
+                    context,
+                    Ok(Err(crt_streams::Failed(-1, crt_files::EMSGSIZE))),
+                );
+            }
+            let mut total = 0usize;
+            let mut chunk = [0u8; 65_536];
+            while total < total_limit {
+                let take = (total_limit - total).min(chunk.len());
+                context
+                    .memory
+                    .read_bytes(buffer + total as u64, &mut chunk[..take])
+                    .map_err(ExitReason::MemoryFault)?;
+                let sent = {
+                    let mut net = context.state.winsock();
+                    net.send_bytes(&Arc::clone(context.state), socket, &chunk[..take])
+                };
+                match sent {
+                    Ok(0) => break,
+                    Ok(written) => {
+                        total += written;
+                        if written < take {
+                            break;
+                        }
+                    }
+                    Err(error) => {
+                        if total == 0 {
+                            return or_errno(
+                                context,
+                                Ok(Err(crt_streams::Failed(-1, winsock::crt_errno(error)))),
+                            );
+                        }
+                        break;
+                    }
+                }
+            }
+            return or_errno(context, Ok(Ok(total as i32)));
+        }
         let outcome = {
             let mut streams = context.state.crt_streams();
             let mut drive = context.state.objects.lock().expect("guest object state");
@@ -7173,11 +7544,25 @@ pub(crate) mod handlers {
     }
 
     pub fn _dup2(context: &mut ServiceContext<'_>, fd: i32, target: i32) -> Outcome<i32> {
+        // `_dup2` closes the target first, exactly as `_close` does. Resolve
+        // the endpoint it may own before the tables are taken, so the last
+        // reference can destroy it after they are dropped: the socket close
+        // signals an associated event, which locks the object table.
+        let replaced_socket = if fd >= 0 && target >= 0 && fd != target {
+            context.state.crt_streams().descriptor_socket(target as u32)
+        } else {
+            None
+        };
         let outcome = {
             let mut streams = context.state.crt_streams();
             let mut drive = context.state.objects.lock().expect("guest object state");
             streams.duplicate_descriptor2(context.memory, &mut drive, fd, target)
         };
+        if matches!(&outcome, Ok(Ok(_)))
+            && let Some(socket) = replaced_socket
+        {
+            close_orphaned_socket(context, socket);
+        }
         or_errno(context, outcome)
     }
 
@@ -7214,13 +7599,29 @@ pub(crate) mod handlers {
         osfhandle: u64,
         flags: i32,
     ) -> Outcome<i32> {
-        let outcome = {
-            let drive = context.state.objects.lock().expect("guest object state");
-            context
-                .state
-                .crt_streams()
-                .open_osfhandle(&drive, osfhandle)
+        // A socket is a kernel handle on Windows, but here it lives in the
+        // Winsock table rather than the object table. Resolve it first and
+        // drop the Winsock guard before the CRT tables are taken.
+        let socket = {
+            let net = context.state.winsock();
+            net.is_socket(osfhandle).then_some(osfhandle)
         };
+        let outcome = {
+            let mut streams = context.state.crt_streams();
+            match socket {
+                Some(socket) => match streams.open_socket_descriptor(socket) {
+                    Ok(fd) => Ok(Ok(fd as i32)),
+                    Err(errno) => Ok(Err(crt_streams::Failed(-1, errno))),
+                },
+                None => {
+                    let drive = context.state.objects.lock().expect("guest object state");
+                    streams.open_osfhandle(&drive, osfhandle)
+                }
+            }
+        };
+        // The stream-mode bits do not apply to a socket: its direction is a
+        // property of the endpoint, exactly as the pipe ends above ignore the
+        // append bit.
         let _ = flags;
         or_errno(context, outcome)
     }

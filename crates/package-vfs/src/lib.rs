@@ -17,6 +17,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+mod overlay;
+
+pub use overlay::{
+    MAX_OVERLAY_FILE_BYTES, MAX_OVERLAY_FILES, MAX_OVERLAY_TOTAL_BYTES, UserOverlayVfs,
+};
+
 /// Maximum number of package mounts in one table.
 pub const MAX_MOUNTS: usize = 16;
 /// Maximum bytes in one virtual path.
@@ -51,6 +57,10 @@ pub enum VfsError {
     TooManyHandles,
     /// Concurrent reads would exceed the VFS memory budget.
     ReadBudgetExceeded,
+    /// A write would exceed the user-overlay total byte bound.
+    OverlayByteLimit,
+    /// A write would exceed the user-overlay file-count bound.
+    OverlayFileLimit,
     /// Host I/O failed; only the error kind is retained.
     Io(io::ErrorKind),
 }
@@ -67,6 +77,8 @@ impl fmt::Display for VfsError {
             Self::HandleExpired => f.write_str("package VFS or file handle has expired"),
             Self::TooManyHandles => f.write_str("package file-handle limit reached"),
             Self::ReadBudgetExceeded => f.write_str("package read memory budget exceeded"),
+            Self::OverlayByteLimit => f.write_str("user overlay total byte budget exceeded"),
+            Self::OverlayFileLimit => f.write_str("user overlay file-count budget exceeded"),
             Self::Io(kind) => write!(f, "package I/O error: {kind:?}"),
         }
     }

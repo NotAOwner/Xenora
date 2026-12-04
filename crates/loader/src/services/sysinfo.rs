@@ -93,7 +93,7 @@ fn physical_memory() -> Option<u64> {
 
 /// A Windows `SYSTEMTIME`, in field order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct SystemTime {
+pub(super) struct SystemTime {
     year: u16,
     month: u16,
     day_of_week: u16,
@@ -135,6 +135,21 @@ impl SystemTime {
             second: field(6),
             milliseconds: field(7),
         }
+    }
+
+    /// The eight fields in `SYSTEMTIME` wire order, for callers that work on
+    /// the guest representation directly.
+    pub(super) fn fields(self) -> [u16; 8] {
+        [
+            self.year,
+            self.month,
+            self.day_of_week,
+            self.day,
+            self.hour,
+            self.minute,
+            self.second,
+            self.milliseconds,
+        ]
     }
 }
 
@@ -180,7 +195,7 @@ fn days_in_month(year: u16, month: u16) -> u16 {
     }
 }
 
-fn filetime_to_system_time(filetime: u64) -> Option<SystemTime> {
+pub(super) fn filetime_to_system_time(filetime: u64) -> Option<SystemTime> {
     if filetime >= MAX_FILETIME {
         return None;
     }

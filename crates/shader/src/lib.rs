@@ -64,8 +64,9 @@ pub struct CompileOptions {
     /// operations whose operands are already `const.u32` with a single
     /// constant. Selections between equal constant dwords fold regardless
     /// of their mask.
-    /// The bounded binary32/integer conversion forms fold for every dword.
-    /// Other floating-point ops retain their existing folding restrictions.
+    /// The bounded binary32/integer conversion forms fold for every dword;
+    /// binary32 rounding-to-integral forms fold for non-NaN dwords. Other
+    /// floating-point ops retain their existing folding restrictions.
     /// Loads, stores, mask production and branch control operations are never
     /// folded.
     pub fold_constants: bool,
@@ -8873,13 +8874,41 @@ fn eval_unary(operator: VectorUnary, source: u32) -> Option<u32> {
             (f64::from(f32::from_bits(source)) + 0.5).floor() as i32 as u32
         }
         VectorUnary::ConvertFlrF32ToI32 => f64::from(f32::from_bits(source)).floor() as i32 as u32,
-        // Preserve the MSL path for floating and binary16 results whose
-        // complete bit-level contract has not been validated for folding.
         VectorUnary::TruncateF32
         | VectorUnary::CeilingF32
         | VectorUnary::RoundNearestEvenF32
-        | VectorUnary::FloorF32
-        | VectorUnary::ConvertF16ToF32
+        | VectorUnary::FloorF32 => {
+            let magnitude = source & 0x7fff_ffff;
+            if magnitude > 0x7f80_0000 {
+                // The bounded CPU reference refuses NaNs. Keep the existing
+                // MSL path, including its unverified raw NaN passthrough.
+                return None;
+            }
+            if magnitude >= 0x4b00_0000 {
+                // All finite binary32 values at or above 2^23 are integral;
+                // infinities also pass through exactly.
+                source
+            } else {
+                let value = f64::from(f32::from_bits(source));
+                let rounded = match operator {
+                    VectorUnary::TruncateF32 => value.trunc(),
+                    VectorUnary::CeilingF32 => value.ceil(),
+                    VectorUnary::RoundNearestEvenF32 => value.round_ties_even(),
+                    VectorUnary::FloorF32 => value.floor(),
+                    _ => unreachable!("not a binary32 rounding form"),
+                };
+                // The result is exactly representable as binary32. Preserve
+                // the input sign for zero, including negative half ties.
+                if rounded == 0.0 {
+                    source & 0x8000_0000
+                } else {
+                    (rounded as f32).to_bits()
+                }
+            }
+        }
+        // Preserve the MSL path for floating and binary16 results whose
+        // complete bit-level contract has not been validated for folding.
+        VectorUnary::ConvertF16ToF32
         | VectorUnary::ConvertF32ToF16
         | VectorUnary::ConvertU16ToF16
         | VectorUnary::ConvertI16ToF16
@@ -9491,15 +9520,16 @@ mod tests {
             );
             assert!(eval_unary(operation, 0x8000_0001).is_some());
         }
-        for operation in [
-            VectorUnary::TruncateF32,
-            VectorUnary::CeilingF32,
-            VectorUnary::RoundNearestEvenF32,
-            VectorUnary::FloorF32,
+        for (operation, expected) in [
+            (VectorUnary::TruncateF32, 0x3f80_0000),
+            (VectorUnary::CeilingF32, 0x4000_0000),
+            (VectorUnary::RoundNearestEvenF32, 0x4000_0000),
+            (VectorUnary::FloorF32, 0x3f80_0000),
         ] {
             let expression = Op::Unary(operation, Value(0)).expression(&|v| v.to_string(), "", "");
             assert!(!expression.contains("as_type"), "float op in {operation:?}");
-            assert!(eval_unary(operation, 0x3fc0_0000).is_none());
+            assert_eq!(eval_unary(operation, 0x3fc0_0000), Some(expected));
+            assert!(eval_unary(operation, 0x7f80_0001).is_none());
         }
         for (operation, expected) in [
             (VectorUnary::ConvertI32ToF32, 0x4b80_0000),

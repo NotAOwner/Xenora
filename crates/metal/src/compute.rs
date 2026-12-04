@@ -5,10 +5,11 @@ use std::mem::size_of_val;
 use std::ptr::{NonNull, copy_nonoverlapping};
 use std::sync::{
     Mutex, MutexGuard, PoisonError,
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicU64, AtomicUsize, Ordering},
 };
 use std::time::Instant;
 
+use crate::cache_key::{BindingLayout, PipelineKey, ShaderIdentity, Specialization};
 use objc2::Message;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
@@ -19,9 +20,11 @@ use objc2_metal::{
     MTLCommandQueue, MTLCompileOptions, MTLComputeCommandEncoder, MTLComputePipelineState,
     MTLCreateSystemDefaultDevice, MTLDevice, MTLFunction, MTLGPUFamily, MTLLibrary,
     MTLMathFloatingPointFunctions, MTLMathMode, MTLOrigin, MTLPixelFormat, MTLRegion,
-    MTLResidencySet, MTLResourceOptions, MTLSamplerState, MTLShaderValidation, MTLSharedEvent,
-    MTLSize, MTLStorageMode, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
+    MTLRenderPipelineState, MTLResidencySet, MTLResourceOptions, MTLSamplerState,
+    MTLShaderValidation, MTLSharedEvent, MTLSize, MTLStorageMode, MTLTexture, MTLTextureDescriptor,
+    MTLTextureUsage,
 };
+
 use xenora_texture::{
     AddressMode, Bc1Upload, BcAlphaFormat, BcAlphaUpload, BcChannelFormat, BcChannelUpload,
     BptcFormat, BptcUpload, FilterMode, TiledBc1,
@@ -50,6 +53,7 @@ const MAX_IN_FLIGHT: usize = 16;
 /// Upper bound on dispatches packed into one command buffer.
 const MAX_BATCH_COMMANDS: usize = 8;
 const MAX_CACHED_PIPELINES: usize = 16;
+const MAX_CACHED_LIBRARIES: usize = 8;
 const MAX_POOLED_BUFFERS: usize = MAX_IN_FLIGHT * 2;
 const MAX_POOLED_BUFFER_BYTES: usize = 1024 * 1024;
 
@@ -59,8 +63,38 @@ type SharedBuffer = Retained<ProtocolObject<dyn MTLBuffer>>;
 struct CachedPipeline {
     source: Box<str>,
     entry: Box<str>,
-    shader_validation: bool,
+    key: PipelineKey,
     pipeline: ComputePipeline,
+}
+
+struct CachedLibrary {
+    source: Box<str>,
+    specialization: Specialization,
+    library: Retained<ProtocolObject<dyn MTLLibrary>>,
+}
+
+struct CachedRenderPipeline {
+    key: PipelineKey,
+    source: Box<str>,
+    entries: [Box<str>; 2],
+    pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+}
+
+/// Counters for the bounded library and pipeline caches.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PipelineCacheStats {
+    /// Library requests served by the in-memory cache.
+    pub library_hits: u64,
+    /// Library requests that compiled a new `MTLLibrary`.
+    pub library_misses: u64,
+    /// Compute pipeline requests served by the cache.
+    pub pipeline_hits: u64,
+    /// Compute pipeline requests that built a new pipeline state.
+    pub pipeline_misses: u64,
+    /// Render pipeline requests served by the cache.
+    pub render_pipeline_hits: u64,
+    /// Render pipeline requests that built a new pipeline state.
+    pub render_pipeline_misses: u64,
 }
 
 struct IdleBuffer {
@@ -230,6 +264,28 @@ impl ComputeInput<'_> {
     }
 }
 
+fn input_binding_layout(input: &ComputeInput<'_>) -> Result<BindingLayout, MetalError> {
+    match input {
+        ComputeInput::Words(..) | ComputeInput::WordsZeroed(..) | ComputeInput::FlatWords(..) => {
+            Ok(BindingLayout::compute_words())
+        }
+        ComputeInput::Texture(..) => Ok(BindingLayout::empty().with_texture(0)?.with_buffer(1)?),
+        // Every input except a plain texture read binds its words or
+        // coordinates at buffer 0 and its output at buffer 1.
+        ComputeInput::SampledTexture { .. } => Ok(BindingLayout::compute_words()
+            .with_texture(0)?
+            .with_sampler(0)?),
+        ComputeInput::WordsImage { .. } => Ok(BindingLayout::compute_words().with_texture(0)?),
+        ComputeInput::WordsImageStore { .. } => Ok(BindingLayout::compute_words()
+            .with_texture(0)?
+            .with_buffer(2)?),
+        ComputeInput::WordsSampled { .. } => Ok(BindingLayout::compute_words()
+            .with_texture(0)?
+            .with_sampler(0)?
+            .with_buffer(2)?),
+    }
+}
+
 /// Host-provided backing bytes for one synthetic guest resource.
 pub struct GuestBuffer<'a> {
     pub format: u32,
@@ -339,6 +395,18 @@ pub struct NativeCompute {
     buffer_pool: Mutex<BufferPool>,
     // Least recently used first. In-flight submissions retain their own reference.
     compute_pipelines: Mutex<VecDeque<CachedPipeline>>,
+    // Compiled libraries keyed by exact source and compile specialization.
+    libraries: Mutex<VecDeque<CachedLibrary>>,
+    // Serializes pipeline cache misses so concurrent requests share one build.
+    pipeline_build: Mutex<()>,
+    // Render pipeline cache keyed by shader, attachment and binding layout.
+    render_pipelines: Mutex<VecDeque<CachedRenderPipeline>>,
+    library_hits: AtomicU64,
+    library_misses: AtomicU64,
+    pipeline_hits: AtomicU64,
+    pipeline_misses: AtomicU64,
+    render_pipeline_hits: AtomicU64,
+    render_pipeline_misses: AtomicU64,
     // Optional persistent MTLBinaryArchive cache synchronized after compute_pipelines.
     binary_archive: Mutex<Option<crate::archive::PipelineBinaryArchive>>,
     // Number of buffer barriers encoded by the most recent successful batch.
@@ -612,6 +680,15 @@ impl NativeCompute {
                 submissions: Mutex::default(),
                 buffer_pool: Mutex::default(),
                 compute_pipelines: Mutex::default(),
+                libraries: Mutex::default(),
+                pipeline_build: Mutex::default(),
+                render_pipelines: Mutex::default(),
+                library_hits: AtomicU64::new(0),
+                library_misses: AtomicU64::new(0),
+                pipeline_hits: AtomicU64::new(0),
+                pipeline_misses: AtomicU64::new(0),
+                render_pipeline_hits: AtomicU64::new(0),
+                render_pipeline_misses: AtomicU64::new(0),
                 binary_archive: Mutex::default(),
                 batch_barriers: AtomicUsize::new(0),
             })
@@ -769,7 +846,7 @@ impl NativeCompute {
         autoreleasepool(|_| {
             let start = Instant::now();
             let (pipeline, library_seconds, pipeline_seconds) =
-                self.prepare_compute_pipeline(source, entry)?;
+                self.prepare_compute_pipeline(source, entry, BindingLayout::compute_words())?;
             let limit = self.pipeline_group_width_limit(&pipeline);
             let width = MAX_THREADS_PER_GROUP.min(word_count).min(limit);
             if width == 0 || word_count.div_ceil(width) > MAX_GROUPS {
@@ -1607,8 +1684,11 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
         let mut widths = Vec::with_capacity(commands.len());
         let mut build_times = Vec::with_capacity(commands.len());
         for command in commands {
-            let (pipeline, library_seconds, pipeline_seconds) =
-                self.prepare_compute_pipeline(command.source, command.entry)?;
+            let (pipeline, library_seconds, pipeline_seconds) = self.prepare_compute_pipeline(
+                command.source,
+                command.entry,
+                BindingLayout::compute_words(),
+            )?;
             let limit = self.pipeline_group_width_limit(&pipeline);
             let width = MAX_THREADS_PER_GROUP.min(command.input.len()).min(limit);
             if width == 0 || command.input.len().div_ceil(width) > MAX_GROUPS {
@@ -1975,7 +2055,8 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
     pub fn max_group_width(&self, source: &str, entry: &str) -> Result<usize, MetalError> {
         validate_source(source, &[entry])?;
         autoreleasepool(|_| {
-            let (pipeline, _, _) = self.prepare_compute_pipeline(source, entry)?;
+            let (pipeline, _, _) =
+                self.prepare_compute_pipeline(source, entry, BindingLayout::compute_words())?;
             Ok(self.pipeline_group_width_limit(&pipeline))
         })
     }
@@ -2024,7 +2105,7 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
     ) -> Result<Submission<'_>, MetalError> {
         self.submissions().check_capacity()?;
         let (pipeline, library_seconds, pipeline_seconds) =
-            self.prepare_compute_pipeline(source, entry)?;
+            self.prepare_compute_pipeline(source, entry, input_binding_layout(&input)?)?;
 
         let limit = self.pipeline_group_width_limit(&pipeline);
         let width = match group_width {
@@ -2250,43 +2331,83 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
         source: &str,
         options: &MTLCompileOptions,
     ) -> Result<Retained<ProtocolObject<dyn MTLLibrary>>, MetalError> {
-        self.device
+        let specialization = Specialization::current(crate::archive::current_shader_validation());
+        {
+            let mut cache = self
+                .libraries
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(index) = cache.iter().position(|cached| {
+                cached.source.as_ref() == source && cached.specialization == specialization
+            }) {
+                let cached = cache.remove(index).expect("position in the locked cache");
+                let library = cached.library.clone();
+                cache.push_back(cached);
+                self.library_hits.fetch_add(1, Ordering::Relaxed);
+                return Ok(library);
+            }
+        }
+
+        self.library_misses.fetch_add(1, Ordering::Relaxed);
+        let library = self
+            .device
             .newLibraryWithSource_options_error(&NSString::from_str(source), Some(options))
             .map_err(|error| {
                 MetalError::new(
                     "newLibraryWithSource",
                     error.localizedDescription().to_string(),
                 )
-            })
+            })?;
+        if source.len() <= MAX_SOURCE_BYTES {
+            let mut cache = self
+                .libraries
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if cache.len() == MAX_CACHED_LIBRARIES {
+                cache.pop_front();
+            }
+            cache.push_back(CachedLibrary {
+                source: source.into(),
+                specialization,
+                library: library.clone(),
+            });
+        }
+        Ok(library)
     }
 
+    /// Build or reuse a compute pipeline for one binding layout.
+    ///
+    /// The key covers the exact shader text, entry name, compile
+    /// specialization, validation mode and the active binding slots. The
+    /// exact source and entry are also compared, so a hash collision cannot
+    /// return a pipeline built from different MSL.
     fn prepare_compute_pipeline(
         &self,
         source: &str,
         entry: &str,
+        bindings: BindingLayout,
     ) -> Result<(ComputePipeline, f64, f64), MetalError> {
-        let shader_validation = std::env::var("MTL_SHADER_VALIDATION").as_deref() == Ok("1");
-        // Device identity is fixed by this context. All misses use the same
-        // compile options (safe math, precise functions, default language,
-        // no macros) and unspecialized functions. Any configurable options
-        // must become part of the key before they are used here.
-        let mut cache = self
-            .compute_pipelines
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if let Some(index) = cache.iter().position(|cached| {
-            cached.source.as_ref() == source
-                && cached.entry.as_ref() == entry
-                && cached.shader_validation == shader_validation
-        }) {
-            let cached = cache.remove(index).expect("position in the locked cache");
-            let pipeline = cached.pipeline.clone();
-            cache.push_back(cached);
+        let shader_validation = crate::archive::current_shader_validation();
+        let key = PipelineKey::compute(
+            ShaderIdentity::new(source, entry),
+            Specialization::current(shader_validation),
+            bindings,
+        );
+        if let Some(pipeline) = self.cached_compute_pipeline(&key, source, entry) {
+            self.pipeline_hits.fetch_add(1, Ordering::Relaxed);
             return Ok((pipeline, 0.0, 0.0));
         }
 
         // Serialize cache misses in this context so concurrent requests for
         // one key share the same build. The submission table is unlocked here.
+        let _build = self
+            .pipeline_build
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(pipeline) = self.cached_compute_pipeline(&key, source, entry) {
+            self.pipeline_hits.fetch_add(1, Ordering::Relaxed);
+            return Ok((pipeline, 0.0, 0.0));
+        }
         let options = compile_options()?;
         let library_start = Instant::now();
         let library = self.compile_library(source, &options)?;
@@ -2320,6 +2441,7 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
             }
         };
         let pipeline_seconds = pipeline_start.elapsed().as_secs_f64();
+        self.pipeline_misses.fetch_add(1, Ordering::Relaxed);
         if shader_validation {
             verify_shader_validation(&pipeline)?;
         }
@@ -2327,17 +2449,121 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
         // Bound owned key text to 1 MiB. A valid oversized key can run
         // uncached, so this budget does not alter source or entry validation.
         if entry.len() <= MAX_SOURCE_BYTES.saturating_sub(source.len()) {
+            let mut cache = self
+                .compute_pipelines
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             if cache.len() == MAX_CACHED_PIPELINES {
                 cache.pop_front();
             }
             cache.push_back(CachedPipeline {
                 source: source.into(),
                 entry: entry.into(),
-                shader_validation,
+                key,
                 pipeline: pipeline.clone(),
             });
         }
         Ok((pipeline, library_seconds, pipeline_seconds))
+    }
+
+    fn cached_compute_pipeline(
+        &self,
+        key: &PipelineKey,
+        source: &str,
+        entry: &str,
+    ) -> Option<ComputePipeline> {
+        let mut cache = self
+            .compute_pipelines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let index = cache.iter().position(|cached| {
+            cached.key == *key && cached.source.as_ref() == source && cached.entry.as_ref() == entry
+        })?;
+        let cached = cache.remove(index).expect("position in the locked cache");
+        let pipeline = cached.pipeline.clone();
+        cache.push_back(cached);
+        Some(pipeline)
+    }
+
+    /// Build or reuse a render pipeline from a binding-aware key. As for
+    /// compute pipelines, the exact source and entry names are also compared,
+    /// so a hash collision cannot return a pipeline built from different MSL.
+    pub(crate) fn cached_render_pipeline<F>(
+        &self,
+        key: PipelineKey,
+        source: &str,
+        entries: [&str; 2],
+        build: F,
+    ) -> Result<Retained<ProtocolObject<dyn MTLRenderPipelineState>>, MetalError>
+    where
+        F: FnOnce() -> Result<Retained<ProtocolObject<dyn MTLRenderPipelineState>>, MetalError>,
+    {
+        if let Some(pipeline) = self.cached_render_pipeline_state(&key, source, entries) {
+            self.render_pipeline_hits.fetch_add(1, Ordering::Relaxed);
+            return Ok(pipeline);
+        }
+        let _build = self
+            .pipeline_build
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(pipeline) = self.cached_render_pipeline_state(&key, source, entries) {
+            self.render_pipeline_hits.fetch_add(1, Ordering::Relaxed);
+            return Ok(pipeline);
+        }
+        self.render_pipeline_misses.fetch_add(1, Ordering::Relaxed);
+        let pipeline = build()?;
+        // Bound owned key text to 1 MiB, as for compute pipelines.
+        if entries[0].len() + entries[1].len() <= MAX_SOURCE_BYTES.saturating_sub(source.len()) {
+            let mut cache = self
+                .render_pipelines
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if cache.len() == MAX_CACHED_PIPELINES {
+                cache.pop_front();
+            }
+            cache.push_back(CachedRenderPipeline {
+                key,
+                source: source.into(),
+                entries: entries.map(Box::from),
+                pipeline: pipeline.clone(),
+            });
+        }
+        Ok(pipeline)
+    }
+
+    fn cached_render_pipeline_state(
+        &self,
+        key: &PipelineKey,
+        source: &str,
+        entries: [&str; 2],
+    ) -> Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
+        let mut cache = self
+            .render_pipelines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let index = cache.iter().position(|cached| {
+            cached.key == *key
+                && cached.source.as_ref() == source
+                && cached.entries[0].as_ref() == entries[0]
+                && cached.entries[1].as_ref() == entries[1]
+        })?;
+        let cached = cache.remove(index).expect("position in the locked cache");
+        let pipeline = cached.pipeline.clone();
+        cache.push_back(cached);
+        Some(pipeline)
+    }
+
+    /// Snapshot the bounded cache counters.
+    #[must_use]
+    pub fn cache_stats(&self) -> PipelineCacheStats {
+        PipelineCacheStats {
+            library_hits: self.library_hits.load(Ordering::Relaxed),
+            library_misses: self.library_misses.load(Ordering::Relaxed),
+            pipeline_hits: self.pipeline_hits.load(Ordering::Relaxed),
+            pipeline_misses: self.pipeline_misses.load(Ordering::Relaxed),
+            render_pipeline_hits: self.render_pipeline_hits.load(Ordering::Relaxed),
+            render_pipeline_misses: self.render_pipeline_misses.load(Ordering::Relaxed),
+        }
     }
 
     fn pipeline_group_width_limit(
@@ -2375,7 +2601,8 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
                 "resident input or output buffer is smaller than the dispatched word count",
             ));
         }
-        let (pipeline, _, _) = self.prepare_compute_pipeline(source, entry)?;
+        let (pipeline, _, _) =
+            self.prepare_compute_pipeline(source, entry, BindingLayout::compute_words())?;
         let width_limit = self.pipeline_group_width_limit(&pipeline);
         let group_width = word_count
             .min(MAX_THREADS_PER_GROUP)
@@ -2562,6 +2789,19 @@ fn validate_words(source: &str, entry: &str, input: &[u32]) -> Result<(), MetalE
     validate_source(source, &[entry])
 }
 
+/// Validate trusted-MSL source bounds and entry names without compiling.
+///
+/// The check matches the one run before pipeline creation: a nonempty source of
+/// at most 64 KiB and nonempty entry names. It creates no Metal object and is
+/// safe for CPU-only tools and fuzz targets.
+///
+/// # Errors
+///
+/// Returns an error for an empty or oversized source or an empty entry name.
+pub fn validate_msl_source(source: &str, entries: &[&str]) -> Result<(), MetalError> {
+    validate_source(source, entries)
+}
+
 fn validate_source(source: &str, entries: &[&str]) -> Result<(), MetalError> {
     if source.is_empty()
         || source.len() > MAX_SOURCE_BYTES
@@ -2658,5 +2898,61 @@ fn size(width: usize) -> MTLSize {
         width,
         height: 1,
         depth: 1,
+    }
+}
+
+#[cfg(all(test, feature = "gpu-tests"))]
+mod render_cache_tests {
+    use super::*;
+    use objc2_metal::MTLRenderPipelineDescriptor;
+
+    const SOURCE: &str = "#include <metal_stdlib>
+using namespace metal;
+vertex float4 v(uint i [[vertex_id]]) { return float4(float(i), 0.0, 0.0, 1.0); }
+fragment float4 f() { return float4(1.0); }
+";
+
+    #[test]
+    fn a_render_entry_is_reused_only_for_the_same_source_and_entries() {
+        let gpu = NativeCompute::new().expect("native Metal device");
+        let options = compile_options().expect("compile options");
+        let library = gpu.compile_library(SOURCE, &options).expect("library");
+        let descriptor = MTLRenderPipelineDescriptor::new();
+        descriptor.setVertexFunction(Some(&find_function(&library, "v").expect("vertex")));
+        descriptor.setFragmentFunction(Some(&find_function(&library, "f").expect("fragment")));
+        // SAFETY: Colour attachment slot zero always exists.
+        unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) }
+            .setPixelFormat(MTLPixelFormat::RGBA8Unorm);
+        let pipeline = gpu
+            .device
+            .newRenderPipelineStateWithDescriptor_error(&descriptor)
+            .expect("pipeline");
+
+        // One key for different inputs stands in for a hash collision.
+        let key = PipelineKey::compute(
+            ShaderIdentity::new("a", "v"),
+            Specialization::current(false),
+            BindingLayout::empty(),
+        );
+        let mut builds = 0;
+        for (source, entries) in [
+            ("a", ["v", "f"]),
+            ("a", ["v", "f"]),
+            ("b", ["v", "f"]),
+            ("a", ["v", "g"]),
+            ("b", ["v", "f"]),
+        ] {
+            gpu.cached_render_pipeline(key, source, entries, || {
+                builds += 1;
+                Ok(pipeline.clone())
+            })
+            .expect("cached pipeline");
+        }
+        assert_eq!(builds, 3);
+        let stats = gpu.cache_stats();
+        assert_eq!(
+            (stats.render_pipeline_misses, stats.render_pipeline_hits),
+            (3, 2)
+        );
     }
 }
