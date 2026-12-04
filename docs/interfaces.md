@@ -2736,29 +2736,34 @@ cores. Runtime services remain serialized by their existing state locks. This
 is therefore a correctness-oriented memory model, not a page-granular or
 lock-free guest-memory model, and no throughput improvement is promised.
 
-Current parallel limitations are explicit: executable-page mutation and
-cross-modifying code are not yet synchronized with a shared retirement gate;
-audio pumping is not integrated into native idle dispatch; thread priority and
-affinity requests are not yet modeled beyond admission eligibility; and the
-instruction budget is an opt-in scheduling ceiling rather than the cooperative
-scheduler's exact deterministic cutoff. Workloads that rely on self-modifying
-executable memory must use the cooperative scheduler. Timed and event waits use
+Current parallel limitations are explicit: audio pumping is not integrated
+into native idle dispatch; thread priority and affinity requests are not yet
+modeled beyond admission eligibility; and the instruction budget is an opt-in
+scheduling ceiling rather than the cooperative scheduler's exact deterministic
+cutoff. Workloads that rely on self-modifying executable memory must use the
+cooperative scheduler. Timed and event waits use
 host deadlines plus a monotonic service-signal generation, but their ordering
 remains a deliberate conservative integration boundary rather than a formally
 verified realtime synchronizer.
 
-The fixed-total multicore workload passes correctly with one, two, four and
-eight native workers in local debug tests. Parallel-mode coverage also passes
-for the lock-free-ring, MPMC-ring, Peterson/futex and mixed Win32/STL
-atomic-wait witnesses. A local release sample on one Apple M1 Max (32 GiB,
-macOS 27.2.1, ten logical cores; identical 65,536-item input, quantum 64,
-startup included, five samples per point) had cooperative medians of 21.96,
-21.96, 22.59 and 23.92 ms for one, two, four and eight guest workers,
-compared with parallel medians of 21.99, 39.06, 44.83 and 56.09 ms for the
-same counts as native workers. Thus the current conservative memory boundary
-is measurably slower for this memory-writing workload and must not be cited as
-a speedup. It establishes real concurrent execution capability, not yet an
-efficient page-granular memory model.
+Native direct block linking and indirect-branch prediction are disabled in
+worker engines, so every block boundary re-enters the dispatcher and validates
+the guest source bytes under the checked-memory lock. This is the conservative
+cross-modifying-code boundary; it does not provide a realtime stop-the-world
+retirement gate inside one already-entered translation. The fixed-total
+multicore workload passes correctly with one, two, four and eight native
+workers in local debug tests. Parallel-mode coverage also passes for the
+lock-free-ring, MPMC-ring, Peterson/futex and mixed Win32/STL atomic-wait
+witnesses. A local release sample on one Apple M1 Max (32 GiB, macOS 27.2.1,
+ten logical cores; identical 65,536-item input, quantum 64, startup included,
+five samples per point) had cooperative medians of 21.74, 21.87, 22.12 and
+23.04 ms for one, two, four and eight guest workers, compared with parallel
+medians of 21.49, 36.29, 66.27 and 65.26 ms for the same counts as native
+workers. Parallel min-max spreads were 21.14-23.92, 35.62-37.67, 58.64-69.55
+and 58.35-68.38 ms respectively. Thus the current conservative memory and
+translation boundary is measurably slower for this memory-writing workload and
+must not be cited as a speedup. It establishes real concurrent execution
+capability, not yet an efficient page-granular memory model.
 
 A hosted C++ guest additionally needs the C++ runtime services. `libstdc++-6.dll`
 provides the scalar and array `operator new` and `operator delete` imports,

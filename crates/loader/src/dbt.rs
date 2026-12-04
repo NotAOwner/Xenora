@@ -803,11 +803,16 @@ impl DbtEngine {
     pub(crate) fn new_parallel_worker(&self) -> Result<Self, JitError> {
         let mut engine = Self::new(self.jit.capacity())?;
         engine.recycle_jit_on_exhaustion = self.recycle_jit_on_exhaustion;
-        engine.linking = self.linking;
-        engine.native_branch_publication = self.native_branch_publication;
-        engine.dynamic_link_prediction = self.dynamic_link_prediction;
-        engine.return_stack_prediction = self.return_stack_prediction;
-        engine.rip_hash_prediction = self.rip_hash_prediction;
+        // Native direct links and indirect-target predictions bypass the
+        // dispatcher inside one native invocation. In parallel mode a second
+        // worker can retire the guest source concurrently, so every block
+        // boundary must return to the dispatcher for a checked-memory source
+        // validation. This is the conservative cross-worker SMC boundary.
+        engine.linking = false;
+        engine.native_branch_publication = false;
+        engine.dynamic_link_prediction = false;
+        engine.return_stack_prediction = false;
+        engine.rip_hash_prediction = false;
         engine.profiling = self.profiling;
         engine.import_registry = self.import_registry.clone();
         // Persistent-cache state and identity stay worker-local/disabled. Sharing
@@ -10833,6 +10838,22 @@ mod tests {
         let second = engine.run(&mut cpu, &mut memory, 1_000);
         assert_eq!(outcome(second, &memory), expected);
         assert_eq!(engine.link_metrics.targets_retired, 1);
+    }
+
+    #[test]
+    fn parallel_workers_disable_native_branch_bypasses() {
+        let mut template = DbtEngine::new(256 * 1024).unwrap();
+        template.set_block_linking(true);
+        template.native_branch_publication = true;
+        template.dynamic_link_prediction = true;
+        template.return_stack_prediction = true;
+        template.rip_hash_prediction = true;
+        let worker = template.new_parallel_worker().unwrap();
+        assert!(!worker.links_enabled());
+        assert!(!worker.native_branch_publication);
+        assert!(!worker.dynamic_link_prediction);
+        assert!(!worker.return_stack_prediction);
+        assert!(!worker.rip_hash_prediction);
     }
 
     #[test]
