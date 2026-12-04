@@ -3461,10 +3461,33 @@ The host API additionally caps one serialized container at 64 MiB, each
 container at 1024 blobs and one provider at 1024 committed containers. Blob
 names are bounded to printable ASCII because the reviewed public pages do not
 define a complete blob character set. Container deletion is refused while a
-handle or update is open. There is no guest `XGameSave` registration,
-Connected Storage ABI, Xbox Live identity, cloud synchronization, console save
-format or commercial-title compatibility. See `docs/runtime/save.md`; run the
-suite with `cargo test --locked -p xenora-save`.
+handle or update is open. The loader now binds a partial guest `XGameSave`
+surface from `xgameruntime.dll` to this model: provider lifecycle, containers,
+atomic updates, blob enumeration/read, container enumeration, deletion and quota.
+`ServicesState::set_save_root` selects the bounded host persistence root before
+the first save object. An original compiled x86-64 guest writes `player` and
+`inventory` blobs, a fresh guest instance over the same root reads them back
+byte-for-byte, enumerates containers/blobs through guest callbacks, checks a
+short read buffer, an invalid traversal-like name, a failed mixed update's
+atomic rollback, duplicate update actions, blob deletion and expired handles.
+The async witness covers provider initialization, update submission, quota,
+packed blob reading and container deletion through the offline completion
+helper. Both witnesses pass locally through the ARM64 DBT startup path and the
+x86-64 interpreter entry path. Completed offline `XAsync` operations remain
+bounded by the existing helper's 256-operation process table and its
+payload-size metadata limitation; changing that protocol core is outside this
+slice. There is still no Connected Storage ABI, Xbox Live
+identity, cloud synchronization, console save format, UI or commercial-title
+compatibility. Version-2 snapshots persist display names atomically with blob
+updates while version-1 snapshots remain readable with the stable container
+name as their display string. `xenora run --save-root <directory>` selects the
+host persistence root for a program; without it each process uses a temporary
+namespace. The CLI explicitly opts a program into the synthetic single-library
+Gaming Runtime lifecycle so `XGameRuntimeInitialize` resolves there, while the
+loader's standard registry keeps that lifecycle opt-in. See
+`docs/runtime/save.md`; run the host suite with
+`cargo test --locked -p xenora-save` and the guest witness with
+`cargo test --locked -p xenora-loader --test guest_xgamesave`.
 
 ### Deterministic local user profiles
 
@@ -3476,12 +3499,15 @@ reports fixture locale/region metadata. Handle duplication, user comparison,
 independent closure and directory-wide expiry are race-free, with at most 256
 live handles.
 
-The crate does not implement guest `XUser` registration, Xbox Live network
-authentication, account UI, real Microsoft account identity, tokens or any
-privilege elevation. Those operations fail explicitly. Fixture keys are not
-XUIDs and the built-in `XenoraLocal`/`en-US`/`US` values are deterministic
-synthetic defaults, not host-account facts. See `docs/runtime/profiles.md`;
-run the suite with `cargo test --locked -p xenora-profile`.
+The loader now binds a partial local guest `XUser` surface to this directory:
+`XUserAddAsync`/`Result` for the synthetic default user, stable nonzero
+synthetic IDs and local IDs, gamertag component reads, handle duplication and
+closure. Xbox Live network authentication, account UI, real Microsoft account
+identity, tokens, privileges and real XUIDs remain unsupported; fixture keys
+are not XUIDs and the built-in `XenoraLocal`/`en-US`/`US` values are
+deterministic synthetic defaults, not host-account facts. See
+`docs/runtime/profiles.md`; run the host suite with
+`cargo test --locked -p xenora-profile`.
 
 A persistent local guest profile keeps one bounded display name (default
 `Guest`) plus typed settings and preferences (boolean, `u32`, `u64`, `i64`,
@@ -3579,8 +3605,9 @@ Sources: [XNetworkingGetConnectivityHint](https://learn.microsoft.com/en-us/gami
 `XGameRuntimeInitialize` and `XGameRuntimeUninitialize` services separately
 from standard services. This models one linked library: repeated initialize
 calls succeed without adding references, and teardown releases that library.
-Open GDK queue handles make teardown terminal; future initialization returns
-`E_GAMERUNTIME_UNINITIALIZE_ACTIVEOBJECTS` (0x89240105).
+Open GDK queue handles, live local XUser handles and open XGameSave provider,
+container or update handles make teardown terminal; future initialization
+returns `E_GAMERUNTIME_UNINITIALIZE_ACTIVEOBJECTS` (0x89240105).
 
 Microsoft documents two layers: library initialization is idempotent, while
 the underlying DLL counts references from libraries. Xenora does not load

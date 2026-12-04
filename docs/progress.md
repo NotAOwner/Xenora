@@ -56,6 +56,18 @@ with fences, on a software reference and native Metal. Its shaders are authored
 for Xenora; it translates no console shader and shows nothing about Xbox
 hardware.
 
+## Local XUser and XGameSave persistence
+
+Original compiled x86-64 witnesses now exercise the documented local offline
+subset of `XUser` and `XGameSave` through both the ARM64 dynamic translator and
+the interpreter entry path. One run writes two blobs atomically and a fresh
+guest instance on the same explicit save root rereads them byte-for-byte;
+negative witnesses cover callback cancellation, short buffers, invalid names,
+failed-update rollback, deletion and expired handles. This is local storage
+only: no Xbox Live authentication, cloud synchronization, service UI, real
+XUIDs, authentic console container format or commercial-title compatibility is
+implemented or claimed.
+
 ## Remaining work
 
 See the [current limitations](../README.md#current-limitations) for the outstanding items. The active research steps are: finish the remaining RDNA2 wave execution and mesh stages, translated texture sampling, broader resource binding and synchronization. Close independent claims, status, history and review findings against the current candidates, and verify the [runtime redistribution blockers](licenses.md#runtime-redistribution-review) before closing the redistribution gate (G11).
