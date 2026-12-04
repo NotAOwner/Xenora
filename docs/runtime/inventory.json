@@ -28031,6 +28031,26 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "CreateAudioReverb"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "xaudio2_9.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CreateAudioVolumeMeter"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "xaudio2_9.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "XAudio2Create"
     },
     {
@@ -32181,6 +32201,36 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "AudioEffect.AddRef"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_xaudio2.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "AudioEffect.QueryInterface"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_xaudio2.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "AudioEffect.Release"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_xaudio2.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "AudioPump"
     },
     {
@@ -33367,19 +33417,19 @@
   "summary": {
     "aliases": 1214,
     "api_set_aliases": 994,
-    "canonical_services": 2103,
+    "canonical_services": 2108,
     "data_import_services": 24,
     "duplicate_registrations": 0,
     "implemented": 428,
     "implicit_status_services": 19,
     "libraries": 68,
-    "manual_services": 936,
+    "manual_services": 939,
     "ordinal_aliases": 36,
-    "partial": 1596,
+    "partial": 1601,
     "structural_consistency_findings": 6,
     "stub": 79,
-    "typed_registry_entries": 1167,
-    "typed_services": 1167,
+    "typed_registry_entries": 1169,
+    "typed_services": 1169,
     "wanted_imports": null,
     "wanted_missing": null
   },

@@ -10,7 +10,9 @@ use std::collections::VecDeque;
 
 use crate::buffer::{BufferDesc, Event};
 use crate::consts::{XAUDIO2_END_OF_STREAM, XAUDIO2_LOOP_INFINITE};
+use crate::effects::ChainSlot;
 use crate::engine::EngineId;
+use crate::filter::Filter;
 use crate::format::WaveFormat;
 use crate::hresult::Error;
 use crate::mixer::MixHistory;
@@ -23,6 +25,12 @@ pub(crate) struct Voice {
     pub engine: EngineId,
     pub volume: f32,
     pub requested_volume: f32,
+    /// Channels leaving the effect chain, fixed when the voice is created.
+    pub output_channels: u32,
+    /// The voice filter, present when the voice was created with one.
+    pub filter: Option<Filter>,
+    /// The effect chain, in processing order.
+    pub effects: Vec<ChainSlot>,
     pub channel_volumes: Vec<f32>,
     pub requested_channel_volumes: Vec<f32>,
     pub sends: Vec<Send>,
@@ -37,12 +45,76 @@ impl Voice {
             engine,
             volume: 1.0,
             requested_volume: 1.0,
+            output_channels: channels,
+            filter: None,
+            effects: Vec::new(),
             requested_channel_volumes: channel_volumes.clone(),
             channel_volumes,
             sends: Vec::new(),
             mix_history: MixHistory::default(),
         }
     }
+
+    /// A working copy of the filters and effects, so that a failed render
+    /// leaves their memory untouched. Voices without any have none.
+    pub(crate) fn processing(&self) -> Option<Processing> {
+        if self.filter.is_none()
+            && self.effects.is_empty()
+            && self.sends.iter().all(|send| send.filter.is_none())
+        {
+            return None;
+        }
+        Some(Processing {
+            filter: self.filter.clone(),
+            effects: self.effects.clone(),
+            sends: self.sends.iter().map(|send| send.filter.clone()).collect(),
+        })
+    }
+
+    pub(crate) fn commit_processing(&mut self, processing: Processing) {
+        self.filter = processing.filter;
+        self.effects = processing.effects;
+        for (send, filter) in self.sends.iter_mut().zip(processing.sends) {
+            send.filter = filter;
+        }
+    }
+
+    /// Discards the memory of every filter and effect.
+    pub(crate) fn reset_processing(&mut self) {
+        let filters = self.filter.iter_mut().chain(
+            self.sends
+                .iter_mut()
+                .filter_map(|send| send.filter.as_mut()),
+        );
+        for filter in filters {
+            filter.reset();
+        }
+        for slot in &mut self.effects {
+            slot.reset();
+        }
+    }
+
+    /// Whether processing silence could still change an output or a level.
+    pub(crate) fn has_tail(&self) -> bool {
+        match &self.kind {
+            VoiceKind::Source(source) if !source.started && !source.tails => return false,
+            _ => {}
+        }
+        self.filter.as_ref().is_some_and(Filter::is_ringing)
+            || self
+                .sends
+                .iter()
+                .any(|send| send.filter.as_ref().is_some_and(Filter::is_ringing))
+            || self.effects.iter().any(ChainSlot::is_ringing)
+    }
+}
+
+/// The filters and effects of one voice.
+pub(crate) struct Processing {
+    pub filter: Option<Filter>,
+    pub effects: Vec<ChainSlot>,
+    /// One entry per send, in send order.
+    pub sends: Vec<Option<Filter>>,
 }
 
 /// One output route, including its committed and requested matrix.
@@ -50,6 +122,8 @@ pub(crate) struct Send {
     pub destination: VoiceId,
     pub matrix: Vec<f32>,
     pub requested_matrix: Vec<f32>,
+    /// The output filter, present when the send was created with one.
+    pub filter: Option<Filter>,
 }
 
 /// A handle to a voice.
@@ -120,6 +194,9 @@ pub(crate) struct SourceState {
     pub requested_frequency_ratio: f32,
     /// Whether the voice is playing.
     pub started: bool,
+    /// Whether a stopped voice keeps processing its effects, as Stop with
+    /// XAUDIO2_PLAY_TAILS asks.
+    pub tails: bool,
     /// The number of samples the voice has played since the last stream end.
     pub samples_played: u64,
     /// Fractional progress retained by the synthetic engine clock.

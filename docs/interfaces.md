@@ -2440,7 +2440,10 @@ it from. None of this has been compared with Windows.
 
 `xaudio2_9.dll` exposes bounded XAudio2 engine and voice objects, deferred
 operation sets, source/submix routing, validated linear PCM and Microsoft
-RIFF ADPCM. The scheduled loader reads guest audio through its memory
+RIFF ADPCM. Voices and sends have the documented state variable filters, and
+voice effect chains accept a built-in volume meter and a built-in reverb, both
+original Xenora implementations; XAPOs implemented by a guest are refused.
+The scheduled loader reads guest audio through its memory
 controller, renders 48 kHz stereo, and dispatches guest voice callbacks
 at playback boundaries. The limited WASAPI default render endpoint uses
 local COM activation and joins the same mix. The native `xenora-audio` crate

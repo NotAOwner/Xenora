@@ -114,6 +114,7 @@ mod winsock;
 mod xapu_queue;
 mod xasync;
 pub mod xaudio2;
+mod xaudio2_effects;
 mod xaudio2_engine;
 mod xaudio2_source;
 mod xaudio2_voice;
@@ -6204,6 +6205,28 @@ pub(crate) mod handlers {
             flags,
             processor,
             version,
+        );
+        Ok(result as i32)
+    }
+
+    /// CreateAudioVolumeMeter: the export behind XAudio2CreateVolumeMeter.
+    pub fn create_audio_volume_meter(context: &mut ServiceContext<'_>, apo: u64) -> Outcome<i32> {
+        let result = super::xaudio2_effects::create_effect(
+            context.state,
+            context.memory,
+            apo,
+            xenora_xaudio2::EffectKind::VolumeMeter,
+        );
+        Ok(result as i32)
+    }
+
+    /// CreateAudioReverb: the export behind XAudio2CreateReverb.
+    pub fn create_audio_reverb(context: &mut ServiceContext<'_>, apo: u64) -> Outcome<i32> {
+        let result = super::xaudio2_effects::create_effect(
+            context.state,
+            context.memory,
+            apo,
+            xenora_xaudio2::EffectKind::Reverb,
         );
         Ok(result as i32)
     }

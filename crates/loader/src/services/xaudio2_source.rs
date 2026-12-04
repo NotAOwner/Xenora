@@ -346,7 +346,10 @@ fn prepare_pass(audio: &mut XAudio2, wasapi_started: bool) -> PreparedPass {
             return PreparedPass::empty(u64::from(error.hresult()));
         }
     };
-    if starts.is_empty() && !wasapi_started {
+    let tail = engines
+        .iter()
+        .any(|&engine| audio.runtime.has_effect_tail(engine));
+    if starts.is_empty() && !wasapi_started && !tail {
         // Applying next-pass stops may leave no active source. Close the
         // pass without manufacturing a device quantum or callbacks.
         audio.end_processing_passes(engines);

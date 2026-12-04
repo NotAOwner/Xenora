@@ -3,7 +3,9 @@
 //! Deferred, engine-local operation sets.
 
 use crate::consts::{XAUDIO2_MAX_VOLUME_LEVEL, XAUDIO2_MIN_FREQ_RATIO};
+use crate::effects::{EffectKind, ReverbParameters};
 use crate::engine::EngineId;
+use crate::filter::{Filter, FilterParameters};
 use crate::hresult::Error;
 use crate::runtime::Runtime;
 use crate::voice::{Voice, VoiceId, VoiceKind};
@@ -11,48 +13,80 @@ use crate::voice::{Voice, VoiceId, VoiceKind};
 const MAX_PENDING_OPERATIONS: usize = 4096;
 
 pub(crate) enum Operation {
-    Start(VoiceId, bool),
+    Start(VoiceId),
+    /// The flag keeps the effects processing after the stop.
+    Stop(VoiceId, bool),
     ExitLoop(VoiceId),
     Volume(VoiceId, f32),
     Frequency(VoiceId, f32),
     Channels(VoiceId, Vec<f32>),
     Matrix(VoiceId, VoiceId, Vec<f32>),
+    Filter(VoiceId, FilterParameters),
+    OutputFilter(VoiceId, VoiceId, FilterParameters),
+    EffectEnable(VoiceId, usize, bool),
+    Reverb(VoiceId, usize, Box<ReverbParameters>),
 }
 
 impl Operation {
     fn voice(&self) -> VoiceId {
         match self {
-            Self::Start(voice, _)
+            Self::Start(voice)
+            | Self::Stop(voice, _)
             | Self::ExitLoop(voice)
             | Self::Volume(voice, _)
             | Self::Frequency(voice, _)
             | Self::Channels(voice, _)
-            | Self::Matrix(voice, _, _) => *voice,
+            | Self::Matrix(voice, _, _)
+            | Self::Filter(voice, _)
+            | Self::OutputFilter(voice, _, _)
+            | Self::EffectEnable(voice, _, _)
+            | Self::Reverb(voice, _, _) => *voice,
         }
     }
 
     pub(crate) fn references(&self, voice: VoiceId) -> bool {
         self.voice() == voice
-            || matches!(self, Self::Matrix(_, destination, _) if *destination == voice)
+            || matches!(
+                self,
+                Self::Matrix(_, destination, _) | Self::OutputFilter(_, destination, _)
+                    if *destination == voice
+            )
     }
 
-    pub(crate) fn is_matrix_for(&self, voice: VoiceId) -> bool {
-        matches!(self, Self::Matrix(from, _, _) if *from == voice)
+    /// Whether the operation names one of the current sends of a voice.
+    pub(crate) fn is_send_setting_for(&self, voice: VoiceId) -> bool {
+        matches!(self, Self::Matrix(from, _, _) | Self::OutputFilter(from, _, _) if *from == voice)
+    }
+
+    /// Whether the operation names an entry of the effect chain of a voice.
+    pub(crate) fn is_effect_for(&self, voice: VoiceId) -> bool {
+        matches!(
+            self,
+            Self::EffectEnable(from, _, _) | Self::Reverb(from, _, _) if *from == voice
+        )
     }
 
     fn callback_immediate(&self) -> bool {
         // OnBufferStart documents synchronous volume/pitch changes. Model
-        // channel and send volume controls the same way. Source Start,
-        // Stop and ExitLoop are deferred to the following processing pass.
+        // channel and send volume controls the same way. The effect methods
+        // document the same for their settings. Source Start, Stop,
+        // ExitLoop and the filters wait for the following processing pass.
         matches!(
             self,
-            Self::Volume(..) | Self::Frequency(..) | Self::Channels(..) | Self::Matrix(..)
+            Self::Volume(..)
+                | Self::Frequency(..)
+                | Self::Channels(..)
+                | Self::Matrix(..)
+                | Self::EffectEnable(..)
+                | Self::Reverb(..)
         )
     }
 
     fn validate(&self, state: &Voice) -> Result<(), Error> {
         match self {
-            Self::Start(..) | Self::ExitLoop(..) if !matches!(state.kind, VoiceKind::Source(_)) => {
+            Self::Start(..) | Self::Stop(..) | Self::ExitLoop(..)
+                if !matches!(state.kind, VoiceKind::Source(_)) =>
+            {
                 Err(Error::InvalidCall("the voice is not a source voice"))
             }
             Self::Frequency(_, ratio) => {
@@ -94,6 +128,44 @@ impl Operation {
                 }
                 validate_gains(matrix)
             }
+            Self::Filter(_, parameters) => {
+                if state.filter.is_none() {
+                    return Err(Error::InvalidCall("the voice has no filter"));
+                }
+                parameters.validate()
+            }
+            Self::OutputFilter(_, destination, parameters) => {
+                if !state
+                    .sends
+                    .iter()
+                    .any(|send| send.destination == *destination && send.filter.is_some())
+                {
+                    return Err(Error::InvalidCall("the send has no filter"));
+                }
+                parameters.validate()
+            }
+            Self::EffectEnable(_, index, enabled) => {
+                let slot = state
+                    .effects
+                    .get(*index)
+                    .ok_or(Error::InvalidCall("the effect index is out of range"))?;
+                if !enabled && slot.input != slot.output {
+                    return Err(Error::InvalidCall(
+                        "an effect that changes the channel count cannot be disabled",
+                    ));
+                }
+                Ok(())
+            }
+            Self::Reverb(_, index, parameters) => {
+                if !state
+                    .effects
+                    .get(*index)
+                    .is_some_and(|slot| slot.kind == EffectKind::Reverb)
+                {
+                    return Err(Error::InvalidCall("no reverb at this effect index"));
+                }
+                parameters.validate()
+            }
             _ => Ok(()),
         }
     }
@@ -120,9 +192,19 @@ impl Operation {
 
     fn apply(&self, state: &mut Voice) {
         match self {
-            Self::Start(_, started) => {
+            Self::Start(_) => {
                 if let VoiceKind::Source(source) = &mut state.kind {
-                    source.started = *started;
+                    source.started = true;
+                    source.tails = false;
+                }
+            }
+            Self::Stop(_, tails) => {
+                if let VoiceKind::Source(source) = &mut state.kind {
+                    source.started = false;
+                    source.tails = *tails;
+                    if !tails {
+                        state.reset_processing();
+                    }
                 }
             }
             Self::ExitLoop(_) => {
@@ -149,8 +231,31 @@ impl Operation {
                 .expect("validated send")
                 .matrix
                 .clone_from(matrix),
+            Self::Filter(_, parameters) => {
+                set_filter(state.filter.as_mut(), *parameters);
+            }
+            Self::OutputFilter(_, destination, parameters) => {
+                let send = state
+                    .sends
+                    .iter_mut()
+                    .find(|send| send.destination == *destination)
+                    .expect("validated send");
+                set_filter(send.filter.as_mut(), *parameters);
+            }
+            Self::EffectEnable(_, index, enabled) => {
+                let slot = &mut state.effects[*index];
+                slot.enabled = *enabled;
+                if !enabled {
+                    slot.reset();
+                }
+            }
+            Self::Reverb(_, index, parameters) => state.effects[*index].parameters = **parameters,
         }
     }
+}
+
+fn set_filter(filter: Option<&mut Filter>, parameters: FilterParameters) {
+    filter.expect("validated filter").parameters = parameters;
 }
 
 fn validate_gains(values: &[f32]) -> Result<(), Error> {
@@ -264,6 +369,7 @@ impl Runtime {
             .expect("validated engine");
         let operations = std::mem::take(&mut state.next_pass);
         state.processing_pass = true;
+        state.pass_serial = state.pass_serial.wrapping_add(1);
         for operation in operations {
             operation.apply(self.voice_mut(operation.voice()).expect("validated voice"));
         }
@@ -299,12 +405,14 @@ impl Runtime {
             return Err(Error::InvalidCall("the voice is not a source voice"));
         };
         source.started = false;
+        source.tails = false;
+        state.reset_processing();
         let engine = self
             .engines
             .get_mut(engine.slot(), engine.generation())
             .expect("live voice engine");
         let pending_start =
-            |operation: &Operation| matches!(operation, Operation::Start(id, true) if *id == voice);
+            |operation: &Operation| matches!(operation, Operation::Start(id) if *id == voice);
         engine
             .pending
             .retain(|(_, operation)| !pending_start(operation));
@@ -326,7 +434,7 @@ impl Runtime {
         Ok(state.clock_running
             && state.pending.iter().any(|(set, operation)| {
                 (operation_set == 0 || *set == operation_set)
-                    && matches!(operation, Operation::Start(_, true))
+                    && matches!(operation, Operation::Start(_))
             }))
     }
 
@@ -397,6 +505,58 @@ impl Runtime {
         Ok(())
     }
 
+    /// Changes the filter of a source or submix voice that was created with
+    /// one, immediately or as part of an operation set.
+    pub fn set_filter_parameters(
+        &mut self,
+        voice: VoiceId,
+        parameters: FilterParameters,
+        operation_set: u32,
+    ) -> Result<(), Error> {
+        self.schedule(Operation::Filter(voice, parameters), operation_set)
+    }
+
+    /// The committed settings of a voice filter.
+    pub fn filter_parameters(&self, voice: VoiceId) -> Result<FilterParameters, Error> {
+        self.voice(voice)?
+            .filter
+            .as_ref()
+            .map(|filter| filter.parameters)
+            .ok_or(Error::InvalidCall("the voice has no filter"))
+    }
+
+    /// Changes the filter of one send that was created with one. Without a
+    /// destination the voice must have exactly one send.
+    pub fn set_output_filter_parameters(
+        &mut self,
+        voice: VoiceId,
+        destination: Option<VoiceId>,
+        parameters: FilterParameters,
+        operation_set: u32,
+    ) -> Result<(), Error> {
+        let destination = self.matrix_destination(voice, destination)?;
+        self.schedule(
+            Operation::OutputFilter(voice, destination, parameters),
+            operation_set,
+        )
+    }
+
+    /// The committed settings of one output filter.
+    pub fn output_filter_parameters(
+        &self,
+        voice: VoiceId,
+        destination: Option<VoiceId>,
+    ) -> Result<FilterParameters, Error> {
+        let destination = self.matrix_destination(voice, destination)?;
+        self.voice(voice)?
+            .sends
+            .iter()
+            .find(|send| send.destination == destination)
+            .and_then(|send| send.filter.as_ref())
+            .map(|filter| filter.parameters)
+            .ok_or(Error::InvalidCall("the send has no filter"))
+    }
+
     /// Updates the source or submix channel gains, immediately or as a batch.
     pub fn set_channel_volumes(
         &mut self,
@@ -438,7 +598,7 @@ impl Runtime {
         operation_set: u32,
     ) -> Result<(), Error> {
         let destination = self.matrix_destination(voice, destination)?;
-        if source_channels != self.voice_format(voice)?.0
+        if source_channels != self.voice_output_channels(voice)?
             || destination_channels != self.voice_format(destination)?.0
             || source_channels
                 .checked_mul(destination_channels)
@@ -464,7 +624,7 @@ impl Runtime {
         destination_channels: u32,
     ) -> Result<&[f32], Error> {
         let destination = self.matrix_destination(voice, destination)?;
-        if source_channels != self.voice_format(voice)?.0
+        if source_channels != self.voice_output_channels(voice)?
             || destination_channels != self.voice_format(destination)?.0
         {
             return Err(Error::InvalidArg(

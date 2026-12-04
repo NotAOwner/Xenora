@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1167 |
+| Services with a declared ABI | 1169 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1152 |
-| Unique handler implementations | 1074 |
+| Generated adapters | 1154 |
+| Unique handler implementations | 1076 |
 | Implemented | 299 |
-| Partial | 862 |
+| Partial | 864 |
 | Stub | 6 |
-| Conformance-tested through guest dispatch | 1167 |
+| Conformance-tested through guest dispatch | 1169 |
 | API-set aliases (not services) | 965 |
 | Independently accepted | 0 |
 
@@ -325,6 +325,8 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `libstdc++-6.dll!__cxa_guard_release` | `(guard: ptr) -> void` | partial | stops the guest for a guard the calling thread did not acquire |
 | `libstdc++-6.dll!__cxa_guard_abort` | `(guard: ptr) -> void` | partial | stops the guest for a guard the calling thread did not acquire |
 | `xaudio2_9.dll!XAudio2Create` | `(ppv: ptr, flags: u32, processor: u32) -> i32` | partial | E_POINTER for a null or an unwritable out pointer; E_NOTIMPL for a nonzero flag; the out pointer is set to null before a call that fails |
+| `xaudio2_9.dll!CreateAudioVolumeMeter` | `(apo: ptr) -> i32` | partial | E_POINTER for a null or an unwritable out pointer; E_OUTOFMEMORY at the effect limit; the out pointer is set to null before a call that fails |
+| `xaudio2_9.dll!CreateAudioReverb` | `(apo: ptr) -> i32` | partial | E_POINTER for a null or an unwritable out pointer; E_OUTOFMEMORY at the effect limit; the out pointer is set to null before a call that fails |
 | `xaudio2_9.dll!XAudio2CreateWithVersionInfo` | `(ppv: ptr, flags: u32, processor: u32, version: u32) -> i32` | partial | E_POINTER for a null or an unwritable out pointer; E_NOTIMPL for a nonzero flag; the version argument is accepted and recorded; the out pointer is set to null before a call that fails |
 | `msvcrt.dll!__argc` | `variable` | partial | never called |
 | `msvcrt.dll!__argv` | `variable` | partial | never called |
