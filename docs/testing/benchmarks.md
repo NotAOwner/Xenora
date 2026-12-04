@@ -396,3 +396,31 @@ sample counts, the validation environment, block, tiled and linear byte counts,
 min/median/p95 and throughput.
 Current numbers and the per-call GPU overhead limitation are recorded in
 [`docs/interfaces.md`](../interfaces.md#local-memory-path-and-detiling-observations).
+
+## Sustained memory-pressure and recovery benchmark
+
+`benchmarks/benches/memory_pressure.rs` runs a bounded synthetic workload in
+two identical cycles to show that released guest and Metal memory is recycled
+rather than compounding. It never tries to exhaust system memory: the fixed
+budget is 16 guest regions of 8 MiB (128 MiB) and 16 unified-memory Metal
+buffers of 4 MiB (64 MiB), and the first allocation failure aborts the run.
+
+```sh
+MTL_DEBUG_LAYER=0 MTL_SHADER_VALIDATION=0 \
+    cargo bench --locked -p xenora-benchmarks --bench memory_pressure
+```
+
+| Phase | Measurement |
+| --- | --- |
+| baseline | process physical footprint after a warm-up allocation and release |
+| cycle 1 | footprint with the full budget live; every guest and Metal payload is written and re-derived before sampling |
+| after release | footprint once both allocations are dropped; macOS may keep freed pages resident, so this is not by itself a recovery claim |
+| cycle 2 | the same budget allocated and verified again; a recycled allocator reaches the same plateau instead of growing by another budget |
+| final | footprint after the second release |
+
+The footprint comes from the public `proc_pid_rusage` physical-footprint field;
+the guest and Metal byte counts are the benchmark's exact allocation sizes,
+not device-wide totals. Output records the device, budgets, sample count
+(seven samples per phase with a bounded settle), per-cycle allocate+fill times,
+min/median/peak footprints and the cycle-two delta. The benchmark-owned
+payloads are deterministic and verified twice, so a mismatch aborts the run.

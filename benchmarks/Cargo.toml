@@ -21,6 +21,7 @@ xenora-metal = { path = "../crates/metal" }
 [dev-dependencies]
 xenora-frame = { path = "../crates/frame" }
 xenora-isa = { path = "../crates/isa" }
+xenora-loader = { path = "../crates/loader" }
 
 [[bench]]
 name = "gfx1030_identify"
@@ -36,4 +37,8 @@ harness = false
 
 [[bench]]
 name = "memory_compare"
+harness = false
+
+[[bench]]
+name = "memory_pressure"
 harness = false
