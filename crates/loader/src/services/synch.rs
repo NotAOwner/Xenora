@@ -907,6 +907,78 @@ pub(super) fn wake_by_address(state: &ServicesState, address: u64, all: bool) {
     state.wake_address(address, all);
 }
 
+/// The Microsoft STL x64 atomic-wait satellite forwards its direct operations
+/// to the Win32 address waits. The public implementation is the behavior
+/// reference (Microsoft STL `stl/src/atomic_wait.cpp`, Apache-2.0 WITH
+/// LLVM-exception); these bindings are original and share the guest queue, so
+/// Win32 and STL callers wake each other.
+pub(super) fn std_atomic_wait_direct(
+    state: &ServicesState,
+    memory: &mut GuestMemory,
+    teb: u64,
+    storage: u64,
+    comparand: u64,
+    size: u64,
+    remaining_timeout: u32,
+) -> Result<bool, ExitReason> {
+    wait_on_address(
+        state,
+        memory,
+        teb,
+        storage,
+        comparand,
+        size,
+        remaining_timeout,
+    )
+}
+
+/// `__std_atomic_notify_one_direct` forwards to `WakeByAddressSingle`.
+pub(super) fn std_atomic_notify_one_direct(state: &ServicesState, storage: u64) {
+    wake_by_address(state, storage, false);
+}
+
+/// `__std_atomic_notify_all_direct` forwards to `WakeByAddressAll`.
+pub(super) fn std_atomic_notify_all_direct(state: &ServicesState, storage: u64) {
+    wake_by_address(state, storage, true);
+}
+
+/// `__std_execution_wait_on_uchar` is the Parallel STL wrapper: an infinite
+/// one-byte wait whose comparand arrives by value. It parks in the same queue
+/// as `WaitOnAddress`, but compares the byte itself rather than reading a
+/// guest comparand pointer.
+pub(super) fn std_execution_wait_on_uchar(
+    state: &ServicesState,
+    memory: &mut GuestMemory,
+    teb: u64,
+    address: u64,
+    compare: u32,
+) -> Result<(), ExitReason> {
+    if let Some(result) = resume_address_wait(state, teb) {
+        return result.map(|_| ());
+    }
+    let value = memory.read_u8(address).map_err(fault)?;
+    if value != compare as u8 {
+        return Ok(());
+    }
+    if !state.hooks.is_attached() {
+        return state.fail(teb, ERROR_NOT_SUPPORTED, ());
+    }
+    let mut table = state.threads.lock().expect("guest thread table");
+    let pending = AddressWait {
+        address,
+        deadline: None,
+        ticket: table.ticket(),
+        woken: false,
+    };
+    table.waits.insert(teb, Pending::Address(pending));
+    Err(ExitReason::GuestBlocked)
+}
+
+/// `__std_execution_wake_by_address_all` forwards to `WakeByAddressAll`.
+pub(super) fn std_execution_wake_by_address_all(state: &ServicesState, address: u64) {
+    wake_by_address(state, address, true);
+}
+
 fn resume_address_wait(state: &ServicesState, teb: u64) -> Option<Result<u64, ExitReason>> {
     let mut table = state.threads.lock().expect("guest thread table");
     let Some(Pending::Address(wait)) = table.waits.get(&teb) else {

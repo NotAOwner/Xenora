@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1162 |
+| Services with a declared ABI | 1167 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1147 |
-| Unique handler implementations | 1069 |
-| Implemented | 296 |
-| Partial | 860 |
+| Generated adapters | 1152 |
+| Unique handler implementations | 1074 |
+| Implemented | 299 |
+| Partial | 862 |
 | Stub | 6 |
-| Conformance-tested through guest dispatch | 1162 |
+| Conformance-tested through guest dispatch | 1167 |
 | API-set aliases (not services) | 965 |
 | Independently accepted | 0 |
 
@@ -524,6 +524,11 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!WaitOnAddress` | `(address: ptr, compare: ptr, size: u64, timeout: u32) -> bool32` | partial | FALSE with ERROR_INVALID_PARAMETER for a width outside 1, 2, 4 or 8; FALSE with ERROR_TIMEOUT when the deadline expires; FALSE with ERROR_NOT_SUPPORTED when no scheduler is attached |
 | `kernel32.dll!WakeByAddressSingle` | `(address: ptr) -> void` | partial | never; waking an address nobody waits on is a documented no-op |
 | `kernel32.dll!WakeByAddressAll` | `(address: ptr) -> void` | partial | never; waking an address nobody waits on is a documented no-op |
+| `msvcp140_atomic_wait.dll!__std_atomic_wait_direct` | `(storage: ptr, comparand: ptr, size: u64, remaining_timeout: u32) -> bool32` | partial | forwards the Win32 address wait: FALSE with ERROR_INVALID_PARAMETER for a width outside 1, 2, 4 or 8, FALSE with ERROR_TIMEOUT when the deadline expires, FALSE with ERROR_NOT_SUPPORTED when no scheduler is attached, and a memory fault for an unreadable comparand |
+| `msvcp140_atomic_wait.dll!__std_atomic_notify_one_direct` | `(storage: ptr) -> void` | implemented | never; waking an address nobody waits on is a documented no-op |
+| `msvcp140_atomic_wait.dll!__std_atomic_notify_all_direct` | `(storage: ptr) -> void` | implemented | never; waking an address nobody waits on is a documented no-op |
+| `msvcp140_atomic_wait.dll!__std_execution_wait_on_uchar` | `(address: ptr, compare: u32) -> void` | partial | a memory fault for an unreadable address and ERROR_NOT_SUPPORTED when a blocking wait has no scheduler; only the low byte of the by-value comparand is used |
+| `msvcp140_atomic_wait.dll!__std_execution_wake_by_address_all` | `(address: ptr) -> void` | implemented | never; waking an address nobody waits on is a documented no-op |
 | `kernel32.dll!CreateSemaphoreA` | `(attributes: ptr, count: i32, maximum: i32, name: ptr) -> u64` | partial | 0 with ERROR_NOT_SUPPORTED for security attributes or access bits beyond the semaphore set, and with ERROR_INVALID_PARAMETER for a negative count, a non-positive maximum or a count above the maximum, exactly as documented |
 | `kernel32.dll!CreateSemaphoreW` | `(attributes: ptr, count: i32, maximum: i32, name: ptr) -> u64` | partial | 0 with ERROR_NOT_SUPPORTED for security attributes or access bits beyond the semaphore set, and with ERROR_INVALID_PARAMETER for a negative count, a non-positive maximum or a count above the maximum, exactly as documented |
 | `kernel32.dll!CreateSemaphoreExA` | `(attributes: ptr, count: i32, maximum: i32, name: ptr, flags: u64, access: u64) -> u64` | partial | 0 with ERROR_INVALID_PARAMETER for nonzero flags and ERROR_NOT_SUPPORTED for security attributes or access bits beyond the semaphore set exactly as documented |

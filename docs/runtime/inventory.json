@@ -22119,6 +22119,36 @@
       "kind": "name",
       "library": "msvcp140_atomic_wait.dll",
       "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "__std_atomic_notify_all_direct"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "msvcp140_atomic_wait.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "__std_atomic_notify_one_direct"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "msvcp140_atomic_wait.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "__std_atomic_wait_direct"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "msvcp140_atomic_wait.dll",
+      "source": "typed",
       "status": "partial",
       "status_explicit": true,
       "symbol": "__std_atomic_wait_get_deadline"
@@ -22162,6 +22192,26 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "__std_create_threadpool_work"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "msvcp140_atomic_wait.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "__std_execution_wait_on_uchar"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "msvcp140_atomic_wait.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "__std_execution_wake_by_address_all"
     },
     {
       "data_import": false,
@@ -33317,19 +33367,19 @@
   "summary": {
     "aliases": 1214,
     "api_set_aliases": 994,
-    "canonical_services": 2098,
+    "canonical_services": 2103,
     "data_import_services": 24,
     "duplicate_registrations": 0,
-    "implemented": 425,
+    "implemented": 428,
     "implicit_status_services": 19,
     "libraries": 68,
     "manual_services": 936,
     "ordinal_aliases": 36,
-    "partial": 1594,
+    "partial": 1596,
     "structural_consistency_findings": 6,
     "stub": 79,
-    "typed_registry_entries": 1162,
-    "typed_services": 1162,
+    "typed_registry_entries": 1167,
+    "typed_services": 1167,
     "wanted_imports": null,
     "wanted_missing": null
   },

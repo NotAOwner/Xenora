@@ -4321,6 +4321,41 @@ service kernel32.dll WakeByAddressAll(address: ptr) -> void
     fails never; waking an address nobody waits on is a documented no-op
     ref synchapi.h WakeByAddressAll
     test guest_address_wait::compiled_guest_waits_and_wakes_under_the_scheduler
+service msvcp140_atomic_wait.dll __std_atomic_wait_direct(storage: ptr, comparand: ptr, size: u64, remaining_timeout: u32) -> bool32
+    handler std_atomic_wait_direct
+    status partial
+    fails forwards the Win32 address wait: FALSE with ERROR_INVALID_PARAMETER for a width outside 1, 2, 4 or 8, FALSE with ERROR_TIMEOUT when the deadline expires, FALSE with ERROR_NOT_SUPPORTED when no scheduler is attached, and a memory fault for an unreadable comparand
+    ref https://github.com/microsoft/STL/blob/0cabaf3c7e0a73fe3040aabce40cd8833e80392b/stl/src/atomic_wait.cpp
+    test guest_atomic_wait_direct::compiled_guest_mixes_win32_and_stl_address_waits
+
+service msvcp140_atomic_wait.dll __std_atomic_notify_one_direct(storage: ptr) -> void
+    handler std_atomic_notify_one_direct
+    status implemented
+    fails never; waking an address nobody waits on is a documented no-op
+    ref https://github.com/microsoft/STL/blob/0cabaf3c7e0a73fe3040aabce40cd8833e80392b/stl/src/atomic_wait.cpp
+    test guest_atomic_wait_direct::compiled_guest_mixes_win32_and_stl_address_waits
+
+service msvcp140_atomic_wait.dll __std_atomic_notify_all_direct(storage: ptr) -> void
+    handler std_atomic_notify_all_direct
+    status implemented
+    fails never; waking an address nobody waits on is a documented no-op
+    ref https://github.com/microsoft/STL/blob/0cabaf3c7e0a73fe3040aabce40cd8833e80392b/stl/src/atomic_wait.cpp
+    test guest_atomic_wait_direct::compiled_guest_mixes_win32_and_stl_address_waits
+
+service msvcp140_atomic_wait.dll __std_execution_wait_on_uchar(address: ptr, compare: u32) -> void
+    handler std_execution_wait_on_uchar
+    status partial
+    fails a memory fault for an unreadable address and ERROR_NOT_SUPPORTED when a blocking wait has no scheduler; only the low byte of the by-value comparand is used
+    ref https://github.com/microsoft/STL/blob/0cabaf3c7e0a73fe3040aabce40cd8833e80392b/stl/src/parallel_algorithms.cpp
+    test guest_atomic_wait_direct::compiled_guest_mixes_win32_and_stl_address_waits
+
+service msvcp140_atomic_wait.dll __std_execution_wake_by_address_all(address: ptr) -> void
+    handler std_execution_wake_by_address_all
+    status implemented
+    fails never; waking an address nobody waits on is a documented no-op
+    ref https://github.com/microsoft/STL/blob/0cabaf3c7e0a73fe3040aabce40cd8833e80392b/stl/src/parallel_algorithms.cpp
+    test guest_atomic_wait_direct::compiled_guest_mixes_win32_and_stl_address_waits
+
 # The spawn family. A spawn creates another process, and the machine is one
 # process: there is no loader for a child and no kernel to schedule it, so
 # the child runs synchronously inside the call. Only the program's own image

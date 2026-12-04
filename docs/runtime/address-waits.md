@@ -31,3 +31,31 @@ builds the original C guest with native Clang and LLD, then runs it through
 the ARM64 translator with the mock clock at several scheduler quanta. The
 guest checks FIFO wake selection, address isolation, suspension, timeouts
 and successful worker joins.
+
+## Microsoft STL atomic-wait satellite
+
+The five exports of the Microsoft STL x64 atomic-wait satellite
+(`msvcp140_atomic_wait.dll`) are bound for hosted PE programs:
+
+- `__std_atomic_wait_direct`, `__std_atomic_notify_one_direct` and
+  `__std_atomic_notify_all_direct` forward to the Win32 waits above, exactly
+  as the public STL implementation does. A return value of zero states a
+  timeout or refusal, and the last error carries `ERROR_TIMEOUT`,
+  `ERROR_INVALID_PARAMETER` or `ERROR_NOT_SUPPORTED`.
+- `__std_execution_wait_on_uchar` is the Parallel STL wrapper: an infinite
+  one-byte wait whose comparand arrives by value. It reads the byte, returns
+  at once when it differs, and otherwise parks in the same address queue.
+- `__std_execution_wake_by_address_all` forwards to `WakeByAddressAll`.
+
+Both families share one queue, so a Win32 waiter can be woken by an STL
+notify and the reverse. The by-value comparand means the execution wrapper
+never reads a guest comparand pointer. The indirect comparator protocol
+(`__std_atomic_wait_indirect` and its callback) and the other satellite
+exports remain unbound.
+
+On Apple Silicon, `cargo test --locked -p xenora-loader --test
+guest_atomic_wait_direct` builds the original C guest with native Clang and
+LLD and runs it at scheduler quanta 1, 64 and 1024. The guest mixes both
+families, exercises an immediate mismatch, a timeout, a no-scheduler
+refusal and an unrelated-address control, and checks an exact mock-clock
+total and handle closure.
