@@ -3105,13 +3105,13 @@ that every backend performs every check in the same place.
   vertex holds a `float4` position plus, for a textured draw, a `float4`
   texture coordinate; sampling is point filtering with clamp addressing.
   Render targets are `R8G8B8A8_UNORM`;
-  sampled textures are `R8G8B8A8_UNORM` or `BC1_UNORM`. Both are at most 64
+  sampled textures are `R8G8B8A8_UNORM` or `BC1_UNORM`. Both are at most 512
   texels per side, and BC1 dimensions must be multiples of four. Viewports
   accept dimensions from 1 through 4096. Shader-visible descriptor heaps hold
   1 through 64 descriptors, with a 32-byte handle increment. Root signatures
   consist of exactly one shader-resource-view table at `t0` and one sampler
-  table at `s0`; constant buffers, unordered-access views, render-target
-  views, depth views, upload heaps and readback heaps are not exposed.
+  table at `s0`. A bounded translated-RDNA2 pipeline path additionally exposes one direct root `b0` constant-buffer view and one `D32_FLOAT` depth target for a complete indexed draw executed in one pass; unordered-access views, render-target
+  views, stencil views, upload heaps and readback heaps are not exposed.
 - At most 16 timeline fences are live in one graphics context and eight
   distinct fences may be pending on one queue. A host wait is bounded to one
   second and reports a timeout with the completed value when the target is not

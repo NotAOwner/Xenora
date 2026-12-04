@@ -13,12 +13,15 @@ use xenora_loader::graphics::{
     D3D12_TEXTURE_ADDRESS_MODE_BORDER, D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
     D3D12_TEXTURE_ADDRESS_MODE_MIRROR, D3D12_TEXTURE_ADDRESS_MODE_MIRROR_ONCE,
     D3D12_TEXTURE_ADDRESS_MODE_WRAP, FenceOperation, GraphicsBackendId, GraphicsError, NativeFence,
-    SamplerDesc as GuestSamplerDesc, TextureFormat, TexturedDraw,
+    SamplerDesc as GuestSamplerDesc, TextureFormat, TexturedDraw, TranslatedDraw,
 };
-use xenora_metal::NativeCompute;
 use xenora_metal::frame::MetalFrameBackend;
 use xenora_metal::sampler::MetalSampler;
 use xenora_metal::texture_pipeline::{MetalRgba8Texture, Rgba8MipLevel, Rgba8TextureDesc};
+use xenora_metal::{
+    DepthCompare, IndexBuffer, NativeCompute, TranslatedConstantBuffer, TranslatedDepth,
+    TranslatedIndexedScene,
+};
 use xenora_shader::{Architecture, PIXEL_ENTRY_POINT, VERTEX_ENTRY_POINT, compile_graphics};
 use xenora_texture::{AddressMode, Bc1Upload, Bc1UploadDesc, BorderColor, SamplerDesc};
 
@@ -139,6 +142,8 @@ fn install_metal_backend(
             render_sampled(&sampled_gpu, &sampled_msl, draw).map(|pixels| (pixels, None))
         })
     });
+    let translated_gpu = Arc::clone(&gpu);
+    graphics.set_metal_translated_backend(move |draw| render_translated(&translated_gpu, draw));
     Ok(())
 }
 
@@ -230,6 +235,74 @@ fn render_sampled(
             .map_err(backend_error)
         }
     }
+}
+
+/// Submit one complete translated indexed draw through the production Metal device.
+fn render_translated(
+    gpu: &NativeCompute,
+    draw: &TranslatedDraw<'_>,
+) -> Result<xenora_loader::graphics::TranslatedDrawOutput, GraphicsError> {
+    let texture = draw
+        .texture
+        .map(|view| {
+            let desc = Rgba8TextureDesc::new(view.width as usize, view.height as usize, 1)
+                .map_err(backend_error)?;
+            let level =
+                Rgba8MipLevel::new_packed(0, view.width as usize, view.height as usize, view.bytes);
+            MetalRgba8Texture::upload(gpu.device(), desc, &[level]).map_err(backend_error)
+        })
+        .transpose()?;
+    let sampler =
+        MetalSampler::new(gpu.device(), SamplerDesc::nearest_clamp()).map_err(backend_error)?;
+    let texture_binding = texture.as_ref().map(|texture| (texture, &sampler));
+    let constants = draw.constant_buffer.map(|bytes| {
+        [
+            TranslatedConstantBuffer { slot: 0, bytes },
+            TranslatedConstantBuffer { slot: 0, bytes },
+        ]
+    });
+    let (vertex_constants, fragment_constants) = if let Some(constants) = &constants {
+        (&constants[..1], &constants[1..])
+    } else {
+        (&[][..], &[][..])
+    };
+    let indices = match (draw.indices16, draw.indices32) {
+        (Some(indices), None) => IndexBuffer::U16(indices),
+        (None, Some(indices)) => IndexBuffer::U32(indices),
+        _ => {
+            return Err(GraphicsError::InvalidDescriptor);
+        }
+    };
+    let output = gpu
+        .render_translated_indexed(&TranslatedIndexedScene {
+            source: draw.msl,
+            entries: [VERTEX_ENTRY_POINT, PIXEL_ENTRY_POINT],
+            extent: draw.extent,
+            clear_color: draw.clear_color,
+            positions: draw.positions,
+            attributes: draw.attributes,
+            indices,
+            start_index: draw.start_index,
+            index_count: draw.index_count,
+            base_vertex: draw.base_vertex,
+            texture: texture_binding,
+            vertex_constants,
+            fragment_constants,
+            depth: draw.depth.map(|(clear, test, write)| TranslatedDepth {
+                clear,
+                compare: if test {
+                    DepthCompare::Less
+                } else {
+                    DepthCompare::Always
+                },
+                write,
+            }),
+        })
+        .map_err(backend_error)?;
+    Ok(xenora_loader::graphics::TranslatedDrawOutput {
+        color: output.color,
+        depth: output.depth,
+    })
 }
 
 fn backend_error(error: impl std::fmt::Display) -> GraphicsError {
