@@ -625,16 +625,135 @@ fn read_graphics_scalar(
     }
 }
 
+fn graphics_scalar_pair_indices(register: u8) -> Result<(usize, usize), &'static str> {
+    if !register.is_multiple_of(2) {
+        return Err("graphics wide scalar source must be an even SGPR pair");
+    }
+    Ok((scalar_index(register)?, scalar_index(register + 1)?))
+}
+
 fn read_graphics_scalar_pair(
     scalars: &[Option<u32>; GRAPHICS_SGPRS],
     register: u8,
 ) -> Result<u64, &'static str> {
-    if !register.is_multiple_of(2) {
-        return Err("graphics wide scalar source must be an even SGPR pair");
-    }
-    let low = read_graphics_scalar(scalars, ScalarSource::Register(register))?;
-    let high = read_graphics_scalar(scalars, ScalarSource::Register(register + 1))?;
+    let (low, high) = graphics_scalar_pair_indices(register)?;
+    let low = scalars[low].ok_or("graphics scalar source is uninitialized")?;
+    let high = scalars[high].ok_or("graphics scalar source is uninitialized")?;
     Ok(u64::from(low) | (u64::from(high) << 32))
+}
+
+// A branch may skip or revisit scalar instructions whose operand shapes are
+// valid for this stage. Initialization is checked along the executed path.
+// In particular, scalar instructions that touch EXEC and any vector operation
+// are outside these regions, even if the corresponding edge is never taken.
+fn verify_scalar_branch_region(instruction: Instruction) -> Result<(), &'static str> {
+    let source = |source| match source {
+        ScalarSource::Register(register) => scalar_index(register).map(|_| ()),
+        ScalarSource::Immediate(_) => Ok(()),
+    };
+    let pair = |source| match source {
+        ScalarSource::Register(register) => graphics_scalar_pair_indices(register).map(|_| ()),
+        ScalarSource::Immediate(_) => Err("graphics wide scalar comparison requires SGPR pairs"),
+    };
+    match instruction {
+        Instruction::ScalarUnary { op, dst, src } if !op.writes_exec() => {
+            scalar_index(dst)?;
+            source(src)?;
+        }
+        Instruction::ScalarAlu {
+            dst, src0, src1, ..
+        } => {
+            scalar_index(dst)?;
+            source(src0)?;
+            source(src1)?;
+        }
+        Instruction::ScalarCompare { op, src0, src1 } => {
+            if op.width() == 64 {
+                pair(src0)?;
+                pair(src1)?;
+            } else {
+                source(src0)?;
+                source(src1)?;
+            }
+        }
+        Instruction::ScalarBitTest { op, src0, src1 } => {
+            if op.width() == 64 {
+                graphics_scalar_pair_indices(src0)?;
+            } else {
+                scalar_index(src0)?;
+            }
+            scalar_index(src1)?;
+        }
+        Instruction::ScalarImmediateCompare { src, .. } => {
+            scalar_index(src)?;
+        }
+        Instruction::ScalarImmediate { dst, .. } => {
+            scalar_index(dst)?;
+        }
+        Instruction::Branch { .. } | Instruction::BranchSccZero { .. } => {}
+        _ => return Err("graphics branch crosses an unsupported non-scalar instruction"),
+    }
+    Ok(())
+}
+
+fn graphics_branch_targets(
+    decoded: &[DecodedInstruction],
+) -> Result<Vec<Option<usize>>, CompileError> {
+    let export_start = decoded
+        .iter()
+        .position(|value| matches!(value.instruction, Instruction::Export { .. }))
+        .unwrap_or(decoded.len());
+    let mut targets = vec![None; decoded.len()];
+    for (index, instruction) in decoded.iter().enumerate() {
+        let Some(target) = instruction.branch_target() else {
+            continue;
+        };
+        let error = |reason| CompileError::Verify {
+            offset: instruction.offset,
+            reason,
+        };
+        if !matches!(
+            instruction.instruction,
+            Instruction::Branch { .. } | Instruction::BranchSccZero { .. }
+        ) {
+            return Err(error("graphics EXEC and VCC branches are unsupported"));
+        }
+        let target_index = decoded
+            .binary_search_by_key(&target, |value| value.offset)
+            .map_err(|_| error("graphics branch target is not an instruction boundary"))?;
+        if index >= export_start || target_index > export_start {
+            return Err(error("graphics branch must stay before the export suffix"));
+        }
+        if matches!(
+            decoded[target_index].instruction,
+            Instruction::Interpolate {
+                phase: InterpolationPhase::Second,
+                ..
+            }
+        ) {
+            return Err(error(
+                "graphics branch targets the second interpolation phase",
+            ));
+        }
+        // Forward edges skip [index+1, target), while backward edges revisit
+        // [target, index). The forward target can be the first export or a
+        // normally supported vector operation. Back edges are scalar-only.
+        let crossed = if target_index > index {
+            &decoded[index + 1..target_index]
+        } else {
+            &decoded[target_index..index]
+        };
+        for value in crossed {
+            verify_scalar_branch_region(value.instruction).map_err(|reason| {
+                CompileError::Verify {
+                    offset: value.offset,
+                    reason,
+                }
+            })?;
+        }
+        targets[index] = Some(target_index);
+    }
+    Ok(targets)
 }
 
 fn lift(
@@ -658,15 +777,22 @@ fn lift(
         }
     }
 
-    let mut instructions = decoded.iter();
+    let branch_targets = graphics_branch_targets(decoded)?;
+    let mut pc = 0;
+    let mut fuel = 65_536usize;
     let mut exporting = false;
-    while let Some(&DecodedInstruction {
-        instruction,
-        offset,
-        ..
-    }) = instructions.next()
-    {
+    while pc < decoded.len() {
+        let index = pc;
+        let DecodedInstruction {
+            instruction,
+            offset,
+            ..
+        } = decoded[index];
         let error = |reason| CompileError::Verify { offset, reason };
+        fuel = fuel.checked_sub(1).ok_or_else(|| {
+            error("graphics compile-time loop does not terminate within the lifting budget")
+        })?;
+        pc += 1;
         let read = |register: u8| {
             registers[usize::from(register)]
                 .ok_or_else(|| error("source VGPR is uninitialized or reserved"))
@@ -675,6 +801,12 @@ fn lift(
         let read_scc =
             || scc.ok_or_else(|| error("graphics scalar operation reads uninitialized SCC"));
         match instruction {
+            Instruction::Branch { .. } | Instruction::BranchSccZero { .. } if !exporting => {
+                let taken = matches!(instruction, Instruction::Branch { .. }) || !read_scc()?;
+                if taken {
+                    pc = branch_targets[index].expect("verified graphics branch target");
+                }
+            }
             Instruction::ScalarUnary { op, dst, src } if !exporting && !op.writes_exec() => {
                 let dst = scalar_index(dst).map_err(error)?;
                 // The guard excludes every operation with implicit EXEC semantics.
@@ -1156,9 +1288,10 @@ fn lift(
                     attribute,
                     component,
                 };
-                let second = instructions
-                    .next()
+                let second = decoded
+                    .get(pc)
                     .ok_or_else(|| error("missing matching second interpolation phase"))?;
+                pc += 1;
                 if second.instruction != expected {
                     return Err(CompileError::Verify {
                         offset: second.offset,
@@ -1259,7 +1392,7 @@ fn lift(
                 exporting = true;
             }
             Instruction::EndProgram => {
-                if let Some(next) = instructions.next() {
+                if let Some(next) = decoded.get(pc) {
                     return Err(CompileError::Verify {
                         offset: next.offset,
                         reason: "instruction follows program termination",

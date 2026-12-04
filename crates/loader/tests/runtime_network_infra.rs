@@ -2,6 +2,8 @@
 
 mod support;
 use support::{Guest, SCRATCH};
+use xenora_loader::cpu::ExitReason;
+use xenora_loader::memory::MemoryError;
 
 const IMPORTS: &[(&str, &str)] = &[
     ("ws2_32.dll", "GetAddrInfoW"),
@@ -878,4 +880,16 @@ fn network_ipv4_conversion_addrinfo_and_tables_are_serialized() {
     assert_ne!(table, 0);
     assert_eq!(g.u32_at(table), 0);
     g.call("FreeMibTable", &[table]);
+}
+
+/// A guest pointer whose adapter-index field would wrap the host address space
+/// must fault, not panic. `GetIfEntry` reads the index at byte 512 of the row.
+#[test]
+fn get_if_entry_faults_when_the_index_field_wraps() {
+    let mut g = Guest::new(IMPORTS, &[]);
+    let exit = g.fails("GetIfEntry", &[u64::MAX - 511]);
+    assert!(
+        matches!(exit, ExitReason::MemoryFault(MemoryError::Overflow)),
+        "expected a memory fault, got {exit:?}"
+    );
 }
