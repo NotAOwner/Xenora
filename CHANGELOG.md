@@ -30,6 +30,7 @@ exact revision and known limitations.
 
 ### Added
 
+- Strengthened the original three-image Microsoft EH3 scalar witness so the executable inspects and mutates the integer caught **by value** after a provider-DLL throw. This closes the remaining cross-image by-value evidence gap; scalar rethrow, nested lifetime, class metadata boundary, malformed table and non-C++ control evidence was already present on main (#1549).
 - Added original compiler-driven VCRUNTIME pure-virtual witnesses covering compiler-emitted `_purecall` dispatch, the default terminal path, handler replacement and clearing, termination with status 3 after a returning handler, and preservation of an explicit callback-initiated exit status 42 (#1435).
 
 - Added original relocated EXE/DLL witnesses for the VCRUNTIME exception-message record services. They cover independent owned copies, borrowed messages, empty records, repeated destruction of cleared storage, invalid null/self storage controls, guest-heap release through a use-after-destroy control, and service use from both sides of the module boundary at two package placements (#1739).
