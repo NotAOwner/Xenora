@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::fmt::{self, Write};
 
 mod graphics;
+mod runtime_loop;
 pub use graphics::{PIXEL_ENTRY_POINT, VERTEX_ENTRY_POINT, compile_graphics};
 
 pub use xenora_decoder::Architecture;
@@ -1957,7 +1958,20 @@ pub fn compile_with(
     options: CompileOptions,
 ) -> Result<CompiledShader, CompileError> {
     let decoded = decode_fixture(architecture, bytes)?;
-    let mut operations = lift(&decoded, bytes.len())?;
+    let mut operations = match lift(&decoded, bytes.len()) {
+        Ok(operations) => operations,
+        Err(error) => {
+            let has_backward = decoded.iter().any(|instruction| {
+                instruction
+                    .branch_target()
+                    .is_some_and(|target| target <= instruction.offset)
+            });
+            if has_backward {
+                return runtime_loop::compile_runtime_loop(&decoded);
+            }
+            return Err(error);
+        }
+    };
     validate_bounded_sample_operations(&operations)?;
     if options.fold_constants {
         fold_constant_ops(&mut operations);

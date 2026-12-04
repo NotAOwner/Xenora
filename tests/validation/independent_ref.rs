@@ -928,13 +928,19 @@ fn run_wave(
     // One-wave synthetic workgroup: 256 dword slots, zero-initialized.
     let mut lds = [0_u32; 256];
     let mut image_words = None::<Vec<u32>>;
+    verify_backward_loop_structure(&program)?;
     let mut pc = 0usize;
 
     let mut fuel = 1_000_000usize;
     while pc < program.len() {
         fuel = match fuel.checked_sub(1) {
             Some(fuel) => fuel,
-            None => return Err("loop does not terminate within the execution budget".to_string()),
+            None => {
+                return Err(format!(
+                    "{:#x}: loop does not terminate within the execution budget",
+                    program[pc].0
+                ));
+            }
         };
         let (offset, insn) = program[pc];
         if lanes.iter().all(|lane| lane.error.is_some()) {
@@ -973,7 +979,7 @@ fn run_wave(
             _ => false,
         };
         let reads_mask_scc = matches!(insn, Insn::SAlu(4 | 5 | 10, ..) | Insn::SImm(2, ..));
-        let saveexec = matches!(insn, Insn::SSaveExec(60..=62, ..));
+        let saveexec = matches!(insn, Insn::SSaveExec(60..=62 | 68, ..));
         let restore = matches!(insn, Insn::SMov(dst, Src::Reg(src)) if usize::from(dst) == EXEC_LO && src != 106 && runtime_masks[usize::from(src)]);
         if (mask_source && !saveexec && !restore) || (reads_mask_scc && mask_scc) {
             return Err(format!(
@@ -1057,7 +1063,7 @@ fn run_wave(
         }
         if runtime_exec
             && let Insn::VInt(opcode, ..) = insn
-            && opcode != 37
+            && !matches!(opcode, 37..=39)
         {
             return Err(format!(
                 "{offset:#x}: instruction is outside the bounded run-time EXEC subset"
@@ -1065,7 +1071,7 @@ fn run_wave(
         }
         if let Insn::SSaveExec(opcode, _, src) = insn {
             let dynamic_src = matches!(src, Src::Reg(reg) if scalar_dynamic[usize::from(reg)]);
-            if (runtime_exec || dynamic_src) && !matches!(opcode, 60..=62) {
+            if (runtime_exec || dynamic_src) && !matches!(opcode, 60..=62 | 68) {
                 return Err(format!(
                     "{offset:#x}: unsupported run-time EXEC-writing form"
                 ));
@@ -1404,12 +1410,8 @@ fn run_wave(
                 scalar_alu(&mut sgpr, &mut scc, (opcode, dst, a, b), offset).map(|()| None)
             }
             Insn::BranchScc0(target) => {
-                if mask_scc {
-                    if target <= offset {
-                        return Err(format!(
-                            "{offset:#x}: run-time branch requires a forward target"
-                        ));
-                    }
+                if mask_scc && target > offset && !contains_backward_branch(program, offset, target)
+                {
                     runtime_branches.push(offset);
                     let live = lanes.iter().find(|lane| lane.error.is_none()).unwrap();
                     check_runtime_region(
@@ -1443,28 +1445,30 @@ fn run_wave(
             } => {
                 let takes = |mask| (mask != 0) == nonzero;
                 if (register == 106 && vcc_lane_derived) || (register == EXEC_LO && runtime_exec) {
-                    if target <= offset {
-                        return Err(format!(
-                            "{offset:#x}: run-time branch requires a forward target"
-                        ));
-                    }
-                    runtime_branches.push(offset);
-                    let live = lanes.iter().find(|lane| lane.error.is_none()).unwrap();
-                    check_runtime_region(
-                        program,
-                        pc,
-                        target,
-                        live,
-                        &sgpr,
-                        if runtime_exec {
-                            u32::MAX
-                        } else {
-                            execution_mask
-                        },
-                        offset,
-                        false,
-                    )
-                    .and_then(|()| {
+                    let checked = if target > offset
+                        && !contains_backward_branch(program, offset, target)
+                        && !inside_backward_loop(program, offset)
+                    {
+                        runtime_branches.push(offset);
+                        let live = lanes.iter().find(|lane| lane.error.is_none()).unwrap();
+                        check_runtime_region(
+                            program,
+                            pc,
+                            target,
+                            live,
+                            &sgpr,
+                            if runtime_exec {
+                                u32::MAX
+                            } else {
+                                execution_mask
+                            },
+                            offset,
+                            false,
+                        )
+                    } else {
+                        Ok(())
+                    };
+                    checked.and_then(|()| {
                         if takes(sgpr[register].unwrap()) {
                             index_of(program, target, offset).map(Some)
                         } else {
@@ -4793,6 +4797,52 @@ fn check_destination(
         return Err(format!("{offset:#x}: write to the index or pending VGPR"));
     }
     Ok(())
+}
+
+fn backward_target(insn: Insn) -> Option<usize> {
+    match insn {
+        Insn::Branch(target) | Insn::BranchScc0(target) | Insn::BranchMask { target, .. } => {
+            Some(target)
+        }
+        _ => None,
+    }
+}
+
+fn loop_has_countdown(program: &[(usize, Insn)], start: usize, end: usize) -> bool {
+    program.iter().any(|(at, insn)| {
+        (start..end).contains(at)
+            && match insn {
+                Insn::SAlu(1, dst, Src::Reg(src), Src::Imm(1)) => dst == src,
+                Insn::VInt(38, dst, CmpSrc::Vgpr(src), _) => dst == src,
+                _ => false,
+            }
+    })
+}
+
+fn verify_backward_loop_structure(program: &[(usize, Insn)]) -> Result<(), String> {
+    for (at, insn) in program {
+        let Some(target) = backward_target(*insn) else {
+            continue;
+        };
+        if target <= *at && !loop_has_countdown(program, target, *at) {
+            return Err(format!(
+                "{at:#x}: runtime loop termination is not provable in the structured subset"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn contains_backward_branch(program: &[(usize, Insn)], start: usize, end: usize) -> bool {
+    program.iter().any(|(at, insn)| {
+        (start..end).contains(at) && backward_target(*insn).is_some_and(|target| target < *at)
+    })
+}
+
+fn inside_backward_loop(program: &[(usize, Insn)], offset: usize) -> bool {
+    program.iter().any(|(at, insn)| {
+        backward_target(*insn).is_some_and(|target| target < *at && (target..*at).contains(&offset))
+    })
 }
 
 fn index_of(program: &[(usize, Insn)], target: usize, offset: usize) -> Result<usize, String> {
