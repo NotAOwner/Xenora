@@ -61,16 +61,34 @@ Xenora's system error objects. Matching lookup is limited to the current
 thread; cross-thread logical-context lookup and global error-handler delivery
 are absent.
 
-## CNG hashing
+## CNG hashing and AES-GCM
 
 CNG algorithm-provider and hash handles cover MD5, SHA1, SHA256, SHA384 and
 SHA512 through established RustCrypto digest implementations. Providers opened
 with the documented HMAC flag implement RFC 2104 keyed hashing over the same
 algorithms. Hashing supports incremental input, object memory supplied by the
 caller or runtime, reusable hash semantics, exact digest/block/object-size
-properties, independent duplication of live hash state and the documented one-shot `BCryptHash` convenience operation. Tests use
-independent published known-answer vectors. Symmetric encryption, asymmetric
-keys, secret agreement and CNG persistence are not implemented.
+properties, independent duplication of live hash state and the documented one-shot `BCryptHash` convenience operation.
+
+The `AES` provider adds one bounded authenticated encryption path. An explicit
+`ChainingModeGCM` value must be set before `BCryptGenerateSymmetricKey`, which
+accepts 16-, 24- or 32-byte secrets and advertises a 512-byte key object
+through `ObjectLength`. `BCryptEncrypt` and `BCryptDecrypt` implement the
+one-shot form of the documented `BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO` with a
+12-byte nonce, one bounded authenticated-data block and a 16-byte tag; they
+refuse chained or in-progress calls, block padding, a separate `pbIV`, and
+every other chaining mode. A null output answers the required size, `pbIV`
+misuse and malformed structures fail with `STATUS_INVALID_PARAMETER`, and a
+tag mismatch fails with `STATUS_AUTH_TAG_MISMATCH` before any plaintext is
+written. Keys are independent of the provider handle and are scrubbed, together
+with caller-supplied object memory, by `BCryptDestroyKey`.
+
+Tests derive ciphertext and tag expectations from the published NIST GCM
+specification test cases for AES-128, AES-192 and AES-256, including empty
+plaintext and authenticated-data cases, and cover rejected modes, nonces,
+tags and buffers. Independent published known-answer vectors also cover the
+hash operations. Asymmetric keys, secret agreement, CBC/ECB/CFB encryption,
+chained GCM calls and CNG persistence are not implemented.
 
 ## Loopback networking and IP Helper data
 

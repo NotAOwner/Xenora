@@ -6,15 +6,15 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1150 |
+| Services with a declared ABI | 1162 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1135 |
-| Unique handler implementations | 1057 |
-| Implemented | 295 |
-| Partial | 849 |
+| Generated adapters | 1147 |
+| Unique handler implementations | 1069 |
+| Implemented | 296 |
+| Partial | 860 |
 | Stub | 6 |
-| Conformance-tested through guest dispatch | 1150 |
-| API-set aliases (not services) | 963 |
+| Conformance-tested through guest dispatch | 1162 |
+| API-set aliases (not services) | 965 |
 | Independently accepted | 0 |
 
 | Service | Signature | Status | Failure |
@@ -356,6 +356,11 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `msvcp140.dll!_Cnd_do_broadcast_at_thread_exit` | `() -> u64` | implemented | never of its own: the drain delivers each registered notification, exactly as the documented thread-exit behavior requires |
 | `msvcp140_atomic_wait.dll!__std_atomic_wait_get_deadline` | `(timeout: u64) -> u64` | partial | never: the arithmetic always answers, the infinite sentinel passing through unchanged |
 | `msvcp140_atomic_wait.dll!__std_atomic_wait_get_remaining_timeout` | `(deadline: u64) -> u64` | partial | never: the saturating arithmetic always answers, the infinite sentinel answering the documented maximum |
+| `msvcp140_atomic_wait.dll!__std_create_threadpool_work` | `(callback: ptr, context: ptr, environment: ptr) -> ptr` | partial | answers null with ERROR_INVALID_PARAMETER for a null callback and null with ERROR_NOT_ENOUGH_MEMORY at the bounded object capacity |
+| `msvcp140_atomic_wait.dll!__std_submit_threadpool_work` | `(work: ptr) -> void` | partial | sets ERROR_INVALID_PARAMETER for an unknown or null work object, changing no queued work |
+| `msvcp140_atomic_wait.dll!__std_bulk_submit_threadpool_work` | `(work: ptr, count: u64) -> void` | partial | sets ERROR_INVALID_PARAMETER for an unknown or null work object or pending-count overflow, checking overflow before changing queued work |
+| `msvcp140_atomic_wait.dll!__std_wait_for_threadpool_work_callbacks` | `(work: ptr, cancel: bool32) -> void` | partial | never of its own: an unknown or null object has no callbacks to drain, matching the void Win32 shape |
+| `msvcp140_atomic_wait.dll!__std_close_threadpool_work` | `(work: ptr) -> void` | partial | sets ERROR_INVALID_PARAMETER for an unknown or null work object, leaving existing objects unchanged |
 | `msvcp140.dll!??0ios_base@std@@IEAA@XZ` | `(object: ptr) -> u64` | partial | never of its own: the object arithmetic the contract documents is the whole behavior |
 | `msvcp140.dll!??1ios_base@std@@UEAA@XZ` | `(object: ptr) -> u64` | partial | never of its own: the object arithmetic the contract documents is the whole behavior |
 | `msvcp140.dll!??0?$basic_ios@DU?$char_traits@D@std@@@std@@IEAA@XZ` | `(object: ptr) -> u64` | partial | never of its own: the object arithmetic the contract documents is the whole behavior |
@@ -941,6 +946,11 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!FlushProcessWriteBuffers` | `() -> u64` | partial | never of its own |
 | `bcrypt.dll!BCryptOpenAlgorithmProvider` | `(output: ptr, algorithm: ptr, implementation: ptr, flags: u64) -> u64` | partial | with STATUS_INVALID_PARAMETER for a null or unwritable output or an invalid provider name, STATUS_NOT_SUPPORTED for unknown or RNG-incompatible flags, STATUS_NOT_FOUND for anything but the documented RNG/hash spellings and STATUS_NO_MEMORY beyond the process table, exactly as documented |
 | `bcrypt.dll!BCryptGenRandom` | `(provider: ptr, buffer: ptr, length: u64, flags: u64) -> u64` | partial | with STATUS_INVALID_PARAMETER for unknown flags, a null or unwritable buffer or a system-preferred misuse, STATUS_INVALID_HANDLE for a foreign provider and STATUS_UNSUCCESSFUL when the host entropy source fails, exactly as documented |
+| `bcrypt.dll!BCryptSetProperty` | `(object: handle, property: ptr, input: ptr, input_length: u32, flags: u64) -> u64` | partial | STATUS_INVALID_PARAMETER for nonzero flags, a null or unreadable value, or an unknown chaining-mode string; STATUS_INVALID_HANDLE for a foreign object; STATUS_NOT_SUPPORTED for a non-AES provider or for CBC, ECB and CFB values, which Xenora does not implement |
+| `bcrypt.dll!BCryptGenerateSymmetricKey` | `(algorithm: handle, key: ptr, object: ptr, object_length: u32, secret: ptr, secret_length: u32, flags: u64) -> u64` | partial | STATUS_INVALID_PARAMETER for nonzero flags, a null output, inconsistent object arguments or a secret length other than 16, 24 or 32 bytes; STATUS_INVALID_HANDLE for a non-AES provider; STATUS_NOT_SUPPORTED until BCRYPT_CHAIN_MODE_GCM was set; STATUS_BUFFER_TOO_SMALL below the published key-object length; STATUS_NO_MEMORY at the process key table |
+| `bcrypt.dll!BCryptEncrypt` | `(key: handle, input: ptr, input_length: u32, padding: ptr, iv: ptr, iv_length: u32, output: ptr, output_length: u32, result: ptr, flags: u64) -> u64` | partial | STATUS_INVALID_PARAMETER for nonzero flags, a nonzero pbIV, malformed authenticated cipher info, missing result storage or an unwritable tag; STATUS_INVALID_HANDLE for a foreign key; STATUS_NOT_SUPPORTED without authenticated cipher info or outside the AES-GCM path; STATUS_BUFFER_TOO_SMALL for a short output; a null output answers the required ciphertext size |
+| `bcrypt.dll!BCryptDecrypt` | `(key: handle, input: ptr, input_length: u32, padding: ptr, iv: ptr, iv_length: u32, output: ptr, output_length: u32, result: ptr, flags: u64) -> u64` | partial | STATUS_AUTH_TAG_MISMATCH when the supplied tag does not verify, with no plaintext written; STATUS_INVALID_PARAMETER for nonzero flags, a nonzero pbIV, malformed authenticated cipher info, missing result storage or an unreadable tag; STATUS_INVALID_HANDLE for a foreign key; STATUS_NOT_SUPPORTED without authenticated cipher info or outside the AES-GCM path; STATUS_BUFFER_TOO_SMALL for a short output; a null output answers the required plaintext size |
+| `bcrypt.dll!BCryptDestroyKey` | `(key: handle) -> u64` | implemented | STATUS_INVALID_HANDLE for a foreign or already destroyed key |
 | `bcrypt.dll!BCryptCloseAlgorithmProvider` | `(provider: ptr, flags: u64) -> u64` | partial | with STATUS_INVALID_PARAMETER for nonzero flags and STATUS_INVALID_HANDLE for a foreign or already-closed provider, exactly as documented |
 | `kernel32.dll!CreateToolhelp32Snapshot` | `(flags: u64, pid: u64) -> u64` | partial | 0 with ERROR_NOT_SUPPORTED for a snapshot kind other than the process enumeration, ERROR_INVALID_PARAMETER for a process id that is neither zero nor the one process, and ERROR_NOT_ENOUGH_MEMORY when no handle remains, exactly as documented |
 | `kernel32.dll!Process32FirstW` | `(handle: ptr, entry: ptr) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for a handle that is not a snapshot, ERROR_NOACCESS for an unwritable entry and ERROR_BUFFER_OVERFLOW for a size field below the entry, exactly as documented |
@@ -1006,6 +1016,8 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `advapi32.dll!RegSetValueExW` | `(key: u64, name: ptr, reserved: u64, value_type: u64, data: u64, size: u64) -> u64` | partial | ERROR_ACCESS_DENIED outside the current-user hive or without set access, ERROR_NOT_SUPPORTED for a type other than the dword, ERROR_INVALID_PARAMETER for a nonzero reserved argument, a null data pointer or a size other than four, and ERROR_NOT_ENOUGH_MEMORY at the machine's value budget in the synthetic registry; invalid guest memory may fault |
 | `advapi32.dll!RegQueryValueExW` | `(key: u64, name: ptr, reserved: u64, type_out: u64, data: u64, size: u64) -> u64` | partial | ERROR_ACCESS_DENIED without query access, ERROR_FILE_NOT_FOUND outside the current-user hive or for a value that does not exist, ERROR_INVALID_PARAMETER for a nonzero reserved argument or data without size, and ERROR_MORE_DATA when the caller's buffer is short in the synthetic registry; invalid guest memory may fault |
 | `advapi32.dll!RegQueryValueExA` | `(key: u64, name: ptr, reserved: u64, type_out: u64, data: u64, size: u64) -> u64` | partial | ERROR_ACCESS_DENIED without query access, ERROR_FILE_NOT_FOUND outside the current-user hive or for a value that does not exist, ERROR_INVALID_PARAMETER for a nonzero reserved argument or data without size, and ERROR_MORE_DATA when the caller's buffer is short in the synthetic registry; invalid guest memory may fault |
+| `advapi32.dll!RegEnumKeyExW` | `(key: handle, index: u32, name: ptr, name_size: ptr, reserved: ptr, class: ptr, class_size: ptr, last_write: ptr) -> u64` | partial | ERROR_INVALID_PARAMETER for a non-null reserved argument, a missing name or size pointer, or a class buffer without its size; ERROR_ACCESS_DENIED without KEY_ENUMERATE_SUB_KEYS; ERROR_MORE_DATA when the name or class buffer is short and the required size is written; ERROR_NO_MORE_ITEMS past the last direct subkey; invalid guest memory may fault |
+| `advapi32.dll!RegEnumKeyExA` | `(key: handle, index: u32, name: ptr, name_size: ptr, reserved: ptr, class: ptr, class_size: ptr, last_write: ptr) -> u64` | partial | ERROR_INVALID_PARAMETER for a non-null reserved argument, a missing name or size pointer, a class buffer without its size, or a stored subkey spelling that is not ASCII in the narrow form; ERROR_ACCESS_DENIED without KEY_ENUMERATE_SUB_KEYS; ERROR_MORE_DATA when the name or class buffer is short and the required size is written; ERROR_NO_MORE_ITEMS past the last direct subkey; invalid guest memory may fault |
 | `advapi32.dll!RegCloseKey` | `(key: u64) -> u64` | partial | ERROR_INVALID_HANDLE for a handle that is neither a predefined root nor an open key, answered directly without modifying last error |
 | `libwinpthread-1.dll!pthread_key_create` | `(output: ptr, destructor: ptr) -> u32` | partial | 0 when the key is minted, 11 (EAGAIN) when the bounded table of 1024 keys is full; destructors are accepted and never called; unwritable output can fault |
 | `libwinpthread-1.dll!pthread_getspecific` | `(key: u32) -> u64` | implemented | never; a key never set answers zero |

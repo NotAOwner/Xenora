@@ -1405,7 +1405,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     }
     registry.hooks = Some(Arc::clone(&state.hooks));
     threads::register(registry, &state);
-    static_cxx::register(registry);
+    static_cxx::register(registry, Arc::clone(&state));
     msvc_stl::register(registry, &state);
     msvc_thread::register(registry, &state);
     msvc_mutex::register(registry, &state);
@@ -2270,6 +2270,53 @@ pub(crate) mod handlers {
     /// _getpid: the same identifier as GetCurrentProcessId.
     pub fn getpid(context: &mut ServiceContext<'_>) -> Outcome<u64> {
         super::crt_legacy::getpid_typed(context.state)
+    }
+
+    pub(crate) fn std_create_threadpool_work(
+        context: &mut ServiceContext<'_>,
+        callback: u64,
+        context_argument: u64,
+        _environment: u64,
+    ) -> Outcome<u64> {
+        super::threadpool::std_create_threadpool_work(
+            context.state,
+            context.teb,
+            callback,
+            context_argument,
+        )
+    }
+
+    pub(crate) fn std_submit_threadpool_work(
+        context: &mut ServiceContext<'_>,
+        work: u64,
+    ) -> Outcome<()> {
+        super::threadpool::std_submit_threadpool_work(context.state, context.teb, work)
+    }
+
+    pub(crate) fn std_bulk_submit_threadpool_work(
+        context: &mut ServiceContext<'_>,
+        work: u64,
+        count: u64,
+    ) -> Outcome<()> {
+        super::threadpool::std_bulk_submit_threadpool_work(context.state, context.teb, work, count)
+    }
+
+    pub(crate) fn std_close_threadpool_work(
+        context: &mut ServiceContext<'_>,
+        work: u64,
+    ) -> Outcome<()> {
+        super::threadpool::std_close_threadpool_work(context.state, context.teb, work)
+    }
+
+    pub(crate) fn std_wait_for_threadpool_work_callbacks(
+        state: &Arc<ServicesState>,
+        _memory: &mut GuestMemory,
+        _teb: u64,
+        _scratch: u64,
+        work: u64,
+        cancel: bool,
+    ) -> Result<crate::imports::CallbackStart, ExitReason> {
+        super::threadpool::std_wait_for_threadpool_work_callbacks(state, work, cancel)
     }
 
     pub(crate) use super::static_cxx::{
@@ -3310,6 +3357,118 @@ pub(crate) mod handlers {
             result_length,
             flags,
         )
+    }
+
+    /// BCryptSetProperty sets the authenticated chaining mode on an AES provider.
+    pub fn bcrypt_set_property(
+        context: &mut ServiceContext<'_>,
+        object: u64,
+        property: u64,
+        input: u64,
+        input_length: u32,
+        flags: u64,
+    ) -> Outcome<u64> {
+        super::advapi::bcrypt_set_property_typed(
+            context.state,
+            context.memory,
+            object,
+            property,
+            input,
+            input_length,
+            flags,
+        )
+    }
+
+    /// BCryptGenerateSymmetricKey creates one bounded AES key object.
+    #[allow(clippy::too_many_arguments)] // Catalog adapter preserves the guest ABI.
+    pub fn bcrypt_generate_symmetric_key(
+        context: &mut ServiceContext<'_>,
+        algorithm: u64,
+        output: u64,
+        object: u64,
+        object_length: u32,
+        secret: u64,
+        secret_length: u32,
+        flags: u64,
+    ) -> Outcome<u64> {
+        super::advapi::bcrypt_generate_symmetric_key_typed(
+            context.state,
+            context.memory,
+            algorithm,
+            output,
+            object,
+            object_length,
+            secret,
+            secret_length,
+            flags,
+        )
+    }
+
+    /// BCryptEncrypt performs one-shot AES-GCM authenticated encryption.
+    #[allow(clippy::too_many_arguments)] // Catalog adapter preserves the guest ABI.
+    pub fn bcrypt_encrypt(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        input: u64,
+        input_length: u32,
+        padding: u64,
+        iv: u64,
+        iv_length: u32,
+        output: u64,
+        output_length: u32,
+        result: u64,
+        flags: u64,
+    ) -> Outcome<u64> {
+        super::advapi::bcrypt_encrypt_typed(
+            context.state,
+            context.memory,
+            key,
+            input,
+            input_length,
+            padding,
+            iv,
+            iv_length,
+            output,
+            output_length,
+            result,
+            flags,
+        )
+    }
+
+    /// BCryptDecrypt verifies the tag and decrypts one-shot AES-GCM data.
+    #[allow(clippy::too_many_arguments)] // Catalog adapter preserves the guest ABI.
+    pub fn bcrypt_decrypt(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        input: u64,
+        input_length: u32,
+        padding: u64,
+        iv: u64,
+        iv_length: u32,
+        output: u64,
+        output_length: u32,
+        result: u64,
+        flags: u64,
+    ) -> Outcome<u64> {
+        super::advapi::bcrypt_decrypt_typed(
+            context.state,
+            context.memory,
+            key,
+            input,
+            input_length,
+            padding,
+            iv,
+            iv_length,
+            output,
+            output_length,
+            result,
+            flags,
+        )
+    }
+
+    /// BCryptDestroyKey destroys one key handle.
+    pub fn bcrypt_destroy_key(context: &mut ServiceContext<'_>, key: u64) -> Outcome<u64> {
+        super::advapi::bcrypt_destroy_key_typed(context.state, context.memory, key)
     }
 
     /// CreateToolhelp32Snapshot opens the process enumeration.
@@ -4986,6 +5145,66 @@ pub(crate) mod handlers {
             type_out,
             data,
             size,
+            false,
+        )
+    }
+
+    /// RegEnumKeyExW enumerates one direct subkey of an open key.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_enum_key_ex_w(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        index: u32,
+        name: u64,
+        name_size: u64,
+        reserved: u64,
+        class: u64,
+        class_size: u64,
+        last_write: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_enum_key_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            index,
+            name,
+            name_size,
+            reserved,
+            class,
+            class_size,
+            last_write,
+            true,
+        )
+    }
+
+    /// RegEnumKeyExA enumerates one direct subkey through the narrow form.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_enum_key_ex_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        index: u32,
+        name: u64,
+        name_size: u64,
+        reserved: u64,
+        class: u64,
+        class_size: u64,
+        last_write: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_enum_key_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            index,
+            name,
+            name_size,
+            reserved,
+            class,
+            class_size,
+            last_write,
             false,
         )
     }

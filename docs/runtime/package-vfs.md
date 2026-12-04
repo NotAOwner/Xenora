@@ -1,8 +1,9 @@
-# Read-only package VFS
+# Read-only package VFS and user overlay
 
-`xenora-package-vfs` is an original host-side read-only package virtualization
-layer. It maps Windows-style drive paths such as `D:\assets\config.bin` and
-`T:\tables\data.bin` onto explicitly mounted host package directories. It is
+`xenora-package-vfs` is an original host-side package virtualization layer. It
+maps Windows-style drive paths such as `D:\assets\config.bin` and
+`T:\tables\data.bin` onto explicitly mounted host package directories, and can
+add one isolated writable user overlay above those immutable mounts. It is
 not a guest Win32 file ABI, package compression/encryption format, or authentic
 Xbox package layout.
 
@@ -42,7 +43,48 @@ supported consistency case.
 
 ## Unsupported contracts
 
-- no writable VFS or delete/rename operations;
+- the immutable `PackageVfs` table itself has no write, delete or rename
+  operations; writes exist only in the dedicated user overlay described above;
+- no guest Win32 file-service or loader registration;
+- no authentic Xbox package, compression, encryption or signature format;
+- no network, cloud or drive-policy behavior;
+- no cross-process protection against external mutation of mounted directories.
+
+## User overlay
+
+A `UserOverlayVfs` is built from the same validated mount table plus one
+dedicated overlay host directory. The overlay is a complete shadow tree: a
+virtual path resolves in the overlay first, and only a path with no overlay
+entry falls back to the package mounts. Resolution is per complete path, so an
+overlay directory never hides package files that live beside it.
+
+Writes and deletes never touch a package mount:
+
+- `write_file` places one regular file of at most 64 MiB in the overlay through
+  a synchronized temporary file and an atomic rename. Writing an existing
+  virtual path replaces the earlier overlay copy, including one recorded under
+  different letter case, so one virtual path always has at most one overlay
+  entry. A write also lifts any recorded whiteout.
+- `delete_file` removes the overlay copy, when present, and records a whiteout
+  marker (`.xnwhiteout-<lowercased-name>`) that shadows the package file. The
+  delete is idempotent for a shadowed package file and reports `NotFound` when
+  no layer holds the file.
+
+Overlay bounds: at most 4096 content files and 256 MiB of content bytes per
+overlay tree, both validated again when an overlay is reopened. Component names
+colliding with the overlay's own marker and temporary namespace
+(`.xnwhiteout-*`, `.xnwrite-*.tmp`) are rejected as virtual path components.
+The overlay root and every entry in it are checked against symlinks at
+construction and on every use, and overlay directories are created one level
+at a time after each existing level is verified, so a write cannot be redirected
+through an externally planted symlink. Writes for one overlay are serialized by
+an internal lock; readers may always observe either the complete old or the
+complete new state of one file.
+
+## Unsupported contracts
+
+- the immutable `PackageVfs` table itself has no write, delete or rename
+  operations; writes exist only in the dedicated user overlay described above;
 - no guest Win32 file-service or loader registration;
 - no authentic Xbox package, compression, encryption or signature format;
 - no network, cloud or drive-policy behavior;
@@ -62,5 +104,13 @@ roots/components, handle limits and expiry, VFS close, concurrent opens and
 reads, 10,000 open/close churn cycles, path-length and component-count bounds,
 repeated-separator normalization, and a deterministic 2,048-case adversarial
 path corpus that combines malformed prefixes, traversal tokens, controls and
-separator ambiguity without escaping the package root. Evidence is local Apple
-Silicon host evidence only.
+separator ambiguity without escaping the package root.
+
+The overlay suite covers overlay writes shadowing package files without
+modifying them, union reads falling back to the package layer, case-insensitive
+replacement keeping one overlay entry, whiteout deletes shadowing both layers
+and being lifted by a rewrite, absent-file deletes, traversal and reserved
+namespace-name refusal, symlink refusal at construction and after external
+injection, externally placed markers and stale temporary cleanup, directory
+targets, oversized writes and close expiry. Evidence is local Apple Silicon
+host evidence only.
