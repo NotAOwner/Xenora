@@ -2785,6 +2785,31 @@ Scalar metadata must describe one scalar with no destructor. Statically
 linked mingw C++ fixtures exercise the guest's own GNU unwinder; loading
 GNU runtime DLLs remains outside this implementation.
 
+Microsoft x64 C++ FH4 implements a bounded compressed-table path for original
+`__CxxFrameHandler4` guests. Xenora decodes and validates contiguous FuncInfo4,
+unwind, try-block, handler and IP-to-state maps before using them. Catch
+selection covers `catch(...)`, scalar catches by value or reference, class
+catches by reference, qualification matching, cross-copy type-name equality,
+and simple non-virtual base displacement. Catch object construction covers
+trivial byte copies and a bounded guest copy-constructor call for by-value
+class catches. The copy constructor runs before target unwinding can invalidate
+the exception object. The unwind phase runs compiler cleanup funclets to the selected
+target state, reuses the established frame/continuation machinery, supports
+operandless rethrow while shared handlers keep one exception object alive, and
+destroys that object after its final handler. A C++ exception reaching an FH4
+`noexcept` frame terminates deterministically with process status 3 before any
+cleanup outside that boundary. The same compiled hierarchy, by-value copy and
+`noexcept` witnesses run through the hosted DBT startup path and through the
+scheduler's interpreter engine. Malformed FuncInfo4 RVAs, illegal same-state
+unwind transitions and inverted try-state intervals are deterministic
+`InvalidUnwind` failures in both engines.
+Separated FH4 state data, branch-and-bound tables, virtual-base adjustment,
+throwing copy constructors, catch clauses inside noexcept frames, collided or
+consolidated unwind dispositions and asynchronous SEH remain explicit boundaries. FH4 metadata are accepted only in
+the contiguous compressed form emitted by the pinned public experimental Clang
+witness toolchain; Microsoft compatibility is limited to those measured
+witnesses and has not been compared with Windows or Xbox hardware.
+
 ## Guest graphics command path
 
 `xenora_graphics.dll` exposes the graphics runtime to guest code, so a guest
