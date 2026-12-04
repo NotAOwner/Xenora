@@ -56,6 +56,17 @@ with fences, on a software reference and native Metal. Its shaders are authored
 for Xenora; it translates no console shader and shows nothing about Xbox
 hardware.
 
+## Metal ray tracing foundation
+
+`xenora_metal::raytracing` detects `MTLDevice.supportsRaytracing`, builds
+bounded triangle and instance acceleration structures and traces ray batches
+from compute. On one Apple M1 Max with Metal API and shader validation, eight
+native tests matched an independently written CPU reference within the
+[documented tolerance](interfaces.md#native-metal-ray-tracing-xenora_metalraytracing).
+It is a host interface for authored geometry: no guest or loader path uses it,
+no other GPU was tested, nothing here shows dedicated ray tracing hardware or
+Xbox behaviour, and independent acceptance is pending (#2868).
+
 ## Remaining work
 
 See the [current limitations](../README.md#current-limitations) for the outstanding items. The active research steps are: finish the remaining RDNA2 wave execution and mesh stages, translated texture sampling, broader resource binding and synchronization. Close independent claims, status, history and review findings against the current candidates, and verify the [runtime redistribution blockers](licenses.md#runtime-redistribution-review) before closing the redistribution gate (G11).

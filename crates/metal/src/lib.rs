@@ -15,6 +15,9 @@ pub mod sampler;
 #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
 pub mod frame;
 
+#[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+pub mod raytracing;
+
 pub mod texture_detile;
 
 pub mod texture_pipeline;

@@ -2577,6 +2577,84 @@ blit-only or zero-copy upload pipeline. This interface is a synthetic host
 resource bridge. It does not define or interpret a console texture resource
 format.
 
+## Native Metal ray tracing (`xenora_metal::raytracing`)
+
+A host interface for trusted callers that builds Metal acceleration structures
+over triangles and traces bounded ray batches from compute. It is not DXR or an
+Xbox layout, and no guest or loader path calls it. The CPU reference structures
+in `xenora-loader` are separate and unchanged.
+
+### Capability
+
+`NativeCompute::supports_raytracing` reports `MTLDevice.supportsRaytracing`.
+`RaytracingContext::new` returns `RaytracingError::UnsupportedHardware` when it
+is false; there is no CPU fallback. The property describes use of the Metal ray
+tracing API. It does not say whether a GPU has dedicated ray tracing units, and
+Xenora makes no claim about them.
+
+### Inputs
+
+Every request is validated in full before any Metal resource is created for it
+and refused with a typed error. `TriangleGeometry::validate`, `validate_instances` and `validate_rays`
+run these checks without a device.
+
+| Request | Contract |
+| --- | --- |
+| Vertices | Three little-endian binary32 positions at the start of each stride; stride a multiple of 4 from 12 to 256; the last vertex may end after its position. 1 to 196,608 vertices. |
+| Indices | 16- or 32-bit triangle list, 1 to 65,536 triangles, every index below the vertex count. Degenerate triangles are accepted. |
+| Instances | 1 to 1,024, over 1 to 64 bottom-level structures. Row-major 3×4 object-to-world transform whose linear determinant has magnitude at least 1e-12; 8-bit visibility mask; opaque and disable-triangle-culling options. The list position is the reported instance id. |
+| Rays | 1 to 65,536. Non-zero direction of any length; `0 <= t_min <= t_max`; `t_max` may be infinite; 8-bit mask. |
+| Numbers | Positions, transform elements, origins and directions are finite with magnitude at most 1e18. |
+| Allocations | A structure or build scratch size above 64 MiB reported by Metal is refused. |
+
+### Builds and traces
+
+`build_bottom_level` builds a primitive structure and can replace it with its
+compacted copy. `build_top_level` builds an instance structure that keeps its
+bottom-level structures alive. `trace` returns, for each ray in input order,
+either no hit or the closest hit: the ray parameter `distance`
+(`origin + distance * direction`), `primitive_id`, `instance_id` and the
+barycentric weights of triangle vertices 1 and 2.
+
+`TraceOptions` can cull front or back faces, following the Metal intersector's
+default winding, and can skip triangles that are not effectively opaque;
+otherwise every triangle is treated as opaque. No intersection functions are
+bound.
+
+Each build, compaction step and trace commits its own command buffer and waits
+for completion, so bottom-level builds have finished before a top-level build
+starts, as the public `MTLAccelerationStructureCommandEncoder.h` requires.
+Traces declare each bottom-level structure with `useResource`. A result record
+that the kernel did not write, or that names a missing instance or primitive,
+is an error.
+
+### Evidence and limits
+
+The reference in `crates/metal/tests/support/raytracing_oracle.rs` shares no
+code or types with the module. It moves triangles into world space and applies
+Möller–Trumbore in binary64. Rays within 1e-4 of a triangle edge, an interval
+limit or a second hit, and grazing candidates, are counted as ambiguous and not
+compared. On the other rays hit or miss, instance and primitive must match
+exactly; distance (relative to `max(1, |t|)`) and barycentric weights within
+1e-4.
+
+Local synthetic evidence on one Apple M1 Max (macOS 27.2.1, Xcode 27.2) with
+Metal API and shader validation: eight native tests passed. They cover a
+hand-worked four-instance scene over three buffer layouts, a repeatable batch of
+8,192 rays against 24 instances (2,347 hits and 5,840 misses compared, 5 rays
+ambiguous, largest observed distance error 4.0e-6 and barycentric error
+3.2e-5), compaction (90,880 to 34,816 bytes for 512 triangles, same results),
+instance masks, interval limits, culling and opacity options, the triangle,
+instance and ray limits, and recovery after refused requests. CPU-only tests
+cover the input contracts and hand-worked answers of the reference.
+
+Not covered: a device without ray tracing support (the refusal is tested only
+through the capability check itself), any other Apple GPU, behaviour exactly on
+a shared edge or interval limit, which side Metal calls the front, refit, motion,
+curve or bounding-box geometry, intersection functions, ray tracing from render
+stages, performance and Xbox behaviour. Independent acceptance is pending
+(#2868).
+
 ## Persistent guest graphics resources (X9)
 
 A separate fixed-base PE32+ test profile exposes `xenora_resource`. RCX
