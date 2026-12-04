@@ -47,6 +47,22 @@ scripts/audit/dependencies.sh
 
 The independent CPU validation tests are part of the workspace. The native suite and optional LLVM oracle run separately so CPU-only CI can report them accurately. Final local logs are under ignored `artifacts/`. Keep the historical lab and candidate logs separate.
 
+
+## GameInput v0 input path
+
+The guest GameInput v0 COM subset is implemented over the deterministic
+`xenora-gameinput` host model: current, next, previous and temporal readings
+for synthetic gamepad, keyboard and mouse devices; device metadata and
+app-local-id lookup; reference-counted reading/device objects; and explicit
+scheduler-reentrant dispatcher callbacks with stop/unregister behavior. An
+original freestanding PE32+ fixture checks exact public layouts, connection
+enumeration, callback payloads and negative results under both the interpreter
+and the ARM64 dynamic binary translator. The XInput slots mirror into the same
+host model, and the session input publish path mirrors keyboard and mouse
+state. This is synthetic host-input plumbing only: no physical HID
+interception, Windows comparison, keyboard-layout translation, raw HID report,
+haptic playback, force-feedback effect or commercial-title behavior is claimed.
+
 ## Synthetic frame pipeline
 
 The [guest frame pipeline](runtime/guest-frame.md) is a second, synthetic guest

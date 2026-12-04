@@ -3,13 +3,14 @@
 `xenora-gameinput` is an original host-only middleware model informed by
 public Microsoft GameInput concepts. It provides deterministic synthetic
 keyboard, mouse and gamepad devices plus immutable timestamped input snapshots.
-It is not the Windows or Xbox GameInput ABI, does not implement COM or vtables,
-does not register guest services, does not implement XInput and does not
-capture physical macOS HID devices.
-
-The upstream loader already has a separate bounded GameInput v0 empty-device
-surface. This crate does not alter or duplicate that guest service. Connecting
-this host model to any loader service is future coordinated integration work.
+The crate itself remains ABI-independent middleware: it does not implement
+COM, vtables, XInput or physical macOS HID capture. The loader now uses this
+host model as the deterministic backing store for the bounded guest GameInput
+v0 nano-COM subset documented in
+[GameInput v0 guest interface](../interfaces.md#gameinput-v0-guest-interface).
+That guest bridge is synthetic input plumbing, not Windows or Xbox comparison
+evidence, and it does not capture physical HID devices outside the host
+application's existing input path.
 
 ## Devices and lifecycle
 
@@ -53,11 +54,15 @@ discards pending events.
 
 ## Unsupported contracts
 
-No physical controller capture, keyboard-layout translation, guide-button
-handling, aggregate-device emulation, temporal interpolation beyond exact
-snapshot lookup, XInput shaping/rumble, COM object model, thread-dispatcher
-object ABI, guest registration or commercial-title behavior is implemented or
-claimed.
+No physical controller capture outside the host application input path,
+keyboard-layout translation, guide-button handling, aggregate-device emulation,
+temporal interpolation beyond exact snapshot lookup, force-feedback effect
+objects, raw HID reports or commercial-title behavior is implemented or
+claimed. In the guest bridge, XInput gamepad snapshots and session keyboard /
+mouse state are mirrored into this host model, and GameInput rumble floats are
+translated back to the bounded XInput motor command path. COM object lifetimes,
+manual dispatcher reentry and guest registration belong to the loader bridge
+rather than this crate.
 
 ## Local verification
 

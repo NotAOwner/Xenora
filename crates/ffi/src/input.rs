@@ -101,6 +101,10 @@ pub(crate) struct DeviceInfo {
 pub(crate) struct InputHost {
     router: Router,
     devices: Vec<DeviceInfo>,
+    keyboard_keys: [u64; 4],
+    mouse_x: i32,
+    mouse_y: i32,
+    mouse_buttons: u8,
 }
 
 impl Default for InputHost {
@@ -109,6 +113,10 @@ impl Default for InputHost {
             // The default configuration is valid by construction.
             router: Router::new(InputConfig::default()),
             devices: Vec::new(),
+            keyboard_keys: [0; 4],
+            mouse_x: 0,
+            mouse_y: 0,
+            mouse_buttons: 0,
         }
     }
 }
@@ -224,6 +232,13 @@ pub unsafe extern "C" fn xenora_session_input_key(
             } else {
                 host.router.key_up(key_code, time_ms)
             };
+            let lane = usize::from(key_code / 64);
+            let bit = 1u64 << (key_code % 64);
+            if down != 0 {
+                host.keyboard_keys[lane] |= bit;
+            } else {
+                host.keyboard_keys[lane] &= !bit;
+            }
             write_consumed(out_consumed, consumed);
             crate::XENORA_OK
         })
@@ -247,6 +262,12 @@ pub unsafe extern "C" fn xenora_session_input_mouse_motion(
                 return crate::XENORA_INVALID_ARGUMENT;
             }
             host.router.mouse_motion(dx, dy, time_ms);
+            host.mouse_x = host
+                .mouse_x
+                .saturating_add(dx.clamp(i32::MIN as f64, i32::MAX as f64) as i32);
+            host.mouse_y = host
+                .mouse_y
+                .saturating_add(dy.clamp(i32::MIN as f64, i32::MAX as f64) as i32);
             crate::XENORA_OK
         })
     })
@@ -270,6 +291,13 @@ pub unsafe extern "C" fn xenora_session_input_mouse_button(
                 return crate::XENORA_INVALID_ARGUMENT;
             }
             let consumed = host.router.mouse_button(button, down != 0, time_ms);
+            if button < 8 {
+                if down != 0 {
+                    host.mouse_buttons |= 1 << button;
+                } else {
+                    host.mouse_buttons &= !(1 << button);
+                }
+            }
             write_consumed(out_consumed, consumed);
             crate::XENORA_OK
         })
@@ -288,6 +316,10 @@ pub unsafe extern "C" fn xenora_session_input_focus(session: u64, focused: u8) -
                 return crate::XENORA_INVALID_ARGUMENT;
             }
             host.router.set_focus(focused != 0);
+            if focused == 0 {
+                host.keyboard_keys = [0; 4];
+                host.mouse_buttons = 0;
+            }
             crate::XENORA_OK
         })
     })
@@ -496,6 +528,10 @@ pub unsafe extern "C" fn xenora_session_input_publish(session: u64, time_ms: u64
             snapshots[slot] = slots[index].input.slot_snapshot(slot, time_ms);
             batteries[slot] = slots[index].input.slot_metadata(slot).1.unwrap_or_default();
         }
+        let keyboard_keys = slots[index].input.keyboard_keys;
+        let mouse_x = slots[index].input.mouse_x;
+        let mouse_y = slots[index].input.mouse_y;
+        let mouse_buttons = slots[index].input.mouse_buttons;
         drop(slots);
         // The frame loop is called without the session table held, the way
         // the rest of the interface reaches it.
@@ -504,6 +540,66 @@ pub unsafe extern "C" fn xenora_session_input_publish(session: u64, time_ms: u64
                 return crate::XENORA_INTERNAL_ERROR;
             }
         }
+        if !running.publish_gameinput_host_input(
+            keyboard_keys,
+            mouse_x,
+            mouse_y,
+            mouse_buttons,
+            time_ms,
+        ) {
+            return crate::XENORA_INTERNAL_ERROR;
+        }
         crate::XENORA_OK
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        XENORA_ABI_VERSION, XENORA_OK, xenora_session_create, xenora_session_destroy,
+        xenora_session_start_frame_loop,
+    };
+
+    #[test]
+    fn router_keyboard_and_mouse_publish_reaches_the_gameinput_host_model() {
+        let mut session = 0;
+        assert_eq!(
+            unsafe { xenora_session_create(XENORA_ABI_VERSION, &mut session) },
+            XENORA_OK
+        );
+        assert_ne!(session, 0);
+        assert_eq!(xenora_session_start_frame_loop(session, 1), XENORA_OK);
+
+        let mut consumed = 0;
+        assert_eq!(
+            unsafe { xenora_session_input_key(session, 0x0d, 1, 1, &mut consumed) },
+            XENORA_OK
+        );
+        assert_eq!(
+            unsafe { xenora_session_input_mouse_motion(session, 12.0, -7.0, 2) },
+            XENORA_OK
+        );
+        assert_eq!(
+            unsafe { xenora_session_input_mouse_button(session, 0, 1, 3, &mut consumed) },
+            XENORA_OK
+        );
+        assert_eq!(
+            unsafe { xenora_session_input_publish(session, 4) },
+            XENORA_OK
+        );
+
+        let running = {
+            let slots = SESSIONS.lock().expect("sessions");
+            slots[split(session).0]
+                .frame_loop
+                .clone()
+                .expect("running frame loop")
+        };
+        assert_eq!(
+            running.gameinput_keyboard_mouse_snapshot(),
+            Some(([1 << 13, 0, 0, 0], 12, -7, 1))
+        );
+        assert_eq!(xenora_session_destroy(session), XENORA_OK);
+    }
 }
