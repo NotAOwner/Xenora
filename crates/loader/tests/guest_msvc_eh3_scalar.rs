@@ -53,7 +53,7 @@ fn services() -> (Arc<ServicesState>, ImportRegistry) {
 }
 
 #[test]
-fn scalar_references_ellipsis_and_lock_cleanup_cross_three_images() {
+fn scalar_by_value_references_ellipsis_and_lock_cleanup_cross_three_images() {
     let root = fixture(ROOT);
     let relay = fixture(RELAY);
     let provider = fixture(PROVIDER);

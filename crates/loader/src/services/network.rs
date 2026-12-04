@@ -1579,7 +1579,13 @@ pub(crate) fn get_if_entry(context: &mut ServiceContext<'_>, row: u64) -> Outcom
     if row == 0 {
         return Ok(ERROR_INVALID_PARAMETER);
     }
-    if context.memory.read_u32(row + 512).map_err(fault)? != LOOPBACK_INDEX {
+    // The adapter index lives at byte 512 of the row. A guest pointer near the
+    // top of the address space must fault here instead of overflowing the host
+    // addition.
+    let index_address = row
+        .checked_add(512)
+        .ok_or_else(|| fault(MemoryError::Overflow))?;
+    if context.memory.read_u32(index_address).map_err(fault)? != LOOPBACK_INDEX {
         return Ok(ERROR_FILE_NOT_FOUND);
     }
     context
@@ -1602,9 +1608,15 @@ fn sockaddr_ipv4(memory: &GuestMemory, address: u64) -> Outcome<(u32, u16)> {
     if family != 2 {
         return Err(ExitReason::IllegalInstruction(0xfe));
     }
-    let port = u16::from_be(memory.read_u16(address + 2).map_err(fault)?);
+    let port_address = address
+        .checked_add(2)
+        .ok_or(ExitReason::MemoryFault(MemoryError::Overflow))?;
+    let port = u16::from_be(memory.read_u16(port_address).map_err(fault)?);
+    let raw_address = address
+        .checked_add(4)
+        .ok_or(ExitReason::MemoryFault(MemoryError::Overflow))?;
     let mut raw = [0; 4];
-    memory.read_bytes(address + 4, &mut raw).map_err(fault)?;
+    memory.read_bytes(raw_address, &mut raw).map_err(fault)?;
     Ok((u32::from_be_bytes(raw), port))
 }
 

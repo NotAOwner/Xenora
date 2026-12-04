@@ -333,6 +333,35 @@ fn submission_batching_benchmark() {
 }
 
 #[test]
+fn compute_cache_reuses_library_and_pipeline_by_key() {
+    let context = context();
+    let source = fixture("output[0] = input[0] + 1u;");
+    let input = [1_u32; 4];
+    let first = native(context.run_words(&source, "fixture", &input));
+    let cold = context.cache_stats();
+    assert_eq!(cold.library_misses, 1);
+    assert_eq!(cold.pipeline_misses, 1);
+
+    let second = native(context.run_words(&source, "fixture", &input));
+    assert_eq!(first, second);
+    let warm = context.cache_stats();
+    // A pipeline hit returns before any library lookup, so the library cache
+    // is not consulted again; only the second MSL below needs a new library.
+    assert_eq!(warm.library_misses, 1);
+    assert_eq!(warm.library_hits, 0);
+    assert_eq!(warm.pipeline_misses, 1);
+    assert!(warm.pipeline_hits >= 1);
+
+    // Different MSL is a deterministic miss for both caches.
+    let other = fixture("output[0] = input[0] + 2u;");
+    let third = native(context.run_words(&other, "fixture", &input));
+    assert_ne!(first, third);
+    let changed = context.cache_stats();
+    assert_eq!(changed.library_misses, 2);
+    assert_eq!(changed.pipeline_misses, 2);
+}
+
+#[test]
 fn batch_submission_matches_individual_word_results() {
     const COMMANDS: usize = 8;
     const ROUNDS: u32 = 19;

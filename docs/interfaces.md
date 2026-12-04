@@ -2798,10 +2798,17 @@ DMASK, NSA and cache/modifier bits are unsupported.
 
 `XenoraCreateTexture2D` and `XenoraCreateShaderResourceView` accept RGBA8
 (`R8G8B8A8_UNORM`, 28) and BC1 (`BC1_UNORM`, 71). The view must match the
-resource format. Guest BC1 textures have one mip and one layer; both dimensions
-must be multiples of four, at most 64. Each 4×4 block uses eight bytes, in
-row-major block order without padding. Native BC1 drawing requires a device
-with BC texture support; render targets remain RGBA8.
+resource format. Guest textures have one layer, at most 64 by 64 texels. Every
+BC1 level must have dimensions that are multiples of four. Each 4×4 block uses
+eight bytes, in row-major block order without padding. Native BC1 drawing
+requires a device with BC texture support; render targets remain RGBA8.
+
+`XenoraCreateTexture2DFromDesc` and `XenoraCreateShaderResourceViewFromDesc`
+add mip chains of up to eight levels, packed level 0 first, and views that start
+at a chosen level. A textured draw samples the view's most detailed level at
+level zero. See the
+[guest service reference](runtime/guest-graphics.md#mip-chains) for the accepted
+fields.
 
 `GraphicsContext` supports sampling one texture in the pixel stage through a
 D3D12-shaped binding. Its host API supports the sampler modes described below.
@@ -3008,12 +3015,26 @@ that every backend performs every check in the same place.
 - Idle shared Metal buffers are pooled only up to 32 buffers and 1 MiB of
   idle storage. A buffer beyond that pool is released after use rather than
   retained, so a large fixture cannot grow the pool without bound.
-- Each `NativeCompute` context caches at most 16 compute pipelines, keyed by
-  the exact source, entry and shader-validation setting with least-recently-
-  used eviction. Concurrent misses for one key share one build. A valid key
-  too large to own is compiled but not cached; source validation still applies.
-  This is a compute cache only. No render-pipeline cache, cross-process cache
-  or persisted shader artifact is part of this contract.
+- Each `NativeCompute` context caches at most 16 compute pipelines and 16
+  render pipelines with least-recently-used eviction, plus at most eight
+  compiled libraries keyed by exact source and compile specialization. The
+  pipeline key is a clean-room 64-bit FNV-1a hash (with a published SplitMix64
+  finalizer) over the shader identity, compile specialization (safe math,
+  precise functions, language version, macro hash), `MTL_SHADER_VALIDATION`
+  mode and the active buffer/texture/sampler slot layout; render keys also
+  cover color attachment formats, depth format and sample count. Descriptor
+  values are deliberately excluded, so rebinding a constant buffer or changing
+  a clear color keeps the cached pipeline. Caches also compare the exact source
+  and entry text, so a hash collision cannot return a pipeline built from
+  different MSL. A valid key too large to own is compiled but not cached;
+  source validation still applies. `PipelineCacheStats` reports library,
+  compute-pipeline and render-pipeline hits and misses. `BindingTable` tracks
+  per-slot dirty bits and a layout generation that changes only when the active
+  slot set changes, so an unrelated slot update invalidates only its own dirty
+  bit. `MTLBinaryArchive` entries remain located by Metal function identity and
+  are still refused when their validation mode differs; the in-memory key adds
+  the layout and specialization fields that Metal's archive lookup does not
+  expose. No cross-process cache is part of this contract.
 - Native offscreen triangle, blend, indexed and depth fixture passes accept
   at most 4096 output pixels. The newer constant-buffer/multi-target graphics
   pass is instead bounded by dimensions of 1920×1080, four color targets and
@@ -3038,6 +3059,32 @@ that every backend performs every check in the same place.
   refuses sparse/automatic heaps, `Managed`/`Memoryless` storage, console-ABI
   memory contracts, and Metal runtimes lacking residency sets. Verified locally on
   Apple Silicon only; no Xbox, DRM, or game execution is claimed.
+
+- Local cache observation (Apple M1 Max, macOS 27.2.1, Xcode 27.2, Metal
+  validation off, two runs, host load average 8 to 11). The first compute run
+  in a fresh context took a median 0.29 to 0.30 ms against 0.22 ms warm (7 cold
+  contexts, 15 warm samples, one kernel). The first 64×64 graphics pass in a
+  fresh context took a median 0.79 to 0.83 ms (p95 up to 10.4 ms) against 0.27
+  to 0.31 ms warm. A fresh context searching a saved 13,392-byte
+  `MTLBinaryArchive` took 0.66 to 0.73 ms and one without it 0.63 to 0.78 ms,
+  so the archive showed no measurable benefit here. Seven distinct kernels had
+  a 6.6 ms first-compile median in the first run and 0.35 ms in the second: the
+  system's own Metal shader cache serves later processes, and these cold
+  figures depend on its state. Host observations, not guarantees; GPU time was
+  not measured separately.
+
+### CPU-side Metal validation surfaces
+
+- `GraphicsPass::validate_contract` runs the same bounded render-pass checks as
+  the render path (source and entry bounds, dimensions, color-target count and
+  clear range, draw and finite-position limits, depth-attachment consistency and
+  constant-buffer slots) without creating any Metal object. CPU-only tools and
+  fuzz targets can call it directly.
+- `xenora_metal::validate_msl_source` exposes the source and entry-name check
+  used before pipeline compilation: nonempty source of at most 64 KiB and
+  nonempty entry names. It performs no compilation and touches no device.
+- Neither function allocates GPU handles or validates shader syntax; Metal
+  compilation remains the authority on MSL correctness.
 
 ### Texture staging and transfer limits
 
@@ -3174,6 +3221,19 @@ the requested query or set access for that operation. Size-only queries report
 four bytes. A short data buffer returns `ERROR_MORE_DATA` and the required size.
 Missing keys and values return `ERROR_FILE_NOT_FOUND`.
 
+`RegEnumKeyExW/A` enumerate the direct subkeys of an open key by zero-based
+index in the model's deterministic name order. Enumeration needs
+`KEY_ENUMERATE_SUB_KEYS`; a predefined current-user root also enumerates its
+top-level keys. The name buffer receives the subkey name including its
+terminator, and `lpcchName` reports the required size in characters before an
+`ERROR_MORE_DATA` result and the stored character count without the terminator
+after success. Past the last subkey the call returns `ERROR_NO_MORE_ITEMS`.
+`lpReserved` must be null, and an optional class buffer receives the empty
+class. The synthetic hive records no per-key last-write time, so a requested
+`FILETIME` is the epoch. The narrow form uses the stored ASCII spelling and
+refuses a non-ASCII name rather than inventing an ANSI code page. The
+case-normalizing model stores names in uppercase.
+
 The store is isolated from the host and starts empty for a fresh guest.
 It supports up to 128 keys including the root, 256 DWORD values, 128 live
 handles and 32 key levels. Name reads are bounded to 1,024 UTF-8 bytes or UTF-16
@@ -3213,10 +3273,15 @@ A separate DirectStorage-style host model in the same crate adds memory-only
 half-capacity request submission, cancellation tags, fence/event/status markers
 and first-failure records. It decodes independent zlib, raw DEFLATE, raw LZ4 and
 LZ4-frame payloads. Focused tests include 10,000-cycle queue and request churn
-with post-cycle budget checks. The model is caller-driven and deterministic,
-has no COM or guest registration, no GPU destination and no authentic Xbox
-`IDStorage*X` ABI. Its exact boundary and unsupported contracts are documented
-in
+with post-cycle budget checks. The optional Metal batch path executes up to 64
+consecutive compatible requests from the priority-selected queue in one
+synchronous compute dispatch, with 16 MiB aggregate input and output budgets,
+zero-copy shared input/output allocations, logical in-flight cancellation and
+per-request error isolation. It supports stored bytes, zlib, raw DEFLATE and
+raw LZ4 blocks; LZ4 frames remain CPU-only. The model is caller-driven and
+deterministic, has no COM or guest registration, no GPU-private or texture
+destination and no authentic Xbox `IDStorage*X` ABI. Its exact boundary and
+unsupported contracts are documented in
 [DirectStorage-style host streaming](runtime/directstorage.md).
 
 The crate also decodes the public tiled GDeflate container on the CPU. The original scalar implementation validates the container and tile table, independent 64 KiB pages, 32-lane packet scheduling, stored/static/dynamic Huffman blocks and DEFLATE64 length and distance extensions. Input is limited to 128 MiB and output to 64 MiB. Test vectors are independently authored plaintext compressed out-of-tree by the public Microsoft/NVIDIA reference compressor. Focused negative stress covers exhaustive short prefixes, deterministic byte corruption and 10,000 repeated decode cycles. This is not guest registration, GPU decompression, an authentic Xbox ABI or commercial-title compatibility; GDeflate integration with the DirectStorage host queue remains a separate task.
@@ -3224,7 +3289,9 @@ The crate also decodes the public tiled GDeflate container on the CPU. The origi
 The optional `metal-staging` feature publishes an `UmaSharedBuffer` only upon
 successful CPU decode. The separate `metal-codecs` feature runs exact archive
 decoding on Metal compute with 16 MiB aggregate input/output limits and bounded
-chunk work. The `metal-io` feature loads Apple-compressed zlib and LZ4 files
+chunk work. The same codec kernel also executes bounded DirectStorage-style
+request batches selected by queue priority. The `metal-io` feature loads
+Apple-compressed zlib and LZ4 files
 through native Metal I/O, with runtime capability checks, up to sixteen active
 requests and a ten-second completion deadline. Native I/O uses Apple's own
 compression container. That path has experienced intermittent low-priority LZ4
@@ -3247,6 +3314,11 @@ snapshot file replaced atomically. Its checksum covers the structural header
 fields as well as blob entries; failures leave the prior committed snapshot
 unchanged and corrupt snapshots fail closed. Concurrent commits for one
 provider are serialized.
+
+Providers can also be scoped to validated session keys below one shared host
+root. Each session owns an isolated container namespace and an independent
+quota; sessions are listed deterministically, deleted whole with a
+missing-session error, and symlinked session storage is refused.
 
 The host API additionally caps one serialized container at 64 MiB, each
 container at 1024 blobs and one provider at 1024 committed containers. Blob
@@ -3274,6 +3346,15 @@ XUIDs and the built-in `XenoraLocal`/`en-US`/`US` values are deterministic
 synthetic defaults, not host-account facts. See `docs/runtime/profiles.md`;
 run the suite with `cargo test --locked -p xenora-profile`.
 
+A persistent local guest profile keeps one bounded display name (default
+`Guest`) plus typed settings and preferences (boolean, `u32`, `u64`, `i64`,
+UTF-8 text, opaque bytes) in one dedicated host directory. Explicit saves
+serialize the original integrity-checked `XNPROF01` format through a
+synchronized temporary file and an atomic rename; corrupt stored data fails
+closed and symlinked storage is refused. Bounds are 256 settings, 64 KiB per
+variable-size value and a 1 MiB serialized profile. This is not a guest
+`XUser` guest ABI and involves no account or network identity.
+
 ### Read-only package VFS
 
 The independent `xenora-package-vfs` crate maps bounded Windows-style drive
@@ -3287,10 +3368,19 @@ memory budget. Handles close independently and expire when the VFS closes.
 Tests include deterministic adversarial path inputs and 10,000-cycle open/close
 churn.
 
-This is not guest Win32 file-service registration, writable storage, package
-compression/encryption, or an authentic Xbox package format. Unicode lowercase
-matching is a documented host approximation rather than exact NTFS case-mapping
-evidence. See `docs/runtime/package-vfs.md`; run the suite with
+A `UserOverlayVfs` adds one isolated writable user overlay above the same mount
+table. The overlay is a complete shadow tree resolved per complete path before
+the package fallback; writes are confined to the overlay through a synchronized
+temporary file and an atomic rename, keep one overlay entry per virtual path
+across letter case, and are bounded by the 64 MiB file, 4096-file and 256 MiB
+total overlay budgets. Deletes shadow both layers with whiteout markers until a
+new write lifts them. Marker and temporary namespace names are refused as
+virtual components, and symlinks are rejected at construction and on use.
+
+This is not guest Win32 file-service registration, writable guest storage,
+package compression/encryption, or an authentic Xbox package format. Unicode
+lowercase matching is a documented host approximation rather than exact NTFS
+case-mapping evidence. See `docs/runtime/package-vfs.md`; run the suite with
 `cargo test --locked -p xenora-package-vfs`.
 
 ### Chunked streaming acceptance guest
@@ -3573,6 +3663,27 @@ or a performance claim.
   with `waitUntilCompleted` so host and GPU accesses are cleanly ordered without
   staging copies or readback blits. Asynchronous guest-timeline pipelining and
   arbitrary caller-owned raw pointer borrowing remain outside this interface.
+- `NativeBuffer` is the non-zero-copy counterpart: a device-allocated shared
+  `MTLBuffer` of exactly 1..=`MAX_UMA_BUFFER_BYTES` bytes with checked
+  `write_words`/`read_words` helpers. It exists for bounded host-visible churn
+  and differential benchmarks; it makes no zero-copy claim.
+
+### Local memory-path and detiling observations
+
+- The `memory_compare` benchmark (Apple M1 Max, macOS 27.2.1, Xcode 27.2,
+  Metal validation off, lightly loaded host) timed rounds of 16 allocations of
+  64 KiB, each written, read back and compared, over 30 samples after three
+  warm-up rounds, in two runs. Round medians were 0.098 ms for placement
+  `HeapArena` sub-allocation (about 10,200 MiB/s of payload), 0.111 to
+  0.113 ms for `UmaSharedBuffer` (about 8,900 MiB/s) and 0.248 to 0.249 ms for
+  raw device `NativeBuffer` churn (about 4,000 MiB/s). These are host round
+  times, not GPU time.
+- The same benchmark compared 512×512 RDNA 2 tiled BC1 and BC7 detiling
+  (16,384 blocks, 4 KiB and 64 KiB swizzles) with the independent CPU
+  `linearize_cpu` reference, asserting equal bytes. CPU medians were 0.123 to
+  0.154 ms per call and GPU `detile_tiled_bc` medians 0.352 to 0.436 ms. The
+  GPU call compiles its pipeline and creates a command buffer every time, so at
+  this size a one-shot GPU detile is slower than the CPU.
 
 ## Persistent compute pipeline binary archives (`xenora_metal::archive`)
 
@@ -3660,6 +3771,9 @@ not backend objects: the loader resolves each vertex, index and constant range
 into an immutable `BufferSlice`, and gives default-heap contents a cache key
 that never names two contents. `SoftwareBackend` is the reference;
 `xenora_metal::frame::MetalFrameBackend` is the native implementation and
-shares no rendering code with it. The guest ABI is described in
+shares no rendering code with it. A `Submission` may complete later than the
+call that made it; the loader applies its readbacks and signals its fence only
+when it collects it. The Metal backend orders its submissions on a
+`MetalTimeline` and keeps a detached `MetalTimelineTicket` per submission. The guest ABI is described in
 [Guest frame pipeline](runtime/guest-frame.md). The programs are authored for
 Xenora; this interface makes no console compatibility claim.
