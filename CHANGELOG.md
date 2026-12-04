@@ -425,6 +425,8 @@ exact revision and known limitations.
 
 ### Fixed
 
+- `GetIfEntry` and the IPv4 `sockaddr` decoder reject guest pointers whose field offsets would wrap the host address space. A row near `u64::MAX` previously panicked on `row + 512` instead of reporting the documented memory fault; the adapter index, port and address fields are now reached through checked additions. One new loader regression test and the existing `runtime_network_infra` suite pass locally on Apple Silicon.
+
 - The app tests compile again with the macOS 26 SDK that CI uses. The GPU capability test named `MTLGPUFamily.apple11`, which exists only in newer SDKs, so the "Native app build and smoke" job failed to build its tests on every pull request after #2460. The test now spells out that family's raw value from Apple's header. Locally, the old and new lists were type-checked against the macOS 26.5 and 27.2 SDKs: the old list fails on 26.5 with the CI error, and the new one compiles on both. The 6 capability tests passed on an Apple M1 Max with none skipped.
 
 - The Guest Presentation window no longer overwrites a frame texture that submitted GPU work may still be reading. Before this fix, if a frame arrived before the GPU ran the command buffer for the previous one, that command buffer could draw the newer frame's pixels. Frames are now uploaded into a ring of three textures. A texture is reused only after every command buffer that samples it has finished, and when none is free the window draws the previous frame again without blocking. Frames whose size or byte count is malformed are rejected before any copy. A native Metal test reproduces the old behavior with a single texture and passes with the ring. Local Apple M1 Max evidence only.
