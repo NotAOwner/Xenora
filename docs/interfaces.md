@@ -2371,9 +2371,14 @@ Seeking is bounded to the declared duration, clears queued frames and requires
 the caller to feed replacement frames. Finite and infinite looping restart the
 clock at zero after end of input; zero-duration streams cannot loop. The type is
 internally synchronized, cloneable, closeable and performs bounded work per
-call. This interface does not expose Media Foundation COM objects, source
-readers, byte streams, codecs, containers, AVFoundation/VideoToolbox integration,
-DRM or protected content. It is original host middleware only, documented in
+call. The crate additionally exposes two bounded host media primitives: a
+canonical PCM16 WAV reader and a synchronous local H.264 decoder that uses
+AVFoundation sample reading plus explicit hardware-required VideoToolbox
+decode. These primitives validate original local fixtures and feed exact
+100-nanosecond timestamps into the synchronizer. They do not expose Media
+Foundation COM objects, `IMFSourceReader`, `IMFAttributes`, byte streams,
+guest codecs, compressed audio, seeking, DRM, protected content or renderer
+integration. They are original host middleware only, documented in
 [Host audio/video synchronization core](runtime/media-sync.md).
 
 ## Synthetic tiled textures
