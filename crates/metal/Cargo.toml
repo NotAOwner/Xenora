@@ -31,6 +31,11 @@ name = "heap_resources"
 path = "tests/heap_resources.rs"
 required-features = ["gpu-tests"]
 
+[[test]]
+name = "render_cache"
+path = "tests/render_cache.rs"
+required-features = ["gpu-tests"]
+
 [dev-dependencies]
 xenora-shader = { path = "../shader" }
 

@@ -56,6 +56,14 @@ fixtures='add bitwise-branch float-exact or shifts ashr
     image-load image-load-mip image-store image-store-mip image-store-dmask5 image-get-resinfo
     vector-convert vop3-mul32 vop3-half-unary-coverage rgb565-rgba8
     mubuf-atomic mubuf-load-x2 mubuf-load-x4 mubuf-store-x2 mubuf-store-x4 mtbuf32-copy-x mtbuf32-copy-xy mtbuf32-copy-xyzw
+    mtbuf-unorm-16x2-load mtbuf-unorm-16x2-store mtbuf-snorm-16x2-load mtbuf-snorm-16x2-store
+    mtbuf-unorm-8x4-load mtbuf-unorm-8x4-store mtbuf-snorm-8x4-load mtbuf-snorm-8x4-store
+    mtbuf-unorm-16x4-load mtbuf-unorm-16x4-store mtbuf-snorm-16x4-load mtbuf-snorm-16x4-store
+    mtbuf-unorm-16x2-indexed-load mtbuf-snorm-16x2-indexed-load
+    mtbuf-unorm-8x4-indexed-load mtbuf-snorm-8x4-indexed-load
+    mtbuf-unorm-16x4-indexed-load mtbuf-snorm-16x4-indexed-load
+    mtbuf32-indexed-load-xy mtbuf32-indexed-load-xyzw mtbuf32-bound-store-xy mtbuf32-bound-store-xyzw
+    mtbuf32-wide-store-xy mtbuf32-wide-store-xyzw
     flat-copy-x4 flat-global-forms scratch-private scratch-private-x3 scratch-private-subword scratch-private-imm'
 
 prep_fixtures='prep-vop3p-dot prep-vopc-cmpx prep-fma prep-mimg-image-load prep-mimg-image-load-mip prep-ds-exchange
