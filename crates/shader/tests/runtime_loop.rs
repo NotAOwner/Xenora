@@ -224,6 +224,61 @@ fn rejects_a_loop_without_progress() {
 }
 
 #[test]
+fn rejects_a_loop_counter_written_outside_the_induction_step() {
+    let mut code = divergent_lane_loop();
+    let add = v_add(5, 5, 2).to_le_bytes();
+    let at = code.windows(4).position(|word| word == add).unwrap();
+    // This replacement writes the loop counter outside the single countdown
+    // step, so the execution bound is no longer inductive even though the CFG
+    // still has the same shape.
+    code[at..at + 4].copy_from_slice(&v_add(1, 2, 2).to_le_bytes());
+    let (_, reason) = verify_error(&code);
+    assert_eq!(
+        reason,
+        "runtime loop termination is not provable in the structured subset"
+    );
+}
+
+#[test]
+fn rejects_memory_inside_a_divergent_loop() {
+    let mut code = vec![0xe030_2000, 0x8000_0100, WAIT_LOAD];
+    code.extend(v_mov_literal(2, 1));
+    code.extend(v_mov_literal(4, 0));
+    code.extend(v_mov_literal(5, 0));
+    code.extend([
+        v_cmp_gt_u32(1, 4),
+        saveexec(12),
+        branch(8, 7),
+        v_add(5, 5, 2),
+        v_sub(1, 1, 2),
+        v_cmp_gt_u32(1, 4),
+        saveexec(13),
+        // A byte-for-byte valid lane-local output store, but inside the
+        // potentially divergent loop rather than after the restored mask.
+        0xe070_2000,
+        0x8001_0500,
+        branch(2, -8),
+        restore_exec(12),
+        WAIT_STORE,
+        END,
+    ]);
+    let (_, reason) = verify_error(&words(&code));
+    assert_eq!(
+        reason,
+        "memory in a potentially divergent loop is not verifiable"
+    );
+}
+
+#[test]
+fn rejects_a_jump_into_the_middle_of_a_loop() {
+    let mut code = uniform_bound_loop();
+    let exit = branch(4, 5).to_le_bytes();
+    let at = code.windows(4).position(|word| word == exit).unwrap();
+    code[at..at + 4].copy_from_slice(&branch(4, 2).to_le_bytes());
+    assert!(compile(Architecture::Gfx1030, &code).is_err());
+}
+
+#[test]
 fn rejects_a_barrier_inside_a_divergent_loop() {
     let mut code = divergent_lane_loop();
     let add = v_add(5, 5, 2).to_le_bytes();
@@ -252,6 +307,64 @@ fn rejects_overlapping_unstructured_backward_branches() {
         reason.contains("backward branch") || reason.contains("irreducible"),
         "{reason}"
     );
+}
+
+#[test]
+fn rejects_uninitialized_loop_state_instead_of_zeroing_it() {
+    // Removing the accumulator initialization must not become an implicit
+    // zero in the mutable MSL register array.
+    let mut code = vec![0xe030_2000, 0x8000_0100, WAIT_LOAD];
+    code.extend(v_mov_literal(2, 1));
+    code.extend(v_mov_literal(4, 0));
+    code.extend([
+        v_cmp_gt_u32(1, 4),
+        saveexec(12),
+        branch(8, 5),
+        v_add(5, 5, 2),
+        v_sub(1, 1, 2),
+        v_cmp_gt_u32(1, 4),
+        saveexec(13),
+        branch(2, -6),
+        restore_exec(12),
+        0xe070_2000,
+        0x8001_0500,
+        WAIT_STORE,
+        END,
+    ]);
+    let (_, reason) = verify_error(&words(&code));
+    assert_eq!(reason, "read from uninitialized VGPR");
+}
+
+#[test]
+fn rejects_a_vector_first_written_inside_runtime_control() {
+    let mut code = divergent_lane_loop();
+    let add = v_add(5, 5, 2).to_le_bytes();
+    let at = code.windows(4).position(|word| word == add).unwrap();
+    code[at..at + 4].copy_from_slice(&v_add(6, 2, 2).to_le_bytes());
+    let (_, reason) = verify_error(&code);
+    assert_eq!(reason, "runtime control writes an uninitialized VGPR");
+}
+
+#[test]
+fn rejects_an_uninitialized_scalar_loop_counter() {
+    let mut code = Vec::new();
+    code.extend(v_mov_literal(1, 0));
+    code.extend(v_mov_literal(2, 1));
+    code.extend([
+        0xb000_0000 | 11 << 23 | 20 << 16,
+        branch(4, 5),
+        v_add(1, 1, 2),
+        0x8094_8114,
+        0xb000_0000 | 11 << 23 | 20 << 16,
+        branch(4, 1),
+        branch(2, -5),
+        0xe070_2000,
+        0x8001_0100,
+        WAIT_STORE,
+        END,
+    ]);
+    let (_, reason) = verify_error(&words(&code));
+    assert_eq!(reason, "read from uninitialized SGPR");
 }
 
 #[test]

@@ -272,28 +272,36 @@ fn prove_loop_termination(decoded: &[DecodedInstruction], info: LoopInfo) -> boo
                 return false;
             }
         }
-        return (info.header..=info.latch).any(|index| {
-            let correct_compare = match decoded[index].instruction {
-                Instruction::ScalarImmediateCompare { op, src, simm16 }
-                    if src == counter && simm16 == 0 =>
-                {
-                    if info.conditional_latch {
-                        // A backward `s_cbranch_scc0` continues while the
-                        // counter is not yet zero.
-                        op.relation() == CompareRelation::Equal
-                    } else {
-                        // A forward exit on SCC zero leaves once the counter no
-                        // longer exceeds/zero-differs from zero.
-                        matches!(
-                            op.relation(),
-                            CompareRelation::Greater | CompareRelation::NotEqual
-                        )
-                    }
+        let compare_index = if info.conditional_latch {
+            info.latch.checked_sub(1)
+        } else {
+            info.escape.and_then(|escape| escape.checked_sub(1))
+        };
+        let Some(compare_index) = compare_index else {
+            return false;
+        };
+        if compare_index < control_floor {
+            return false;
+        }
+        return match decoded[compare_index].instruction {
+            Instruction::ScalarImmediateCompare { op, src, simm16 }
+                if src == counter && simm16 == 0 =>
+            {
+                if info.conditional_latch {
+                    // A backward `s_cbranch_scc0` continues while the counter is
+                    // not yet zero.
+                    op.relation() == CompareRelation::Equal
+                } else {
+                    // A forward exit on SCC zero leaves once the counter no
+                    // longer exceeds/zero-differs from zero.
+                    matches!(
+                        op.relation(),
+                        CompareRelation::Greater | CompareRelation::NotEqual
+                    )
                 }
-                _ => false,
-            };
-            correct_compare && index >= control_floor
-        });
+            }
+            _ => false,
+        };
     }
 
     if !(matches!(escape.kind, BranchKind::ExecZero)
@@ -326,6 +334,26 @@ fn prove_loop_termination(decoded: &[DecodedInstruction], info: LoopInfo) -> boo
     let Some((counter, one)) = proof else {
         return false;
     };
+    for instruction in decoded.iter().take(info.latch).skip(info.header) {
+        let writes_counter = match instruction.instruction {
+            Instruction::MoveB32 { dst, .. }
+            | Instruction::VectorAlu { dst, .. }
+            | Instruction::VectorAluVop3 { dst, .. } => dst == counter,
+            _ => false,
+        };
+        let is_proof_update = matches!(
+            instruction.instruction,
+            Instruction::VectorAlu {
+                op: VectorAluOp::SubNcU32,
+                dst,
+                src0,
+                ..
+            } if dst == counter && vector_register_source(src0) == Some(counter)
+        );
+        if writes_counter && !is_proof_update {
+            return false;
+        }
+    }
     let one_is_constant =
         decoded[..info.header].iter().any(|instruction| {
             matches!(
@@ -411,7 +439,7 @@ impl<'a> Emitter<'a> {
                 ));
             }
             let exit = index + 1;
-            if exit > decoded.len() {
+            if exit >= decoded.len() {
                 return Err(verify(
                     instruction.offset,
                     "loop latch has no fall-through exit",
@@ -529,6 +557,20 @@ impl<'a> Emitter<'a> {
                         | Instruction::VectorCompareVop3Pair { .. }
                 ) {
                     divergent = true;
+                }
+                if divergent
+                    && matches!(
+                        instruction.instruction,
+                        Instruction::BufferLoad { .. }
+                            | Instruction::BufferStore { .. }
+                            | Instruction::WaitLoad
+                            | Instruction::WaitStore
+                    )
+                {
+                    return Err(verify(
+                        instruction.offset,
+                        "memory in a potentially divergent loop is not verifiable",
+                    ));
                 }
                 if divergent && matches!(instruction.instruction, Instruction::Barrier) {
                     return Err(verify(
@@ -1125,12 +1167,248 @@ impl<'a> Emitter<'a> {
     }
 }
 
+/// Verify the definite initialization rules of the mutable runtime-loop
+/// representation. The generated kernel cannot use `Option` per register, so
+/// it must never turn an architecturally uninitialized register into an
+/// implicit zero. Vector writes inside runtime control are additionally
+/// required to update a register that was initialized before control flow
+/// began: under partial EXEC an inactive lane has no well-defined old value
+/// otherwise. The rule is deliberately stricter than general SSA dataflow,
+/// but it matches the iteration-carried-countdown subset supported here.
+fn verify_runtime_loop_initialization(decoded: &[DecodedInstruction]) -> CompileResult<()> {
+    let mut vector_initialized = [false; 256];
+    vector_initialized[0] = true; // v0 is the ABI-reserved dispatch index.
+    let mut scalar_initialized = [false; 128];
+    scalar_initialized[VCC_LO] = true;
+    scalar_initialized[EXEC_LO] = true;
+    let mut pending_vector = [false; 256];
+    let mut pending_scalar = [false; 128];
+    let mut control_started = false;
+
+    let vector_error = |offset| verify(offset, "read from uninitialized VGPR");
+    let scalar_error = |offset| verify(offset, "read from uninitialized SGPR");
+    let vector_write_error =
+        |offset| verify(offset, "runtime control writes an uninitialized VGPR");
+
+    let backward_ranges = decoded
+        .iter()
+        .enumerate()
+        .filter_map(|(index, instruction)| {
+            branch_of(instruction.instruction).and_then(|branch| {
+                if branch.target <= instruction.offset {
+                    let target = decoded
+                        .binary_search_by_key(&branch.target, |instruction| instruction.offset)
+                        .ok()?;
+                    Some((target, index))
+                } else {
+                    None
+                }
+            })
+        })
+        .collect::<Vec<_>>();
+    for (instruction_index, instruction) in decoded.iter().enumerate() {
+        let offset = instruction.offset;
+        if branch_of(instruction.instruction).is_some() {
+            control_started = true;
+        }
+        let inside_backward_loop = backward_ranges
+            .iter()
+            .any(|(target, latch)| (*target..*latch).contains(&instruction_index));
+        let controlled_vector_write = control_started || inside_backward_loop;
+        let require_vector =
+            |register: u8, initialized: &[bool; 256], pending: &[bool; 256]| -> CompileResult<()> {
+                let index = usize::from(register);
+                if pending[index] || !initialized[index] {
+                    return Err(vector_error(offset));
+                }
+                Ok(())
+            };
+        let require_vector_source = |source: VectorSource,
+                                     vector_initialized: &[bool; 256],
+                                     pending_vector: &[bool; 256],
+                                     scalar_initialized: &[bool; 128],
+                                     pending_scalar: &[bool; 128]|
+         -> CompileResult<()> {
+            match source {
+                VectorSource::Register(register) => {
+                    require_vector(register, vector_initialized, pending_vector)
+                }
+                VectorSource::Scalar(register) => {
+                    let index = usize::from(register);
+                    if pending_scalar[index] || !scalar_initialized[index] {
+                        return Err(scalar_error(offset));
+                    }
+                    Ok(())
+                }
+                VectorSource::Immediate(_) => Ok(()),
+                VectorSource::Dpp(_) => Err(verify(
+                    offset,
+                    "DPP-modified sources are outside the structured-loop subset",
+                )),
+            }
+        };
+        let require_scalar_source = |source: ScalarSource,
+                                     scalar_initialized: &[bool; 128],
+                                     pending_scalar: &[bool; 128]|
+         -> CompileResult<()> {
+            match source {
+                ScalarSource::Register(register) => {
+                    let index = usize::from(register);
+                    if pending_scalar[index] || !scalar_initialized[index] {
+                        return Err(scalar_error(offset));
+                    }
+                    Ok(())
+                }
+                ScalarSource::Immediate(_) => Ok(()),
+            }
+        };
+        let write_vector = |dst: u8,
+                            vector_initialized: &mut [bool; 256],
+                            control_started: bool|
+         -> CompileResult<()> {
+            let index = usize::from(dst);
+            if control_started && !vector_initialized[index] {
+                return Err(vector_write_error(offset));
+            }
+            vector_initialized[index] = true;
+            Ok(())
+        };
+
+        match instruction.instruction {
+            Instruction::BufferLoad { data, .. } => {
+                if controlled_vector_write && !vector_initialized[usize::from(data)] {
+                    return Err(vector_write_error(offset));
+                }
+                pending_vector[usize::from(data)] = true;
+            }
+            Instruction::WaitLoad => {
+                for index in 0..256 {
+                    if pending_vector[index] {
+                        vector_initialized[index] = true;
+                        pending_vector[index] = false;
+                    }
+                }
+            }
+            Instruction::BufferStore { data, .. } => {
+                require_vector(data, &vector_initialized, &pending_vector)?;
+            }
+            Instruction::ScalarBufferLoad { dst, dwords, .. } => {
+                for component in 0..dwords {
+                    let Some(register) = dst.checked_add(component) else {
+                        return Err(verify(
+                            offset,
+                            "scalar load destination exceeds the fixture register file",
+                        ));
+                    };
+                    pending_scalar[usize::from(register)] = true;
+                }
+            }
+            Instruction::WaitScalarLoad => {
+                for index in 0..128 {
+                    if pending_scalar[index] {
+                        scalar_initialized[index] = true;
+                        pending_scalar[index] = false;
+                    }
+                }
+            }
+            Instruction::MoveB32 { dst, src } => {
+                require_vector_source(
+                    src,
+                    &vector_initialized,
+                    &pending_vector,
+                    &scalar_initialized,
+                    &pending_scalar,
+                )?;
+                write_vector(dst, &mut vector_initialized, controlled_vector_write)?;
+            }
+            Instruction::VectorAlu {
+                dst, src0, src1, ..
+            } => {
+                require_vector_source(
+                    src0,
+                    &vector_initialized,
+                    &pending_vector,
+                    &scalar_initialized,
+                    &pending_scalar,
+                )?;
+                require_vector(src1, &vector_initialized, &pending_vector)?;
+                write_vector(dst, &mut vector_initialized, controlled_vector_write)?;
+            }
+            Instruction::VectorAluVop3 {
+                dst, src0, src1, ..
+            } => {
+                require_vector(src0, &vector_initialized, &pending_vector)?;
+                require_vector(src1, &vector_initialized, &pending_vector)?;
+                write_vector(dst, &mut vector_initialized, controlled_vector_write)?;
+            }
+            Instruction::VectorCompare { src0, src1, .. } => {
+                require_vector_source(
+                    src0,
+                    &vector_initialized,
+                    &pending_vector,
+                    &scalar_initialized,
+                    &pending_scalar,
+                )?;
+                require_vector(src1, &vector_initialized, &pending_vector)?;
+            }
+            Instruction::ScalarUnary { op, dst, src } => {
+                require_scalar_source(src, &scalar_initialized, &pending_scalar)?;
+                if matches!(
+                    op,
+                    ScalarUnaryOp::MovB32
+                        | ScalarUnaryOp::AndSaveExecB32
+                        | ScalarUnaryOp::OrSaveExecB32
+                        | ScalarUnaryOp::XorSaveExecB32
+                        | ScalarUnaryOp::Andn1SaveExecB32
+                ) {
+                    scalar_initialized[usize::from(dst)] = true;
+                }
+            }
+            Instruction::ScalarAlu {
+                dst, src0, src1, ..
+            } => {
+                require_scalar_source(src0, &scalar_initialized, &pending_scalar)?;
+                require_scalar_source(src1, &scalar_initialized, &pending_scalar)?;
+                scalar_initialized[usize::from(dst)] = true;
+            }
+            Instruction::ScalarImmediate { op, dst, .. } => {
+                if op != ScalarImmediateOp::MovkI32 {
+                    let index = usize::from(dst);
+                    if pending_scalar[index] || !scalar_initialized[index] {
+                        return Err(scalar_error(offset));
+                    }
+                }
+                scalar_initialized[usize::from(dst)] = true;
+            }
+            Instruction::ScalarImmediateCompare { src, .. } => {
+                let index = usize::from(src);
+                if pending_scalar[index] || !scalar_initialized[index] {
+                    return Err(scalar_error(offset));
+                }
+            }
+            Instruction::ScalarCompare { src0, src1, .. } => {
+                require_scalar_source(src0, &scalar_initialized, &pending_scalar)?;
+                require_scalar_source(src1, &scalar_initialized, &pending_scalar)?;
+            }
+            _ => {}
+        }
+    }
+    if pending_vector.iter().any(|pending| *pending) {
+        return Err(verify(0, "outstanding vector load at program end"));
+    }
+    if pending_scalar.iter().any(|pending| *pending) {
+        return Err(verify(0, "outstanding scalar load at program end"));
+    }
+    Ok(())
+}
+
 /// Compile a program in the structured runtime-loop subset.
 ///
 /// This entry point is deliberately narrow. The caller uses it only after the
 /// normal single-assignment lifter has rejected the program, so compile-time
 /// bounded loops keep their existing unrolled representation and optimizer.
 pub fn compile_runtime_loop(decoded: &[DecodedInstruction]) -> CompileResult<CompiledShader> {
+    verify_runtime_loop_initialization(decoded)?;
     if !decoded.iter().any(|instruction| {
         branch_of(instruction.instruction).is_some_and(|branch| branch.target <= instruction.offset)
     }) {

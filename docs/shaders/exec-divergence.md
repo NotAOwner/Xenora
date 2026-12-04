@@ -79,15 +79,23 @@ reducible run-time-loop subset when the backward branch forms one structured
   the same iteration;
 - irreducible or overlapping backward ranges, branches into the middle of a
   structured region, counter overwrite/no-progress shapes, unsupported scalar
-  mask arithmetic, and `s_barrier` in a potentially divergent loop are
-  verification failures rather than silent no-ops.
+  mask arithmetic, memory or waits in a potentially divergent loop, and
+  `s_barrier` in any runtime loop in this initial subset are verification
+  failures rather than silent no-ops. Loop-carried VGPR state must be
+  initialized before structured runtime control begins; a partial-EXEC write
+  to a previously uninitialized register is refused instead of becoming an
+  implicit zero in the mutable MSL register array.
 
-This is a termination-proof subset, not general CFG reconstruction. Metal
-lowering uses mutable per-lane state and structured `while`/`do while` control
-flow. Vector writes remain predicated by the lane-local EXEC bit, so inactive
-lanes preserve their values and cannot write memory while inactive. The CPU
-references perform the same structural no-progress check before execution;
-their one-million-instruction fuel remains a backstop rather than the proof.
+This is a termination-proof subset, not general CFG reconstruction. The
+uniform proof requires the counter compare that feeds the loop branch; the
+divergent proof requires the single lane-wise countdown step, constant one and
+zero registers, and recombination of the resulting VCC through
+`s_and_saveexec_b32`. Metal lowering uses mutable per-lane state and
+structured `while`/`do while` control flow. Vector writes remain predicated by
+the lane-local EXEC bit, so inactive lanes preserve their values and cannot
+write memory while inactive. The CPU references perform a structural
+no-progress screen before execution; their one-million-instruction fuel
+remains a backstop rather than the proof.
 
 ## Metal
 
@@ -115,9 +123,10 @@ passing cases in the same run): uniform while and do/while countdowns,
 per-lane divergent countdowns at widths 32/64/100, and lane-and-iteration
 if/else nested in a divergent loop. The same cases passed both CPU
 interpreters. Controlled refusals include run-time-mask memory,
-uninitialized destinations, arbitrary scalar mask operations, unstructured
-backward branches, non-provable termination, divergent-loop barriers and
-mutable output-atomic recomputation. Independent acceptance remains pending.
+uninitialized destinations and loop-carried state, arbitrary scalar mask
+operations, jumps into loop bodies, unstructured backward branches,
+non-provable termination, memory or barriers in divergent loops and mutable
+output-atomic recomputation. Independent acceptance remains pending.
 
 LLVM three-way validation covered the assembled ten-instruction EXECNZ
 fixture and a signed backward-branch encoding. The broader decoder fixture

@@ -928,7 +928,7 @@ fn run_wave(
     // One-wave synthetic workgroup: 256 dword slots, zero-initialized.
     let mut lds = [0_u32; 256];
     let mut image_words = None::<Vec<u32>>;
-    verify_backward_loop_structure(&program)?;
+    verify_backward_loop_structure(program)?;
     let mut pc = 0usize;
 
     let mut fuel = 1_000_000usize;
@@ -995,7 +995,7 @@ fn run_wave(
                 "{offset:#x}: EXEC restore requires a saved run-time mask"
             ));
         }
-        if let Insn::SSaveExec(60..=62, _, Src::Reg(src)) = insn
+        if let Insn::SSaveExec(60..=62 | 68, _, Src::Reg(src)) = insn
             && scalar_dynamic[usize::from(src)]
             && !runtime_masks[usize::from(src)]
         {
@@ -1410,6 +1410,11 @@ fn run_wave(
                 scalar_alu(&mut sgpr, &mut scc, (opcode, dst, a, b), offset).map(|()| None)
             }
             Insn::BranchScc0(target) => {
+                if mask_scc && target <= offset && !loop_has_countdown(program, target, offset) {
+                    return Err(format!(
+                        "{offset:#x}: runtime loop termination is not provable in the structured subset"
+                    ));
+                }
                 if mask_scc && target > offset && !contains_backward_branch(program, offset, target)
                 {
                     runtime_branches.push(offset);
@@ -4825,9 +4830,19 @@ fn verify_backward_loop_structure(program: &[(usize, Insn)]) -> Result<(), Strin
             continue;
         };
         if target <= *at && !loop_has_countdown(program, target, *at) {
-            return Err(format!(
-                "{at:#x}: runtime loop termination is not provable in the structured subset"
-            ));
+            let lane_mask_control = matches!(insn, Insn::BranchMask { .. });
+            let crossed_by_forward_region = program.iter().any(|(outer_at, outer_insn)| {
+                backward_target(*outer_insn).is_some_and(|outer_target| {
+                    *outer_at < *at
+                        && outer_target > *at
+                        && (*outer_at..outer_target).contains(&target)
+                })
+            });
+            if lane_mask_control || crossed_by_forward_region {
+                return Err(format!(
+                    "{at:#x}: runtime loop termination is not provable in the structured subset"
+                ));
+            }
         }
     }
     Ok(())
