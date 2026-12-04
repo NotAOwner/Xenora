@@ -6,9 +6,7 @@
 //! and the BC7 weight table (Table 119). The known-answer file holds vectors
 //! produced by a separate clean-room reference decoder, not by this crate.
 
-use xenora_texture::{
-    BC6H_SUPPORTED_MODES, Bc6hError, bc6h_mode, decode_bc6h_sfloat, decode_bc6h_ufloat,
-};
+use xenora_texture::{BC6H_SUPPORTED_MODES, bc6h_mode, decode_bc6h_sfloat, decode_bc6h_ufloat};
 
 /// Packs fields into a block from bit 0 upward, as Table 122 reads them.
 #[derive(Default)]
@@ -176,21 +174,16 @@ fn reserved_modes_decode_to_zero() {
 }
 
 #[test]
-fn rejects_every_two_subset_mode() {
+fn decodes_every_two_subset_mode() {
     let two_subset = [0, 1, 2, 6, 10, 14, 18, 22, 26, 30];
+    assert!(two_subset.iter().all(|m| BC6H_SUPPORTED_MODES.contains(m)));
     for mode in 0..32u8 {
         let block = [mode, 0xaa, 0x55, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         let number = bc6h_mode(block);
         if two_subset.contains(&number) {
-            assert!(!BC6H_SUPPORTED_MODES.contains(&number));
-            assert_eq!(
-                decode_bc6h_ufloat(block),
-                Err(Bc6hError::UnsupportedMode(number))
-            );
-            assert_eq!(
-                decode_bc6h_sfloat(block),
-                Err(Bc6hError::UnsupportedMode(number))
-            );
+            // The decoder is total over defined and reserved modes.
+            assert!(decode_bc6h_ufloat(block).is_ok(), "mode {number}");
+            assert!(decode_bc6h_sfloat(block).is_ok(), "mode {number}");
         }
     }
     // Two-bit modes: the low bits 0 and 1 select modes 0 and 1 whatever the
@@ -203,6 +196,123 @@ fn rejects_every_two_subset_mode() {
         bc6h_mode([0b11101, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
         1
     );
+}
+
+/// Khronos two-subset anchor positions for the second subset, transcribed
+/// from the specification's anchor index table.
+const ANCHOR2: [usize; 32] = [
+    15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 2, 8, 2, 2, 8, 8, 15, 2, 8,
+    2, 2, 8, 8, 2, 2,
+];
+
+/// Builds a mode 0 (Microsoft mode 1) block. The field order is transcribed
+/// from the Khronos lower and upper block-bit tables: two mode bits, then
+/// G2[4], B2[4], B3[4], the 10-bit R0, G0 and B0 bases, R1[4:0], G3[4],
+/// G2[3:0], G1[4:0], B3[0], G3[3:0], B1[4:0], B3[1], B2[3:0], R2[4:0],
+/// B3[2], R3[4:0], B3[3] and the five partition bits.
+fn mode0(values: [u64; 12], partition: u64, indices: [u64; 16]) -> [u8; 16] {
+    let [r0, g0, b0, r1, g1, b1, r2, g2, b2, r3, g3, b3] = values;
+    let mut w = Writer::default();
+    w.put(0, 2);
+    w.put(g2 >> 4, 1).put(b2 >> 4, 1).put(b3 >> 4, 1);
+    w.put(r0, 10).put(g0, 10).put(b0, 10);
+    w.put(r1, 5);
+    w.put(g3 >> 4, 1).put(g2, 4);
+    w.put(g1, 5).put(b3, 1);
+    w.put(g3, 4);
+    w.put(b1, 5).put(b3 >> 1, 1);
+    w.put(b2, 4);
+    w.put(r2, 5);
+    w.put(b3 >> 2, 1);
+    w.put(r3, 5);
+    w.put(b3 >> 3, 1);
+    w.put(partition, 5);
+    assert_eq!(w.offset, 82);
+    // Three index bits per texel, except two at texel 0 and the anchor.
+    let anchor = ANCHOR2[partition as usize];
+    for (texel, &index) in indices.iter().enumerate() {
+        let count = if texel == 0 || texel == anchor { 2 } else { 3 };
+        assert!(index < 1 << count, "index {index} at texel {texel}");
+        w.put(index, count);
+    }
+    assert_eq!(w.offset, 128);
+    w.bits.to_le_bytes()
+}
+
+#[test]
+fn two_subset_partition_selects_endpoint_pairs() {
+    // E0 = 1023 red; E2 = E0 + (r2, g2, b2) = (1023 + 1) & 0x3ff = 0 red,
+    // (0 - 1) & 0x3ff = 1023 green, 0 blue. 1023 unquantizes to 0xffff and
+    // finishes to (65535 * 31) >> 6 = 31743 = 0x7bff.
+    let block = mode0([1023, 0, 0, 0, 0, 0, 1, 31, 0, 0, 0, 0], 0, [0; 16]);
+    assert_eq!(bc6h_mode(block), 0);
+    let texels = decode_bc6h_ufloat(block).unwrap();
+    for (texel, &subset) in [0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1]
+        .iter()
+        .enumerate()
+    {
+        let want = if subset == 0 {
+            [0x7bff, 0, 0]
+        } else {
+            [0, 0x7bff, 0]
+        };
+        assert_eq!(texels[texel], want, "texel {texel}");
+    }
+
+    // Partition 31 reads 0,0,1,1 / 1,0,0,1 / 1,0,0,1 / 1,1,0,0 from the
+    // specification's two-subset partition table.
+    let block = mode0([1023, 0, 0, 0, 0, 0, 1, 31, 0, 0, 0, 0], 31, [0; 16]);
+    let texels = decode_bc6h_ufloat(block).unwrap();
+    let pattern = [0, 0, 1, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 1, 0, 0];
+    for (texel, &subset) in pattern.iter().enumerate() {
+        let want = if subset == 0 {
+            [0x7bff, 0, 0]
+        } else {
+            [0, 0x7bff, 0]
+        };
+        assert_eq!(texels[texel], want, "texel {texel} of partition 31");
+    }
+}
+
+#[test]
+fn two_subset_indices_use_three_bit_weights() {
+    // E0 red = 512 unquantizes to ((512 << 15) + 0x4000) >> 9 = 32800 and
+    // finishes to (32800 * 31) >> 6 = 15887 = 0x3e0f. E1 red = 512 - 1 = 511
+    // unquantizes to ((511 << 15) + 0x4000) >> 9 = 32736 and finishes to
+    // (32736 * 31) >> 6 = 15856 = 0x3df0. Index 7 uses weight 64, index 3
+    // weight 27 from the three-bit weight table.
+    let mut indices = [7u64; 16];
+    indices[0] = 3;
+    // Texel 15 anchors subset 1 of partition 0 and stores two index bits.
+    indices[15] = 3;
+    let block = mode0([512, 0, 0, 31, 0, 0, 0, 0, 0, 0, 0, 0], 0, indices);
+    let texels = decode_bc6h_ufloat(block).unwrap();
+    // Texel 0 is the subset-0 anchor with two index bits: weight 27 gives
+    // ((64 - 27) * 32800 + 27 * 32736 + 32) >> 6 = 32773, finishing to
+    // (32773 * 31) >> 6 = 15874 = 0x3e02.
+    assert_eq!(texels[0], [0x3e02, 0, 0], "anchor texel 0");
+    assert_eq!(texels[1], [0x3df0, 0, 0], "weight-64 texel");
+    // Subset-1 texels span E2 = E3 = E0 (zero deltas), so their index does
+    // not change the output.
+    assert_eq!(texels[2], [0x3e0f, 0, 0], "subset-1 texel");
+}
+
+#[test]
+fn two_subset_anchor_texel_stores_two_index_bits() {
+    // Partition 0 anchors subset 1 at texel 15. E2 red = (1023 + 1) & 0x3ff
+    // = 0 and E3 red = 1023 (zero delta), so the anchor texel with index 3
+    // (weight 27) reads ((64 - 27) * 0 + 27 * 65535 + 32) >> 6 = 27648,
+    // finishing to (27648 * 31) >> 6 = 13392 = 0x3450.
+    let mut indices = [0u64; 16];
+    indices[15] = 3;
+    // E2 = ((1023 + 1) & 0x3ff, (0 - 1) & 0x3ff, 0) = (0, 1023, 0) and
+    // E3 = (1023, 0, 0). The anchor texel reads weight 27: red becomes
+    // (27 * 65535 + 32) >> 6 = 27648 -> (27648 * 31) >> 6 = 13392 = 0x3450,
+    // green ((64 - 27) * 65535 + 32) >> 6 = 37887 -> 18351 = 0x47af.
+    let block = mode0([1023, 0, 0, 0, 0, 0, 1, 31, 0, 0, 0, 0], 0, indices);
+    let texels = decode_bc6h_ufloat(block).unwrap();
+    assert_eq!(texels[14], [0, 0x7bff, 0], "subset-1 texel 14");
+    assert_eq!(texels[15], [0x3450, 0x47af, 0], "anchor texel 15");
 }
 
 fn hex16(text: &str) -> u16 {
@@ -232,6 +342,10 @@ fn matches_independent_known_answers_by_mode() {
         *per_mode.entry(bc6h_mode(block)).or_default() += 1;
     }
     // 16 vectors (8 unsigned, 8 signed) for each supported and reserved mode.
-    let expected: Vec<_> = [3, 7, 11, 15, 19, 23, 27, 31].map(|m| (m, 16)).into();
+    let expected: Vec<_> = [
+        0, 1, 2, 3, 6, 7, 10, 11, 14, 15, 18, 19, 22, 23, 26, 27, 30, 31,
+    ]
+    .map(|m| (m, 16))
+    .into();
     assert_eq!(per_mode.into_iter().collect::<Vec<_>>(), expected);
 }
