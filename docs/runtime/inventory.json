@@ -4184,6 +4184,26 @@
       "api_set": true,
       "canonical_kind": "name",
       "canonical_library": "advapi32.dll",
+      "canonical_symbol": "RegEnumKeyExA",
+      "kind": "name",
+      "library": "api-ms-win-core-registry-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "RegEnumKeyExA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "advapi32.dll",
+      "canonical_symbol": "RegEnumKeyExW",
+      "kind": "name",
+      "library": "api-ms-win-core-registry-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "RegEnumKeyExW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "advapi32.dll",
       "canonical_symbol": "RegOpenKeyExA",
       "kind": "name",
       "library": "api-ms-win-core-registry-l1-1-0.dll",
@@ -9234,6 +9254,26 @@
       "api_set": true,
       "canonical_kind": "name",
       "canonical_library": "ucrtbase.dll",
+      "canonical_symbol": "wcstok",
+      "kind": "name",
+      "library": "api-ms-win-crt-string-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "wcstok"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "ucrtbase.dll",
+      "canonical_symbol": "wcstok_s",
+      "kind": "name",
+      "library": "api-ms-win-crt-string-l1-1-0.dll",
+      "status": "implemented",
+      "symbol": "wcstok_s"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "ucrtbase.dll",
       "canonical_symbol": "wcsxfrm",
       "kind": "name",
       "library": "api-ms-win-crt-string-l1-1-0.dll",
@@ -10059,6 +10099,16 @@
       "library": "kernelbase.dll",
       "status": "partial",
       "symbol": "LoadLibraryW"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "VirtualAlloc2",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "VirtualAlloc2"
     },
     {
       "api_set": false,
@@ -12601,6 +12651,26 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "RegEnumKeyExA"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "advapi32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "RegEnumKeyExW"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "advapi32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "RegOpenKeyExA"
     },
     {
@@ -12829,6 +12899,16 @@
       "kind": "name",
       "library": "bcrypt.dll",
       "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "BCryptDecrypt"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "bcrypt.dll",
+      "source": "typed",
       "status": "implemented",
       "status_explicit": true,
       "symbol": "BCryptDestroyHash"
@@ -12841,7 +12921,27 @@
       "source": "typed",
       "status": "implemented",
       "status_explicit": true,
+      "symbol": "BCryptDestroyKey"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "bcrypt.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
       "symbol": "BCryptDuplicateHash"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "bcrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "BCryptEncrypt"
     },
     {
       "data_import": false,
@@ -12862,6 +12962,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "BCryptGenRandom"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "bcrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "BCryptGenerateSymmetricKey"
     },
     {
       "data_import": false,
@@ -12902,6 +13012,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "BCryptOpenAlgorithmProvider"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "bcrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "BCryptSetProperty"
     },
     {
       "data_import": false,
@@ -17561,6 +17681,16 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "VirtualAlloc2"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "VirtualFree"
     },
     {
@@ -18931,7 +19061,47 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "??0?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAA@W4_Uninitialized@1@_N@Z"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "msvcp140.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "??0?$basic_ostream@GU?$char_traits@G@std@@@std@@QEAA@PEAV?$basic_streambuf@GU?$char_traits@G@std@@@1@_N@Z"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "msvcp140.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "??0?$basic_ostream@GU?$char_traits@G@std@@@std@@QEAA@W4_Uninitialized@1@_N@Z"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "msvcp140.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "??0?$basic_ostream@_WU?$char_traits@_W@std@@@std@@QEAA@PEAV?$basic_streambuf@_WU?$char_traits@_W@std@@@1@_N@Z"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "msvcp140.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "??0?$basic_ostream@_WU?$char_traits@_W@std@@@std@@QEAA@W4_Uninitialized@1@_N@Z"
     },
     {
       "data_import": false,
@@ -19092,6 +19262,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "??1?$basic_ostream@DU?$char_traits@D@std@@@std@@UEAA@XZ"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "msvcp140.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "??1?$basic_ostream@GU?$char_traits@G@std@@@std@@UEAA@XZ"
     },
     {
       "data_import": false,
@@ -19671,6 +19851,16 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "??_8?$basic_ostream@GU?$char_traits@G@std@@@std@@7B@"
+    },
+    {
+      "data_import": true,
+      "family": "other",
+      "kind": "name",
+      "library": "msvcp140.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "??_8?$basic_ostream@_WU?$char_traits@_W@std@@@std@@7B@"
     },
     {
@@ -19692,6 +19882,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "??_D?$basic_ostream@DU?$char_traits@D@std@@@std@@QEAAXXZ"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "msvcp140.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "??_D?$basic_ostream@GU?$char_traits@G@std@@@std@@QEAAXXZ"
     },
     {
       "data_import": false,
@@ -21932,6 +22132,56 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "__std_atomic_wait_get_remaining_timeout"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "msvcp140_atomic_wait.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "__std_bulk_submit_threadpool_work"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "msvcp140_atomic_wait.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "__std_close_threadpool_work"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "msvcp140_atomic_wait.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "__std_create_threadpool_work"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "msvcp140_atomic_wait.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "__std_submit_threadpool_work"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "msvcp140_atomic_wait.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "__std_wait_for_threadpool_work_callbacks"
     },
     {
       "data_import": true,
@@ -26288,6 +26538,26 @@
       "family": "c-runtime",
       "kind": "name",
       "library": "ucrtbase.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "wcstok"
+    },
+    {
+      "data_import": false,
+      "family": "c-runtime",
+      "kind": "name",
+      "library": "ucrtbase.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "wcstok_s"
+    },
+    {
+      "data_import": false,
+      "family": "c-runtime",
+      "kind": "name",
+      "library": "ucrtbase.dll",
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
@@ -26872,6 +27142,66 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "WinHttpTimeToSystemTime"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "winhttp.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "WinHttpWebSocketClose"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "winhttp.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "WinHttpWebSocketCompleteUpgrade"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "winhttp.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "WinHttpWebSocketQueryCloseStatus"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "winhttp.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "WinHttpWebSocketReceive"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "winhttp.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "WinHttpWebSocketSend"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "winhttp.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "WinHttpWebSocketShutdown"
     },
     {
       "data_import": false,
@@ -29261,7 +29591,27 @@
       "source": "manual",
       "status": "implemented",
       "status_explicit": true,
+      "symbol": "XenoraCreateShaderResourceViewFromDesc"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
       "symbol": "XenoraCreateTexture2D"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "XenoraCreateTexture2DFromDesc"
     },
     {
       "data_import": false,
@@ -29601,6 +29951,16 @@
       "source": "manual",
       "status": "implemented",
       "status_explicit": true,
+      "symbol": "XenoraFrameExecuteAsync"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
       "symbol": "XenoraFrameGetInfo"
     },
     {
@@ -29762,6 +30122,16 @@
       "status": "implemented",
       "status_explicit": true,
       "symbol": "XenoraFrameUnmap"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "XenoraFrameWaitFence"
     },
     {
       "data_import": false,
@@ -31282,6 +31652,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "??_G?$basic_ostream@DU?$char_traits@D@std@@@std@@UEAAPEAXI@Z"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_msvcp140_vtables.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "??_G?$basic_ostream@GU?$char_traits@G@std@@@std@@UEAAPEAXI@Z"
     },
     {
       "data_import": false,
@@ -32935,21 +33315,21 @@
     }
   ],
   "summary": {
-    "aliases": 1209,
-    "api_set_aliases": 990,
-    "canonical_services": 2065,
-    "data_import_services": 23,
+    "aliases": 1214,
+    "api_set_aliases": 994,
+    "canonical_services": 2098,
+    "data_import_services": 24,
     "duplicate_registrations": 0,
-    "implemented": 419,
+    "implemented": 425,
     "implicit_status_services": 19,
     "libraries": 68,
-    "manual_services": 916,
+    "manual_services": 936,
     "ordinal_aliases": 36,
-    "partial": 1567,
+    "partial": 1594,
     "structural_consistency_findings": 6,
     "stub": 79,
-    "typed_registry_entries": 1149,
-    "typed_services": 1149,
+    "typed_registry_entries": 1162,
+    "typed_services": 1162,
     "wanted_imports": null,
     "wanted_missing": null
   },

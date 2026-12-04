@@ -148,11 +148,15 @@ fn cases() -> Vec<Case> {
 
 fn rejections() -> Vec<Rejection> {
     let mut invalid_format = mtbuf(LOAD_X_FLOAT, 0, 2, 0).to_vec();
-    invalid_format[0] = 0xe890_2000; // BUF_FMT_8_UNORM (format 2) is not in this batch.
+    invalid_format[0] = 0xe890_2000; // BUF_FMT_8_8_UINT (format 18) is not in this batch.
     invalid_format.extend([WAIT_READ, END]);
     let mut mismatched = mtbuf(LOAD_X_FLOAT, 0, 2, 0).to_vec();
     mismatched[0] = 0xe800_2000 | 64 << 19; // width X with a two-component format
     mismatched.extend([WAIT_READ, END]);
+    let mut subword = mtbuf(typed_first(false, 1, 1), 0, 2, 0).to_vec();
+    subword.extend([WAIT_READ, END]);
+    let mut normalized_mismatch = mtbuf(typed_first(false, 2, 56), 0, 2, 0).to_vec();
+    normalized_mismatch.extend([WAIT_READ, END]);
     let mut d16 = mtbuf(LOAD_X_FLOAT, 0, 2, 0).to_vec();
     d16[1] |= 1 << 21;
     d16.extend([WAIT_READ, END]);
@@ -164,6 +168,8 @@ fn rejections() -> Vec<Rejection> {
     [
         ("invalid-format", invalid_format),
         ("mismatched-width", mismatched),
+        ("subword UNORM", subword),
+        ("normalized width mismatch", normalized_mismatch),
         ("d16", d16),
         ("offen", offen),
         ("register-overflow", register_overflow),
@@ -214,8 +220,17 @@ fn mtbuf32_copy_cases_match_the_independent_reference() {
 
 #[test]
 fn unsupported_mtbuf32_operands_are_rejected() {
-    let failures = harness::check_rejected(&rejections());
+    let rejections = rejections();
+    let failures = harness::check_rejected(&rejections);
     failures.assert_none("unsupported operand rejection");
+    for rejection in rejections {
+        let error = independent_ref::execute(&rejection.code, &[0, 1]).unwrap_err();
+        assert!(
+            error.starts_with("0x0: typed buffer operand outside synthetic ABI"),
+            "independent reference did not reject {} at its MTBUF encoding: {error}",
+            rejection.label
+        );
+    }
 }
 
 #[test]

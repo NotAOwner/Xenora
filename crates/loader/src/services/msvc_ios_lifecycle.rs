@@ -182,6 +182,40 @@ pub(super) fn initialize(
     Ok(object)
 }
 
+/// `basic_ios()` and the empty `ios_base()` it inherits. The pinned header's
+/// default constructor has an empty body and its members carry zero
+/// initialisers, so it does *not* call `init`: state stays goodbit, and the
+/// format flags, precision, locale, fill, buffer, tie and callback words all
+/// remain zero. `_Init` — reached through `basic_ios::init`, not through this
+/// constructor — is what stores `skipws | dec`, precision six and an allocated
+/// classic locale. Reusing [`initialize`] here would instead initialize those
+/// members and set badbit for the absent buffer, so the standalone
+/// `_Uninitialized` constructor needs this separate, zeroing shape.
+pub(super) fn default_construct_basic_ios(
+    memory: &mut GuestMemory,
+    object: u64,
+    wide_fill: bool,
+) -> Result<u64, ExitReason> {
+    validate(memory, object, 88)?;
+    // The fill member's default initialiser is zero. Only the member width is
+    // written; the wide form's six trailing padding bytes stay guest owned.
+    clear(
+        memory,
+        object,
+        &BASIC_IOS_FIELDS[..BASIC_IOS_FIELDS.len() - 1],
+    )?;
+    if wide_fill {
+        memory
+            .write_u16(field(object, 88)?, 0)
+            .map_err(ExitReason::MemoryFault)?;
+    } else {
+        memory
+            .write_u64(field(object, 88)?, 0)
+            .map_err(ExitReason::MemoryFault)?;
+    }
+    Ok(object)
+}
+
 /// `_Ios_base_dtor` calls `_Tidy()` and releases the locale. The supported
 /// contract never installs a standard-stream slot or callback list; refusing
 /// their cleanup avoids inventing a guest callback or skipping an owned

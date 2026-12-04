@@ -11,6 +11,7 @@
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use objc2::Message;
@@ -19,7 +20,7 @@ use objc2::runtime::ProtocolObject;
 use objc2_foundation::{NSRange, NSString};
 use objc2_metal::{
     MTLBlitCommandEncoder, MTLBlitOption, MTLBuffer, MTLClearColor, MTLCommandBuffer,
-    MTLCommandEncoder, MTLCommandQueue, MTLCompareFunction, MTLCullMode, MTLDepthStencilDescriptor,
+    MTLCommandEncoder, MTLCompareFunction, MTLCullMode, MTLDepthStencilDescriptor,
     MTLDepthStencilState, MTLDevice, MTLIndexType, MTLLibrary, MTLLoadAction, MTLOrigin,
     MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
     MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResourceOptions, MTLScissorRect,
@@ -32,8 +33,10 @@ use xenora_frame::{
     SamplerDesc, StencilMode, Submission, TextureBinding, TextureDesc, validate_op,
 };
 
-use crate::compute::{check_command_status, compile_options, is_terminal};
+use crate::cache_key::{BindingKind, BindingTable};
+use crate::compute::compile_options;
 use crate::sampler::MetalSampler;
+use crate::timeline::{MetalTimeline, MetalTimelineQueue, MetalTimelineTicket};
 use crate::{MetalError, NativeCompute};
 
 /// Default-heap buffer copies kept between submissions.
@@ -146,17 +149,107 @@ fragment float4 xenora_frame_shadowed(
 ";
 
 type Buffer = Retained<ProtocolObject<dyn MTLBuffer>>;
-type CommandBuffer = Retained<ProtocolObject<dyn MTLCommandBuffer>>;
 
 struct Texture {
     desc: TextureDesc,
     texture: Retained<ProtocolObject<dyn MTLTexture>>,
 }
 
+/// Descriptor slots draws re-encoded, and slots a draw left in place because
+/// the encoder already held the same value.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct BindingStats {
+    pub encoded: u64,
+    pub skipped: u64,
+}
+
+/// What a descriptor slot holds. Equal identities are the same bytes: a range
+/// of one buffer version or of one snapshot the pass keeps alive, the same
+/// inline bytes, the same texture view or the same sampler state.
+#[derive(Eq, Hash, PartialEq)]
+enum Identity {
+    Versioned(u64, u64, usize),
+    Snapshot(usize, usize, usize),
+    Bytes(Vec<u8>),
+    View(u64, u32, u32),
+    Sampler(usize),
+}
+
+impl Identity {
+    fn slice(slice: &BufferSlice) -> Self {
+        match slice.cache_key {
+            Some((id, version)) => Self::Versioned(id, version, slice.offset),
+            None => Self::Snapshot(Arc::as_ptr(&slice.bytes) as usize, slice.offset, slice.len),
+        }
+    }
+
+    fn view(binding: TextureBinding) -> Self {
+        Self::View(binding.id, binding.first_level, binding.levels)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Table {
+    VertexBuffers,
+    FragmentBuffers,
+    FragmentTextures,
+    FragmentSamplers,
+}
+
+/// The state one render encoder already holds, so that a draw re-encodes only
+/// the slots that changed. Metal keeps bindings across pipeline changes.
+#[derive(Default)]
+struct EncoderBindings {
+    vertex_buffers: BindingTable,
+    fragment_buffers: BindingTable,
+    fragment_textures: BindingTable,
+    fragment_samplers: BindingTable,
+    identities: HashMap<Identity, u64>,
+    samplers: Vec<SamplerDesc>,
+    pipeline: Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
+    stats: BindingStats,
+}
+
+impl EncoderBindings {
+    /// Record that `slot` holds `identity`; true if it must be encoded.
+    fn changed(
+        &mut self,
+        table: Table,
+        slot: usize,
+        identity: Identity,
+    ) -> Result<bool, FrameError> {
+        let next = self.identities.len() as u64;
+        let value = *self.identities.entry(identity).or_insert(next);
+        let (table, kind) = match table {
+            Table::VertexBuffers => (&mut self.vertex_buffers, BindingKind::Buffer),
+            Table::FragmentBuffers => (&mut self.fragment_buffers, BindingKind::Buffer),
+            Table::FragmentTextures => (&mut self.fragment_textures, BindingKind::Texture),
+            Table::FragmentSamplers => (&mut self.fragment_samplers, BindingKind::Sampler),
+        };
+        let changed = table.bind(slot, kind, value)?;
+        if changed {
+            self.stats.encoded += 1;
+        } else {
+            self.stats.skipped += 1;
+        }
+        Ok(changed)
+    }
+
+    fn sampler(&mut self, desc: SamplerDesc) -> Identity {
+        let held = self.samplers.iter().position(|held| *held == desc);
+        Identity::Sampler(held.unwrap_or_else(|| {
+            self.samplers.push(desc);
+            self.samplers.len() - 1
+        }))
+    }
+}
+
 /// The native implementation of [`FrameBackend`].
 pub struct MetalFrameBackend {
     device: Retained<ProtocolObject<dyn MTLDevice>>,
-    queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    /// Orders every command buffer of the backend on one shared-event
+    /// timeline.
+    timeline: Arc<MetalTimeline>,
     library: Retained<ProtocolObject<dyn MTLLibrary>>,
     textures: HashMap<u64, Texture>,
     pipelines: HashMap<PipelineDesc, Retained<ProtocolObject<dyn MTLRenderPipelineState>>>,
@@ -165,10 +258,12 @@ pub struct MetalFrameBackend {
     buffers: HashMap<u64, (u64, Buffer)>,
     samplers: Vec<MetalSampler>,
     cache: PipelineCacheStats,
+    bindings: BindingStats,
 }
 
-// SAFETY: The backend is used only through `&mut self`, so its queue,
-// textures, buffers and pipeline states are reached by one thread at a time.
+// SAFETY: The backend is used only through `&mut self`, so its textures,
+// buffers and pipeline states are reached by one thread at a time; the
+// timeline is itself thread safe.
 // Metal allows these retained objects to move between threads.
 unsafe impl Send for MetalFrameBackend {}
 
@@ -244,7 +339,7 @@ fn clip_rect(draw: &Draw, desc: TextureDesc) -> Option<MTLScissorRect> {
 }
 
 impl MetalFrameBackend {
-    /// A backend on the device of `gpu`, with its own command queue.
+    /// A backend on the device of `gpu`, with its own timeline scheduler.
     ///
     /// # Errors
     ///
@@ -252,9 +347,7 @@ impl MetalFrameBackend {
     pub fn new(gpu: &NativeCompute) -> Result<Self, MetalError> {
         autoreleasepool(|_| {
             let device = gpu.device().retain();
-            let queue = device
-                .newCommandQueue()
-                .ok_or_else(|| MetalError::new("newCommandQueue", "frame queue unavailable"))?;
+            let timeline = Arc::new(gpu.new_timeline_scheduler()?);
             let options = compile_options()?;
             let library = device
                 .newLibraryWithSource_options_error(&NSString::from_str(PROGRAMS), Some(&options))
@@ -266,7 +359,7 @@ impl MetalFrameBackend {
                 })?;
             Ok(Self {
                 device,
-                queue,
+                timeline,
                 library,
                 textures: HashMap::new(),
                 pipelines: HashMap::new(),
@@ -274,14 +367,73 @@ impl MetalFrameBackend {
                 buffers: HashMap::new(),
                 samplers: Vec::new(),
                 cache: PipelineCacheStats::default(),
+                bindings: BindingStats::default(),
             })
         })
     }
 
-    fn command_buffer(&self) -> Result<CommandBuffer, FrameError> {
-        self.queue
-            .commandBuffer()
-            .ok_or_else(|| failed("commandBuffer"))
+    /// Descriptor slots encoded and left in place by draws so far.
+    #[must_use]
+    pub fn binding_stats(&self) -> BindingStats {
+        self.bindings
+    }
+
+    /// Encode one command buffer on the render timeline and commit it.
+    fn commit<T>(
+        &mut self,
+        encode: impl FnOnce(&mut Self, &ProtocolObject<dyn MTLCommandBuffer>) -> Result<T, FrameError>,
+    ) -> Result<(T, MetalTimelineTicket), FrameError> {
+        let timeline = Arc::clone(&self.timeline);
+        let mut encoded = None;
+        let submission = timeline.submit(MetalTimelineQueue::Render, &[], |command| {
+            let result = encode(self, command);
+            let accepted = result.is_ok();
+            encoded = Some(result);
+            if accepted {
+                Ok(())
+            } else {
+                Err(MetalError::new(
+                    "frame encoding",
+                    "the submission was refused",
+                ))
+            }
+        });
+        match (submission, encoded) {
+            (Ok(submission), Some(Ok(value))) => Ok((value, submission.detach())),
+            (_, Some(Err(error))) => Err(error),
+            (Err(error), _) => Err(error.into()),
+            (Ok(_), None) => Err(failed("frame encoding")),
+        }
+    }
+
+    fn encode_ops(
+        &mut self,
+        command: &ProtocolObject<dyn MTLCommandBuffer>,
+        ops: &[Op],
+    ) -> Result<Vec<Pending>, FrameError> {
+        let mut readbacks = Vec::new();
+        for op in ops {
+            match op {
+                Op::UploadTexture { id, region, bytes } => {
+                    self.encode_upload(command, *id, *region, bytes)?;
+                }
+                Op::ClearColor { id, color } => {
+                    Self::encode_clear(command, &self.texture(*id)?.texture, *color)?;
+                }
+                Op::ClearDepthStencil { id, depth, stencil } => {
+                    Self::encode_clear_depth(command, self.texture(*id)?, *depth, *stencil)?;
+                }
+                Op::RenderPass {
+                    color,
+                    depth,
+                    draws,
+                } => self.encode_pass(command, *color, *depth, draws)?,
+                Op::ReadTexture { id, level } => {
+                    readbacks.push(self.encode_readback(command, *id, *level)?);
+                }
+            }
+        }
+        Ok(readbacks)
     }
 
     fn new_buffer(&self, bytes: &[u8]) -> Result<Buffer, FrameError> {
@@ -564,6 +716,15 @@ impl MetalFrameBackend {
         let desc = source.desc;
         let (width, height) = desc.level_extent(level);
         let texels = width as usize * height as usize;
+        // Allocate before the encoder opens, so that a failure leaves none.
+        let pending = if desc.format.has_stencil() {
+            Pending::DepthStencil {
+                depth: self.staging(texels * 4)?,
+                stencil: self.staging(texels)?,
+            }
+        } else {
+            Pending::Texels(self.staging(desc.level_bytes(level))?)
+        };
         let blit = command
             .blitCommandEncoder()
             .ok_or_else(|| failed("blitCommandEncoder"))?;
@@ -586,25 +747,23 @@ impl MetalFrameBackend {
                 );
             }
         };
-        let pending = if desc.format.has_stencil() {
-            let depth = self.staging(texels * 4)?;
-            let stencil = self.staging(texels)?;
-            copy(
-                &depth,
-                width as usize * 4,
-                MTLBlitOption::DepthFromDepthStencil,
-            );
-            copy(
-                &stencil,
-                width as usize,
-                MTLBlitOption::StencilFromDepthStencil,
-            );
-            Pending::DepthStencil { depth, stencil }
-        } else {
-            let staging = self.staging(desc.level_bytes(level))?;
-            copy(&staging, desc.row_bytes(level), MTLBlitOption::None);
-            Pending::Texels(staging)
-        };
+        match &pending {
+            Pending::DepthStencil { depth, stencil } => {
+                copy(
+                    depth,
+                    width as usize * 4,
+                    MTLBlitOption::DepthFromDepthStencil,
+                );
+                copy(
+                    stencil,
+                    width as usize,
+                    MTLBlitOption::StencilFromDepthStencil,
+                );
+            }
+            Pending::Texels(staging) => {
+                copy(staging, desc.row_bytes(level), MTLBlitOption::None);
+            }
+        }
         blit.endEncoding();
         Ok(pending)
     }
@@ -652,11 +811,14 @@ impl MetalFrameBackend {
         let encoder = command
             .renderCommandEncoderWithDescriptor(&pass)
             .ok_or_else(|| failed("renderCommandEncoderWithDescriptor"))?;
+        let mut bindings = EncoderBindings::default();
         let result = draws
             .iter()
-            .try_for_each(|draw| self.encode_draw(&encoder, extent, draw));
+            .try_for_each(|draw| self.encode_draw(&encoder, extent, draw, &mut bindings));
         // An encoder must end even when a draw failed.
         encoder.endEncoding();
+        self.bindings.encoded += bindings.stats.encoded;
+        self.bindings.skipped += bindings.stats.skipped;
         result
     }
 
@@ -665,6 +827,7 @@ impl MetalFrameBackend {
         encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
         desc: TextureDesc,
         draw: &Draw,
+        bindings: &mut EncoderBindings,
     ) -> Result<(), FrameError> {
         let pipeline = self.pipeline(draw.pipeline)?;
         let depth_state = draw
@@ -675,15 +838,6 @@ impl MetalFrameBackend {
         let Some(rect) = clip_rect(draw, desc) else {
             return Ok(());
         };
-        let (vertices, vertex_offset) = self.bind_slice(&draw.vertices.data)?;
-        let instances = draw
-            .instances
-            .as_ref()
-            .map(|stream| {
-                self.bind_slice(&stream.data)
-                    .map(|bound| (bound, stream.stride))
-            })
-            .transpose()?;
         let count = draw.elements.count() / 3 * 3;
         let indices = match &draw.elements {
             Elements::Range { .. } => None,
@@ -695,15 +849,73 @@ impl MetalFrameBackend {
                 Some(self.new_buffer(&bytes)?)
             }
         };
-        let sampled = match (draw.texture, draw.sampler) {
-            (Some(binding), Some(sampler)) => Some((self.view(binding)?, self.sampler(sampler)?)),
-            _ => None,
-        };
-        let occluders = draw
-            .occluders
-            .map(|binding| self.view(binding))
+        // Resolve what changed before encoding it.
+        let instance_stride = draw.instances.as_ref().map_or(0, |stream| stream.stride);
+        let parameters: Vec<u8> = [draw.vertices.stride, instance_stride]
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect();
+        let vertex_data = &draw.vertices.data;
+        let vertices = bindings
+            .changed(Table::VertexBuffers, 0, Identity::slice(vertex_data))?
+            .then(|| self.bind_slice(vertex_data))
             .transpose()?;
-        encoder.setRenderPipelineState(&pipeline);
+        let vertex_constants = draw.vertex_constants.as_slice();
+        let vertex_constants = bindings
+            .changed(
+                Table::VertexBuffers,
+                1,
+                Identity::Bytes(vertex_constants.to_vec()),
+            )?
+            .then_some(vertex_constants);
+        let changed_parameters =
+            bindings.changed(Table::VertexBuffers, 2, Identity::Bytes(parameters.clone()))?;
+        // A zero stride keeps the program from reading the records.
+        let instance_identity = draw.instances.as_ref().map_or_else(
+            || Identity::Bytes(vec![0; 32]),
+            |s| Identity::slice(&s.data),
+        );
+        let instances = if bindings.changed(Table::VertexBuffers, 3, instance_identity)? {
+            Some(match &draw.instances {
+                Some(stream) => Some(self.bind_slice(&stream.data)?),
+                None => None,
+            })
+        } else {
+            None
+        };
+        let pixel_constants = draw.pixel_constants.as_slice();
+        let pixel_constants = bindings
+            .changed(
+                Table::FragmentBuffers,
+                0,
+                Identity::Bytes(pixel_constants.to_vec()),
+            )?
+            .then_some(pixel_constants);
+        let mut texture = None;
+        let mut sampler = None;
+        if let (Some(binding), Some(desc)) = (draw.texture, draw.sampler) {
+            if bindings.changed(Table::FragmentTextures, 0, Identity::view(binding))? {
+                texture = Some(self.view(binding)?);
+            }
+            let identity = bindings.sampler(desc);
+            if bindings.changed(Table::FragmentSamplers, 0, identity)? {
+                sampler = Some(self.sampler(desc)?);
+            }
+        }
+        let mut occluders = None;
+        if let Some(binding) = draw.occluders
+            && bindings.changed(Table::FragmentTextures, 1, Identity::view(binding))?
+        {
+            occluders = Some(self.view(binding)?);
+        }
+        if bindings
+            .pipeline
+            .as_deref()
+            .is_none_or(|held| !std::ptr::eq(held, &*pipeline))
+        {
+            encoder.setRenderPipelineState(&pipeline);
+            bindings.pipeline = Some(pipeline.clone());
+        }
         if let Some(state) = &depth_state {
             encoder.setDepthStencilState(Some(state));
             encoder.setStencilReferenceValue(u32::from(draw.stencil_reference));
@@ -727,30 +939,35 @@ impl MetalFrameBackend {
             zfar: f64::from(draw.viewport.max_depth),
         });
         encoder.setScissorRect(rect);
-        let instance_stride = instances.as_ref().map_or(0, |(_, stride)| *stride);
-        let parameters: Vec<u8> = [draw.vertices.stride, instance_stride]
-            .iter()
-            .flat_map(|value| value.to_le_bytes())
-            .collect();
         // SAFETY: Validation bounded every vertex and instance record the
         // draw fetches inside its slice and sized both constant buffers to at
         // least 256 bytes, more than the programs read. Metal copies inline
         // bytes at once and retains bound buffers until the command buffer
         // completes.
         unsafe {
-            encoder.setVertexBuffer_offset_atIndex(Some(&vertices), vertex_offset, 0);
-            set_vertex_bytes(encoder, draw.vertex_constants.as_slice(), 1);
-            set_vertex_bytes(encoder, &parameters, 2);
+            if let Some((buffer, offset)) = &vertices {
+                encoder.setVertexBuffer_offset_atIndex(Some(buffer), *offset, 0);
+            }
+            if let Some(bytes) = vertex_constants {
+                set_vertex_bytes(encoder, bytes, 1);
+            }
+            if changed_parameters {
+                set_vertex_bytes(encoder, &parameters, 2);
+            }
             match &instances {
-                Some(((buffer, offset), _)) => {
+                Some(Some((buffer, offset))) => {
                     encoder.setVertexBuffer_offset_atIndex(Some(buffer), *offset, 3);
                 }
-                // A zero stride keeps the program from reading the records.
-                None => set_vertex_bytes(encoder, &[0; 32], 3),
+                Some(None) => set_vertex_bytes(encoder, &[0; 32], 3),
+                None => {}
             }
-            set_fragment_bytes(encoder, draw.pixel_constants.as_slice(), 0);
-            if let Some((texture, sampler)) = &sampled {
+            if let Some(bytes) = pixel_constants {
+                set_fragment_bytes(encoder, bytes, 0);
+            }
+            if let Some(texture) = &texture {
                 encoder.setFragmentTexture_atIndex(Some(texture), 0);
+            }
+            if let Some(sampler) = &sampler {
                 encoder.setFragmentSamplerState_atIndex(Some(sampler.raw()), 0);
             }
             if let Some(texture) = &occluders {
@@ -866,32 +1083,60 @@ impl Pending {
     }
 }
 
+/// Longest a texture waits for its initial clear.
+const CREATION_TIMEOUT: Duration = Duration::from_secs(30);
+
 struct MetalSubmission {
-    command: CommandBuffer,
+    timeline: Arc<MetalTimeline>,
+    /// Present until the command buffer's completion is collected.
+    ticket: Option<MetalTimelineTicket>,
     readbacks: Option<Vec<Pending>>,
 }
 
-// SAFETY: The submission owns its committed command buffer, which Metal lets
-// another thread query and release; every use goes through `&mut self`.
-unsafe impl Send for MetalSubmission {}
+/// Collect `ticket`, waiting at most `timeout`; it is kept while pending.
+fn collect(
+    timeline: &MetalTimeline,
+    ticket: &mut Option<MetalTimelineTicket>,
+    timeout: Duration,
+) -> Result<bool, FrameError> {
+    let Some(held) = ticket.as_ref() else {
+        return Ok(true);
+    };
+    let started = Instant::now();
+    loop {
+        match timeline.wait_ticket(held, timeout.saturating_sub(started.elapsed())) {
+            Ok(Some(_)) => break,
+            Ok(None) if started.elapsed() >= timeout => return Ok(false),
+            Ok(None) => {}
+            Err(error) => {
+                *ticket = None;
+                return Err(error.into());
+            }
+        }
+    }
+    *ticket = None;
+    Ok(true)
+}
 
 impl Submission for MetalSubmission {
     fn wait(&mut self, timeout: Duration) -> Result<Option<Vec<Readback>>, FrameError> {
-        let started = Instant::now();
-        loop {
-            let status = self.command.status();
-            if is_terminal(status) {
-                check_command_status(&self.command, status)?;
-                let readbacks = self
-                    .readbacks
-                    .take()
-                    .ok_or(FrameError::Invalid("submission results already taken"))?;
-                return Ok(Some(readbacks.into_iter().map(Pending::finish).collect()));
-            }
-            if started.elapsed() >= timeout {
-                return Ok(None);
-            }
-            std::thread::sleep(Duration::from_micros(50));
+        if self.readbacks.is_none() {
+            return Err(FrameError::Invalid("submission results already taken"));
+        }
+        if !collect(&self.timeline, &mut self.ticket, timeout)? {
+            return Ok(None);
+        }
+        Ok(self
+            .readbacks
+            .take()
+            .map(|readbacks| readbacks.into_iter().map(Pending::finish).collect()))
+    }
+}
+
+impl Drop for MetalSubmission {
+    fn drop(&mut self) {
+        if let Some(ticket) = self.ticket.take() {
+            self.timeline.abandon(ticket);
         }
     }
 }
@@ -930,18 +1175,24 @@ impl FrameBackend for MetalFrameBackend {
                 .ok_or_else(|| failed("newTextureWithDescriptor"))?;
             self.textures.insert(id, Texture { desc, texture });
             // Private storage starts undefined; the contract is zero texels.
-            let command = self.command_buffer()?;
-            if desc.depth_stencil {
-                let stencil = desc.format.has_stencil().then_some(0);
-                Self::encode_clear_depth(&command, self.texture(id)?, Some(0.0), stencil)?;
-            } else {
-                for level in 0..desc.mip_levels {
-                    let zeros = vec![0; desc.level_bytes(level)];
-                    self.encode_upload(&command, id, Region::whole(&desc, level), &zeros)?;
+            let (_, ticket) = self.commit(|backend, command| {
+                if desc.depth_stencil {
+                    let stencil = desc.format.has_stencil().then_some(0);
+                    Self::encode_clear_depth(command, backend.texture(id)?, Some(0.0), stencil)
+                } else {
+                    (0..desc.mip_levels).try_for_each(|level| {
+                        let zeros = vec![0; desc.level_bytes(level)];
+                        backend.encode_upload(command, id, Region::whole(&desc, level), &zeros)
+                    })
                 }
+            })?;
+            // Later submissions follow it on the timeline; waiting here only
+            // surfaces a failure to the creation that caused it.
+            if collect(&self.timeline, &mut Some(ticket), CREATION_TIMEOUT)? {
+                Ok(())
+            } else {
+                Err(failed("texture initialization"))
             }
-            command.commit();
-            Ok(())
         })
     }
 
@@ -954,32 +1205,11 @@ impl FrameBackend for MetalFrameBackend {
             validate_op(op, |id| self.textures.get(&id).map(|texture| texture.desc))?;
         }
         autoreleasepool(|_| {
-            let command = self.command_buffer()?;
-            let mut readbacks = Vec::new();
-            for op in ops {
-                match op {
-                    Op::UploadTexture { id, region, bytes } => {
-                        self.encode_upload(&command, *id, *region, bytes)?;
-                    }
-                    Op::ClearColor { id, color } => {
-                        Self::encode_clear(&command, &self.texture(*id)?.texture, *color)?;
-                    }
-                    Op::ClearDepthStencil { id, depth, stencil } => {
-                        Self::encode_clear_depth(&command, self.texture(*id)?, *depth, *stencil)?;
-                    }
-                    Op::RenderPass {
-                        color,
-                        depth,
-                        draws,
-                    } => self.encode_pass(&command, *color, *depth, draws)?,
-                    Op::ReadTexture { id, level } => {
-                        readbacks.push(self.encode_readback(&command, *id, *level)?);
-                    }
-                }
-            }
-            command.commit();
+            let (readbacks, ticket) =
+                self.commit(|backend, command| backend.encode_ops(command, ops))?;
             Ok(Box::new(MetalSubmission {
-                command,
+                timeline: Arc::clone(&self.timeline),
+                ticket: Some(ticket),
                 readbacks: Some(readbacks),
             }) as Box<dyn Submission>)
         })

@@ -25,32 +25,60 @@ out-of-range atomic yields zero.
 
 ## Typed formatted buffers
 
-The first `MTBUF` subset covers non-D16 `tbuffer_load_format_x`, `_xy` and
-`_xyzw` plus the matching stores. The encodings use VGPR data and record-index
-operands, a four-SGPR resource, `idxen`, zero immediate/vector/scalar offsets
-and all cache/control bits clear. SGPRs 0–3 select input and SGPRs 4–7 select
-output. Only component-count-matched 32-bit formats are implemented in this
-batch: `BUF_FMT_32_UINT`, `_SINT` and `_FLOAT` for x; the corresponding
-`32_32` formats for xy; and the corresponding `32_32_32_32` formats for xyzw.
-Those three numeric-format interpretations are bit-preserving at 32 bits, so
-the current typed memory path moves exact dwords and still validates the
-format field rather than ignoring it.
+The `MTBUF` subset covers non-D16 `tbuffer_load_format_x`, `_xy` and
+`_xyzw` plus the matching stores. The encodings use VGPR data and
+record-index operands, a four-SGPR resource, `idxen`, zero immediate,
+vector and scalar offsets, and clear cache/control bits. SGPRs 0–3 select
+input and SGPRs 4–7 select output. The synthetic register contract requires
+an aligned pair or quartet of consecutive data VGPRs for XY or XYZW.
 
-The synthetic typed-buffer resource is a tightly packed structured buffer at
-the start of the selected memory image: base zero, stride equal to the format
-payload, no swizzle and no ADD_TID. Consequently a record index addresses
-`index * components` dwords. This is a deliberate subset of the public AMD
-resource model, not a claim that arbitrary V# descriptors are implemented.
-Formats whose payload is not 4, 8 or 16 bytes, XYZ, D16, nonzero offsets,
-cache-control bits, general bases/strides, swizzling and ADD_TID remain
-unsupported.
+| Instruction width | Supported memory formats | Record bytes |
+| --- | --- | ---: |
+| X | `32_UINT`, `32_SINT`, `32_FLOAT` | 4 |
+| XY | `32_32_UINT`, `32_32_SINT`, `32_32_FLOAT` | 8 |
+| XY | `16_16_UNORM`, `16_16_SNORM` | 4 |
+| XYZW | `32_32_32_32_UINT`, `32_32_32_32_SINT`, `32_32_32_32_FLOAT` | 16 |
+| XYZW | `8_8_8_8_UNORM`, `8_8_8_8_SNORM` | 4 |
+| XYZW | `16_16_16_16_UNORM`, `16_16_16_16_SNORM` | 8 |
 
-Following the public guide's formatted-access rule, typed-buffer loads and
-stores are range-checked all-or-nothing. If the complete record payload is not
-inside the bounded memory image, every load component reads as zero and the
-whole store is dropped. This differs from Xenora's component-wise multi-word
-MUBUF subset. Output stores use the same affine disjointness proof as indexed
-MUBUF memory after scaling the record index by the component count.
+All names have the `BUF_FMT_` prefix. The 32-bit integer and floating-point
+formats move exact dwords in this synthetic model. Normalized formats pack
+successive components in little-endian order within complete dwords and use
+one binary32 VGPR per component. An unsigned normalized (UNORM) load divides
+the unsigned integer by its maximum. A signed normalized (SNORM) load
+sign-extends the integer, divides by the positive signed maximum, and clamps
+the most negative code to -1. A normalized store clamps to [0, 1] or [-1, 1],
+multiplies in binary32 by the relevant positive integer maximum, and rounds
+to nearest with ties to even. NaN becomes zero, infinities clamp, and SNORM
+-1 stores as the negative of the positive maximum. The public AMD RDNA 2
+guide establishes the formats and floating-point register type; component bit ordering, exact rounding,
+NaN and endpoint choices are Xenora's bounded conversion contract. Xbox
+hardware behavior for those cases remains unknown.
+
+The tightly packed synthetic resource has base zero, stride equal to the
+format's memory payload, no swizzle and no ADD_TID. An unsigned record index
+addresses `index * (record_bytes / 4)` dwords. Scaling and range checking
+use widened arithmetic, so large indices cannot wrap onto valid records.
+Following the public guide's formatted-access rule, the entire record must
+fit the selected memory image. An out-of-range load writes zero to every
+component VGPR and an out-of-range store drops the complete record. Store
+footprints are proved disjoint using the actual packed memory-word count,
+with the original affine no-wrap requirement on the raw VGPR record index.
+
+Sub-dword record payloads, component-count mismatches, XYZ, D16, nonzero
+offsets, cache-control bits, general bases/strides, swizzling and ADD_TID
+remain explicit refusals. The existing synthetic ABI and tests do not
+establish arbitrary AMD V# resource support or Xbox game execution.
+
+Local validation on Apple M1 Max (macOS 27.2.1) passed 36 normalized
+conversion and indexing cases, six 32-bit record-boundary cases, and 14
+original MTBUF32 cases with Metal API and GPU shader validation enabled.
+Both CPU references agreed with separately derived expectations, including
+literal nearest-even ties and distinct raw stores that expose out-of-range
+loads. LLVM gfx1030, the decoder, and the reference agreed on 182 new
+fixture instruction comparisons. Two read-only independent reviewers
+confirmed the source-derived encodings and numerical test expectations.
+Independent native acceptance remains pending.
 
 ## Determinism rule
 

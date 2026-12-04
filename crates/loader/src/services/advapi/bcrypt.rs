@@ -1,21 +1,42 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! User-mode CNG random generation and hashing.
+//! User-mode CNG random generation, hashing and AES-GCM.
 //!
-//! Random bytes come from the host entropy source. Hash digests are computed
-//! by the established RustCrypto implementations already packaged as `sha2`,
-//! `sha1` and `md-5`; expectations in tests are independent known answers.
+//! Random bytes come from the host entropy source. Hash digests and AES-GCM
+//! operations are computed by the established RustCrypto implementations
+//! already packaged as `sha2`, `sha1`, `md-5` and `aes-gcm`; expectations in
+//! tests are independent published known answers.
 
 use super::{ServicesState, fill_random};
 use crate::cpu::ExitReason;
 use crate::memory::{DYNAMIC_BUDGET, GuestMemory};
+use aes_gcm::aead::generic_array::typenum::{U12, U16};
+use aes_gcm::aead::{AeadCore, AeadInPlace, KeyInit};
+use aes_gcm::aes::Aes192;
+use aes_gcm::{Aes128Gcm, Aes256Gcm, AesGcm, Nonce, Tag};
+
+type Aes192Gcm = AesGcm<Aes192, U12>;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const MAX_PROVIDERS: usize = 64;
 const MAX_HASHES: usize = 128;
+const MAX_KEYS: usize = 128;
 const MAX_NAME_UNITS: u64 = 256;
 const OBJECT_LENGTH: u32 = 128;
+const AES_BLOCK_BYTES: u32 = 16;
+const AES_KEY_OBJECT_LENGTH: u32 = 512;
+const GCM_NONCE_BYTES: usize = 12;
+const GCM_TAG_BYTES: u32 = 16;
+const MAX_CIPHER_BYTES: usize = 16 * 1024 * 1024;
+const MAX_AAD_BYTES: usize = 1024 * 1024;
+const AUTH_INFO_BYTES: usize = 88;
+const AUTH_INFO_VERSION: u32 = 1;
+const CHAINING_MODE_PROPERTY: &str = "ChainingMode";
+const CHAINING_MODE_GCM: &str = "ChainingModeGCM";
+const CHAINING_MODE_CBC: &str = "ChainingModeCBC";
+const CHAINING_MODE_ECB: &str = "ChainingModeECB";
+const CHAINING_MODE_CFB: &str = "ChainingModeCFB";
 
 const BCRYPT_RNG_ALG_HANDLE: u64 = 0x81;
 const BCRYPT_RNG_USE_ENTROPY_IN_BUFFER: u32 = 0x1;
@@ -32,10 +53,12 @@ const STATUS_NO_MEMORY: u32 = 0xC000_0017;
 const STATUS_BUFFER_TOO_SMALL: u32 = 0xC000_0023;
 const STATUS_NOT_SUPPORTED: u32 = 0xC000_00BB;
 const STATUS_PROCESS_IS_TERMINATING: u32 = 0xC000_010A;
+const STATUS_AUTH_TAG_MISMATCH: u32 = 0xC000_A002;
 const STATUS_NOT_FOUND: u32 = 0xC000_0225;
 
 static NEXT_PROVIDER: AtomicU64 = AtomicU64::new(0x4243_5259_0000_0004);
 static NEXT_HASH: AtomicU64 = AtomicU64::new(0x4841_5348_0000_0004);
+static NEXT_KEY: AtomicU64 = AtomicU64::new(0x4B45_5900_0000_0004);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CngAlgorithm {
@@ -45,6 +68,22 @@ pub(crate) enum CngAlgorithm {
     Sha256,
     Sha384,
     Sha512,
+    Aes,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChainingMode {
+    Cbc,
+    Gcm,
+}
+
+impl ChainingMode {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Cbc => CHAINING_MODE_CBC,
+            Self::Gcm => CHAINING_MODE_GCM,
+        }
+    }
 }
 
 impl CngAlgorithm {
@@ -56,6 +95,7 @@ impl CngAlgorithm {
             Self::Sha256 => "SHA256",
             Self::Sha384 => "SHA384",
             Self::Sha512 => "SHA512",
+            Self::Aes => "AES",
         }
     }
 
@@ -66,7 +106,7 @@ impl CngAlgorithm {
             Self::Sha256 => 32,
             Self::Sha384 => 48,
             Self::Sha512 => 64,
-            Self::Rng => 0,
+            Self::Rng | Self::Aes => 0,
         }
     }
 
@@ -74,6 +114,7 @@ impl CngAlgorithm {
         match self {
             Self::Md5 | Self::Sha1 | Self::Sha256 => 64,
             Self::Sha384 | Self::Sha512 => 128,
+            Self::Aes => AES_BLOCK_BYTES,
             Self::Rng => 0,
         }
     }
@@ -114,7 +155,9 @@ impl DigestState {
                 CngAlgorithm::Sha512 => {
                     Self::HmacSha512(<hmac::Hmac<sha2::Sha512> as Mac>::new_from_slice(key).ok()?)
                 }
-                CngAlgorithm::Rng => unreachable!("RNG has no hash digest"),
+                CngAlgorithm::Rng | CngAlgorithm::Aes => {
+                    unreachable!("RNG and AES have no hash digest")
+                }
             });
         }
         Some(match algorithm {
@@ -123,7 +166,9 @@ impl DigestState {
             CngAlgorithm::Sha256 => Self::Sha256(sha2::Sha256::new()),
             CngAlgorithm::Sha384 => Self::Sha384(sha2::Sha384::new()),
             CngAlgorithm::Sha512 => Self::Sha512(sha2::Sha512::new()),
-            CngAlgorithm::Rng => unreachable!("RNG has no hash digest"),
+            CngAlgorithm::Rng | CngAlgorithm::Aes => {
+                unreachable!("RNG and AES have no hash digest")
+            }
         })
     }
 
@@ -166,6 +211,7 @@ struct Provider {
     algorithm: CngAlgorithm,
     reusable: bool,
     hmac: bool,
+    chaining: ChainingMode,
 }
 
 struct HashObject {
@@ -178,10 +224,18 @@ struct HashObject {
     object_memory: Option<(u64, u32)>,
 }
 
+struct SymmetricKey {
+    algorithm: CngAlgorithm,
+    chaining: ChainingMode,
+    key: Vec<u8>,
+    object_memory: Option<(u64, u32)>,
+}
+
 #[derive(Default)]
 pub(crate) struct CngState {
     providers: BTreeMap<u64, Provider>,
     hashes: BTreeMap<u64, HashObject>,
+    keys: BTreeMap<u64, SymmetricKey>,
 }
 
 fn status(code: u32) -> Result<u64, ExitReason> {
@@ -216,6 +270,7 @@ fn algorithm_name(name: &str) -> Option<CngAlgorithm> {
         "SHA256" => Some(CngAlgorithm::Sha256),
         "SHA384" => Some(CngAlgorithm::Sha384),
         "SHA512" => Some(CngAlgorithm::Sha512),
+        "AES" => Some(CngAlgorithm::Aes),
         _ => None,
     }
 }
@@ -232,20 +287,28 @@ fn provider(state: &CngState, handle: u64) -> Result<&Provider, u32> {
     state.providers.get(&handle).ok_or(STATUS_INVALID_HANDLE)
 }
 
-fn object_property(algorithm: CngAlgorithm, property: &str) -> Option<Vec<u8>> {
+fn wide_property(text: &str) -> Vec<u8> {
+    text.encode_utf16()
+        .chain([0])
+        .flat_map(u16::to_le_bytes)
+        .collect()
+}
+
+fn object_property(
+    algorithm: CngAlgorithm,
+    chaining: Option<ChainingMode>,
+    property: &str,
+) -> Option<Vec<u8>> {
     let dword = |value: u32| Some(value.to_le_bytes().to_vec());
     match property {
         "HashDigestLength" if algorithm.digest_length() != 0 => dword(algorithm.digest_length()),
         "HashBlockLength" if algorithm.block_length() != 0 => dword(algorithm.block_length()),
         "ObjectLength" if algorithm.digest_length() != 0 => dword(OBJECT_LENGTH),
-        "AlgorithmName" => Some(
-            algorithm
-                .name()
-                .encode_utf16()
-                .chain([0])
-                .flat_map(u16::to_le_bytes)
-                .collect(),
-        ),
+        "ObjectLength" if algorithm == CngAlgorithm::Aes => dword(AES_KEY_OBJECT_LENGTH),
+        "BlockLength" if algorithm == CngAlgorithm::Aes => dword(AES_BLOCK_BYTES),
+        "AuthTagLength" if algorithm == CngAlgorithm::Aes => dword(GCM_TAG_BYTES),
+        "ChainingMode" => chaining.map(|mode| wide_property(mode.name())),
+        "AlgorithmName" => Some(wide_property(algorithm.name())),
         _ => None,
     }
 }
@@ -297,6 +360,9 @@ pub(crate) fn bcrypt_open_algorithm_provider_typed(
         if algorithm == CngAlgorithm::Rng && flags != 0 {
             return Err(STATUS_NOT_SUPPORTED);
         }
+        if algorithm == CngAlgorithm::Aes && flags != 0 {
+            return Err(STATUS_NOT_SUPPORTED);
+        }
         if cng.providers.len() >= MAX_PROVIDERS {
             return Err(STATUS_NO_MEMORY);
         }
@@ -310,6 +376,7 @@ pub(crate) fn bcrypt_open_algorithm_provider_typed(
                 algorithm,
                 reusable: flags & BCRYPT_HASH_REUSABLE_FLAG != 0,
                 hmac: flags & BCRYPT_ALG_HANDLE_HMAC_FLAG != 0,
+                chaining: ChainingMode::Cbc,
             },
         );
         Ok(())
@@ -721,14 +788,16 @@ pub(crate) fn bcrypt_get_property_typed(
             .write_u32(result_length, 0)
             .map_err(|_| STATUS_INVALID_PARAMETER)?;
         let property = provider_name(memory, property_address)?;
-        let algorithm = if let Some(opened) = cng.providers.get(&object_handle) {
-            opened.algorithm
+        let (algorithm, chaining) = if let Some(opened) = cng.providers.get(&object_handle) {
+            (opened.algorithm, Some(opened.chaining))
         } else if let Some(object) = cng.hashes.get(&object_handle) {
-            object.algorithm
+            (object.algorithm, None)
+        } else if let Some(key) = cng.keys.get(&object_handle) {
+            (key.algorithm, Some(key.chaining))
         } else {
             return Err(STATUS_INVALID_HANDLE);
         };
-        let Some(value) = object_property(algorithm, &property) else {
+        let Some(value) = object_property(algorithm, chaining, &property) else {
             return Err(STATUS_NOT_SUPPORTED);
         };
         memory
@@ -765,6 +834,491 @@ pub(crate) fn bcrypt_close_algorithm_provider_typed(
     }
     if cng.providers.remove(&provider_handle).is_none() {
         return status(STATUS_INVALID_HANDLE);
+    }
+    status(STATUS_SUCCESS)
+}
+
+/// BCryptSetProperty validates and applies the one writable provider property,
+/// the authenticated chaining mode. CBC, ECB and CFB remain unsupported.
+pub(crate) fn bcrypt_set_property_typed(
+    state: &ServicesState,
+    memory: &mut GuestMemory,
+    object_handle: u64,
+    property_address: u64,
+    input: u64,
+    input_length: u32,
+    flags: u64,
+) -> Result<u64, ExitReason> {
+    if exiting(state) {
+        return status(STATUS_PROCESS_IS_TERMINATING);
+    }
+    let mut cng = state.cng.lock().expect("CNG state");
+    let result = (|| {
+        if flags as u32 != 0
+            || input == 0
+            || input_length == 0
+            || !memory.can_read(input, input_length as usize)
+        {
+            return Err(STATUS_INVALID_PARAMETER);
+        }
+        let property = provider_name(memory, property_address)?;
+        if property != CHAINING_MODE_PROPERTY {
+            return Err(STATUS_NOT_SUPPORTED);
+        }
+        let mode = match provider_name(memory, input)?.as_str() {
+            CHAINING_MODE_GCM => ChainingMode::Gcm,
+            CHAINING_MODE_CBC | CHAINING_MODE_ECB | CHAINING_MODE_CFB => {
+                return Err(STATUS_NOT_SUPPORTED);
+            }
+            _ => return Err(STATUS_INVALID_PARAMETER),
+        };
+        let provider = cng
+            .providers
+            .get_mut(&object_handle)
+            .ok_or(STATUS_INVALID_HANDLE)?;
+        if provider.algorithm != CngAlgorithm::Aes {
+            return Err(STATUS_NOT_SUPPORTED);
+        }
+        provider.chaining = mode;
+        Ok(())
+    })();
+    status(result.err().unwrap_or(STATUS_SUCCESS))
+}
+
+/// BCryptGenerateSymmetricKey creates one bounded AES key object. Xenora
+/// requires an explicit GCM chaining mode before key generation so the key can
+/// only be used through the supported authenticated path.
+#[allow(clippy::too_many_arguments)] // Preserves the documented BCrypt ABI.
+pub(crate) fn bcrypt_generate_symmetric_key_typed(
+    state: &ServicesState,
+    memory: &mut GuestMemory,
+    algorithm_handle: u64,
+    output: u64,
+    object: u64,
+    object_length: u32,
+    secret: u64,
+    secret_length: u32,
+    flags: u64,
+) -> Result<u64, ExitReason> {
+    if exiting(state) {
+        return status(STATUS_PROCESS_IS_TERMINATING);
+    }
+    let mut cng = state.cng.lock().expect("CNG state");
+    let result = (|| {
+        if flags as u32 != 0
+            || output == 0
+            || !memory.can_write(output, size_of::<u64>())
+            || secret == 0
+            || !matches!(secret_length, 16 | 24 | 32)
+        {
+            return Err(STATUS_INVALID_PARAMETER);
+        }
+        let (algorithm, chaining) = {
+            let opened = provider(&cng, algorithm_handle)?;
+            (opened.algorithm, opened.chaining)
+        };
+        if algorithm != CngAlgorithm::Aes {
+            return Err(STATUS_INVALID_HANDLE);
+        }
+        if chaining != ChainingMode::Gcm {
+            return Err(STATUS_NOT_SUPPORTED);
+        }
+        if (object == 0) != (object_length == 0) {
+            return Err(STATUS_INVALID_PARAMETER);
+        }
+        let object_memory = if object == 0 {
+            None
+        } else {
+            if object_length < AES_KEY_OBJECT_LENGTH
+                || !memory.can_write(object, object_length as usize)
+            {
+                return Err(STATUS_BUFFER_TOO_SMALL);
+            }
+            Some((object, object_length))
+        };
+        if cng.keys.len() >= MAX_KEYS {
+            return Err(STATUS_NO_MEMORY);
+        }
+        let mut key = vec![0u8; secret_length as usize];
+        memory
+            .read_bytes(secret, &mut key)
+            .map_err(|_| STATUS_INVALID_PARAMETER)?;
+        let handle = next_token(&NEXT_KEY)?;
+        memory
+            .write_u64(output, handle)
+            .map_err(|_| STATUS_INVALID_PARAMETER)?;
+        if let Some((address, length)) = object_memory {
+            let mut marker = vec![0u8; length as usize];
+            marker[..8].copy_from_slice(&handle.to_le_bytes());
+            marker[8] = 3;
+            memory
+                .write_bytes(address, &marker)
+                .map_err(|_| STATUS_INVALID_PARAMETER)?;
+        }
+        cng.keys.insert(
+            handle,
+            SymmetricKey {
+                algorithm,
+                chaining,
+                key,
+                object_memory,
+            },
+        );
+        Ok(())
+    })();
+    status(result.err().unwrap_or(STATUS_SUCCESS))
+}
+
+struct AuthenticatedCipherInfo {
+    nonce: [u8; GCM_NONCE_BYTES],
+    aad: Vec<u8>,
+    tag_address: u64,
+}
+
+/// Reads the caller's documented `BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO`
+/// structure. Chained and in-progress calls are refused; only the one-shot
+/// 12-byte-nonce and 16-byte-tag form is supported.
+fn read_authenticated_cipher_info(
+    memory: &GuestMemory,
+    address: u64,
+) -> Result<AuthenticatedCipherInfo, u32> {
+    let invalid = STATUS_INVALID_PARAMETER;
+    if address == 0 || !memory.can_read(address, AUTH_INFO_BYTES) {
+        return Err(invalid);
+    }
+    let read_u32 = |offset: u64| {
+        memory
+            .read_u32(address + offset)
+            .map_err(|_| STATUS_INVALID_PARAMETER)
+    };
+    let read_u64 = |offset: u64| {
+        memory
+            .read_u64(address + offset)
+            .map_err(|_| STATUS_INVALID_PARAMETER)
+    };
+    if read_u32(0)? as usize != AUTH_INFO_BYTES || read_u32(4)? != AUTH_INFO_VERSION {
+        return Err(invalid);
+    }
+    let nonce_address = read_u64(8)?;
+    let nonce_length = read_u32(16)?;
+    if nonce_address == 0
+        || nonce_length as usize != GCM_NONCE_BYTES
+        || !memory.can_read(nonce_address, GCM_NONCE_BYTES)
+    {
+        return Err(invalid);
+    }
+    let mut nonce = [0u8; GCM_NONCE_BYTES];
+    memory
+        .read_bytes(nonce_address, &mut nonce)
+        .map_err(|_| STATUS_INVALID_PARAMETER)?;
+
+    let aad_address = read_u64(24)?;
+    let aad_length = read_u32(32)? as usize;
+    if (aad_address == 0) != (aad_length == 0)
+        || aad_length > MAX_AAD_BYTES
+        || (aad_length != 0 && !memory.can_read(aad_address, aad_length))
+    {
+        return Err(invalid);
+    }
+    let mut aad = vec![0u8; aad_length];
+    if aad_length != 0 {
+        memory
+            .read_bytes(aad_address, &mut aad)
+            .map_err(|_| STATUS_INVALID_PARAMETER)?;
+    }
+
+    let tag_address = read_u64(40)?;
+    if tag_address == 0 || read_u32(48)? != GCM_TAG_BYTES {
+        return Err(invalid);
+    }
+    // Chained and in-progress authenticated calls need caller MAC state, which
+    // this bounded one-shot implementation deliberately refuses.
+    if read_u64(56)? != 0
+        || read_u32(64)? != 0
+        || read_u32(68)? != 0
+        || read_u64(72)? != 0
+        || read_u32(80)? != 0
+    {
+        return Err(STATUS_NOT_SUPPORTED);
+    }
+    Ok(AuthenticatedCipherInfo {
+        nonce,
+        aad,
+        tag_address,
+    })
+}
+
+fn gcm_seal(
+    algorithm: CngAlgorithm,
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    plaintext: &[u8],
+) -> Option<(Vec<u8>, [u8; GCM_TAG_BYTES as usize])> {
+    fn seal<C>(
+        key: &[u8],
+        nonce: &[u8],
+        aad: &[u8],
+        plaintext: &[u8],
+    ) -> Option<(Vec<u8>, [u8; GCM_TAG_BYTES as usize])>
+    where
+        C: KeyInit + AeadInPlace + AeadCore<NonceSize = U12, TagSize = U16>,
+    {
+        let cipher = C::new_from_slice(key).ok()?;
+        let mut buffer = plaintext.to_vec();
+        let tag = cipher
+            .encrypt_in_place_detached(Nonce::<U12>::from_slice(nonce), aad, &mut buffer)
+            .ok()?;
+        let mut tag_bytes = [0u8; GCM_TAG_BYTES as usize];
+        tag_bytes.copy_from_slice(&tag);
+        Some((buffer, tag_bytes))
+    }
+    match algorithm {
+        CngAlgorithm::Aes if key.len() == 16 => seal::<Aes128Gcm>(key, nonce, aad, plaintext),
+        CngAlgorithm::Aes if key.len() == 24 => seal::<Aes192Gcm>(key, nonce, aad, plaintext),
+        CngAlgorithm::Aes if key.len() == 32 => seal::<Aes256Gcm>(key, nonce, aad, plaintext),
+        _ => None,
+    }
+}
+
+fn gcm_open(
+    algorithm: CngAlgorithm,
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    ciphertext: &[u8],
+    tag: &[u8; GCM_TAG_BYTES as usize],
+) -> Option<Vec<u8>> {
+    fn open<C>(
+        key: &[u8],
+        nonce: &[u8],
+        aad: &[u8],
+        ciphertext: &[u8],
+        tag: &[u8; GCM_TAG_BYTES as usize],
+    ) -> Option<Vec<u8>>
+    where
+        C: KeyInit + AeadInPlace + AeadCore<NonceSize = U12, TagSize = U16>,
+    {
+        let cipher = C::new_from_slice(key).ok()?;
+        let mut buffer = ciphertext.to_vec();
+        cipher
+            .decrypt_in_place_detached(
+                Nonce::<U12>::from_slice(nonce),
+                aad,
+                &mut buffer,
+                Tag::from_slice(tag),
+            )
+            .ok()?;
+        Some(buffer)
+    }
+    match algorithm {
+        CngAlgorithm::Aes if key.len() == 16 => open::<Aes128Gcm>(key, nonce, aad, ciphertext, tag),
+        CngAlgorithm::Aes if key.len() == 24 => open::<Aes192Gcm>(key, nonce, aad, ciphertext, tag),
+        CngAlgorithm::Aes if key.len() == 32 => open::<Aes256Gcm>(key, nonce, aad, ciphertext, tag),
+        _ => None,
+    }
+}
+
+/// Shared one-shot authenticated encryption and decryption.
+#[allow(clippy::too_many_arguments)] // Preserves the documented BCrypt ABI.
+fn crypt_authenticated(
+    state: &ServicesState,
+    memory: &mut GuestMemory,
+    key_handle: u64,
+    input: u64,
+    input_length: u32,
+    padding: u64,
+    iv: u64,
+    iv_length: u32,
+    output: u64,
+    output_length: u32,
+    result: u64,
+    flags: u64,
+    decrypt: bool,
+) -> Result<u64, ExitReason> {
+    if exiting(state) {
+        return status(STATUS_PROCESS_IS_TERMINATING);
+    }
+    let cng = state.cng.lock().expect("CNG state");
+    let result_status = (|| {
+        if flags as u32 != 0 {
+            return Err(STATUS_INVALID_PARAMETER);
+        }
+        let key = cng.keys.get(&key_handle).ok_or(STATUS_INVALID_HANDLE)?;
+        if key.algorithm != CngAlgorithm::Aes || key.chaining != ChainingMode::Gcm {
+            return Err(STATUS_NOT_SUPPORTED);
+        }
+        if padding == 0 {
+            return Err(STATUS_NOT_SUPPORTED);
+        }
+        // The GCM nonce travels in the authenticated cipher info, not in pbIV.
+        if iv != 0 || iv_length != 0 {
+            return Err(STATUS_INVALID_PARAMETER);
+        }
+        let info = read_authenticated_cipher_info(memory, padding)?;
+        let length = input_length as usize;
+        if length > MAX_CIPHER_BYTES || (input == 0 && length != 0) {
+            return Err(STATUS_INVALID_PARAMETER);
+        }
+        if result == 0 || !memory.can_write(result, 4) {
+            return Err(STATUS_INVALID_PARAMETER);
+        }
+
+        // Authentication tag output or input storage must be usable before any
+        // guest-visible state changes.
+        if decrypt {
+            if !memory.can_read(info.tag_address, GCM_TAG_BYTES as usize) {
+                return Err(STATUS_INVALID_PARAMETER);
+            }
+        } else if !memory.can_write(info.tag_address, GCM_TAG_BYTES as usize) {
+            return Err(STATUS_INVALID_PARAMETER);
+        }
+
+        // A null pbOutput asks for the required plaintext or ciphertext size.
+        // With a null pbInput as well, the documented authenticated-mode call
+        // instead processes zero-length data and returns the tag.
+        if output == 0 && input != 0 {
+            memory
+                .write_u32(result, input_length)
+                .map_err(|_| STATUS_INVALID_PARAMETER)?;
+            return Ok(());
+        }
+
+        let mut buffer = vec![0u8; length];
+        if length != 0 {
+            memory
+                .read_bytes(input, &mut buffer)
+                .map_err(|_| STATUS_INVALID_PARAMETER)?;
+        }
+        if output != 0 && (output_length < input_length || !memory.can_write(output, length)) {
+            return Err(STATUS_BUFFER_TOO_SMALL);
+        }
+        if decrypt {
+            let mut tag = [0u8; GCM_TAG_BYTES as usize];
+            memory
+                .read_bytes(info.tag_address, &mut tag)
+                .map_err(|_| STATUS_INVALID_PARAMETER)?;
+            let Some(plaintext) = gcm_open(
+                key.algorithm,
+                &key.key,
+                &info.nonce,
+                &info.aad,
+                &buffer,
+                &tag,
+            ) else {
+                return Err(STATUS_AUTH_TAG_MISMATCH);
+            };
+            if output != 0 {
+                memory
+                    .write_bytes(output, &plaintext)
+                    .map_err(|_| STATUS_INVALID_PARAMETER)?;
+            }
+        } else {
+            let Some((ciphertext, tag)) =
+                gcm_seal(key.algorithm, &key.key, &info.nonce, &info.aad, &buffer)
+            else {
+                return Err(STATUS_INVALID_PARAMETER);
+            };
+            if output != 0 {
+                memory
+                    .write_bytes(output, &ciphertext)
+                    .map_err(|_| STATUS_INVALID_PARAMETER)?;
+            }
+            memory
+                .write_bytes(info.tag_address, &tag)
+                .map_err(|_| STATUS_INVALID_PARAMETER)?;
+        }
+        memory
+            .write_u32(result, input_length)
+            .map_err(|_| STATUS_INVALID_PARAMETER)?;
+        Ok(())
+    })();
+    status(result_status.err().unwrap_or(STATUS_SUCCESS))
+}
+
+/// BCryptEncrypt performs one-shot AES-GCM authenticated encryption.
+#[allow(clippy::too_many_arguments)] // Preserves the documented BCrypt ABI.
+pub(crate) fn bcrypt_encrypt_typed(
+    state: &ServicesState,
+    memory: &mut GuestMemory,
+    key_handle: u64,
+    input: u64,
+    input_length: u32,
+    padding: u64,
+    iv: u64,
+    iv_length: u32,
+    output: u64,
+    output_length: u32,
+    result: u64,
+    flags: u64,
+) -> Result<u64, ExitReason> {
+    crypt_authenticated(
+        state,
+        memory,
+        key_handle,
+        input,
+        input_length,
+        padding,
+        iv,
+        iv_length,
+        output,
+        output_length,
+        result,
+        flags,
+        false,
+    )
+}
+
+/// BCryptDecrypt verifies the tag and decrypts one-shot AES-GCM data.
+#[allow(clippy::too_many_arguments)] // Preserves the documented BCrypt ABI.
+pub(crate) fn bcrypt_decrypt_typed(
+    state: &ServicesState,
+    memory: &mut GuestMemory,
+    key_handle: u64,
+    input: u64,
+    input_length: u32,
+    padding: u64,
+    iv: u64,
+    iv_length: u32,
+    output: u64,
+    output_length: u32,
+    result: u64,
+    flags: u64,
+) -> Result<u64, ExitReason> {
+    crypt_authenticated(
+        state,
+        memory,
+        key_handle,
+        input,
+        input_length,
+        padding,
+        iv,
+        iv_length,
+        output,
+        output_length,
+        result,
+        flags,
+        true,
+    )
+}
+
+/// BCryptDestroyKey destroys one key handle and scrubs its secret and
+/// caller-supplied key-object memory.
+pub(crate) fn bcrypt_destroy_key_typed(
+    state: &ServicesState,
+    memory: &mut GuestMemory,
+    key_handle: u64,
+) -> Result<u64, ExitReason> {
+    if exiting(state) {
+        return status(STATUS_PROCESS_IS_TERMINATING);
+    }
+    let mut cng = state.cng.lock().expect("CNG state");
+    let Some(mut key) = cng.keys.remove(&key_handle) else {
+        return status(STATUS_INVALID_HANDLE);
+    };
+    key.key.iter_mut().for_each(|byte| *byte = 0);
+    if let Some((address, length)) = key.object_memory {
+        let _ = memory.write_bytes(address, &vec![0; length as usize]);
     }
     status(STATUS_SUCCESS)
 }

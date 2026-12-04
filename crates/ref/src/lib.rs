@@ -262,6 +262,90 @@ impl ScratchStoreKind {
     }
 }
 
+/// Conversion applied to one typed-buffer memory component.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TypedBufferConversion {
+    /// Bit-preserving 32-bit integer or floating-point payload.
+    Identity,
+    /// Unsigned normalized 8-bit component.
+    Unorm8,
+    /// Signed normalized 8-bit component.
+    Snorm8,
+    /// Unsigned normalized 16-bit component.
+    Unorm16,
+    /// Signed normalized 16-bit component.
+    Snorm16,
+}
+
+impl TypedBufferConversion {
+    fn bits(self) -> u8 {
+        match self {
+            Self::Identity => 32,
+            Self::Unorm8 | Self::Snorm8 => 8,
+            Self::Unorm16 | Self::Snorm16 => 16,
+        }
+    }
+}
+
+// AMD RDNA 2 ISA §§8.1.3–8.1.4 specify normalized data in float VGPRs.
+// The bounded Xenora model divides by the largest positive integer code
+// and maps the smallest signed code to -1; exact hardware rounding is unknown.
+fn load_typed_component(conversion: TypedBufferConversion, raw: u32) -> u32 {
+    match conversion {
+        TypedBufferConversion::Identity => raw,
+        TypedBufferConversion::Unorm8 => (raw as f32 / 255.0).to_bits(),
+        TypedBufferConversion::Unorm16 => (raw as f32 / 65535.0).to_bits(),
+        TypedBufferConversion::Snorm8 | TypedBufferConversion::Snorm16 => {
+            let bits = u32::from(conversion.bits());
+            let sign = 1_u32 << (bits - 1);
+            let modulus = 1_u32 << bits;
+            let signed = if raw & sign != 0 {
+                i64::from(raw) - i64::from(modulus)
+            } else {
+                i64::from(raw)
+            };
+            let scale = if bits == 8 { 127.0_f32 } else { 32767.0_f32 };
+            ((signed as f32 / scale).max(-1.0)).to_bits()
+        }
+    }
+}
+
+// Xenora's synthetic conversion clamps infinities with finite endpoints,
+// maps NaNs to zero, and rounds the binary32 product to nearest even. SNORM
+// uses the canonical negative endpoint -max; the guide does not pin these details.
+fn store_typed_component(conversion: TypedBufferConversion, bits: u32) -> u32 {
+    let value = f32::from_bits(bits);
+    match conversion {
+        TypedBufferConversion::Identity => bits,
+        TypedBufferConversion::Unorm8 | TypedBufferConversion::Unorm16 => {
+            let max = if conversion == TypedBufferConversion::Unorm8 {
+                255.0_f32
+            } else {
+                65535.0_f32
+            };
+            if value.is_nan() || value <= 0.0 {
+                0
+            } else if value >= 1.0 {
+                max as u32
+            } else {
+                (value * max).round_ties_even() as u32
+            }
+        }
+        TypedBufferConversion::Snorm8 | TypedBufferConversion::Snorm16 => {
+            if value.is_nan() {
+                return 0;
+            }
+            let scale = if conversion == TypedBufferConversion::Snorm8 {
+                127.0_f32
+            } else {
+                32767.0_f32
+            };
+            let mask = (1_u32 << u32::from(conversion.bits())) - 1;
+            ((value.clamp(-1.0, 1.0) * scale).round_ties_even() as i32 as u32) & mask
+        }
+    }
+}
+
 /// Operations decoded independently by the reference interpreter.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Op {
@@ -277,20 +361,24 @@ pub enum Op {
         resource: u8,
         width: BufferStoreWidth,
     },
-    /// Non-D16 typed-buffer load in the tightly packed 32-bit subset. The
-    /// register index is a record index and is scaled by `components` words.
+    /// Non-D16 typed-buffer load in the tightly packed, whole-dword subset.
+    /// The register index is a record index scaled by `memory_words`.
     TypedLoad {
         data: u8,
         index: u8,
         resource: u8,
         components: u8,
+        memory_words: u8,
+        conversion: TypedBufferConversion,
     },
-    /// Non-D16 typed-buffer store in the tightly packed 32-bit subset.
+    /// Non-D16 typed-buffer store in the tightly packed, whole-dword subset.
     TypedStore {
         data: u8,
         index: u8,
         resource: u8,
         components: u8,
+        memory_words: u8,
+        conversion: TypedBufferConversion,
     },
     AtomicAdd {
         data: u8,
@@ -3228,15 +3316,20 @@ pub fn decode(code: &[u8]) -> Result<Vec<DecodedInstruction>, ReferenceError> {
                     3 => 4,
                     _ => 0,
                 };
-                let supported_format = matches!(
-                    (components, format),
-                    (1, 20..=22) | (2, 62..=64) | (4, 75..=77)
-                );
+                let conversion = match (components, format) {
+                    (1, 20..=22) | (2, 62..=64) | (4, 75..=77) => TypedBufferConversion::Identity,
+                    (2, 23) => TypedBufferConversion::Unorm16,
+                    (2, 24) => TypedBufferConversion::Snorm16,
+                    (4, 56) => TypedBufferConversion::Unorm8,
+                    (4, 57) => TypedBufferConversion::Snorm8,
+                    (4, 65) => TypedBufferConversion::Unorm16,
+                    (4, 66) => TypedBufferConversion::Snorm16,
+                    _ => return Err(error(offset, "unsupported MTBUF buffer format")),
+                };
                 if opcode >= 8
                     || matches!(opcode, 2 | 6)
                     || first & 0xffff != 1 << 13
                     || second & 0xffe0_0000 != 0x8000_0000
-                    || !supported_format
                 {
                     return Err(error(offset, "unsupported MTBUF typed-buffer form"));
                 }
@@ -3249,12 +3342,15 @@ pub fn decode(code: &[u8]) -> Result<Vec<DecodedInstruction>, ReferenceError> {
                 {
                     return Err(error(offset, "unsupported MTBUF register operands"));
                 }
+                let memory_words = components * conversion.bits() / 32;
                 let op = if opcode < 4 {
                     Op::TypedLoad {
                         data,
                         index,
                         resource,
                         components,
+                        memory_words,
+                        conversion,
                     }
                 } else {
                     Op::TypedStore {
@@ -3262,6 +3358,8 @@ pub fn decode(code: &[u8]) -> Result<Vec<DecodedInstruction>, ReferenceError> {
                         index,
                         resource,
                         components,
+                        memory_words,
+                        conversion,
                     }
                 };
                 program.push(DecodedInstruction {
@@ -5340,7 +5438,7 @@ impl OutputProof {
     fn write_scaled(
         &mut self,
         index: u8,
-        components: u8,
+        memory_words: u8,
         offset: usize,
     ) -> Result<(), ReferenceError> {
         let range = self.registers[usize::from(index)].ok_or_else(|| {
@@ -5349,17 +5447,17 @@ impl OutputProof {
                 "output index is not a provably affine lane expression",
             )
         })?;
-        let step = u64::from(range.last - range.first) / (MAX_INPUT_WORDS as u64 - 1)
-            * u64::from(components);
-        if step < u64::from(components) {
+        // The affine record index has already been proven not to wrap in u32.
+        // Its memory footprint is wider and may exceed the bounded buffer.
+        let width = u64::from(memory_words);
+        let step = u64::from(range.last - range.first) / (MAX_INPUT_WORDS as u64 - 1) * width;
+        if step < width {
             return Err(error(offset, "output lanes are not statically disjoint"));
         }
         for lane in 0..MAX_INPUT_WORDS as u64 {
-            let start = (u64::from(range.first)
-                + lane * u64::from(range.last - range.first) / (MAX_INPUT_WORDS as u64 - 1))
-                * u64::from(components);
-            for component in 0..u64::from(components) {
-                if !self.written.insert(start + component) {
+            let start = u64::from(range.first) * width + lane * step;
+            for word in 0..width {
+                if !self.written.insert(start + word) {
                     return Err(error(offset, "overlapping output memory writes"));
                 }
             }
@@ -5451,9 +5549,11 @@ impl OutputProof {
                 return self.write(index, store_dword_span(width), offset);
             }
             Op::TypedStore {
-                index, components, ..
+                index,
+                memory_words,
+                ..
             } => {
-                return self.write_scaled(index, components, offset);
+                return self.write_scaled(index, memory_words, offset);
             }
             Op::TypedLoad {
                 data, components, ..
@@ -6188,6 +6288,8 @@ fn execute_wave(
                 data: dst,
                 index,
                 components,
+                memory_words,
+                conversion,
                 ..
             } => {
                 if dst == 0 || pending_read.is_some() {
@@ -6203,15 +6305,25 @@ fn execute_wave(
                     } else {
                         read(lane, index)?
                     };
-                    let base = u64::from(index_value.wrapping_mul(u32::from(components)));
-                    let in_range = base + u64::from(components) <= buffer.len() as u64;
+                    let base = u64::from(index_value) * u64::from(memory_words);
+                    let in_range = base + u64::from(memory_words) <= buffer.len() as u64;
                     for component in 0..components {
+                        let component_bits = u32::from(conversion.bits());
+                        let bit_offset = u32::from(component) * component_bits;
+                        let word_index = u64::from(bit_offset / 32);
+                        let shift = bit_offset % 32;
                         let raw = if in_range {
-                            buffer[(base + u64::from(component)) as usize]
+                            let word = buffer[(base + word_index) as usize];
+                            if conversion == TypedBufferConversion::Identity {
+                                word
+                            } else {
+                                let mask = (1_u32 << component_bits) - 1;
+                                (word >> shift) & mask
+                            }
                         } else {
                             0
                         };
-                        writes.push((lane, dst + component, raw));
+                        writes.push((lane, dst + component, load_typed_component(conversion, raw)));
                     }
                 }
                 pending_read = Some(PendingVmem { writes });
@@ -6440,6 +6552,8 @@ fn execute_wave(
                 data: src,
                 index,
                 components,
+                memory_words,
+                conversion,
                 ..
             } => {
                 for lane in 0..lanes {
@@ -6451,18 +6565,32 @@ fn execute_wave(
                     } else {
                         read(lane, index)?
                     };
-                    let base = u64::from(index_value.wrapping_mul(u32::from(components)));
-                    let in_range = base + u64::from(components) <= memory.len() as u64;
+                    let base = u64::from(index_value) * u64::from(memory_words);
+                    let in_range = base + u64::from(memory_words) <= memory.len() as u64;
+                    // Every supported record covers a whole number of dwords.
+                    // Pack the low component first without touching memory until
+                    // the entire record has been checked.
+                    let mut packed = [0_u32; 4];
+                    let component_bits = u32::from(conversion.bits());
                     for component in 0..components {
                         let value = read(lane, src + component)?;
-                        if in_range {
-                            let word = (base + u64::from(component)) as usize;
-                            if normal_writes[word] || atomic_writes[word] {
-                                return Err(error(offset, "overlapping output memory writes"));
-                            }
-                            normal_writes[word] = true;
-                            memory[word] = value;
+                        let converted = store_typed_component(conversion, value);
+                        let bit_offset = u32::from(component) * component_bits;
+                        let word_index = (bit_offset / 32) as usize;
+                        let shift = bit_offset % 32;
+                        packed[word_index] |= converted << shift;
+                    }
+                    if in_range {
+                        let base = base as usize;
+                        let count = usize::from(memory_words);
+                        let words = base..base + count;
+                        if normal_writes[words.clone()].iter().any(|written| *written)
+                            || atomic_writes[words.clone()].iter().any(|written| *written)
+                        {
+                            return Err(error(offset, "overlapping output memory writes"));
                         }
+                        normal_writes[words.clone()].fill(true);
+                        memory[words].copy_from_slice(&packed[..count]);
                     }
                     pending_write[lane] = true;
                     store_executed[lane] = true;
