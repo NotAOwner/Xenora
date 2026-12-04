@@ -1579,7 +1579,10 @@ pub(crate) fn get_if_entry(context: &mut ServiceContext<'_>, row: u64) -> Outcom
     if row == 0 {
         return Ok(ERROR_INVALID_PARAMETER);
     }
-    if context.memory.read_u32(row + 512).map_err(fault)? != LOOPBACK_INDEX {
+    let index_address = row
+        .checked_add(512)
+        .ok_or_else(|| fault(MemoryError::Overflow))?;
+    if context.memory.read_u32(index_address).map_err(fault)? != LOOPBACK_INDEX {
         return Ok(ERROR_FILE_NOT_FOUND);
     }
     context

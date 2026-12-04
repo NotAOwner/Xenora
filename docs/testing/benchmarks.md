@@ -285,6 +285,31 @@ memory, so the existing exact-fault tests still pass. The other rows differ by u
 machine; that is run-to-run variation, not a measured change. Raw logs are kept locally under
 `artifacts/system-runtime/bench/`. No comparison with native Windows is made.
 
+## Multi-pass frame pipeline
+
+`benchmarks/benches/frame_multipass.rs` times the native backend of the
+synthetic [guest frame pipeline](../runtime/guest-frame.md): 64 instanced cubes
+into a 512 by 512 shadow map, a shadowed ground and the cubes into a 640 by 360
+target with depth, and a 1280 by 720 composite that is read back. Nothing is
+timed unless the Metal frame matches the software reference (at most 200 pixels
+differing by more than 2/255), and every timed frame must equal the accepted
+one; the comparison is outside the timed region. It times waiting for every
+frame, and batches of 16 frames with four in flight on the backend's timeline.
+
+```sh
+MTL_DEBUG_LAYER=0 MTL_SHADER_VALIDATION=0 \
+    cargo bench --locked -p xenora-benchmarks --bench frame_multipass
+```
+
+One run on an Apple M1 Max (macOS 27.2.1, Xcode 27.2), release build,
+validation off, five warm-up frames, with the host heavily loaded by other
+builds (load average about 24 before and after): no pixel differed from the
+reference; one frame at a time took 0.981 ms minimum, 1.055 ms median and
+1.251 ms p95 over 40 frames; four in flight took 0.593, 0.616 and 0.639 ms per
+frame over 10 batches; the pipeline cache recorded 4 misses and 824 hits. Under
+that load these figures show that the benchmark runs and gates correctness; they
+are not a performance result for the machine.
+
 ## Initial package TLS peak memory
 
 Run the comparison on Apple Silicon with native Rust, Clang, and Python 3.11
@@ -320,6 +345,34 @@ loader regressions in each worktree.
 ```sh
 cargo test --locked --target aarch64-apple-darwin -p xenora-loader --lib module_tls::
 ```
+
+## Pipeline-cache benchmark
+
+`benchmarks/benches/pipeline_cache.rs` compares cold compilation against the
+bounded in-memory and `MTLBinaryArchive` caches. It checks every timed result
+against a reference output before recording a number.
+
+```sh
+MTL_DEBUG_LAYER=0 MTL_SHADER_VALIDATION=0 \
+    cargo bench --locked -p xenora-benchmarks --bench pipeline_cache
+```
+
+Scenarios:
+
+| Scenario | Cold measurement | Warm measurement |
+| --- | --- | --- |
+| `compute` | first run in a fresh context (library + compute pipeline) | repeated runs in one context |
+| `render` | first 64×64 graphics pass in a fresh context | repeated passes in one context |
+| `archive` | first run in a context without an archive | first run in a fresh context searching a saved `MTLBinaryArchive` |
+| `cold-msl` | seven distinct kernels, one first run each | none |
+
+The harness prints the device, macOS version, `MTL_DEBUG_LAYER` and
+`MTL_SHADER_VALIDATION`, warm-up and sample counts, host min/median/p95, and the
+`PipelineCacheStats` counters. Cache correctness tests live in
+`crates/metal/tests/native_compute.rs` and
+`crates/metal/tests/native/graphics_pass.rs`; they run under Metal API and
+shader validation. Current local numbers are recorded in
+[`docs/interfaces.md`](../interfaces.md#native-submission-and-compilation-limits).
 
 ## Comparative memory-path and detile benchmark
 

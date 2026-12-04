@@ -507,6 +507,12 @@ fn search_phase(
     }
 
     let object_frame = object_frame_at(memory, cpu.gs_base, control_pc, establisher)?;
+    // Every active range contains the current state. In well-formed EH3
+    // metadata those ranges are properly nested; overlapping but disjoint
+    // shapes are structural corruption, not an ambiguous guest choice. Search
+    // the surviving ranges from the narrowest (innermost) to the widest
+    // (enclosing), while each block's own clause loop retains compiler order.
+    let mut active_blocks: Vec<(u32, metadata::TryBlock)> = Vec::new();
     for try_index in 0..info.try_count {
         let try_block = metadata::try_block(memory, &info, try_index)?;
         if try_block.low < 0
@@ -517,6 +523,26 @@ fn search_phase(
         {
             continue;
         }
+        for (_, existing) in &active_blocks {
+            let nested = (try_block.low >= existing.low && try_block.high <= existing.high)
+                || (existing.low >= try_block.low && existing.high <= try_block.high);
+            if !nested {
+                return Err(ExitReason::InvalidUnwind);
+            }
+        }
+        active_blocks.push((try_index, try_block));
+    }
+    // Width identifies depth for properly nested distinct ranges. Exact empty
+    // scopes can share one state interval, so a tie falls back to the reverse
+    // of the x64 compiler's pre-order table emission: inner entries first.
+    active_blocks.sort_by(|(left_index, left), (right_index, right)| {
+        let left_width = i64::from(left.high) - i64::from(left.low);
+        let right_width = i64::from(right.high) - i64::from(right.low);
+        left_width
+            .cmp(&right_width)
+            .then_with(|| right_index.cmp(left_index))
+    });
+    for (_, try_block) in active_blocks {
         for handler_index in 0..try_block.catch_count {
             let handler = metadata::handler(memory, try_block, handler_index, image_base)?;
             let matched = if handler.type_descriptor == 0 {

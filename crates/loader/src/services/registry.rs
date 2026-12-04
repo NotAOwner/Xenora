@@ -11,6 +11,7 @@ const ERROR_FILE_NOT_FOUND: u32 = 2;
 const ERROR_INVALID_HANDLE: u32 = 6;
 const ERROR_INVALID_PARAMETER: u32 = 87;
 const ERROR_MORE_DATA: u32 = 234;
+const ERROR_NO_MORE_ITEMS: u32 = 259;
 const HKCU: u32 = 0x8000_0001;
 const ROOTS: [u32; 5] = [
     0x8000_0000, // HKEY_CLASSES_ROOT
@@ -21,7 +22,8 @@ const ROOTS: [u32; 5] = [
 ];
 const KEY_QUERY_VALUE: u32 = 1;
 const KEY_SET_VALUE: u32 = 2;
-const LEGACY_ACCESS: u32 = KEY_QUERY_VALUE | KEY_SET_VALUE;
+const KEY_ENUMERATE_SUB_KEYS: u32 = 8;
+const LEGACY_ACCESS: u32 = KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_ENUMERATE_SUB_KEYS;
 const WOW64_VIEWS: u32 = 0x0300;
 const REG_DWORD: u32 = 4;
 const DWORD_BYTES: u32 = 4;
@@ -375,6 +377,113 @@ impl GuestRegistry {
         Ok(())
     }
 
+    /// Direct subkeys of `path` in the model's deterministic name order.
+    fn direct_subkeys(&self, path: &str) -> Vec<&str> {
+        let prefix = if path.is_empty() {
+            String::new()
+        } else {
+            format!("{path}\\")
+        };
+        self.keys
+            .keys()
+            .filter_map(|candidate| {
+                let rest = if prefix.is_empty() {
+                    Some(candidate.as_str())
+                } else {
+                    candidate.strip_prefix(&prefix)
+                }?;
+                if rest.is_empty() || rest.contains('\\') {
+                    None
+                } else {
+                    Some(rest)
+                }
+            })
+            .collect()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn enum_key(
+        &self,
+        memory: &mut GuestMemory,
+        key: u64,
+        index: u32,
+        name: u64,
+        name_size: u64,
+        reserved: u64,
+        class: u64,
+        class_size: u64,
+        last_write: u64,
+        wide: bool,
+    ) -> RegistryResult<()> {
+        let (root, path, access) = self.key(key)?;
+        if access & KEY_ENUMERATE_SUB_KEYS == 0 {
+            return Err(ERROR_ACCESS_DENIED.into());
+        }
+        if reserved != 0 {
+            return Err(ERROR_INVALID_PARAMETER.into());
+        }
+        if root != HKCU {
+            return Err(ERROR_FILE_NOT_FOUND.into());
+        }
+        if name == 0 || name_size == 0 {
+            return Err(ERROR_INVALID_PARAMETER.into());
+        }
+        let subkeys = self.direct_subkeys(path);
+        let Some(subkey) = subkeys.get(index as usize) else {
+            return Err(ERROR_NO_MORE_ITEMS.into());
+        };
+        let required_units = subkey.encode_utf16().count() + 1;
+        let capacity = memory.read_u32(name_size)? as usize;
+        if capacity < required_units {
+            memory.write_u32(name_size, required_units as u32)?;
+            return Err(ERROR_MORE_DATA.into());
+        }
+        if wide {
+            for (offset, unit) in subkey.encode_utf16().chain([0]).enumerate() {
+                memory.write_u16(name + 2 * offset as u64, unit)?;
+            }
+        } else {
+            // The narrow form uses the stored ASCII spelling; this host model
+            // does not synthesize another ANSI code page.
+            let bytes = subkey
+                .bytes()
+                .map(|byte| {
+                    if byte.is_ascii() {
+                        Ok(byte)
+                    } else {
+                        Err(ERROR_INVALID_PARAMETER)
+                    }
+                })
+                .collect::<Result<Vec<u8>, u32>>()?;
+            memory.write_bytes(name, &bytes)?;
+            memory.write_u8(name + bytes.len() as u64, 0)?;
+        }
+        memory.write_u32(name_size, required_units.saturating_sub(1) as u32)?;
+
+        // The synthetic hive stores no per-key class or last-write time.
+        if class != 0 {
+            if class_size == 0 {
+                return Err(ERROR_INVALID_PARAMETER.into());
+            }
+            let class_capacity = memory.read_u32(class_size)?;
+            if class_capacity < 1 {
+                memory.write_u32(class_size, 1)?;
+                return Err(ERROR_MORE_DATA.into());
+            }
+            if wide {
+                memory.write_u16(class, 0)?;
+            } else {
+                memory.write_u8(class, 0)?;
+            }
+            memory.write_u32(class_size, 0)?;
+        }
+        if last_write != 0 {
+            memory.check_write(last_write, 8)?;
+            memory.write_u64(last_write, 0)?;
+        }
+        Ok(())
+    }
+
     fn close(&mut self, handle: u64) -> u32 {
         if predefined_root(handle).is_some() || self.handles.remove(&handle).is_some() {
             0
@@ -497,6 +606,32 @@ pub(super) fn reg_query_typed(
         .lock()
         .expect("guest registry")
         .query(memory, key, name, reserved, type_out, data, size, wide);
+    status(state, teb, result)
+}
+
+/// RegEnumKeyExW/A copies one direct subkey name, class and last-write time.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn reg_enum_key_typed(
+    state: &ServicesState,
+    teb: u64,
+    memory: &mut GuestMemory,
+    key: u64,
+    index: u32,
+    name: u64,
+    name_size: u64,
+    reserved: u64,
+    class: u64,
+    class_size: u64,
+    last_write: u64,
+    wide: bool,
+) -> Result<u64, ExitReason> {
+    let result = state
+        .guest_registry()
+        .lock()
+        .expect("guest registry")
+        .enum_key(
+            memory, key, index, name, name_size, reserved, class, class_size, last_write, wide,
+        );
     status(state, teb, result)
 }
 

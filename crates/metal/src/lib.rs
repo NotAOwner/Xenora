@@ -19,12 +19,19 @@ pub mod texture_detile;
 
 pub mod texture_pipeline;
 
+pub mod cache_key;
+
+pub use cache_key::{
+    AttachmentKey, BindingKind, BindingLayout, BindingTable, FastHasher, MAX_BINDING_SLOTS,
+    PipelineKey, ShaderIdentity, Specialization, fast_hash,
+};
+
 pub use compute::{
     BlendDraw, BlendFactor, BlendOperation, BlendPass, BlendState, ColorWriteMask,
     ConstantBufferBinding, DepthCompare, DepthDraw, DepthFill, DepthOutput, DepthPass, DepthState,
     GraphicsColorFormat, GraphicsColorTarget, GraphicsPass, GraphicsPassDraw, GraphicsPassOutput,
     GuestBuffer, GuestBufferView, IndexBuffer, IndexedDraw, IndexedPass, MetalError, NativeCompute,
-    RunProfile, Submission, SubmissionGate, validate_msl_source,
+    PipelineCacheStats, RunProfile, Submission, SubmissionGate, validate_msl_source,
 };
 
 #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
@@ -57,7 +64,7 @@ pub mod timeline;
 
 pub use timeline::{
     MAX_TIMELINE_DEPENDENCIES, MAX_TIMELINE_IN_FLIGHT, MetalTimeline, MetalTimelineCompletion,
-    MetalTimelineDependency, MetalTimelineQueue, MetalTimelineSubmission,
+    MetalTimelineDependency, MetalTimelineQueue, MetalTimelineSubmission, MetalTimelineTicket,
 };
 
 pub mod uma;

@@ -375,6 +375,17 @@ fn xenora_queue_signal(
     args: &Win64Args,
     memory: &mut GuestMemory,
 ) -> Result<u64, ExitReason> {
+    // The signal follows the queue's pending frame submissions.
+    let queue = args.get(0, memory).map_err(ExitReason::MemoryFault)?;
+    {
+        let mut graphics = lock_graphics(state)?;
+        for candidate in handle_candidates(queue, memory) {
+            let queue = GraphicsHandle::from_u64(candidate);
+            if graphics.frame_drain_queue(queue, memory).is_err() {
+                return Ok(HResult::FAIL.guest_return());
+            }
+        }
+    }
     queue_fence(state, args, memory, GraphicsContext::queue_signal)
 }
 
@@ -389,7 +400,11 @@ fn xenora_get_fence_completed_value(
     if out == 0 || !writable_out(memory, out) {
         return Ok(invalid_arg());
     }
-    let graphics = lock_graphics(state)?;
+    let mut graphics = lock_graphics(state)?;
+    // Completed frame submissions signal their fences when observed.
+    if graphics.frame_poll(memory).is_err() {
+        return Ok(HResult::FAIL.guest_return());
+    }
     let value = match with_handle(fence, memory, GraphicsError::InvalidFenceHandle, |handle| {
         graphics.fence_completed_value(handle)
     }) {
