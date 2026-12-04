@@ -77,7 +77,10 @@ __declspec(noinline) static void ellipsis_after_mismatch() {
 __declspec(noinline) static void unused_value_parameter() {
     try {
         RelayScalar(77);
-    } catch (int) {
+    } catch (int value) {
+        if (value != 77) ExitProcess(40);
+        value = 78;
+        if (value != 78) ExitProcess(43);
         return;
     } catch (...) {
         ExitProcess(41);

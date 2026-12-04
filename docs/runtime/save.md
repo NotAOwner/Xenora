@@ -73,7 +73,8 @@ overwritten by a later update.
 - total bytes written in one update: 16 MiB;
 - serialized container snapshot: 64 MiB;
 - blobs per container: 1024;
-- committed containers per provider: 1024.
+- committed containers per provider: 1024;
+- session keys: 1 to 60 bytes of ASCII letters, digits, `_` and `-`.
 
 The 64 MiB snapshot and object-count caps are Xenora host bounds. They are not
 represented as console limits. Quota accounting measures blob payload bytes, not
@@ -84,6 +85,24 @@ Container information reports the logical name as both `name` and
 blob count and host file modification time. `needs_sync` is always false because
 there is no cloud synchronization. Quota queries scan committed containers and
 report used and remaining payload bytes.
+
+## Sessions
+
+`SaveProvider::open_session` scopes one provider to a validated session key
+below a shared host root. Each session owns an isolated container namespace
+(`<root>/sessions/<session>/containers`) and an independent quota. The
+shared-root provider from `SaveProvider::open` and every other session keep
+separate namespaces, so equal container names in different sessions never
+interact. Session keys are validated before any host path is built and become
+exactly one directory name, so they cannot traverse or collide with the
+container encoding.
+
+`SaveProvider::list_sessions` reports the existing session keys below one
+shared root in deterministic order, failing closed on unexpected entries.
+`SaveProvider::delete_session` removes one session's whole namespace; the
+caller must ensure no provider for that session is still open, and a missing
+session reports `SessionNotFound`. Symlinked session directories, and a
+symlinked `sessions` directory itself, are refused.
 
 ## Unsupported contracts
 
@@ -114,5 +133,10 @@ corruption fail-closed behavior, nested logical names, deletion with open
 handles, provider and container expiry, concurrent readers and serialized
 writers, distinct empty path segments, symlinked storage refusal, exhaustive
 single-bit corruption of every byte in a small snapshot, every truncated prefix
-of that snapshot, and 10,000 container-handle churn cycles. Evidence is local
-Apple Silicon host evidence only.
+of that snapshot, and 10,000 container-handle churn cycles.
+
+The session suite covers namespace and quota isolation between two sessions and
+the shared root, persistence across session reopening, deterministic session
+listing, invalid session-key refusal before any host path is built, namespace
+removal by session with a missing-session error, and symlinked session storage
+refusal. Evidence is local Apple Silicon host evidence only.

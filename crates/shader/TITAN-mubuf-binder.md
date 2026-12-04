@@ -1,0 +1,11 @@
+# MUBUF native shared-output test binding correction
+
+Operation TITAN, issue #2805. The existing multiword and atomic MUBUF suite has 18 original cases (six loads, four stores and eight returning/non-returning add or compare-and-swap atomic cases). Each case is defined against the synthetic shared indexed output contract in [ADR 0005](../../docs/adr/0005-mubuf-shared-output-memory.md) and [interfaces](../../docs/interfaces.md): the dispatch-wide output words start at zero.
+
+The original native test called the legacy `check_metal` helper, which poison-fills output with `0xa5a5a5a5`. This caused the eight atomic cases to fail even on the exact current main baseline `e77753922de2aa58a572fa9bc5dc0cbf3ae90f4a`. For example, adding one to the first output returned `0xa5a5a5a6` (2779096486) where the original guide-derived expected word is one. The previously integrated nineteen-batch native campaign reproduced the same failure while passing 102 other native test functions.
+
+The user explicitly approved a targeted correction of the existing test file. It now asserts that every translated case declares `ComputeOutputMemory::SharedIndexed` before invoking the existing `check_metal_zeroed` helper. That helper uses the same MSL/input grouping and complete output-vector comparisons, with the declared zero initialization. All 18 input programs, exact expected values, CPU reference checks and refusal assertions are unchanged. The shared harness and engine are unchanged; lane-local diagnostics retain their poison initialization.
+
+Two independent reviewers re-derived the output contracts and atomic old/updated values, reviewed the unchanged oracle and confirmed the binder selection and explicit contract check. On the corrected test, all three active headless tests passed, one native test was intentionally ignored by headless execution, and class A local synthetic readback on Apple M1 Max passed all 18 cases in 18 native Metal programs with API and shader validation and fault abort. Workspace formatting, strict focused Clippy, shared fixture manifest, three publication tests, status/semantic, claims and dependency checks passed. The native executable is ARM64 with the expected Apple Metal/Foundation linkage.
+
+This corrects test invocation for an existing ABI. It adds no instruction coverage or hardware claim beyond local synthetic verification.
