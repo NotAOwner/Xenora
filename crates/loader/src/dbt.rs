@@ -6,8 +6,8 @@
 //! executes them in a W^X code cache, and manages host-service dispatch and fallbacks.
 
 use crate::arm64::{
-    Arm64Assembler, Condition, SP, X0, X1, X2, X3, X4, X5, X6, X9, X10, X11, X12, X13, X14, X15,
-    X16, X17, X19, X20, X21, X29, X30, XZR,
+    Arm64Assembler, Condition, SP, X0, X1, X2, X3, X4, X5, X6, X7, X8, X9, X10, X11, X12, X13, X14,
+    X15, X16, X17, X19, X20, X21, X29, X30, XZR,
 };
 use crate::cpu::{CpuState, ExecutionResult, ExitReason, RFlags, Register};
 use crate::dbt_cache::{
@@ -16,8 +16,10 @@ use crate::dbt_cache::{
 };
 use crate::jit::{JitBlock, JitBranchSite, JitError, JitMemory};
 use crate::memory::{GuestMemory, MemoryPermissions};
+use crate::softfloat::Fused as FusedOperation;
 use crate::x86_decode::{Encoding, Insn, MemOperand, RegOperand, RmOperand, Segment, decode};
 use crate::x86_exec;
+use crate::x86_float::{FusedShape, fused_shape};
 use crate::x86_table::{FORMS, Op, lane_binary_rule};
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -154,6 +156,9 @@ pub struct LinkMetrics {
     /// Block transitions made by following a link in native code, without
     /// returning to the dispatcher.
     pub links_followed: usize,
+    /// Complete CMP flag writebacks avoided on verified links whose first
+    /// instruction overwrites every arithmetic flag before any observation.
+    pub flag_spills_elided: usize,
     /// Exits at a static successor that returned to the dispatcher instead:
     /// no link yet, a target not verified in the current epoch, too little
     /// budget left, or a chain that had to stop.
@@ -359,30 +364,77 @@ struct LinkTarget {
     start: u64,
     /// Host address of the block's first instruction after the prologue.
     body: u64,
+    /// Set from the actual decoded first instruction of this translation.
+    /// It is only consulted after the ordinary RIP, epoch and budget guards.
+    first_overwrites_flags: u64,
     native_block: Option<JitBlock>,
     body_word: usize,
 }
 
-/// One static successor of a block: the guest address control reaches and the
-/// target installed for it, or 0.
+/// One successor of a block: the guest address control reaches and the
+/// target installed for it, or 0. Static successors have a fixed RIP.
 #[repr(C)]
 struct LinkSlot {
     target: u64,
     rip: u64,
     branch_site: Option<JitBranchSite>,
+    /// Dynamic successors are trained on the actual guest RIP.
+    dynamic: bool,
 }
 
 const TARGET_EPOCH_OFFSET: u32 = std::mem::offset_of!(LinkTarget, verified_epoch) as u32;
 const TARGET_START_OFFSET: u32 = std::mem::offset_of!(LinkTarget, start) as u32;
 const TARGET_BODY_OFFSET: u32 = std::mem::offset_of!(LinkTarget, body) as u32;
+const TARGET_FLAGS_OFFSET: u32 = std::mem::offset_of!(LinkTarget, first_overwrites_flags) as u32;
 const SLOT_TARGET_OFFSET: u32 = std::mem::offset_of!(LinkSlot, target) as u32;
+const SLOT_RIP_OFFSET: u32 = std::mem::offset_of!(LinkSlot, rip) as u32;
+
+/// Per-execution return-address stack. Entries name arena-owned continuation
+/// slots, never executable addresses. Clearing the depth makes all entries
+/// unreachable before the arena is recycled or the epoch is advanced.
+const RETURN_STACK_CAPACITY: usize = 32;
+#[derive(Default)]
+#[repr(C)]
+struct ReturnStack {
+    depth: u64,
+    slots: [u64; RETURN_STACK_CAPACITY],
+}
+
+const RETURN_STACK_DEPTH_OFFSET: u32 = std::mem::offset_of!(ReturnStack, depth) as u32;
+const RETURN_STACK_SLOTS_OFFSET: u16 = std::mem::offset_of!(ReturnStack, slots) as u16;
+
+/// Bounded, direct-mapped guest RIP lookup. Entries are populated only by
+/// dispatcher-selected full blocks and live exclusively within one execute.
+const RIP_HASH_SLOTS: usize = 64;
+const RIP_HASH_MASK: u64 = (RIP_HASH_SLOTS - 1) as u64;
+
+fn rip_hash_index(rip: u64) -> usize {
+    ((rip ^ (rip >> 4)) & RIP_HASH_MASK) as usize
+}
+
+/// Counters for the optional second prediction path after a dynamic-site or
+/// return-stack candidate fails. Probes may miss on key or epoch. The table
+/// is only probed when another full block is within the instruction budget.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct RipHashMetrics {
+    pub probes: usize,
+    pub followed: usize,
+    pub insertions: usize,
+    pub evictions: usize,
+}
 
 /// The link records of one translated full block.
 struct BlockLinks {
     target: LinkTarget,
-    /// A block has at most two static successors, both sides of a `Jcc`.
+    /// A block has at most two static successors (both sides of a `Jcc`)
+    /// or one dynamic successor. A CALL can reserve slot 1 for its continuation.
     slots: [LinkSlot; 2],
     native_branch_publication: bool,
+    dynamic_link_prediction: bool,
+    return_stack_prediction: bool,
+    rip_hash_prediction: bool,
+    /// A terminal CMP/Jcc whose outgoing link may avoid flag writeback.
+    deferred_compare: Option<DeferredCompare>,
     branch_words: [Option<usize>; 2],
 }
 
@@ -400,7 +452,14 @@ struct LinkArena {
 const LINK_CHUNK: usize = 64;
 
 impl LinkArena {
-    fn allocate(&mut self, start: u64, native_branch_publication: bool) -> *mut BlockLinks {
+    fn allocate(
+        &mut self,
+        start: u64,
+        native_branch_publication: bool,
+        dynamic_link_prediction: bool,
+        return_stack_prediction: bool,
+        rip_hash_prediction: bool,
+    ) -> *mut BlockLinks {
         if self.chunks.is_empty() || self.used == LINK_CHUNK {
             let chunk: Box<[BlockLinks]> = (0..LINK_CHUNK)
                 .map(|_| BlockLinks {
@@ -408,6 +467,7 @@ impl LinkArena {
                         verified_epoch: RETIRED_EPOCH,
                         start: 0,
                         body: 0,
+                        first_overwrites_flags: 0,
                         native_block: None,
                         body_word: 0,
                     },
@@ -416,14 +476,20 @@ impl LinkArena {
                             target: 0,
                             rip: 0,
                             branch_site: None,
+                            dynamic: false,
                         },
                         LinkSlot {
                             target: 0,
                             rip: 0,
                             branch_site: None,
+                            dynamic: false,
                         },
                     ],
                     native_branch_publication: false,
+                    dynamic_link_prediction: false,
+                    return_stack_prediction: false,
+                    rip_hash_prediction: false,
+                    deferred_compare: None,
                     branch_words: [None; 2],
                 })
                 .collect();
@@ -437,6 +503,9 @@ impl LinkArena {
             let links = chunk.cast::<BlockLinks>().add(self.used);
             (*links).target.start = start;
             (*links).native_branch_publication = native_branch_publication;
+            (*links).dynamic_link_prediction = dynamic_link_prediction;
+            (*links).return_stack_prediction = return_stack_prediction;
+            (*links).rip_hash_prediction = rip_hash_prediction;
             self.used += 1;
             links
         }
@@ -550,6 +619,20 @@ impl CachedBlock {
 ///
 /// # Direct block linking
 ///
+/// An experimental constructor also allows a last-target prediction for
+/// native RET and indirect JMP/CALL. The checked guest stack or branch operand
+/// still determines the actual RIP before consulting a data-only slot.
+/// No prediction state participates in guest CPU state or crosses a run
+/// without the same verification epoch checks as static links. The optional
+/// return-address stack tracks checked CALL continuations in a 32-entry stack
+/// owned by one execution (one guest thread). RET consumes a prediction only
+/// when its checked guest stack target matches the recorded continuation.
+/// Every new run, epoch change or cache recycle discards outstanding entries.
+/// An optional second prediction path probes a slice-local direct-mapped RIP
+/// table after a dynamic candidate misses. It holds only full blocks already
+/// selected by the dispatcher, and tests the same exact target/epoch/budget
+/// conditions before branching.
+///
 /// A full block whose last instruction has static successors (the next
 /// instruction after a block that ends at the instruction quota, the target
 /// of a relative `JMP` or `CALL`, both sides of a `Jcc`) ends with an exit
@@ -608,12 +691,16 @@ pub struct DbtEngine {
     /// overrides it temporarily so every block reaches the dispatcher.
     linking: bool,
     native_branch_publication: bool,
+    dynamic_link_prediction: bool,
+    return_stack_prediction: bool,
+    rip_hash_prediction: bool,
     native_branch_publications: usize,
     hot_profiler: HotBlockProfiler,
     services: HashMap<u64, HostServiceFn>,
     pub import_registry: Option<crate::imports::ImportRegistry>,
     pub metrics: DbtMetrics,
     pub link_metrics: LinkMetrics,
+    pub rip_hash_metrics: RipHashMetrics,
     pub profile: DbtProfile,
     /// Whether the timing counters are collected. Disabled by default: the
     /// counters are diagnostic and must not tax normal guest execution.
@@ -646,12 +733,16 @@ impl DbtEngine {
             code_pages: CodePages::default(),
             linking: true,
             native_branch_publication: false,
+            dynamic_link_prediction: false,
+            return_stack_prediction: false,
+            rip_hash_prediction: false,
             native_branch_publications: 0,
             hot_profiler: HotBlockProfiler::default(),
             services: HashMap::new(),
             import_registry: None,
             metrics: DbtMetrics::default(),
             link_metrics: LinkMetrics::default(),
+            rip_hash_metrics: RipHashMetrics::default(),
             profile: DbtProfile::default(),
             profiling: false,
             exited: None,
@@ -717,6 +808,31 @@ impl DbtEngine {
     pub fn new_with_native_branch_publication(capacity: usize) -> Result<Self, JitError> {
         let mut engine = Self::new(capacity)?;
         engine.native_branch_publication = true;
+        Ok(engine)
+    }
+
+    /// Experimental last-target prediction for RET and indirect JMP/CALL exits.
+    /// Predictions use data-only link slots; the checked architectural
+    /// control transfer still executes before the native link guards.
+    pub fn new_with_dynamic_link_prediction(capacity: usize) -> Result<Self, JitError> {
+        let mut engine = Self::new(capacity)?;
+        engine.dynamic_link_prediction = true;
+        Ok(engine)
+    }
+
+    /// Experimental bounded return-address stack, with the indirect-site
+    /// cache as its fallback. Every run or slice starts with an empty stack.
+    pub fn new_with_return_stack_prediction(capacity: usize) -> Result<Self, JitError> {
+        let mut engine = Self::new_with_dynamic_link_prediction(capacity)?;
+        engine.return_stack_prediction = true;
+        Ok(engine)
+    }
+
+    /// Experimental direct-mapped RIP lookup after a dynamic-site or
+    /// return-stack prediction misses. Entries are local to each run/slice.
+    pub fn new_with_rip_hash_prediction(capacity: usize) -> Result<Self, JitError> {
+        let mut engine = Self::new_with_return_stack_prediction(capacity)?;
+        engine.rip_hash_prediction = true;
         Ok(engine)
     }
 
@@ -982,6 +1098,8 @@ impl DbtEngine {
         // The slot a block's exit stub could not follow, for the block the
         // dispatcher selects next.
         let mut missed_slot: *mut LinkSlot = std::ptr::null_mut();
+        let mut return_stack = ReturnStack::default();
+        let mut hash_targets = [0; RIP_HASH_SLOTS];
 
         while instructions_count < max_instructions {
             // Check if current RIP is an attached import registry trampoline
@@ -992,6 +1110,10 @@ impl DbtEngine {
                 let dispatched = registry.dispatch(cpu.rip, cpu, memory);
                 // A service may change guest memory, its mappings and the
                 // trampolines themselves.
+                return_stack.depth = 0;
+                if self.rip_hash_prediction {
+                    hash_targets.fill(0);
+                }
                 self.advance_epoch();
                 missed_slot = std::ptr::null_mut();
                 if let Err(reason) = dispatched {
@@ -1009,6 +1131,10 @@ impl DbtEngine {
             if let Some(service) = self.services.get(&cpu.rip) {
                 self.metrics.service_calls += 1;
                 let served = service(cpu, memory);
+                return_stack.depth = 0;
+                if self.rip_hash_prediction {
+                    hash_targets.fill(0);
+                }
                 self.advance_epoch();
                 missed_slot = std::ptr::null_mut();
                 if let Err(reason) = served {
@@ -1049,6 +1175,10 @@ impl DbtEngine {
                 && self.jit.used() != 0
             {
                 missed_slot = std::ptr::null_mut();
+                return_stack.depth = 0;
+                if self.rip_hash_prediction {
+                    hash_targets.fill(0);
+                }
                 self.recycle_jit();
                 block = self.get_or_compile_block(cpu.rip, memory, attempted_limit);
             }
@@ -1065,6 +1195,10 @@ impl DbtEngine {
                         );
                     }
                     let dispatched = crate::exceptions::dispatch_fault(reason, true, cpu, memory);
+                    return_stack.depth = 0;
+                    if self.rip_hash_prediction {
+                        hash_targets.fill(0);
+                    }
                     self.advance_epoch();
                     missed_slot = std::ptr::null_mut();
                     let exit = match dispatched {
@@ -1083,6 +1217,22 @@ impl DbtEngine {
             };
             let slot = std::mem::replace(&mut missed_slot, std::ptr::null_mut());
             self.install_link(slot, &selected, cpu.rip);
+            if self.rip_hash_prediction && self.links_enabled() && !selected.links.is_null() {
+                // SAFETY: the selected full block has just passed dispatcher
+                // verification, and every nonzero bucket names a live arena
+                // record. Buckets are cleared before the arena is recycled.
+                unsafe {
+                    let target = std::ptr::addr_of!((*selected.links).target) as u64;
+                    let old = &mut hash_targets[rip_hash_index(cpu.rip)];
+                    if *old != target {
+                        if *old != 0 && (*(*old as *const LinkTarget)).start != cpu.rip {
+                            self.rip_hash_metrics.evictions += 1;
+                        }
+                        *old = target;
+                        self.rip_hash_metrics.insertions += 1;
+                    }
+                }
+            }
 
             // Execute native ARM64 translated block!
             // Signature: extern "C" fn(cpu_state_ptr: *mut u64, guest_memory_ctx: *mut (GuestMemory, ExitReason)) -> u32
@@ -1117,6 +1267,11 @@ impl DbtEngine {
                 guest_memory_calls: 0,
                 profile_helpers: self.profiling,
                 vector_scratch: [0; 2],
+                return_stack: &mut return_stack,
+                hash_targets: hash_targets.as_ptr(),
+                hash_probes: 0,
+                hash_followed: 0,
+                flag_spills_elided: 0,
             };
 
             self.metrics.dbt_dispatches += 1;
@@ -1132,6 +1287,11 @@ impl DbtEngine {
             self.metrics.interpreter_fallbacks += ctx.helper_instructions as usize;
             self.profile.guest_memory_helper_calls += ctx.guest_memory_calls;
             self.link_metrics.links_followed += ctx.links_followed as usize;
+            self.link_metrics.flag_spills_elided += ctx.flag_spills_elided as usize;
+            if self.rip_hash_prediction {
+                self.rip_hash_metrics.probes += ctx.hash_probes as usize;
+                self.rip_hash_metrics.followed += ctx.hash_followed as usize;
+            }
             if self.hot_profiler.enabled {
                 self.hot_profiler.record(
                     selected.key,
@@ -1143,6 +1303,10 @@ impl DbtEngine {
             if ctx.epoch != self.epoch || ctx.exit_reason.is_some() {
                 // Guest code may have changed, or a fault dispatch may write
                 // guest memory next.
+                return_stack.depth = 0;
+                if self.rip_hash_prediction {
+                    hash_targets.fill(0);
+                }
                 self.advance_epoch();
             }
 
@@ -1180,7 +1344,7 @@ impl DbtEngine {
 
     /// Point `slot`, which a block's exit stub could not follow, at the block
     /// the dispatcher then selected, when that is a full block for the
-    /// slot's own successor address.
+    /// actual successor address. Static slots also require their fixed RIP.
     fn install_link(&mut self, slot: *mut LinkSlot, selected: &SelectedBlock, rip: u64) {
         if slot.is_null() || selected.links.is_null() || !self.links_enabled() {
             return;
@@ -1188,7 +1352,7 @@ impl DbtEngine {
         // SAFETY: slots and targets are owned by `self.links` and outlive
         // this call; no translated code runs while the dispatcher holds them.
         unsafe {
-            if (*slot).rip != rip || (*selected.links).target.start != rip {
+            if (!(*slot).dynamic && (*slot).rip != rip) || (*selected.links).target.start != rip {
                 return;
             }
             let target = std::ptr::addr_of!((*selected.links).target) as u64;
@@ -1212,6 +1376,7 @@ impl DbtEngine {
                         return;
                     }
                 }
+                (*slot).rip = rip;
                 (*slot).target = target;
                 self.link_metrics.links_installed += 1;
             }
@@ -1399,6 +1564,10 @@ impl DbtEngine {
         // Emitted code holds pointers into `insns` for helper calls, so the
         // decoded block lives as long as the engine's code cache.
 
+        // A translation made while links are disabled needs no speculative
+        // flag writeback path. Existing linked translations still handle
+        // disabling links at runtime through the ordinary budget guard.
+        let defer_compare_flags = self.links_enabled();
         // Reuse the emission buffer across cold block translations.
         let asm = &mut self.assembler;
         asm.clear();
@@ -1407,8 +1576,13 @@ impl DbtEngine {
         // selected only when less than a full block of budget is left. Every
         // full block can be a target, whatever its own last instruction.
         let links = if block_limit == MAX_BLOCK_INSTRUCTIONS {
-            self.links
-                .allocate(start_rip, self.native_branch_publication)
+            self.links.allocate(
+                start_rip,
+                self.native_branch_publication,
+                self.dynamic_link_prediction,
+                self.return_stack_prediction,
+                self.rip_hash_prediction,
+            )
         } else {
             std::ptr::null_mut()
         };
@@ -1416,7 +1590,13 @@ impl DbtEngine {
             None
         } else {
             // SAFETY: allocated by `self.links` and not reachable elsewhere.
-            Some(unsafe { &mut *links })
+            let records = unsafe { &mut *links };
+            records.target.first_overwrites_flags =
+                u64::from(insns.first().is_some_and(overwrites_flags_on_entry));
+            if defer_compare_flags {
+                records.deferred_compare = plan_deferred_compare(&insns, memory, rip);
+            }
+            Some(records)
         };
         let emitted_words = emit_translation_words(
             asm,
@@ -1608,20 +1788,84 @@ fn emit_translation_words(
         asm,
         fault_guards: guards,
         portable: true,
+        forwarded_reg: None,
+        deferred_reg: None,
+        gpr_run: None,
+        xmm_run: None,
     };
     debug_assert!(emitter.fault_guards.is_empty());
     let live = flags_live_after(insns);
+    let deferred_compare = links.as_ref().and_then(|records| records.deferred_compare);
     for (index, insn) in insns.iter().enumerate() {
-        if is_native(insn) {
-            emitter.lower(insn, index, live[index]);
+        let destination = register_alu_destination(insn);
+        debug_assert!(emitter.forwarded_reg.is_none() || emitter.forwarded_reg == destination);
+        if emitter.gpr_run.is_none() && emitter.xmm_run.is_none() && emitter.forwarded_reg.is_none()
+        {
+            emitter.gpr_run = plan_gpr_run(insns, index);
+            if emitter.gpr_run.is_none() {
+                emitter.xmm_run = plan_xmm_run(insns, index);
+            }
+        }
+        // The X11 fast path remains for a single-destination GPR chain with
+        // no other repeated operands. Active register mappings own all their
+        // deferred writes and flush them at the end of the admitted run.
+        emitter.deferred_reg = if emitter.gpr_run.is_some() || emitter.xmm_run.is_some() {
+            None
+        } else {
+            destination
+                .filter(|reg| insns.get(index + 1).and_then(register_alu_destination) == Some(*reg))
+        };
+        let host_condition = if insn.op == Op::Jcc {
+            index.checked_sub(1).and_then(|previous| {
+                native_branch_condition(&insns[previous], live[previous], insn.condition)
+            })
+        } else {
+            None
+        };
+        if emitter.xmm_run.is_some() {
+            emitter.lower_cached_xmm(insn);
+        } else if deferred_compare.is_some() && index + 2 == insns.len() {
+            // The penultimate CMP is a native, non-faulting register form.
+            // Keep the inputs for the cold writeback route. SUBS still sets
+            // the exact host condition consumed by the adjacent Jcc.
+            debug_assert_eq!(insn.op, Op::Cmp);
+            debug_assert!(
+                emitter.gpr_run.is_none()
+                    && emitter.xmm_run.is_none()
+                    && emitter.forwarded_reg.is_none()
+            );
+            emitter.alu(insn, index, 0);
+            emitter.asm.mov_reg_64(X15, X9);
+            emitter.asm.mov_reg_64(X16, X10);
+        } else if is_native(insn) {
+            emitter.lower(insn, index, live[index], host_condition);
         } else {
             emitter.call_semantics(insn, index);
         }
+        emitter.forwarded_reg = emitter.deferred_reg;
+        if emitter
+            .gpr_run
+            .as_ref()
+            .is_some_and(|run| index + 1 == run.end)
+        {
+            emitter.flush_gpr_run();
+        }
+        if emitter
+            .xmm_run
+            .as_ref()
+            .is_some_and(|run| index + 1 == run.end)
+        {
+            emitter.flush_xmm_run();
+        }
     }
+    debug_assert!(
+        emitter.forwarded_reg.is_none() && emitter.gpr_run.is_none() && emitter.xmm_run.is_none()
+    );
     let Emitter {
         asm,
         fault_guards: mut guards,
         portable,
+        ..
     } = emitter;
     let mut portable = portable;
 
@@ -1638,9 +1882,25 @@ fn emit_translation_words(
         && let Some(links) = links
     {
         let (successors, count) = static_successors(insns, rip);
-        if count > 0 {
+        let last = insns.last().expect("a translated block has instructions");
+        if links.return_stack_prediction && is_native(last) && last.op == Op::Call {
             portable = false;
-            emit_link_exit(asm, links, &successors[..count], insns.len() as u64);
+            // The CALL has already completed its checked guest stack write.
+            // Slot 0 is reserved for the callee (static or dynamic);
+            // slot 1 names the continuation.
+            links.slots[1].rip = last.next_rip();
+            emit_return_stack_push(asm, &mut links.slots[1]);
+        }
+        if count > 0 || (links.dynamic_link_prediction && dynamic_successor(insns)) {
+            portable = false;
+            let predict_return = links.return_stack_prediction && last.op == Op::Ret;
+            emit_link_exit(
+                asm,
+                links,
+                &successors[..count],
+                insns.len() as u64,
+                predict_return,
+            );
         }
     }
 
@@ -1678,8 +1938,7 @@ fn static_successors(insns: &[Insn], next: u64) -> ([u64; 2], usize) {
         return ([next, 0], 1);
     }
     if !is_native(last) || last.encoding != Encoding::Rel {
-        // RET, indirect branches and terminators run by the shared
-        // semantics go through the dispatcher.
+        // RET and indirect branches have no statically known successor.
         return ([0; 2], 0);
     }
     match last.op {
@@ -1690,17 +1949,174 @@ fn static_successors(insns: &[Insn], next: u64) -> ([u64; 2], usize) {
     }
 }
 
-/// Emit the exit stub of a full block with static successors. It follows the
-/// link of the successor that the guest RIP names when the conditions in the
+/// These native transfers compute and commit the actual (checked) guest RIP
+/// before a prediction is consulted. CALL also completes its stack write.
+fn dynamic_successor(insns: &[Insn]) -> bool {
+    insns.last().is_some_and(|last| {
+        is_native(last)
+            && (last.op == Op::Ret
+                || (matches!(last.op, Op::Jmp | Op::Call) && last.encoding != Encoding::Rel))
+    })
+}
+
+/// Record a CALL's continuation after its architectural effects complete.
+/// On overflow discard the older predictions and start a new bounded stack.
+fn emit_return_stack_push(asm: &mut Arm64Assembler, slot: &mut LinkSlot) {
+    asm.ldr_uoff_64(X9, X20, BLOCK_CTX_RETURN_STACK_OFFSET);
+    asm.ldr_uoff_64(X10, X9, RETURN_STACK_DEPTH_OFFSET);
+    asm.load_imm_64(X11, RETURN_STACK_CAPACITY as u64);
+    asm.cmp_reg_64(X10, X11);
+    asm.csel_64(X10, X10, XZR, Condition::Cc);
+    asm.add_imm_64(X11, X9, RETURN_STACK_SLOTS_OFFSET);
+    asm.load_imm_64(X12, 3);
+    asm.lslv_64(X12, X10, X12);
+    asm.load_imm_64(X13, std::ptr::from_mut(slot) as u64);
+    asm.str_reg_64(X13, X11, X12);
+    asm.add_imm_64(X10, X10, 1);
+    asm.str_uoff_64(X10, X9, RETURN_STACK_DEPTH_OFFSET);
+}
+
+/// Pop a CALL continuation only after RET has read and committed the actual
+/// guest stack target. The selected slot is still subjected to the ordinary
+/// target verification and budget guards before any native code is entered.
+/// Returns the branch to those guards, with X11 naming the predicted slot.
+fn emit_return_stack_pop(asm: &mut Arm64Assembler) -> usize {
+    // X9 is the actual guest RIP, and must survive the prediction.
+    asm.ldr_uoff_64(X10, X20, BLOCK_CTX_RETURN_STACK_OFFSET);
+    asm.ldr_uoff_64(X11, X10, RETURN_STACK_DEPTH_OFFSET);
+    let empty = asm.current_offset();
+    asm.cbz_64(X11, 0);
+    asm.sub_imm_64(X11, X11, 1);
+    asm.str_uoff_64(X11, X10, RETURN_STACK_DEPTH_OFFSET);
+    asm.add_imm_64(X12, X10, RETURN_STACK_SLOTS_OFFSET);
+    asm.load_imm_64(X13, 3);
+    asm.lslv_64(X11, X11, X13);
+    asm.ldr_reg_64(X11, X12, X11);
+    asm.ldr_uoff_64(X12, X11, SLOT_RIP_OFFSET);
+    asm.cmp_reg_64(X12, X9);
+    let mismatch = asm.current_offset();
+    asm.b_cond(Condition::Ne, 0);
+    let matched = asm.current_offset();
+    asm.b(0);
+    // A non-LIFO return may change the guest stack arbitrarily. Drop every
+    // outstanding prediction and let the ordinary indirect-site cache try.
+    let clear = asm.current_offset();
+    asm.patch_b_cond(mismatch, Condition::Ne, clear as i32 - mismatch as i32);
+    asm.str_uoff_64(XZR, X10, RETURN_STACK_DEPTH_OFFSET);
+    let absent = asm.current_offset();
+    asm.patch_cbz_64(empty, X11, absent as i32 - empty as i32);
+    matched
+}
+
+/// Write the arithmetic flags using the operands in X9/X10, result in
+/// `result`, and the NZCV just produced by the corresponding host operation.
+/// X12 and X13 are scratch. Shared by normal lowering and the CMP cold path.
+fn emit_alu_flags(asm: &mut Arm64Assembler, op: Op, wide: bool, live: u8, result: u8) {
+    let logical = matches!(op, Op::And | Op::Or | Op::Xor | Op::Test);
+    if logical {
+        if live & (ZF_BIT | SF_BIT) != 0 {
+            if wide {
+                asm.tst_reg_64(result, result);
+            } else {
+                asm.tst_reg_32(result, result);
+            }
+        }
+        if live & CF_BIT != 0 {
+            asm.strb_uoff(XZR, X19, CF);
+        }
+        if live & OF_BIT != 0 {
+            asm.strb_uoff(XZR, X19, OF);
+        }
+    } else {
+        if live & CF_BIT != 0 {
+            match op {
+                // INC and DEC leave CF unchanged.
+                Op::Inc | Op::Dec => {}
+                Op::Add | Op::Adc => {
+                    asm.cset_32(X12, Condition::Cs);
+                    asm.strb_uoff(X12, X19, CF);
+                }
+                // ARM C is set when a subtraction does not borrow; x86 CF
+                // is the borrow itself.
+                _ => {
+                    asm.cset_32(X12, Condition::Cc);
+                    asm.strb_uoff(X12, X19, CF);
+                }
+            }
+        }
+        if live & OF_BIT != 0 {
+            asm.cset_32(X12, Condition::Vs);
+            asm.strb_uoff(X12, X19, OF);
+        }
+    }
+    if live & ZF_BIT != 0 {
+        asm.cset_32(X12, Condition::Eq);
+        asm.strb_uoff(X12, X19, ZF);
+    }
+    if live & SF_BIT != 0 {
+        asm.cset_32(X12, Condition::Mi);
+        asm.strb_uoff(X12, X19, SF);
+    }
+    if !logical && live & AF_BIT != 0 {
+        // AF is the carry into bit 4: bit 4 of a ^ b ^ result.
+        asm.eor_lsr_32(X12, X9, X10, 0);
+        asm.eor_lsr_32(X12, X12, result, 0);
+        asm.ubfx_bit_32(X12, X12, 4);
+        asm.strb_uoff(X12, X19, AF);
+    }
+    if live & PF_BIT != 0 {
+        // PF is set when the low result byte has an even number of ones.
+        asm.eor_lsr_32(X12, result, result, 4);
+        asm.eor_lsr_32(X12, X12, X12, 2);
+        asm.eor_lsr_32(X12, X12, X12, 1);
+        asm.load_imm_64(X13, 1);
+        asm.bic_reg_32(X12, X13, X12);
+        asm.strb_uoff(X12, X19, PF);
+    }
+}
+
+/// Link checks have overwritten NZCV. Recompute it from the original CMP
+/// operands and materialize all six byte flags before guest state is visible.
+fn materialize_deferred_compare(asm: &mut Arm64Assembler, compare: DeferredCompare) {
+    asm.mov_reg_64(X9, X15);
+    asm.mov_reg_64(X10, X16);
+    if compare.wide {
+        asm.subs_reg_64(X11, X9, X10);
+    } else {
+        asm.subs_reg_32(X11, X9, X10);
+    }
+    emit_alu_flags(asm, Op::Cmp, compare.wide, ALL_FLAGS, X11);
+}
+
+/// Emit the exit stub of a full block with static or predicted successors.
+/// It follows the link that the guest RIP names when the conditions in the
 /// [`DbtEngine`] documentation hold. Otherwise it records that slot for the
 /// dispatcher and falls through to the block's ordinary return of `len`.
-fn emit_link_exit(asm: &mut Arm64Assembler, links: &mut BlockLinks, successors: &[u64], len: u64) {
+fn emit_link_exit(
+    asm: &mut Arm64Assembler,
+    links: &mut BlockLinks,
+    successors: &[u64],
+    len: u64,
+    predict_return: bool,
+) {
+    let deferred_compare = links.deferred_compare;
+    debug_assert!(deferred_compare.is_none() || !successors.is_empty());
     let slots = &mut links.slots;
     asm.ldr_uoff_64(X9, X19, RIP_OFFSET);
     // With two successors, the first (a Jcc's target) is tested and the
     // second is taken otherwise. The start check below still requires the
     // target to begin at the guest RIP.
     let mut to_check = None;
+    if successors.is_empty() {
+        if predict_return {
+            to_check = Some(emit_return_stack_pop(asm));
+        }
+        // A dynamic site has one replaceable target. Only the dispatcher can
+        // update it, and the ordinary target-start check compares the actual
+        // RIP before entering native code. Never publish a direct branch here.
+        slots[0].dynamic = true;
+        asm.load_imm_64(X11, std::ptr::from_mut(&mut slots[0]) as u64);
+    }
     for (index, (&rip, slot)) in successors.iter().zip(slots.iter_mut()).enumerate() {
         slot.rip = rip;
         let address = std::ptr::from_mut(slot) as u64;
@@ -1742,7 +2158,19 @@ fn emit_link_exit(asm: &mut Arm64Assembler, links: &mut BlockLinks, successors: 
     asm.subs_reg_64(X13, X13, X14);
     let over_budget = asm.current_offset();
     asm.b_cond(Condition::Cc, 0);
+    // The normal link guards have passed. The current target can discard the
+    // pending CMP flags only if its first instruction overwrites every one.
+    let materialize_link = deferred_compare.map(|_| {
+        asm.ldr_uoff_64(X14, X12, TARGET_FLAGS_OFFSET);
+        let needs_flags = asm.current_offset();
+        asm.cbz_64(X14, 0);
+        asm.ldr_uoff_64(X14, X20, BLOCK_CTX_FLAG_SPILLS_ELIDED_OFFSET);
+        asm.add_imm_64(X14, X14, 1);
+        asm.str_uoff_64(X14, X20, BLOCK_CTX_FLAG_SPILLS_ELIDED_OFFSET);
+        needs_flags
+    });
     // Follow the link: charge this block, then enter the target.
+    let follow = asm.current_offset();
     asm.str_uoff_64(X13, X20, BLOCK_CTX_HEADROOM_OFFSET);
     asm.ldr_uoff_64(X13, X20, BLOCK_CTX_LINKS_FOLLOWED_OFFSET);
     asm.add_imm_64(X13, X13, 1);
@@ -1777,16 +2205,101 @@ fn emit_link_exit(asm: &mut Arm64Assembler, links: &mut BlockLinks, successors: 
     }
     asm.ldr_uoff_64(X13, X12, TARGET_BODY_OFFSET);
     asm.br(X13);
-    let exit = asm.current_offset();
-    asm.patch_cbz_64(no_target, X12, exit as i32 - no_target as i32);
-    for (branch, condition) in [
-        (unverified, Condition::Ne),
-        (elsewhere, Condition::Ne),
-        (over_budget, Condition::Cc),
-    ] {
-        asm.patch_b_cond(branch, condition, exit as i32 - branch as i32);
+    // A verified successor that needs the flags still follows the original
+    // link after the shared writeback path. Save the three live link values
+    // across recomputation; X7 distinguishes this path from dispatcher exits.
+    let to_materialize = materialize_link.map(|branch| {
+        let preserve = asm.current_offset();
+        asm.patch_cbz_64(branch, X14, preserve as i32 - branch as i32);
+        asm.mov_reg_64(X4, X9);
+        asm.mov_reg_64(X5, X12);
+        asm.mov_reg_64(X6, X13);
+        asm.load_imm_64(X7, 1);
+        let materialize = asm.current_offset();
+        asm.b(0);
+        materialize
+    });
+    // Only dynamic exits may use the second prediction path. Keep X11 (the
+    // original site or return slot) unchanged for dispatcher training if the
+    // hash misses. The site budget failure needs no second lookup.
+    let miss = asm.current_offset();
+    if successors.is_empty() && links.rip_hash_prediction {
+        emit_rip_hash_probe(asm, len, follow);
     }
+    let exit = asm.current_offset();
+    asm.patch_cbz_64(no_target, X12, miss as i32 - no_target as i32);
+    for branch in [unverified, elsewhere] {
+        asm.patch_b_cond(branch, Condition::Ne, miss as i32 - branch as i32);
+    }
+    asm.patch_b_cond(over_budget, Condition::Cc, exit as i32 - over_budget as i32);
     asm.str_uoff_64(X11, X20, BLOCK_CTX_MISSED_SLOT_OFFSET);
+    if let Some(compare) = deferred_compare {
+        asm.mov_reg_64(X7, XZR);
+        let materialize = asm.current_offset();
+        let branch = to_materialize.expect("deferred static link");
+        asm.patch_b(branch, materialize as i32 - branch as i32);
+        materialize_deferred_compare(asm, compare);
+        let return_to_dispatcher = asm.current_offset();
+        asm.cbz_64(X7, 0);
+        asm.mov_reg_64(X9, X4);
+        asm.mov_reg_64(X12, X5);
+        asm.mov_reg_64(X13, X6);
+        let resume = asm.current_offset();
+        asm.b(follow as i32 - resume as i32);
+        let end = asm.current_offset();
+        asm.patch_cbz_64(
+            return_to_dispatcher,
+            X7,
+            end as i32 - return_to_dispatcher as i32,
+        );
+    }
+}
+
+/// Inline second-level lookup for a checked dynamic transfer. Buckets contain
+/// only arena-owned LinkTarget pointers selected in this execute invocation.
+/// All key/epoch/budget failures fall through to the dispatcher; a hit jumps
+/// to the ordinary guarded link-follow path with X12 and X13 populated.
+fn emit_rip_hash_probe(asm: &mut Arm64Assembler, len: u64, follow: usize) {
+    // A second lookup cannot help if the dispatcher would stop or select a
+    // shortened block. Keep the charged headroom in a scratch register.
+    asm.ldr_uoff_64(X15, X20, BLOCK_CTX_HEADROOM_OFFSET);
+    asm.load_imm_64(X14, len);
+    asm.subs_reg_64(X15, X15, X14);
+    let over_budget = asm.current_offset();
+    asm.b_cond(Condition::Cc, 0);
+    asm.ldr_uoff_64(X10, X20, BLOCK_CTX_HASH_PROBES_OFFSET);
+    asm.add_imm_64(X10, X10, 1);
+    asm.str_uoff_64(X10, X20, BLOCK_CTX_HASH_PROBES_OFFSET);
+    // Same direct-map function as rip_hash_index: ((RIP ^ (RIP >> 4)) & 63).
+    asm.lsr_imm_64(X10, X9, 4);
+    asm.eor_reg_64(X10, X10, X9);
+    asm.load_imm_64(X13, RIP_HASH_MASK);
+    asm.and_reg_64(X10, X10, X13);
+    asm.ldr_uoff_64(X14, X20, BLOCK_CTX_HASH_TARGETS_OFFSET);
+    asm.add_reg_shifted_64(X14, X14, X10, 3);
+    asm.ldr_uoff_64(X12, X14, 0);
+    let absent = asm.current_offset();
+    asm.cbz_64(X12, 0);
+    asm.ldr_uoff_64(X13, X12, TARGET_EPOCH_OFFSET);
+    asm.ldr_uoff_64(X14, X20, BLOCK_CTX_EPOCH_OFFSET);
+    asm.cmp_reg_64(X13, X14);
+    let stale = asm.current_offset();
+    asm.b_cond(Condition::Ne, 0);
+    asm.ldr_uoff_64(X13, X12, TARGET_START_OFFSET);
+    asm.cmp_reg_64(X13, X9);
+    let collision = asm.current_offset();
+    asm.b_cond(Condition::Ne, 0);
+    asm.mov_reg_64(X13, X15);
+    asm.ldr_uoff_64(X10, X20, BLOCK_CTX_HASH_FOLLOWED_OFFSET);
+    asm.add_imm_64(X10, X10, 1);
+    asm.str_uoff_64(X10, X20, BLOCK_CTX_HASH_FOLLOWED_OFFSET);
+    asm.b(follow as i32 - asm.current_offset() as i32);
+    let exit = asm.current_offset();
+    asm.patch_cbz_64(absent, X12, exit as i32 - absent as i32);
+    for branch in [stale, collision] {
+        asm.patch_b_cond(branch, Condition::Ne, exit as i32 - branch as i32);
+    }
+    asm.patch_b_cond(over_budget, Condition::Cc, exit as i32 - over_budget as i32);
 }
 
 const RIP_OFFSET: u32 = std::mem::offset_of!(CpuState, rip) as u32;
@@ -1855,9 +2368,6 @@ pub fn is_translatable(insn: &Insn) -> bool {
     insn.op != Op::Syscall
 }
 
-/// Whether an instruction is lowered to ARM64. Every other decoded instruction
-/// calls the shared semantics and is counted in
-/// [`DbtMetrics::interpreter_fallbacks`].
 /// Whether the host can execute the AArch64 CRC32C instructions used by the
 /// SSE4.2 lowering. Detection is runtime state rather than a target feature so
 /// translated code remains portable to ARM64 hosts without the extension.
@@ -1872,7 +2382,263 @@ fn crc32_native_available() -> bool {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FpKind {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Sqrt,
+    Min,
+    Max,
+    CompareMask,
+    CompareFlags,
+    Convert,
+    FromInteger,
+    Fused(FusedShape),
+}
+
+#[derive(Clone, Copy)]
+struct FpForm {
+    kind: FpKind,
+    scalar: bool,
+    double: bool,
+    source_bytes: u8,
+}
+
+/// Legacy SSE/SSE2 and register-only 128-bit nonalternating FMA3 forms
+/// with a guarded native IEEE floating-point path.
+fn fp_form(insn: &Insn) -> Option<FpForm> {
+    if insn.lock || insn.rm.is_none() {
+        return None;
+    }
+    if let Some(vex) = insn.vex {
+        let shape = fused_shape(insn.op)?;
+        if vex.length != 16
+            || vex.source.is_none()
+            || shape.alternate
+            || !matches!(insn.rm, Some(RmOperand::Reg(_)))
+        {
+            return None;
+        }
+        let source_bytes = if shape.scalar {
+            if vex.wide { 8 } else { 4 }
+        } else {
+            16
+        };
+        return Some(FpForm {
+            kind: FpKind::Fused(shape),
+            scalar: shape.scalar,
+            double: vex.wide,
+            source_bytes,
+        });
+    }
+    use FpKind::*;
+    let kind = match insn.op {
+        Op::Addps | Op::Addpd | Op::Addss | Op::Addsd => Add,
+        Op::Subps | Op::Subpd | Op::Subss | Op::Subsd => Sub,
+        Op::Mulps | Op::Mulpd | Op::Mulss | Op::Mulsd => Mul,
+        Op::Divps | Op::Divpd | Op::Divss | Op::Divsd => Div,
+        Op::Sqrtps | Op::Sqrtpd | Op::Sqrtss | Op::Sqrtsd => Sqrt,
+        Op::Minps | Op::Minpd | Op::Minss | Op::Minsd => Min,
+        Op::Maxps | Op::Maxpd | Op::Maxss | Op::Maxsd => Max,
+        Op::Cmpps | Op::Cmppd | Op::Cmpss | Op::Cmpsd => CompareMask,
+        Op::Comiss | Op::Comisd | Op::Ucomiss | Op::Ucomisd => CompareFlags,
+        Op::Cvtss2sd | Op::Cvtsd2ss | Op::Cvtps2pd | Op::Cvtpd2ps => Convert,
+        Op::Cvtsi2ss | Op::Cvtsi2sd | Op::Cvtdq2ps | Op::Cvtdq2pd => FromInteger,
+        _ => return None,
+    };
+    let scalar = insn.rm_size < 16 && !matches!(insn.op, Op::Cvtps2pd | Op::Cvtdq2pd);
+    let double = matches!(
+        insn.op,
+        Op::Addpd
+            | Op::Addsd
+            | Op::Subpd
+            | Op::Subsd
+            | Op::Mulpd
+            | Op::Mulsd
+            | Op::Divpd
+            | Op::Divsd
+            | Op::Sqrtpd
+            | Op::Sqrtsd
+            | Op::Minpd
+            | Op::Minsd
+            | Op::Maxpd
+            | Op::Maxsd
+            | Op::Cmppd
+            | Op::Cmpsd
+            | Op::Comisd
+            | Op::Ucomisd
+            | Op::Cvtss2sd
+            | Op::Cvtps2pd
+            | Op::Cvtsi2sd
+            | Op::Cvtdq2pd
+    );
+    Some(FpForm {
+        kind,
+        scalar,
+        double,
+        source_bytes: insn.rm_size,
+    })
+}
+
+/// A native-eligible instruction that can still need the interpreter at run time.
+/// Its fallback is counted by the same shared-semantics helper as before.
+pub fn is_guarded_native(insn: &Insn) -> bool {
+    fp_form(insn).is_some()
+}
+
+/// The crypto subset accepts only the decoded legacy and 128-bit VEX forms.
+/// Arm AES and 64-bit polynomial multiplication have runtime feature checks.
+fn crypto_native(insn: &Insn) -> bool {
+    if insn.lock || insn.rm_size != 16 || insn.vex.is_some_and(|vex| vex.length != 16) {
+        return false;
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        match (insn.op, insn.encoding) {
+            (
+                Op::Aesenc | Op::Aesenclast | Op::Aesdec | Op::Aesdeclast | Op::Aesimc,
+                Encoding::XmmRm,
+            )
+            | (Op::Aeskeygenassist, Encoding::XmmRmImm) => {
+                std::arch::is_aarch64_feature_detected!("aes")
+            }
+            (Op::Pclmulqdq, Encoding::XmmRmImm) => {
+                std::arch::is_aarch64_feature_detected!("pmull")
+            }
+            _ => false,
+        }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        false
+    }
+}
+
+/// Bit-only permutations, broadcasts and lane moves that have exact NEON
+/// data movement implementations. VEX integer arithmetic is handled by the
+/// existing lane rules; these are independent decoded instruction forms.
+fn shuffle_native(insn: &Insn) -> bool {
+    if insn.lock {
+        return false;
+    }
+    match insn.op {
+        Op::Vzeroupper | Op::Vzeroall => insn.vex.is_some(),
+        Op::Vpermilps | Op::Vpermilpd => insn.vex.is_some() && insn.encoding == Encoding::XmmRmImm,
+        Op::Vextractf128 | Op::Vextracti128 => {
+            insn.vex.is_some_and(|vex| vex.length == 32)
+                && insn.encoding == Encoding::RmXmmImm
+                && insn.rm_size == 16
+        }
+        Op::Vinsertf128
+        | Op::Vinserti128
+        | Op::Vperm2f128
+        | Op::Vperm2i128
+        | Op::Vpermq
+        | Op::Vpermpd => insn.vex.is_some_and(|vex| vex.length == 32),
+        Op::Vbroadcastss
+        | Op::Vbroadcastsd
+        | Op::Vbroadcastf128
+        | Op::Vbroadcasti128
+        | Op::Vpbroadcastb
+        | Op::Vpbroadcastw
+        | Op::Vpbroadcastd
+        | Op::Vpbroadcastq
+        | Op::Vpblendd => insn.vex.is_some() && insn.rm.is_some(),
+        Op::Movddup
+        | Op::Movsldup
+        | Op::Movshdup
+        | Op::Pshufd
+        | Op::Pshuflw
+        | Op::Pshufhw
+        | Op::Shufps
+        | Op::Shufpd
+        | Op::Pblendw
+        | Op::Blendps
+        | Op::Blendpd
+        | Op::Insertps
+        | Op::Palignr => {
+            insn.rm.is_some() && matches!(insn.encoding, Encoding::XmmRm | Encoding::XmmRmImm)
+        }
+        _ => false,
+    }
+}
+
+/// Map the bytes of a 128-bit result to lane selections in a table of one or
+/// two vector registers. TBL returns zero for out-of-range indices.
+fn table_indices(width: u8, select: impl Fn(u8) -> Option<u8>) -> [u8; 16] {
+    std::array::from_fn(|byte| {
+        let byte = byte as u8;
+        select(byte / width).map_or(0xff, |lane| lane * width + byte % width)
+    })
+}
+
+/// Immediate lane selections within one 128-bit half. The table is either
+/// one source, or the first source followed by the second source.
+fn shuffle_indices(insn: &Insn, half: u8) -> ([u8; 16], bool) {
+    let imm = insn.imm as u8;
+    let (width, pair) = match insn.op {
+        Op::Movddup | Op::Shufpd | Op::Blendpd | Op::Vpermilpd => {
+            (8, matches!(insn.op, Op::Shufpd | Op::Blendpd))
+        }
+        Op::Pshufhw | Op::Pshuflw | Op::Pblendw => (2, insn.op == Op::Pblendw),
+        Op::Palignr => (1, true),
+        Op::Shufps | Op::Blendps | Op::Vpblendd | Op::Insertps => (4, true),
+        _ => (4, false),
+    };
+    let indices = table_indices(width, |lane| {
+        Some(match insn.op {
+            Op::Movddup => 0,
+            Op::Movsldup => lane & !1,
+            Op::Movshdup => lane | 1,
+            Op::Pshufd | Op::Vpermilps => (imm >> (2 * lane)) & 3,
+            Op::Pshuflw if lane < 4 => (imm >> (2 * lane)) & 3,
+            Op::Pshufhw if lane >= 4 => 4 + ((imm >> (2 * (lane - 4))) & 3),
+            Op::Pshuflw | Op::Pshufhw => lane,
+            Op::Shufps => ((imm >> (2 * lane)) & 3) + if lane >= 2 { 4 } else { 0 },
+            Op::Shufpd => ((imm >> (2 * half + lane)) & 1) + 2 * lane,
+            Op::Vpermilpd => (imm >> (2 * half + lane)) & 1,
+            Op::Pblendw | Op::Blendps | Op::Blendpd | Op::Vpblendd => {
+                let count = 16 / width;
+                let bit = if insn.op == Op::Pblendw {
+                    lane
+                } else {
+                    half * count + lane
+                };
+                lane + if (imm >> bit) & 1 != 0 { count } else { 0 }
+            }
+            Op::Insertps => {
+                if imm & (1 << lane) != 0 {
+                    return None;
+                }
+                if lane == (imm >> 4) & 3 {
+                    4 + if insn.memory().is_some() { 0 } else { imm >> 6 }
+                } else {
+                    lane
+                }
+            }
+            Op::Palignr => {
+                let position = u16::from(imm) + u16::from(lane);
+                match position {
+                    0..=15 => position as u8 + 16,
+                    16..=31 => position as u8 - 16,
+                    _ => return None,
+                }
+            }
+            _ => unreachable!("not a lane-local permutation"),
+        })
+    });
+    (indices, pair)
+}
+
+/// Whether an instruction is eligible for ARM64 lowering. Guarded forms may
+/// call the shared semantics at run time, counted in
+/// [`DbtMetrics::interpreter_fallbacks`].
 pub fn is_native(insn: &Insn) -> bool {
+    if is_guarded_native(insn) || crypto_native(insn) || shuffle_native(insn) {
+        return true;
+    }
     // Locked read-modify-writes stay on the shared semantics, the one place
     // atomicity has to be provided once guest threads run concurrently. So do
     // VEX-encoded forms other than the vector forms `vex_vector_native` accepts
@@ -2086,9 +2852,10 @@ fn may_leave_block(insn: &Insn) -> bool {
 
 /// For each instruction, the flags it produces that can be observed: a later
 /// instruction reads them, or the block may stop before a later instruction
-/// writes them. The others need not be stored. Every flag is live at the end
-/// of the block, so the guest state at every block boundary, fault and budget
-/// stop is unchanged.
+/// writes them. The others need not be stored. Every flag is live at an
+/// ordinary block exit, fault or budget stop. The separate guarded conditional
+/// link path can discard a complete CMP writeback only when the successor's
+/// first instruction overwrites all of its flags before they can be observed.
 fn flags_live_after(insns: &[Insn]) -> Vec<u8> {
     let mut live = ALL_FLAGS;
     let mut after = vec![ALL_FLAGS; insns.len()];
@@ -2103,6 +2870,263 @@ fn flags_live_after(insns: &[Insn]) -> Vec<u8> {
     after
 }
 
+/// An immediately preceding, non-faulting native ALU instruction may leave
+/// NZCV in the exact state needed by a Jcc. The ordinary path materializes
+/// every architectural flag. The separate deferred CMP path uses the same
+/// predicate and preserves its operands for any required writeback.
+/// The emitted flag stores, register writes, and immediate target loads do
+/// not change NZCV. Intel SDM Vol. 1 Appendix B and Arm A64 condition codes
+/// define the individual and compound predicates below.
+fn native_branch_condition(previous: &Insn, live: u8, code: u8) -> Option<Condition> {
+    if live != ALL_FLAGS
+        || !is_native(previous)
+        || may_leave_block(previous)
+        || !matches!(
+            previous.op,
+            Op::Add
+                | Op::Adc
+                | Op::Sub
+                | Op::Sbb
+                | Op::Cmp
+                | Op::Inc
+                | Op::Dec
+                | Op::And
+                | Op::Or
+                | Op::Xor
+                | Op::Test
+        )
+    {
+        return None;
+    }
+    let logical = matches!(previous.op, Op::And | Op::Or | Op::Xor | Op::Test);
+    let subtract = matches!(previous.op, Op::Sub | Op::Sbb | Op::Cmp);
+    let add = matches!(previous.op, Op::Add | Op::Adc);
+    // ARM arithmetic C is a carry for addition and no-borrow for subtraction.
+    // INC/DEC preserve x86 CF even though the host arithmetic changes C.
+    // For logical ops store_flags emits TST when Z/S are live, setting C=V=0.
+    use Condition::*;
+    match code {
+        0 => Some(Vs),
+        1 => Some(Vc),
+        2 if add || logical => Some(Cs),
+        3 if add || logical => Some(Cc),
+        2 if subtract => Some(Cc),
+        3 if subtract => Some(Cs),
+        4 => Some(Eq),
+        5 => Some(Ne),
+        6 if subtract => Some(Ls),
+        7 if subtract => Some(Hi),
+        6 if logical => Some(Eq),
+        7 if logical => Some(Ne),
+        8 => Some(Mi),
+        9 => Some(Pl),
+        12 => Some(Lt),
+        13 => Some(Ge),
+        14 => Some(Le),
+        15 => Some(Gt),
+        // Parity has no NZCV counterpart. CF||ZF after addition, or any
+        // carry-dependent condition after INC/DEC, still needs guest flags.
+        _ => None,
+    }
+}
+
+/// The first instruction of a verified full block must overwrite all six
+/// arithmetic flags before reading any of them or calling a helper. This
+/// allowlist includes only the unconditional non-faulting native ALU forms.
+fn overwrites_flags_on_entry(insn: &Insn) -> bool {
+    matches!(insn.op, Op::Add | Op::Sub | Op::Cmp)
+        && is_native(insn)
+        && !may_leave_block(insn)
+        && insn.op.flags_written() == ALL_FLAGS
+        && flags_read(insn) == 0
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DeferredCompare {
+    wide: bool,
+}
+
+/// Pick a terminal CMP/Jcc with an equivalent host predicate and at least one
+/// promising static successor. This lookahead is advisory: inaccessible or
+/// undecodable bytes simply disable the optimization. Only the metadata of a
+/// dispatcher-verified current target can authorize omitting the writeback.
+fn plan_deferred_compare(
+    insns: &[Insn],
+    memory: &GuestMemory,
+    next: u64,
+) -> Option<DeferredCompare> {
+    let [.., compare, branch] = insns else {
+        return None;
+    };
+    if compare.op != Op::Cmp
+        || branch.op != Op::Jcc
+        || branch.encoding != Encoding::Rel
+        || !is_native(branch)
+        || native_branch_condition(compare, ALL_FLAGS, branch.condition).is_none()
+    {
+        return None;
+    }
+    let (successors, count) = static_successors(insns, next);
+    let promising = successors[..count].iter().any(|&rip| {
+        decode(rip, |address| memory.fetch_instruction_byte(address))
+            .is_ok_and(|first| overwrites_flags_on_entry(&first))
+    });
+    promising.then_some(DeferredCompare {
+        wide: compare.size == 8,
+    })
+}
+
+/// Register-only ALU forms that always write a canonical 64-bit value
+/// to X11 (32-bit operations zero the upper half). Their lowering uses only
+/// X9 and X10 for source loads and never calls a helper or clobbers X11
+/// after computing the result. Keep this allowlist narrow: partial writes,
+/// conditional writes, memory, and every other lowering are spill boundaries.
+fn register_alu_destination(insn: &Insn) -> Option<RegOperand> {
+    if !matches!(
+        insn.op,
+        Op::Add | Op::Sub | Op::And | Op::Or | Op::Xor | Op::Adc | Op::Sbb | Op::Inc | Op::Dec
+    ) || !is_native(insn)
+        || may_leave_block(insn)
+    {
+        return None;
+    }
+    match insn.encoding {
+        Encoding::RegRm | Encoding::AccImm => Some(insn.reg),
+        Encoding::RmReg | Encoding::RmImm | Encoding::Rm => match insn.rm {
+            Some(RmOperand::Reg(reg)) => Some(reg),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The caller-saved registers unused by the eligible register-only ALU and
+/// flag lowering. X18 is platform-reserved. The run cannot call a helper,
+/// change RIP or use any of these registers as unrelated scratch.
+const GPR_CACHE_HOSTS: [u8; 12] = [X15, X16, X17, X4, X5, X6, X7, X8, X0, X1, X2, X3];
+
+struct GprRun {
+    /// Fixed host assignment by full guest register index, for this run.
+    hosts: [Option<u8>; 16],
+    /// Values present in their host register, including read-only operands.
+    resident: u16,
+    /// Values that must materialize at the end of the run.
+    dirty: u16,
+    /// Registers read but never written in the run; load them once lazily.
+    read_only: u16,
+    /// Exclusive instruction index after which the mapping must be flushed.
+    end: usize,
+}
+
+/// The explicit register source of an admitted ALU instruction.
+fn register_alu_source(insn: &Insn) -> Option<RegOperand> {
+    match insn.encoding {
+        Encoding::RegRm => match insn.rm {
+            Some(RmOperand::Reg(reg)) => Some(reg),
+            _ => None,
+        },
+        Encoding::RmReg => Some(insn.reg),
+        _ => None,
+    }
+}
+
+/// Cache operands that occur in multiple instructions of one contiguous
+/// non-faulting ALU run. Repeated destinations are selected first; remaining
+/// slots go to other repeated operands. The fixed block quota bounds the
+/// analysis, and operands beyond the host register capacity use normal loads
+/// and stores. A single-destination chain without other repeated operands
+/// retains the existing, cheaper X11 forwarding path.
+fn plan_gpr_run(insns: &[Insn], start: usize) -> Option<GprRun> {
+    register_alu_destination(insns.get(start)?)?;
+    let mut uses = [0_u8; 16];
+    let mut writes = [0_u8; 16];
+    let mut destinations = 0_u16;
+    let mut end = start;
+    for insn in &insns[start..] {
+        let Some(destination) = register_alu_destination(insn) else {
+            break;
+        };
+        let guest = usize::from(destination.index);
+        uses[guest] += 1;
+        writes[guest] += 1;
+        destinations |= 1 << guest;
+        if let Some(source) = register_alu_source(insn)
+            && source.index != destination.index
+        {
+            uses[usize::from(source.index)] += 1;
+        }
+        end += 1;
+    }
+    if end - start < 2 {
+        return None;
+    }
+    if destinations.count_ones() == 1 && (0..16).all(|guest| writes[guest] != 0 || uses[guest] < 2)
+    {
+        return None;
+    }
+    let mut order: [usize; 16] = std::array::from_fn(|guest| guest);
+    order.sort_unstable_by_key(|&guest| (Reverse(writes[guest] >= 2), Reverse(uses[guest]), guest));
+    let mut hosts = [None; 16];
+    let mut read_only = 0_u16;
+    for (guest, host) in order
+        .into_iter()
+        .filter(|&guest| uses[guest] >= 2)
+        .zip(GPR_CACHE_HOSTS)
+    {
+        hosts[guest] = Some(host);
+        if writes[guest] == 0 {
+            read_only |= 1 << guest;
+        }
+    }
+    hosts.iter().any(Option::is_some).then_some(GprRun {
+        hosts,
+        resident: 0,
+        dirty: 0,
+        read_only,
+        end,
+    })
+}
+
+/// Admit only the exact legacy 128-bit register-only lane-binary rules. The
+/// native operation and its two explicit XMM operands can run without any
+/// helper, implicit destination, flag change or YMM upper-half write.
+fn xmm_cache_destination(insn: &Insn) -> Option<u8> {
+    (!insn.lock
+        && insn.vex.is_none()
+        && insn.encoding == Encoding::XmmRm
+        && insn.rm_size == 16
+        && matches!(insn.rm, Some(RmOperand::Reg(_)))
+        && lane_binary_rule(insn.op).is_some_and(|rule| rule.neon.is_some())
+        && is_native(insn)
+        && !may_leave_block(insn))
+    .then_some(insn.reg.index)
+}
+
+/// All 16 guest XMM lower halves have a dedicated caller-saved NEON register
+/// V16–V31 in an admitted vector run. Values are loaded on first use, and only
+/// destinations that were written need a final Q store.
+struct XmmRun {
+    resident: u16,
+    dirty: u16,
+    end: usize,
+}
+
+fn plan_xmm_run(insns: &[Insn], start: usize) -> Option<XmmRun> {
+    let len = insns[start..]
+        .iter()
+        .take_while(|insn| xmm_cache_destination(insn).is_some())
+        .count();
+    (len >= 2).then_some(XmmRun {
+        resident: 0,
+        dirty: 0,
+        end: start + len,
+    })
+}
+
+fn xmm_cache_host(guest: u8) -> u8 {
+    16 + guest
+}
+
 /// Emits one block. X19 holds the CPU state and X20 the block context; X21 is
 /// the only guest value kept across helper calls.
 struct Emitter<'a> {
@@ -2111,10 +3135,22 @@ struct Emitter<'a> {
     /// False as soon as a host address, helper pointer or decoded-instruction
     /// pointer is emitted. Only portable blocks may enter the on-disk cache.
     portable: bool,
+    /// X11 contains the preceding single-destination GPR result.
+    forwarded_reg: Option<RegOperand>,
+    /// Retain this instruction's GPR result for the next instruction.
+    deferred_reg: Option<RegOperand>,
+    gpr_run: Option<GprRun>,
+    xmm_run: Option<XmmRun>,
 }
 
 impl Emitter<'_> {
     fn call_helper(&mut self, helper: u64) {
+        debug_assert!(
+            self.forwarded_reg.is_none()
+                && self.deferred_reg.is_none()
+                && self.gpr_run.is_none()
+                && self.xmm_run.is_none()
+        );
         self.portable = false;
         self.asm.mov_reg_64(X0, X20);
         self.asm.load_imm_64(X4, helper);
@@ -2134,10 +3170,84 @@ impl Emitter<'_> {
         self.guard(insn, completed);
     }
 
+    fn flush_gpr_run(&mut self) {
+        let run = self.gpr_run.take().expect("active GPR run");
+        for (guest, host) in run.hosts.into_iter().enumerate() {
+            if run.dirty & (1 << guest) != 0 {
+                self.asm.str_uoff_64(
+                    host.expect("dirty GPR mapping"),
+                    X19,
+                    reg_offset(guest as u8),
+                );
+            }
+        }
+    }
+
+    fn flush_xmm_run(&mut self) {
+        let run = self.xmm_run.take().expect("active XMM run");
+        for guest in 0..16u8 {
+            if run.dirty & (1 << guest) != 0 {
+                self.asm
+                    .str_q_uoff(xmm_cache_host(guest), X19, xmm_offset(guest));
+            }
+        }
+    }
+
+    fn cached_xmm_operand(&mut self, guest: u8) -> u8 {
+        let run = self.xmm_run.as_mut().expect("active XMM run");
+        let host = xmm_cache_host(guest);
+        let bit = 1 << guest;
+        if run.resident & bit == 0 {
+            self.asm.ldr_q_uoff(host, X19, xmm_offset(guest));
+            run.resident |= bit;
+        }
+        host
+    }
+
+    fn lower_cached_xmm(&mut self, insn: &Insn) {
+        let destination = xmm_cache_destination(insn).expect("admitted XMM instruction");
+        let Some(RmOperand::Reg(source)) = insn.rm else {
+            unreachable!("register-only XMM run");
+        };
+        let left = self.cached_xmm_operand(destination);
+        let right = self.cached_xmm_operand(source.index);
+        let (base, swapped) = neon_operation(insn.op).expect("exact lane rule");
+        let (n, m) = if swapped {
+            (right, left)
+        } else {
+            (left, right)
+        };
+        self.asm.neon3(base, left, n, m);
+        self.xmm_run.as_mut().expect("active XMM run").dirty |= 1 << destination;
+    }
+
     /// Load a register operand into `xd`, with AH/CH/DH/BH in bits 7:0. Bits
     /// above the operand width are not cleared.
     fn load_reg(&mut self, xd: u8, reg: RegOperand) {
-        self.asm.ldr_uoff_64(xd, X19, reg_offset(reg.index));
+        if let Some(run) = &mut self.gpr_run
+            && let Some(host) = run.hosts[usize::from(reg.index)]
+        {
+            debug_assert!(!reg.high && matches!(xd, X9 | X10));
+            let bit = 1 << reg.index;
+            if run.resident & bit != 0 {
+                self.asm.mov_reg_64(xd, host);
+                return;
+            }
+            if run.read_only & bit != 0 {
+                self.asm.ldr_uoff_64(host, X19, reg_offset(reg.index));
+                self.asm.mov_reg_64(xd, host);
+                run.resident |= bit;
+                return;
+            }
+            // A writeable slot acquires its canonical host value at its
+            // first write. Before then the ordinary guest load is authoritative.
+        }
+        if self.forwarded_reg == Some(reg) {
+            debug_assert!(matches!(xd, X9 | X10));
+            self.asm.mov_reg_64(xd, X11);
+        } else {
+            self.asm.ldr_uoff_64(xd, X19, reg_offset(reg.index));
+        }
         if reg.high {
             self.asm.lsr_imm_64(xd, xd, 8);
         }
@@ -2145,6 +3255,19 @@ impl Emitter<'_> {
 
     /// Store `xs` (not X13 or X14) with x86 partial-register rules.
     fn store_reg(&mut self, reg: RegOperand, size: u8, xs: u8) {
+        if let Some(run) = &mut self.gpr_run
+            && let Some(host) = run.hosts[usize::from(reg.index)]
+        {
+            debug_assert!(!reg.high && matches!(size, 4 | 8) && xs == host);
+            let bit = 1 << reg.index;
+            run.resident |= bit;
+            run.dirty |= bit;
+            return;
+        }
+        if self.deferred_reg == Some(reg) {
+            debug_assert!(matches!(size, 4 | 8) && xs == X11);
+            return;
+        }
         let offset = reg_offset(reg.index);
         match size {
             8 => self.asm.str_uoff_64(xs, X19, offset),
@@ -2253,6 +3376,10 @@ impl Emitter<'_> {
     /// X11 = X9 op X10, setting host NZCV only for the arithmetic operations.
     /// ADC and SBB also read the guest CF and clobber X12 and X13.
     fn compute(&mut self, op: Op, wide: bool) {
+        self.compute_into(op, wide, X11);
+    }
+
+    fn compute_into(&mut self, op: Op, wide: bool, result: u8) {
         let asm = &mut *self.asm;
         if matches!(op, Op::Adc | Op::Sbb) {
             // ADCS adds the host C, so C must equal the guest CF. SBCS
@@ -2267,24 +3394,24 @@ impl Emitter<'_> {
             }
         }
         match (op, wide) {
-            (Op::Adc, true) => asm.adcs_reg_64(X11, X9, X10),
-            (Op::Adc, false) => asm.adcs_reg_32(X11, X9, X10),
-            (Op::Sbb, true) => asm.sbcs_reg_64(X11, X9, X10),
-            (Op::Sbb, false) => asm.sbcs_reg_32(X11, X9, X10),
-            (Op::Add | Op::Inc, true) => asm.adds_reg_64(X11, X9, X10),
-            (Op::Add | Op::Inc, false) => asm.adds_reg_32(X11, X9, X10),
-            (Op::And | Op::Test, true) => asm.ands_reg_64(X11, X9, X10),
-            (Op::And | Op::Test, false) => asm.ands_reg_32(X11, X9, X10),
-            (Op::Or, true) => asm.orr_reg_64(X11, X9, X10),
-            (Op::Or, false) => asm.orr_reg_32(X11, X9, X10),
+            (Op::Adc, true) => asm.adcs_reg_64(result, X9, X10),
+            (Op::Adc, false) => asm.adcs_reg_32(result, X9, X10),
+            (Op::Sbb, true) => asm.sbcs_reg_64(result, X9, X10),
+            (Op::Sbb, false) => asm.sbcs_reg_32(result, X9, X10),
+            (Op::Add | Op::Inc, true) => asm.adds_reg_64(result, X9, X10),
+            (Op::Add | Op::Inc, false) => asm.adds_reg_32(result, X9, X10),
+            (Op::And | Op::Test, true) => asm.ands_reg_64(result, X9, X10),
+            (Op::And | Op::Test, false) => asm.ands_reg_32(result, X9, X10),
+            (Op::Or, true) => asm.orr_reg_64(result, X9, X10),
+            (Op::Or, false) => asm.orr_reg_32(result, X9, X10),
             (Op::Xor, _) => {
-                asm.eor_reg_64(X11, X9, X10);
+                asm.eor_reg_64(result, X9, X10);
                 if !wide {
-                    asm.mov_reg_32(X11, X11);
+                    asm.mov_reg_32(result, result);
                 }
             }
-            (_, true) => asm.subs_reg_64(X11, X9, X10),
-            (_, false) => asm.subs_reg_32(X11, X9, X10),
+            (_, true) => asm.subs_reg_64(result, X9, X10),
+            (_, false) => asm.subs_reg_32(result, X9, X10),
         }
     }
 
@@ -2292,68 +3419,11 @@ impl Emitter<'_> {
     /// Store the flags in `live` that `op` writes. A flag outside `live` is
     /// overwritten later in the block before anything can observe it.
     fn store_flags(&mut self, op: Op, wide: bool, live: u8) {
-        let asm = &mut *self.asm;
-        let logical = matches!(op, Op::And | Op::Or | Op::Xor | Op::Test);
-        if logical {
-            if live & (ZF_BIT | SF_BIT) != 0 {
-                if wide {
-                    asm.tst_reg_64(X11, X11);
-                } else {
-                    asm.tst_reg_32(X11, X11);
-                }
-            }
-            if live & CF_BIT != 0 {
-                asm.strb_uoff(XZR, X19, CF);
-            }
-            if live & OF_BIT != 0 {
-                asm.strb_uoff(XZR, X19, OF);
-            }
-        } else {
-            if live & CF_BIT != 0 {
-                match op {
-                    // INC and DEC leave CF unchanged.
-                    Op::Inc | Op::Dec => {}
-                    Op::Add | Op::Adc => {
-                        asm.cset_32(X12, Condition::Cs);
-                        asm.strb_uoff(X12, X19, CF);
-                    }
-                    // ARM C is set when a subtraction does not borrow; x86 CF
-                    // is the borrow itself.
-                    _ => {
-                        asm.cset_32(X12, Condition::Cc);
-                        asm.strb_uoff(X12, X19, CF);
-                    }
-                }
-            }
-            if live & OF_BIT != 0 {
-                asm.cset_32(X12, Condition::Vs);
-                asm.strb_uoff(X12, X19, OF);
-            }
-        }
-        if live & ZF_BIT != 0 {
-            asm.cset_32(X12, Condition::Eq);
-            asm.strb_uoff(X12, X19, ZF);
-        }
-        if live & SF_BIT != 0 {
-            asm.cset_32(X12, Condition::Mi);
-            asm.strb_uoff(X12, X19, SF);
-        }
-        if !logical && live & AF_BIT != 0 {
-            // AF is the carry into bit 4: bit 4 of a ^ b ^ result.
-            asm.eor_lsr_32(X12, X9, X10, 0);
-            asm.eor_lsr_32(X12, X12, X11, 0);
-            asm.ubfx_bit_32(X12, X12, 4);
-            asm.strb_uoff(X12, X19, AF);
-        }
-        if live & PF_BIT != 0 {
-            // PF is set when the low result byte has an even number of ones.
-            asm.eor_lsr_32(X12, X11, X11, 4);
-            asm.eor_lsr_32(X12, X12, X12, 2);
-            asm.eor_lsr_32(X12, X12, X12, 1);
-            asm.load_imm_64(X13, 1);
-            asm.bic_reg_32(X12, X13, X12);
-            asm.strb_uoff(X12, X19, PF);
-        }
+        self.store_flags_from(op, wide, live, X11);
+    }
+
+    fn store_flags_from(&mut self, op: Op, wide: bool, live: u8, result: u8) {
+        emit_alu_flags(self.asm, op, wide, live, result);
     }
 
     /// W12 = 1 if the guest condition holds, else 0. Clobbers X13 and X14.
@@ -2440,27 +3510,35 @@ impl Emitter<'_> {
         let flags = live & insn.op.flags_written() != 0;
         let wide = insn.size == 8;
         let writes = !matches!(insn.op, Op::Cmp | Op::Test);
+        let result = self
+            .gpr_run
+            .as_ref()
+            .and_then(|run| {
+                let destination = register_alu_destination(insn).expect("planned ALU instruction");
+                run.hosts[usize::from(destination.index)]
+            })
+            .unwrap_or(X11);
         match insn.encoding {
             Encoding::RegRm => {
                 self.load_rm(X10, insn, completed);
                 self.load_reg(X9, insn.reg);
-                self.compute(insn.op, wide);
+                self.compute_into(insn.op, wide, result);
                 if flags {
-                    self.store_flags(insn.op, wide, live);
+                    self.store_flags_from(insn.op, wide, live, result);
                 }
                 if writes {
-                    self.store_reg(insn.reg, insn.size, X11);
+                    self.store_reg(insn.reg, insn.size, result);
                 }
             }
             Encoding::AccImm => {
                 self.load_reg(X9, insn.reg);
                 self.load_source(insn);
-                self.compute(insn.op, wide);
+                self.compute_into(insn.op, wide, result);
                 if flags {
-                    self.store_flags(insn.op, wide, live);
+                    self.store_flags_from(insn.op, wide, live, result);
                 }
                 if writes {
-                    self.store_reg(insn.reg, insn.size, X11);
+                    self.store_reg(insn.reg, insn.size, result);
                 }
             }
             _ => {
@@ -2470,22 +3548,22 @@ impl Emitter<'_> {
                     // Keep the old value across the store, then recompute the
                     // flags so a faulting store leaves them unchanged.
                     self.asm.mov_reg_64(X21, X9);
-                    self.compute(insn.op, wide);
-                    self.store_rm(insn, X11, completed);
+                    self.compute_into(insn.op, wide, result);
+                    self.store_rm(insn, result, completed);
                     if flags {
                         self.asm.mov_reg_64(X9, X21);
                         self.load_source(insn);
-                        self.compute(insn.op, wide);
-                        self.store_flags(insn.op, wide, live);
+                        self.compute_into(insn.op, wide, result);
+                        self.store_flags_from(insn.op, wide, live, result);
                     }
                     return;
                 }
-                self.compute(insn.op, wide);
+                self.compute_into(insn.op, wide, result);
                 if flags {
-                    self.store_flags(insn.op, wide, live);
+                    self.store_flags_from(insn.op, wide, live, result);
                 }
                 if writes {
-                    self.store_rm(insn, X11, completed);
+                    self.store_rm(insn, result, completed);
                 }
             }
         }
@@ -2729,7 +3807,489 @@ impl Emitter<'_> {
         }
     }
 
+    /// Reject non-finite or subnormal *active* input lanes using integer NEON
+    /// masks. Signed zero is allowed; inactive scalar lanes never participate.
+    fn fp_guard_operand(&mut self, vd: u8, double: bool, bytes: u8, fallback: &mut Vec<usize>) {
+        let asm = &mut *self.asm;
+        let size = if double { 1 << 22 } else { 0 };
+        // Exponent zero and nonzero magnitude denotes a subnormal. An all-ones
+        // exponent denotes infinity or NaN. The sign bit has no role here.
+        asm.neon3(0x4e20_1c00, 5, vd, 3); // AND exponent
+        asm.neon3(0x4ea0_9800 | size, 6, 5, 0); // CMEQ #0
+        asm.neon3(0x4ea0_8c00 | size, 7, vd, 4); // CMTST magnitude
+        asm.neon3(0x4e20_1c00, 6, 6, 7);
+        asm.neon3(0x6ea0_8c00 | size, 5, 5, 3); // CMEQ all-ones exponent
+        asm.neon3(0x4ea0_1c00, 6, 6, 5); // ORR
+        asm.umov_fp_bits(X9, 6, bytes >= 8, 0);
+        if bytes == 16 {
+            asm.umov_fp_bits(X10, 6, true, 1);
+            asm.orr_reg_64(X9, X9, X10);
+        }
+        fallback.push(asm.current_offset());
+        asm.cbnz_64(X9, 0);
+    }
+
+    /// Guard FPCR/MXCSR and inputs before executing host floating point. The
+    /// common masked round-to-nearest domain uses the IEEE ARM instructions.
+    /// The shared semantics handles every other case, before any guest state
+    /// is changed. In particular MXCSR denormal, NaN and exception priorities
+    /// are kept on that path. Checked memory loads retain the normal fault guard.
+    fn floating_point(&mut self, insn: &Insn, completed: usize, form: FpForm) {
+        let mut fallback = Vec::new();
+        let mxcsr = std::mem::offset_of!(CpuState, mxcsr) as u32;
+        let asm = &mut *self.asm;
+        asm.ldr_uoff_32(X9, X19, mxcsr);
+        asm.lsr_imm_64(X9, X9, 6); // Ignore only the sticky exception bits.
+        asm.load_imm_64(X10, 0x1f80 >> 6);
+        asm.eor_reg_64(X9, X9, X10);
+        fallback.push(asm.current_offset());
+        asm.cbnz_64(X9, 0);
+        asm.mrs_fpcr(X9);
+        fallback.push(asm.current_offset());
+        asm.cbnz_64(X9, 0);
+
+        let destination = xmm_offset(insn.reg.index);
+        let integer = form.kind == FpKind::FromInteger;
+        if integer && form.scalar {
+            self.load_rm(X9, insn, completed);
+        } else {
+            self.load_vector_source(insn, completed);
+        }
+        // Every integer bit pattern is a valid source, and only the source
+        // participates in integer-to-float conversion. FP inputs still need
+        // the finite/normal/zero guard before execution.
+        if !integer {
+            let asm = &mut *self.asm;
+            asm.ldr_q_uoff(0, X19, destination);
+            let source_double = if form.kind == FpKind::Convert {
+                !form.double
+            } else {
+                form.double
+            };
+            let (exponent, magnitude) = if source_double {
+                (0x7ff0_0000_0000_0000, 0x7fff_ffff_ffff_ffff)
+            } else {
+                (0x7f80_0000, 0x7fff_ffff)
+            };
+            asm.load_imm_64(X9, exponent);
+            asm.dup_fp_bits(3, X9, source_double);
+            asm.load_imm_64(X9, magnitude);
+            asm.dup_fp_bits(4, X9, source_double);
+            self.fp_guard_operand(1, source_double, form.source_bytes, &mut fallback);
+            if !matches!(form.kind, FpKind::Sqrt | FpKind::Convert) {
+                self.fp_guard_operand(0, source_double, form.source_bytes, &mut fallback);
+            }
+            if matches!(form.kind, FpKind::Fused(_)) {
+                // A separate caller-saved vector register holds the VEX.vvvv
+                // source. All three inputs are read before changing the destination.
+                let second = insn.vex.and_then(|vex| vex.source).expect("FMA source");
+                self.asm.ldr_q_uoff(16, X19, xmm_offset(second));
+                self.fp_guard_operand(16, source_double, form.source_bytes, &mut fallback);
+            }
+        }
+
+        let asm = &mut *self.asm;
+        let size = if form.double { 1 << 22 } else { 0 };
+        let cmp_eq = (if form.scalar {
+            0x5e20_e400
+        } else {
+            0x4e20_e400
+        }) | size;
+        let cmp_gt = (if form.scalar {
+            0x7ea0_e400
+        } else {
+            0x6ea0_e400
+        }) | size;
+        let cmp_ge = (if form.scalar {
+            0x7e20_e400
+        } else {
+            0x6e20_e400
+        }) | size;
+        use FpKind::*;
+        match form.kind {
+            CompareFlags => {
+                // FCMP for finite values sets C=0 on less-than and Z=1 on
+                // equality. x86 clears all other arithmetic flags here.
+                asm.neon3(0x1e20_2000 | size, 0, 0, 1);
+                asm.cset_32(X9, Condition::Cc);
+                asm.cset_32(X10, Condition::Eq);
+                asm.strb_uoff(X9, X19, CF);
+                asm.strb_uoff(X10, X19, ZF);
+                for offset in [PF, SF, OF, AF] {
+                    asm.strb_uoff(XZR, X19, offset);
+                }
+            }
+            Min | Max => {
+                // x86 selects the second operand for ties, including opposite
+                // signed zeros. A strict comparison and bit-select preserves it.
+                let (n, m) = if form.kind == Min { (1, 0) } else { (0, 1) };
+                asm.neon3(cmp_gt, 2, n, m);
+                asm.neon3(NEON_BSL, 2, 0, 1);
+            }
+            CompareMask => match insn.imm & 7 {
+                0 => asm.neon3(cmp_eq, 2, 0, 1),
+                1 => asm.neon3(cmp_gt, 2, 1, 0),
+                2 => asm.neon3(cmp_ge, 2, 1, 0),
+                3 => asm.neon3(NEON_EOR, 2, 2, 2),
+                4 => {
+                    asm.neon3(cmp_eq, 2, 0, 1);
+                    asm.neon3(0x6e20_5800, 2, 2, 0); // NOT
+                }
+                5 => asm.neon3(cmp_ge, 2, 0, 1),
+                6 => asm.neon3(cmp_gt, 2, 0, 1),
+                _ => {
+                    asm.neon3(NEON_EOR, 2, 2, 2);
+                    asm.neon3(0x6e20_5800, 2, 2, 0);
+                }
+            },
+            Add | Sub | Mul | Div | Sqrt | Convert | FromInteger | Fused(_) => {
+                // Preserve host cumulative FP status independently of the guest.
+                // With FPCR=0 only exact and precision-only results are committed.
+                asm.mrs_fpsr(X12);
+                asm.msr_fpsr(XZR);
+                if integer {
+                    if form.scalar {
+                        // SCVTF interprets Wn or Xn as signed, then rounds
+                        // to the requested S/D precision according to FPCR.
+                        let wide = if insn.size == 8 { 1 << 31 } else { 0 };
+                        asm.neon3(0x1e22_0000 | size | wide, 2, X9, 0);
+                    } else if form.double {
+                        // CVTDQ2PD consumes two signed dwords. Sign-extend
+                        // them before converting to double without loss.
+                        asm.neon3(NEON_SXTL | 32 << 16, 2, 1, 0);
+                        asm.neon3(0x4e61_d800, 2, 2, 0);
+                    } else {
+                        asm.neon3(0x4e21_d800, 2, 1, 0);
+                    }
+                } else if let Fused(shape) = form.kind {
+                    // Intel SDM FMA ordering: V0 = destination, V16 = SRC2,
+                    // V1 = SRC3. Select the exact product and addend.
+                    let (a, b, c) = match shape.ordering {
+                        132 => (0, 1, 16),
+                        213 => (16, 0, 1),
+                        231 => (16, 1, 0),
+                        _ => unreachable!("decoded FMA ordering"),
+                    };
+                    let negate =
+                        matches!(shape.form, FusedOperation::NegAdd | FusedOperation::NegSub);
+                    let subtract =
+                        matches!(shape.form, FusedOperation::Sub | FusedOperation::NegSub);
+                    if negate || subtract {
+                        // XOR sign bits rather than using a separately
+                        // rounded arithmetic operation. The guards exclude
+                        // NaNs and infinities, so signed zeros and finite
+                        // values are exact under either sign change.
+                        asm.load_imm_64(X9, if form.double { 1 << 63 } else { 1 << 31 });
+                        asm.dup_fp_bits(3, X9, form.double);
+                        if negate {
+                            asm.neon3(NEON_EOR, a, a, 3);
+                        }
+                        if subtract {
+                            asm.neon3(NEON_EOR, c, c, 3);
+                        }
+                    }
+                    if form.scalar {
+                        asm.fmadd_scalar(2, a, b, c, form.double);
+                    } else {
+                        asm.neon3(0x4ea0_1c00, 2, c, c); // MOV accumulator
+                        asm.neon3(0x4e20_cc00 | size, 2, a, b); // FMLA
+                    }
+                } else if form.kind == Convert {
+                    let base = match (form.scalar, form.double) {
+                        (true, true) => 0x1e22_c000,   // FCVT Dd, Sn
+                        (true, false) => 0x1e62_4000,  // FCVT Sd, Dn
+                        (false, true) => 0x0e61_7800,  // FCVTL Vd.2D, Vn.2S
+                        (false, false) => 0x0e61_6800, // FCVTN Vd.2S, Vn.2D
+                    };
+                    asm.neon3(base, 2, 1, 0);
+                } else {
+                    let base = match (form.kind, form.scalar) {
+                        (Add, true) => 0x1e20_2800,
+                        (Add, false) => 0x4e20_d400,
+                        (Sub, true) => 0x1e20_3800,
+                        (Sub, false) => 0x4ea0_d400,
+                        (Mul, true) => 0x1e20_0800,
+                        (Mul, false) => 0x6e20_dc00,
+                        (Div, true) => 0x1e20_1800,
+                        (Div, false) => 0x6e20_fc00,
+                        (Sqrt, true) => 0x1e21_c000,
+                        (Sqrt, false) => 0x6ea1_f800,
+                        _ => unreachable!(),
+                    } | size;
+                    let (n, m) = if form.kind == Sqrt { (1, 0) } else { (0, 1) };
+                    asm.neon3(base, 2, n, m);
+                }
+                asm.mrs_fpsr(X13);
+                asm.msr_fpsr(X12);
+                asm.load_imm_64(X10, !0x10);
+                asm.and_reg_64(X9, X13, X10);
+                fallback.push(asm.current_offset());
+                asm.cbnz_64(X9, 0);
+                // Exact results require no MXCSR store. For inexact results
+                // at the tiny/normal boundary, ARM and x86 differ on when
+                // tininess is detected. Send the whole instruction through
+                // the x86-specific exception model when any lane is there.
+                let exact = asm.current_offset();
+                asm.cbz_64(X13, 0);
+                // Nonzero integer conversions are at least one in
+                // magnitude, so no tiny result is possible in this slice.
+                if !integer {
+                    asm.load_imm_64(X9, if form.double { 1 << 52 } else { 1 << 23 });
+                    asm.dup_fp_bits(3, X9, form.double);
+                    if form.kind == Convert {
+                        // The destination has a different floating-point lane width.
+                        asm.load_imm_64(
+                            X9,
+                            if form.double {
+                                0x7fff_ffff_ffff_ffff
+                            } else {
+                                0x7fff_ffff
+                            },
+                        );
+                        asm.dup_fp_bits(4, X9, form.double);
+                    }
+                    asm.neon3(0x4e20_1c00, 5, 2, 4); // AND result magnitude
+                    asm.neon3(0x6ea0_3c00 | size, 6, 3, 5); // CMHS min normal >= magnitude
+                    asm.neon3(0x4ea0_8c00 | size, 7, 5, 5); // CMTST nonzero
+                    asm.neon3(0x4e20_1c00, 6, 6, 7);
+                    asm.umov_fp_bits(X9, 6, !form.scalar || form.double, 0);
+                    if !form.scalar {
+                        asm.umov_fp_bits(X10, 6, true, 1);
+                        asm.orr_reg_64(X9, X9, X10);
+                    }
+                    fallback.push(asm.current_offset());
+                    asm.cbnz_64(X9, 0);
+                }
+                // ARM's IXC bit 4 corresponds to x86's precision bit 5.
+                asm.add_reg_64(X13, X13, X13);
+                asm.ldr_uoff_32(X9, X19, mxcsr);
+                asm.orr_reg_32(X9, X9, X13);
+                asm.str_uoff_32(X9, X19, mxcsr);
+                asm.patch_cbz_64(exact, X13, asm.current_offset() as i32 - exact as i32);
+            }
+        }
+        if form.kind != CompareFlags {
+            if form.scalar {
+                asm.str_scalar_fp_uoff(2, X19, destination, form.double);
+            } else {
+                asm.str_q_uoff(2, X19, destination);
+            }
+        }
+        if matches!(form.kind, FpKind::Fused(_)) {
+            self.clear_upper(insn.reg.index);
+        }
+        let asm = &mut *self.asm;
+        let done = asm.current_offset();
+        asm.b(0);
+        let slow = asm.current_offset();
+        for branch in fallback {
+            asm.patch_cbz_64(branch, X9, slow as i32 - branch as i32);
+        }
+        self.call_semantics(insn, completed);
+        let end = self.asm.current_offset();
+        self.asm.patch_b(done, end as i32 - done as i32);
+    }
+
+    /// Lower the AES-NI forms and selected-qword carry-less multiplication.
+    /// Read the complete checked ModRM operand before touching guest state.
+    fn crypto_vector(&mut self, insn: &Insn, completed: usize) {
+        self.load_vector_source(insn, completed);
+        let asm = &mut *self.asm;
+        let reg = insn.reg.index;
+        match insn.op {
+            Op::Aesimc => asm.aes_mix(0, 1, true),
+            Op::Aeskeygenassist => {
+                // AESE with zero key computes SubBytes and ShiftRows. Select
+                // the shifted positions for SubWord(X1), RotWord(SubWord(X1)),
+                // SubWord(X3) and RotWord(SubWord(X3)), then apply RCON.
+                asm.neon3(0x6e20_1c00, 2, 2, 2);
+                asm.aes_round(1, 2, false);
+                asm.load_imm_64(X9, 0x040b_0e01_0b0e_0104);
+                asm.load_imm_64(X10, 0x0c03_0609_0306_090c);
+                asm.fmov_d_from_x(2, X9);
+                asm.ins_d1_from_x(2, X10);
+                asm.table_lookup(0, 1, 2);
+                asm.load_imm_64(X9, (insn.imm & 0xff) << 32);
+                asm.fmov_d_from_x(2, X9);
+                asm.ins_d1_from_x(2, X9);
+                asm.neon3(0x6e20_1c00, 0, 0, 2);
+            }
+            op => {
+                let first = insn.vex.and_then(|vex| vex.source).unwrap_or(reg);
+                asm.ldr_q_uoff(0, X19, xmm_offset(first));
+                if op == Op::Pclmulqdq {
+                    if insn.imm & 1 != 0 {
+                        asm.swap_vector_qwords(0);
+                    }
+                    if insn.imm & 16 != 0 {
+                        asm.swap_vector_qwords(1);
+                    }
+                    asm.polynomial_multiply_qword(0, 0, 1);
+                } else {
+                    // Intel applies the round key last; Arm applies it first.
+                    // Use a zero key for the Arm round and XOR the real key
+                    // after the optional MixColumns step.
+                    let inverse = matches!(op, Op::Aesdec | Op::Aesdeclast);
+                    asm.neon3(0x6e20_1c00, 2, 2, 2);
+                    asm.aes_round(0, 2, inverse);
+                    if matches!(op, Op::Aesenc | Op::Aesdec) {
+                        asm.aes_mix(0, 0, inverse);
+                    }
+                    asm.neon3(0x6e20_1c00, 0, 0, 1);
+                }
+            }
+        }
+        asm.str_q_uoff(0, X19, xmm_offset(reg));
+        if insn.vex.is_some() {
+            self.clear_upper(reg);
+        }
+    }
+
+    /// Emit a byte table lookup with a compile-time 16-byte selector vector.
+    fn select_vector_bytes(&mut self, result: u8, first: u8, pair: bool, indices: [u8; 16]) {
+        let asm = &mut *self.asm;
+        asm.load_imm_64(X9, u64::from_le_bytes(indices[..8].try_into().unwrap()));
+        asm.load_imm_64(X10, u64::from_le_bytes(indices[8..].try_into().unwrap()));
+        asm.fmov_d_from_x(6, X9);
+        asm.ins_d1_from_x(6, X10);
+        // TBL Vd.16B, {Vn[, Vn+1]}.16B, V6.16B
+        asm.neon3(
+            if pair { 0x4e00_2000 } else { 0x4e00_0000 },
+            result,
+            first,
+            6,
+        );
+    }
+
+    /// Commit the selected halves after all source accesses are complete.
+    fn write_shuffle(&mut self, insn: &Insn, low: u8, high: u8) {
+        let index = insn.reg.index;
+        self.asm.str_q_uoff(low, X19, xmm_offset(index));
+        if let Some(vex) = insn.vex {
+            if vex.length == 32 {
+                self.asm.str_q_uoff(high, X19, ymm_high_offset(index));
+            } else {
+                self.clear_upper(index);
+            }
+        }
+    }
+
+    fn shuffle_vector(&mut self, insn: &Insn, completed: usize) {
+        use Op::*;
+        let wide = insn.vex.is_some_and(|vex| vex.length == 32);
+        if matches!(insn.op, Vzeroupper | Vzeroall) {
+            self.asm.neon3(NEON_EOR, 0, 0, 0);
+            for index in 0..16 {
+                self.asm.str_q_uoff(0, X19, ymm_high_offset(index));
+                if insn.op == Vzeroall {
+                    self.asm.str_q_uoff(0, X19, xmm_offset(index));
+                }
+            }
+            return;
+        }
+        if matches!(insn.op, Vextractf128 | Vextracti128) {
+            let from = if insn.imm & 1 == 0 {
+                xmm_offset(insn.reg.index)
+            } else {
+                ymm_high_offset(insn.reg.index)
+            };
+            match insn.rm.expect("extract destination") {
+                RmOperand::Reg(target) => {
+                    self.asm.ldr_q_uoff(0, X19, from);
+                    self.asm.str_q_uoff(0, X19, xmm_offset(target.index));
+                    self.clear_upper(target.index);
+                }
+                RmOperand::Mem(operand) => {
+                    self.asm.ldr_uoff_64(X2, X19, from);
+                    self.asm.ldr_uoff_64(X3, X19, from + 8);
+                    self.effective_address(&operand, true);
+                    self.call_helper(write_u128_helper as *const () as u64);
+                    self.guard(insn, completed);
+                }
+            }
+            return;
+        }
+        // Full-width sources are read as one checked operand. Broadcast and
+        // insert forms consume only the declared narrow operand.
+        if wide && insn.rm_size == 32 {
+            self.load_vex_source(insn, true, completed);
+        } else {
+            self.load_vector_source(insn, completed);
+        }
+        match insn.op {
+            Vbroadcastss | Vbroadcastsd | Vpbroadcastb | Vpbroadcastw | Vpbroadcastd
+            | Vpbroadcastq => {
+                let width = match insn.op {
+                    Vpbroadcastb => 1,
+                    Vpbroadcastw => 2,
+                    Vbroadcastss | Vpbroadcastd => 4,
+                    _ => 8,
+                };
+                // DUP V4.<lanes>, V1.<lane>[0], including narrow memory sources.
+                self.asm.neon3(0x4e00_0400 | width << 16, 4, 1, 0);
+                self.write_shuffle(insn, 4, 4);
+                return;
+            }
+            Vbroadcastf128 | Vbroadcasti128 => {
+                self.write_shuffle(insn, 1, 1);
+                return;
+            }
+            Vpermq | Vpermpd => {
+                // TBL needs consecutive source registers. V1 and V2 hold
+                // the original low and high halves of the ModRM source.
+                self.asm.neon3(0x4ea0_1c00, 2, 3, 3);
+                for half in 0..2 {
+                    let indices = table_indices(8, |lane| {
+                        Some(((insn.imm >> (2 * (half * 2 + lane))) & 3) as u8)
+                    });
+                    self.select_vector_bytes(4 + half, 1, true, indices);
+                }
+                self.write_shuffle(insn, 4, 5);
+                return;
+            }
+            _ => {}
+        }
+        let first = insn
+            .vex
+            .and_then(|vex| vex.source)
+            .unwrap_or(insn.reg.index);
+        self.asm.ldr_q_uoff(0, X19, xmm_offset(first));
+        if wide {
+            self.asm.ldr_q_uoff(2, X19, ymm_high_offset(first));
+        }
+        match insn.op {
+            Vinsertf128 | Vinserti128 => {
+                let (low, high) = if insn.imm & 1 == 0 { (1, 2) } else { (0, 1) };
+                self.write_shuffle(insn, low, high);
+            }
+            Vperm2f128 | Vperm2i128 => {
+                self.asm.neon3(NEON_EOR, 4, 4, 4);
+                let pick = |control| match control & 11 {
+                    0 => 0,
+                    1 => 2,
+                    2 => 1,
+                    3 => 3,
+                    _ => 4,
+                };
+                self.write_shuffle(insn, pick(insn.imm), pick(insn.imm >> 4));
+            }
+            _ => {
+                for half in 0..(if wide { 2 } else { 1 }) {
+                    let (indices, pair) = shuffle_indices(insn, half);
+                    self.select_vector_bytes(4 + half, half * 2 + u8::from(!pair), pair, indices);
+                }
+                self.write_shuffle(insn, 4, 5);
+            }
+        }
+    }
+
     fn vector(&mut self, insn: &Insn, completed: usize, live: u8) {
+        if let Some(form) = fp_form(insn) {
+            return self.floating_point(insn, completed, form);
+        }
+        if crypto_native(insn) {
+            return self.crypto_vector(insn, completed);
+        }
         if insn.vex.is_some() {
             return self.vex_vector(insn, completed);
         }
@@ -2820,11 +4380,8 @@ impl Emitter<'_> {
                 self.load_vector_source(insn, completed);
                 let asm = &mut *self.asm;
                 asm.ldr_q_uoff(0, X19, xmm_offset(reg));
-                if swapped {
-                    asm.neon3(base, 0, 1, 0);
-                } else {
-                    asm.neon3(base, 0, 0, 1);
-                }
+                let (n, m) = if swapped { (1, 0) } else { (0, 1) };
+                asm.neon3(base, 0, n, m);
                 asm.str_q_uoff(0, X19, xmm_offset(reg));
             }
         }
@@ -3400,7 +4957,16 @@ impl Emitter<'_> {
     }
 
     /// Lower an instruction accepted by [`is_native`].
-    fn lower(&mut self, insn: &Insn, completed: usize, live: u8) {
+    fn lower(
+        &mut self,
+        insn: &Insn,
+        completed: usize,
+        live: u8,
+        host_condition: Option<Condition>,
+    ) {
+        if shuffle_native(insn) {
+            return self.shuffle_vector(insn, completed);
+        }
         let flags = live & insn.op.flags_written() != 0;
         match insn.op {
             Op::Nop | Op::Prefetchnta | Op::Prefetcht0 | Op::Prefetcht1 | Op::Prefetcht2 => {}
@@ -3601,11 +5167,16 @@ impl Emitter<'_> {
                 self.asm.str_uoff_64(X9, X19, RIP_OFFSET);
             }
             Op::Jcc => {
-                self.load_condition(insn.condition);
+                if host_condition.is_none() {
+                    self.load_condition(insn.condition);
+                }
                 self.asm.load_imm_64(X9, insn.next_rip());
                 self.asm.load_imm_64(X10, insn.imm);
-                self.asm.tst_reg_32(X12, X12);
-                self.asm.csel_64(X9, X10, X9, Condition::Ne);
+                if host_condition.is_none() {
+                    self.asm.tst_reg_32(X12, X12);
+                }
+                self.asm
+                    .csel_64(X9, X10, X9, host_condition.unwrap_or(Condition::Ne));
                 self.asm.str_uoff_64(X9, X19, RIP_OFFSET);
             }
             Op::Ret => {
@@ -3689,8 +5260,22 @@ struct BlockContext {
     /// code fills it before a store helper writes it. One helper call checks
     /// and transfers the whole operand, so a fault leaves no half written.
     vector_scratch: [u128; 2],
+    /// Dispatcher-owned prediction stack, valid only for this execute call.
+    return_stack: *mut ReturnStack,
+    /// Slice-local table, only the dispatcher mutates it between native calls.
+    hash_targets: *const u64,
+    hash_probes: u64,
+    hash_followed: u64,
+    flag_spills_elided: u64,
 }
 
+const BLOCK_CTX_FLAG_SPILLS_ELIDED_OFFSET: u32 =
+    std::mem::offset_of!(BlockContext, flag_spills_elided) as u32;
+const BLOCK_CTX_HASH_TARGETS_OFFSET: u32 = std::mem::offset_of!(BlockContext, hash_targets) as u32;
+const BLOCK_CTX_HASH_PROBES_OFFSET: u32 = std::mem::offset_of!(BlockContext, hash_probes) as u32;
+const BLOCK_CTX_HASH_FOLLOWED_OFFSET: u32 =
+    std::mem::offset_of!(BlockContext, hash_followed) as u32;
+const BLOCK_CTX_RETURN_STACK_OFFSET: u32 = std::mem::offset_of!(BlockContext, return_stack) as u32;
 const BLOCK_CTX_VECTOR_SCRATCH_OFFSET: u32 =
     std::mem::offset_of!(BlockContext, vector_scratch) as u32;
 // LDR/STR (SIMD, unsigned offset) scale a Q register's offset by 16.
@@ -6677,6 +8262,986 @@ mod tests {
         linked_engine
     }
 
+    #[test]
+    fn gpr_cache_eliminates_cross_destination_loads_and_stores() {
+        // A,B,A,B,A,B is a two-destination run. Each register needs exactly
+        // its initial load and a final spill, not three stores per register.
+        let code = [0x48, 0x83, 0xC0, 1, 0x48, 0x83, 0xC3, 2].repeat(3);
+        let memory = link_memory(&code, MemoryPermissions::READ_EXECUTE);
+        let block = decode_block(&memory, ENTRY, 6).unwrap();
+        let plan = plan_gpr_run(&block.insns, 0).expect("pair plan");
+        assert_eq!(plan.end, 6);
+        let mut asm = Arm64Assembler::new();
+        emit_translation_words(
+            &mut asm,
+            &mut Vec::new(),
+            &block.insns,
+            block.next_rip,
+            6,
+            None,
+        );
+        let words = asm.instructions();
+        let mut expected = Arm64Assembler::new();
+        for (reg, host) in [(Register::Rax, X15), (Register::Rbx, X16)] {
+            let offset = reg_offset(reg as u8);
+            expected.clear();
+            expected.ldr_uoff_64(X9, X19, offset);
+            expected.str_uoff_64(host, X19, offset);
+            let [load, store] = expected.instructions() else {
+                unreachable!()
+            };
+            assert_eq!(words.iter().filter(|word| *word == load).count(), 1);
+            assert_eq!(words.iter().filter(|word| *word == store).count(), 1);
+        }
+        // A single-register run must retain the original X11 forwarding path.
+        let code = [0x48, 0x83, 0xC0, 1].repeat(3);
+        let memory = link_memory(&code, MemoryPermissions::READ_EXECUTE);
+        let block = decode_block(&memory, ENTRY, 3).unwrap();
+        assert!(plan_gpr_run(&block.insns, 0).is_none());
+    }
+
+    #[test]
+    fn gpr_cache_preserves_aliases_zero_extension_and_carry_at_every_budget() {
+        // add eax,ebx; adc rbx,rax; add rax,rbx; xor rbx,rbx;
+        // adc eax,eax; sub rbx,rax; sbb rax,rbx; hlt.
+        let code = [
+            0x01, 0xD8, 0x48, 0x11, 0xC3, 0x48, 0x01, 0xD8, 0x48, 0x31, 0xDB, 0x11, 0xC0, 0x48,
+            0x29, 0xC3, 0x48, 0x19, 0xD8, 0xF4,
+        ];
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut cpu = link_cpu();
+        cpu.set(Register::Rax, 0x1234_5678_FFFF_FFFF);
+        cpu.set(Register::Rbx, 1);
+        let states = [
+            (0, 1),
+            (0, 2),
+            (2, 2),
+            (2, 0),
+            (4, 0),
+            (4, u64::MAX - 3),
+            (7, u64::MAX - 3),
+        ];
+        for budget in 1..=8 {
+            let expected = interpreted_with_cpu(cpu.clone(), &code, permissions, budget);
+            let (rax, rbx) = states[budget.min(7) - 1];
+            for linking in [false, true] {
+                let (actual, _) =
+                    translated_with_cpu(cpu.clone(), &code, permissions, budget, linking);
+                assert_eq!(actual, expected, "budget {budget}, linking {linking}");
+                assert_eq!(actual.final_state.get(Register::Rax), rax);
+                assert_eq!(actual.final_state.get(Register::Rbx), rbx);
+            }
+        }
+    }
+
+    #[test]
+    fn gpr_cache_spills_before_shared_semantics_and_partial_writes() {
+        // add rax,1; add rbx,1; add rax,rbx; add rcx,rax;
+        // add rbx,rcx; add rcx,rbx; xchg rax,rbx; mov ch,0x12; hlt.
+        let code = [
+            0x48, 0x83, 0xC0, 1, 0x48, 0x83, 0xC3, 1, 0x48, 0x01, 0xD8, 0x48, 0x01, 0xC1, 0x48,
+            0x01, 0xCB, 0x48, 0x01, 0xD9, 0x48, 0x93, 0xB5, 0x12, 0xF4,
+        ];
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        for budget in 1..=9 {
+            agree_three_ways(&code, permissions, budget);
+        }
+        let (actual, _) = translated(&code, permissions, 20, true);
+        assert_eq!(actual.final_state.get(Register::Rax), 3);
+        assert_eq!(actual.final_state.get(Register::Rbx), 2);
+        assert_eq!(actual.final_state.get(Register::Rcx), 0x1205);
+    }
+
+    #[test]
+    fn gpr_cache_spills_before_checked_memory_fault_and_indirect_jump() {
+        // add rax,1; add rbx,2; add rax,rbx; mov rcx,[rax]; hlt.
+        let fault = [
+            0x48, 0x83, 0xC0, 1, 0x48, 0x83, 0xC3, 2, 0x48, 0x01, 0xD8, 0x48, 0x8B, 0x08, 0xF4,
+        ];
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        agree_three_ways(&fault, permissions, 20);
+        let (actual, _) = translated(&fault, permissions, 20, true);
+        assert_eq!(
+            actual.exit_reason,
+            ExitReason::MemoryFault(MemoryError::UnmappedAddress(3))
+        );
+        assert_eq!(actual.instructions_executed, 3);
+        assert_eq!(actual.final_state.rip, ENTRY + 11);
+        assert_eq!(actual.final_state.get(Register::Rax), 3);
+        assert_eq!(actual.final_state.get(Register::Rbx), 2);
+
+        let jump = [
+            0x48, 0x83, 0xC0, 1, 0x48, 0x83, 0xC3, 2, 0x48, 0x01, 0xD8, 0xFF, 0xE0, 0xF4,
+        ];
+        let mut cpu = link_cpu();
+        cpu.set(Register::Rax, ENTRY + 10);
+        for budget in 1..=5 {
+            let expected = interpreted_with_cpu(cpu.clone(), &jump, permissions, budget);
+            let (actual, _) = translated_with_cpu(cpu.clone(), &jump, permissions, budget, true);
+            assert_eq!(actual, expected);
+        }
+        let (actual, _) = translated_with_cpu(cpu, &jump, permissions, 20, true);
+        assert_eq!(actual.exit_reason, ExitReason::Halt);
+        assert_eq!(actual.final_state.get(Register::Rax), ENTRY + 13);
+    }
+
+    #[test]
+    fn gpr_cache_loads_a_repeated_read_only_source_once_without_spilling_it() {
+        // add rax,rbx three times: the existing destination chain and the
+        // read-only source can both remain resident.
+        let code = [0x48, 0x01, 0xd8].repeat(3);
+        let rx = MemoryPermissions::READ_EXECUTE;
+        let memory = link_memory(&code, rx);
+        let block = decode_block(&memory, ENTRY, 3).unwrap();
+        let run = plan_gpr_run(&block.insns, 0).expect("repeated source");
+        assert_eq!(run.hosts[Register::Rax as usize], Some(X15));
+        assert_eq!(run.hosts[Register::Rbx as usize], Some(X16));
+        assert_eq!(run.read_only, 1 << Register::Rbx as u8);
+        let mut asm = Arm64Assembler::new();
+        emit_translation_words(
+            &mut asm,
+            &mut Vec::new(),
+            &block.insns,
+            block.next_rip,
+            3,
+            None,
+        );
+        let words = asm.instructions();
+        let mut expected = Arm64Assembler::new();
+        expected.ldr_uoff_64(X16, X19, reg_offset(Register::Rbx as u8));
+        expected.str_uoff_64(X16, X19, reg_offset(Register::Rbx as u8));
+        let [load, store] = expected.instructions() else {
+            unreachable!()
+        };
+        assert_eq!(words.iter().filter(|word| *word == load).count(), 1);
+        assert_eq!(words.iter().filter(|word| *word == store).count(), 0);
+        let mut code = code;
+        code.push(0xf4);
+        let mut cpu = link_cpu();
+        cpu.set(Register::Rax, 2);
+        cpu.set(Register::Rbx, 5);
+        for budget in 1..=4 {
+            let expected = interpreted_with_cpu(cpu.clone(), &code, rx, budget);
+            let (actual, _) = translated_with_cpu(cpu.clone(), &code, rx, budget, true);
+            assert_eq!(actual, expected);
+            assert_eq!(
+                actual.final_state.get(Register::Rax),
+                2 + 5 * budget.min(3) as u64
+            );
+            assert_eq!(actual.final_state.get(Register::Rbx), 5);
+        }
+    }
+
+    #[test]
+    fn gpr_cache_handles_all_guest_registers_under_host_slot_pressure() {
+        // Each guest register is a destination once and a source once. With
+        // 16 hot guests and 12 host slots, four writes must still use normal
+        // CpuState stores. Each instruction is ADD r64, r64 (01 /r).
+        let mut code = Vec::new();
+        for destination in 0..16u8 {
+            let source = (destination + 1) % 16;
+            let rex = 0x48 | (u8::from(source >= 8) << 2) | u8::from(destination >= 8);
+            code.extend_from_slice(&[rex, 0x01, 0xc0 | ((source & 7) << 3) | (destination & 7)]);
+        }
+        code.push(0xf4);
+        let rx = MemoryPermissions::READ_EXECUTE;
+        let memory = link_memory(&code, rx);
+        let block = decode_block(&memory, ENTRY, MAX_BLOCK_INSTRUCTIONS).unwrap();
+        let run = plan_gpr_run(&block.insns, 0).expect("pressure run");
+        assert_eq!(run.end, MAX_BLOCK_INSTRUCTIONS);
+        assert_eq!(run.hosts[..12], GPR_CACHE_HOSTS.map(Some));
+        assert_eq!(run.hosts[12..], [None; 4]);
+        let mut asm = Arm64Assembler::new();
+        emit_translation_words(
+            &mut asm,
+            &mut Vec::new(),
+            &block.insns,
+            block.next_rip,
+            MAX_BLOCK_INSTRUCTIONS,
+            None,
+        );
+        let words = asm.instructions();
+        let mut expected = Arm64Assembler::new();
+        for guest in 0..16u8 {
+            expected.clear();
+            expected.str_uoff_64(
+                run.hosts[usize::from(guest)].unwrap_or(X11),
+                X19,
+                reg_offset(guest),
+            );
+            assert_eq!(
+                words
+                    .iter()
+                    .filter(|word| *word == &expected.instructions()[0])
+                    .count(),
+                1,
+                "guest {guest}"
+            );
+        }
+        let mut cpu = link_cpu();
+        for (guest, value) in cpu.gpr.iter_mut().enumerate() {
+            *value = guest as u64 + 1;
+        }
+        for budget in 1..=17 {
+            let expected = interpreted_with_cpu(cpu.clone(), &code, rx, budget);
+            for linking in [false, true] {
+                let (actual, _) = translated_with_cpu(cpu.clone(), &code, rx, budget, linking);
+                assert_eq!(actual, expected, "budget {budget}, linking {linking}");
+                for (guest, actual_value) in actual.final_state.gpr.iter().enumerate() {
+                    let value = if guest >= budget {
+                        guest as u64 + 1
+                    } else if guest == 15 {
+                        19
+                    } else {
+                        2 * guest as u64 + 3
+                    };
+                    assert_eq!(*actual_value, value, "guest {guest}, budget {budget}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gpr_cache_spills_at_block_quota_and_budget_boundary() {
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut code = [0x48, 0x83, 0xC0, 1, 0x48, 0x83, 0xC3, 2].repeat(40);
+        code.push(0xF4);
+        for budget in [15, 16, 17, 31, 32, 33, 79, 80, 81, 1000] {
+            agree_three_ways(&code, permissions, budget);
+            let (actual, _) = translated(&code, permissions, budget, true);
+            let retired = budget.min(80) as u64;
+            assert_eq!(actual.final_state.get(Register::Rax), retired.div_ceil(2));
+            assert_eq!(actual.final_state.get(Register::Rbx), 2 * (retired / 2));
+        }
+    }
+
+    #[test]
+    fn register_chain_removes_intermediate_loads_and_stores() {
+        // add rax, rbx; xor rax, rax; add rax, 1
+        let code = [0x48, 0x01, 0xd8, 0x48, 0x31, 0xc0, 0x48, 0x83, 0xc0, 1];
+        let memory = link_memory(&code, MemoryPermissions::READ_EXECUTE);
+        let block = decode_block(&memory, ENTRY, 3).unwrap();
+        let mut asm = Arm64Assembler::new();
+        emit_translation_words(
+            &mut asm,
+            &mut Vec::new(),
+            &block.insns,
+            block.next_rip,
+            3,
+            None,
+        );
+        let mut expected = Arm64Assembler::new();
+        let offset = reg_offset(Register::Rax as u8);
+        expected.ldr_uoff_64(X9, X19, offset);
+        expected.ldr_uoff_64(X10, X19, offset);
+        expected.str_uoff_64(X11, X19, offset);
+        let [load_left, load_right, store] = expected.instructions() else {
+            unreachable!()
+        };
+        let words = asm.instructions();
+        assert_eq!(words.iter().filter(|word| *word == load_left).count(), 1);
+        assert_eq!(words.iter().filter(|word| *word == load_right).count(), 0);
+        assert_eq!(words.iter().filter(|word| *word == store).count(), 1);
+    }
+
+    #[test]
+    fn register_chain_spills_at_every_architectural_boundary() {
+        let rx = MemoryPermissions::READ_EXECUTE;
+        let mut cpu = link_cpu();
+        cpu.set(Register::Rax, 0x1234_5678_ffff_ffff);
+        cpu.set(Register::Rbx, 1);
+        // add eax, ebx; adc rax, rax; inc rax; sub rax, 1;
+        // mov ah, 0x12; add rax, 1; add rax, rax; xchg rax, rbx;
+        // add rax, 1; add rax, 2; hlt
+        let code = [
+            0x01, 0xd8, 0x48, 0x13, 0xc0, 0x48, 0xff, 0xc0, 0x48, 0x83, 0xe8, 1, 0xb4, 0x12, 0x48,
+            0x83, 0xc0, 1, 0x48, 0x01, 0xc0, 0x48, 0x93, 0x48, 0x83, 0xc0, 1, 0x48, 0x83, 0xc0, 2,
+            0xf4,
+        ];
+        for budget in 1..=11 {
+            let expected = interpreted_with_cpu(cpu.clone(), &code, rx, budget);
+            for linking in [false, true] {
+                let (actual, _) = translated_with_cpu(cpu.clone(), &code, rx, budget, linking);
+                assert_eq!(actual, expected, "budget {budget}, linking {linking}");
+            }
+        }
+        let (actual, _) = translated_with_cpu(cpu, &code, rx, 11, true);
+        assert_eq!(actual.final_state.get(Register::Rax), 4);
+        assert_eq!(actual.final_state.get(Register::Rbx), 0x2404);
+    }
+
+    #[test]
+    fn register_chain_materializes_before_memory_fault_and_indirect_jump() {
+        let rx = MemoryPermissions::READ_EXECUTE;
+        // add rax, 1; add rax, 2; mov rbx, [rax]; hlt
+        let fault = [
+            0x48, 0x83, 0xc0, 1, 0x48, 0x83, 0xc0, 2, 0x48, 0x8b, 0x18, 0xf4,
+        ];
+        agree_three_ways(&fault, rx, 4);
+        let (actual, _) = translated(&fault, rx, 4, true);
+        assert!(matches!(actual.exit_reason, ExitReason::MemoryFault(_)));
+        assert_eq!(actual.instructions_executed, 2);
+        assert_eq!(actual.final_state.get(Register::Rax), 3);
+        assert_eq!(actual.final_state.rip, ENTRY + 8);
+
+        // add rax, 1; add rax, 2; jmp rax; hlt
+        let jump = [0x48, 0x83, 0xc0, 1, 0x48, 0x83, 0xc0, 2, 0xff, 0xe0, 0xf4];
+        let mut cpu = link_cpu();
+        cpu.set(Register::Rax, ENTRY + 7);
+        for budget in 1..=4 {
+            let expected = interpreted_with_cpu(cpu.clone(), &jump, rx, budget);
+            let (actual, _) = translated_with_cpu(cpu.clone(), &jump, rx, budget, true);
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn register_chain_spills_at_full_block_quota() {
+        let rx = MemoryPermissions::READ_EXECUTE;
+        // Forty consecutive increments cross two full translation quotas.
+        let mut code = [0x48, 0xff, 0xc0].repeat(40);
+        code.push(0xf4);
+        for budget in [15, 16, 17, 31, 32, 33, 40, 41] {
+            agree_three_ways(&code, rx, budget);
+        }
+        let (actual, _) = translated(&code, rx, 41, true);
+        assert_eq!(actual.final_state.get(Register::Rax), 40);
+    }
+
+    // Legacy XMM encodings cross-checked with LLVM's x86 assembler.
+    const PADDB_9_10: [u8; 5] = [0x66, 0x45, 0x0f, 0xfc, 0xca];
+    const PADDB_9_9: [u8; 5] = [0x66, 0x45, 0x0f, 0xfc, 0xc9];
+    const PANDN_9_11: [u8; 5] = [0x66, 0x45, 0x0f, 0xdf, 0xcb];
+    const PSUBB_9_10: [u8; 5] = [0x66, 0x45, 0x0f, 0xf8, 0xca];
+
+    #[test]
+    fn xmm_chain_removes_intermediate_vector_loads_and_stores() {
+        // paddb xmm9,xmm10; paddb xmm9,xmm9; pandn xmm9,xmm11;
+        // psubb xmm9,xmm10. Four writes should require just one spill.
+        let code = [PADDB_9_10, PADDB_9_9, PANDN_9_11, PSUBB_9_10].concat();
+        let memory = link_memory(&code, MemoryPermissions::READ_EXECUTE);
+        let block = decode_block(&memory, ENTRY, 4).unwrap();
+        let mut asm = Arm64Assembler::new();
+        emit_translation_words(
+            &mut asm,
+            &mut Vec::new(),
+            &block.insns,
+            block.next_rip,
+            4,
+            None,
+        );
+        let mut expected = Arm64Assembler::new();
+        let words = asm.instructions();
+        for guest in [9, 10, 11] {
+            let host = xmm_cache_host(guest);
+            expected.clear();
+            expected.ldr_q_uoff(host, X19, xmm_offset(guest));
+            expected.str_q_uoff(host, X19, xmm_offset(guest));
+            let [load, store] = expected.instructions() else {
+                unreachable!()
+            };
+            assert_eq!(words.iter().filter(|word| *word == load).count(), 1);
+            assert_eq!(
+                words.iter().filter(|word| *word == store).count(),
+                usize::from(guest == 9)
+            );
+        }
+        // Three initial operand loads, four NEON operations, and one dirty
+        // Q spill: eight words, improving the old nine-word forwarding body.
+        let mut empty = Arm64Assembler::new();
+        emit_translation_words(&mut empty, &mut Vec::new(), &[], block.next_rip, 4, None);
+        assert_eq!(words.len() - empty.instructions().len(), 8);
+    }
+
+    #[test]
+    fn xmm_cache_handles_all_lower_halves_and_preserves_upper_ymm_state() {
+        // PADDB xmm[i],xmm[(i+1)%16], one complete block. The final operand
+        // aliases the already-updated XMM0; all sixteen host mappings are used.
+        let mut code = Vec::new();
+        for destination in 0..16u8 {
+            let source = (destination + 1) % 16;
+            code.push(0x66);
+            if destination >= 8 || source >= 8 {
+                code.push(0x40 | (u8::from(destination >= 8) << 2) | u8::from(source >= 8));
+            }
+            code.extend_from_slice(&[0x0f, 0xfc, 0xc0 | ((destination & 7) << 3) | (source & 7)]);
+        }
+        code.push(0xf4);
+        let rx = MemoryPermissions::READ_EXECUTE;
+        let memory = link_memory(&code, rx);
+        let block = decode_block(&memory, ENTRY, MAX_BLOCK_INSTRUCTIONS).unwrap();
+        assert_eq!(
+            plan_xmm_run(&block.insns, 0).unwrap().end,
+            MAX_BLOCK_INSTRUCTIONS
+        );
+        let mut asm = Arm64Assembler::new();
+        emit_translation_words(
+            &mut asm,
+            &mut Vec::new(),
+            &block.insns,
+            block.next_rip,
+            MAX_BLOCK_INSTRUCTIONS,
+            None,
+        );
+        let words = asm.instructions();
+        let mut expected = Arm64Assembler::new();
+        for guest in 0..16u8 {
+            let host = 16 + guest;
+            expected.clear();
+            expected.ldr_q_uoff(host, X19, xmm_offset(guest));
+            expected.str_q_uoff(host, X19, xmm_offset(guest));
+            let [load, store] = expected.instructions() else {
+                unreachable!()
+            };
+            assert_eq!(
+                words.iter().filter(|word| *word == load).count(),
+                1,
+                "guest {guest}"
+            );
+            assert_eq!(
+                words.iter().filter(|word| *word == store).count(),
+                1,
+                "guest {guest}"
+            );
+        }
+        let mut cpu = link_cpu();
+        for guest in 0..16 {
+            cpu.xmm[guest] = u128::from_le_bytes([guest as u8 + 1; 16]);
+            cpu.ymm_high[guest] = u128::from_le_bytes([0x80 + guest as u8; 16]);
+        }
+        cpu.flags.cf = true;
+        cpu.flags.of = true;
+        for budget in 1..=17 {
+            let expected = interpreted_with_cpu(cpu.clone(), &code, rx, budget);
+            for linking in [false, true] {
+                let (actual, _) = translated_with_cpu(cpu.clone(), &code, rx, budget, linking);
+                assert_eq!(actual, expected, "budget {budget}, linking {linking}");
+                assert_eq!(actual.final_state.ymm_high, cpu.ymm_high);
+                assert_eq!(actual.final_state.flags, cpu.flags);
+                for (guest, actual_value) in actual.final_state.xmm.iter().enumerate() {
+                    let byte = if guest >= budget {
+                        guest as u8 + 1
+                    } else if guest == 15 {
+                        19
+                    } else {
+                        2 * guest as u8 + 3
+                    };
+                    assert_eq!(*actual_value, u128::from_le_bytes([byte; 16]));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn xmm_cache_reuses_dirty_and_read_only_operands_before_a_fault_boundary() {
+        // Noncommutative PANDN and PSUBB use the just-updated other guest
+        // destination. XMM12 is a repeated read-only source.
+        let code = [
+            PADDB_9_10,
+            [0x66, 0x45, 0x0f, 0xdf, 0xd1], // pandn xmm10,xmm9
+            PSUBB_9_10,
+            [0x66, 0x45, 0x0f, 0xfc, 0xd9], // paddb xmm11,xmm9
+            [0x66, 0x45, 0x0f, 0xfc, 0xcc], // paddb xmm9,xmm12
+            [0x66, 0x45, 0x0f, 0xf8, 0xd4], // psubb xmm10,xmm12
+        ]
+        .concat();
+        let rx = MemoryPermissions::READ_EXECUTE;
+        let memory = link_memory(&code, rx);
+        let block = decode_block(&memory, ENTRY, 6).unwrap();
+        let mut asm = Arm64Assembler::new();
+        emit_translation_words(
+            &mut asm,
+            &mut Vec::new(),
+            &block.insns,
+            block.next_rip,
+            6,
+            None,
+        );
+        let words = asm.instructions();
+        let mut expected = Arm64Assembler::new();
+        expected.ldr_q_uoff(28, X19, xmm_offset(12));
+        expected.str_q_uoff(28, X19, xmm_offset(12));
+        let [load, store] = expected.instructions() else {
+            unreachable!()
+        };
+        assert_eq!(words.iter().filter(|word| *word == load).count(), 1);
+        assert_eq!(words.iter().filter(|word| *word == store).count(), 0);
+        let mut code = code;
+        code.extend_from_slice(&[0x66, 0x44, 0x0f, 0xfc, 0x08, 0xf4]); // paddb xmm9,[rax]; hlt
+        let mut cpu = link_cpu();
+        cpu.xmm[9] = u128::from_le_bytes([3; 16]);
+        cpu.xmm[10] = u128::from_le_bytes([5; 16]);
+        cpu.xmm[11] = u128::from_le_bytes([7; 16]);
+        cpu.xmm[12] = u128::from_le_bytes([2; 16]);
+        cpu.ymm_high[9] = 0x1111;
+        cpu.ymm_high[10] = 0x2222;
+        cpu.ymm_high[11] = 0x3333;
+        cpu.set(Register::Rax, 0x9000);
+        for budget in 1..=8 {
+            let expected = interpreted_with_cpu(cpu.clone(), &code, rx, budget);
+            let (actual, _) = translated_with_cpu(cpu.clone(), &code, rx, budget, true);
+            assert_eq!(actual, expected);
+            assert_eq!(actual.final_state.ymm_high, cpu.ymm_high);
+            if budget >= 6 {
+                assert_eq!(actual.final_state.xmm[9], u128::from_le_bytes([2; 16]));
+                assert_eq!(actual.final_state.xmm[10], u128::from_le_bytes([6; 16]));
+                assert_eq!(actual.final_state.xmm[11], u128::from_le_bytes([7; 16]));
+                assert_eq!(actual.final_state.xmm[12], u128::from_le_bytes([2; 16]));
+            }
+            if budget >= 7 {
+                assert_eq!(
+                    actual.exit_reason,
+                    ExitReason::MemoryFault(MemoryError::UnmappedAddress(0x9000))
+                );
+                assert_eq!(actual.instructions_executed, 6);
+                assert_eq!(actual.final_state.rip, ENTRY + 30);
+            }
+        }
+    }
+
+    #[test]
+    fn xmm_chain_preserves_aliases_partial_writes_and_helper_boundaries() {
+        let rx = MemoryPermissions::READ_EXECUTE;
+        let mut cpu = link_cpu();
+        let a: [u8; 16] = [0, 1, 127, 128, 254, 255, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+        cpu.xmm[9] = u128::from_le_bytes(a);
+        cpu.xmm[10] = u128::from_le_bytes([1; 16]);
+        cpu.xmm[11] = u128::MAX;
+        cpu.xmm[12] = u128::from_le_bytes(std::array::from_fn(|i| 15 - i as u8));
+        cpu.ymm_high[9] = 0xfeedface;
+        cpu.ymm_high[13] = 0xdeadbeef;
+        // Apply four exact lane operations, a PSHUFB shared-semantics helper,
+        // scalar MOVSS, another chain, then a copy to a different destination.
+        let mut code = [PADDB_9_10, PADDB_9_9, PANDN_9_11, PSUBB_9_10].concat();
+        code.extend_from_slice(&[0x66, 0x45, 0x0f, 0x38, 0x00, 0xcc]); // pshufb xmm9,xmm12
+        code.extend_from_slice(&[0xf3, 0x45, 0x0f, 0x10, 0xca]); // movss xmm9,xmm10
+        code.extend_from_slice(&PADDB_9_10);
+        code.extend_from_slice(&PADDB_9_9);
+        code.extend_from_slice(&[0x66, 0x45, 0x0f, 0x6f, 0xe9]); // movdqa xmm13,xmm9
+        code.push(0xf4);
+
+        // Independent per-byte integer expectations: ADD wraps, ANDN
+        // complements the old destination, SUB wraps, SHUFB reverses lanes.
+        let after_chain = a.map(|byte| !byte.wrapping_add(1).wrapping_mul(2));
+        let after_chain = after_chain.map(|byte| byte.wrapping_sub(1));
+        let mut after_shuffle = after_chain;
+        after_shuffle.reverse();
+        let mut after_partial = after_shuffle;
+        after_partial[..4].fill(1);
+        let final_bytes = after_partial.map(|byte| byte.wrapping_add(1).wrapping_mul(2));
+        for budget in 1..=10 {
+            let expected = interpreted_with_cpu(cpu.clone(), &code, rx, budget);
+            for linking in [false, true] {
+                let (actual, engine) = translated_with_cpu(cpu.clone(), &code, rx, budget, linking);
+                assert_eq!(actual, expected, "budget {budget}, linking {linking}");
+                assert_eq!(actual.final_state.ymm_high, cpu.ymm_high);
+                assert_eq!(actual.final_state.flags, cpu.flags);
+                match budget {
+                    4 => assert_eq!(actual.final_state.xmm[9], u128::from_le_bytes(after_chain)),
+                    5 => assert_eq!(
+                        actual.final_state.xmm[9],
+                        u128::from_le_bytes(after_shuffle)
+                    ),
+                    6 => assert_eq!(
+                        actual.final_state.xmm[9],
+                        u128::from_le_bytes(after_partial)
+                    ),
+                    8..=10 => {
+                        assert_eq!(actual.final_state.xmm[9], u128::from_le_bytes(final_bytes))
+                    }
+                    _ => {}
+                }
+                if budget >= 9 {
+                    assert_eq!(actual.final_state.xmm[13], u128::from_le_bytes(final_bytes));
+                }
+                assert_eq!(
+                    engine.metrics.interpreter_fallbacks,
+                    usize::from(budget >= 5)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn xmm_chain_materializes_before_memory_fault_and_vex() {
+        let rx = MemoryPermissions::READ_EXECUTE;
+        let mut cpu = link_cpu();
+        cpu.xmm[9] = u128::from_le_bytes([3; 16]);
+        cpu.xmm[10] = u128::from_le_bytes([5; 16]);
+        cpu.ymm_high[9] = 0x0123_4567_89ab_cdef;
+        cpu.set(Register::Rax, 0x9000);
+        let mut code = [PADDB_9_10, PADDB_9_9].concat();
+        code.extend_from_slice(&[0x66, 0x44, 0x0f, 0xfc, 0x08]); // paddb xmm9,[rax]
+        code.push(0xf4);
+        let expected = interpreted_with_cpu(cpu.clone(), &code, rx, 4);
+        let (actual, _) = translated_with_cpu(cpu.clone(), &code, rx, 4, true);
+        assert_eq!(actual, expected);
+        assert_eq!(
+            actual.exit_reason,
+            ExitReason::MemoryFault(MemoryError::UnmappedAddress(0x9000))
+        );
+        assert_eq!(actual.instructions_executed, 2);
+        assert_eq!(actual.final_state.rip, ENTRY + 10);
+        assert_eq!(actual.final_state.xmm[9], u128::from_le_bytes([16; 16]));
+        assert_eq!(actual.final_state.ymm_high[9], cpu.ymm_high[9]);
+
+        let mut code = [PADDB_9_10, PADDB_9_9].concat();
+        code.extend_from_slice(&[0xc4, 0x41, 0x31, 0xfc, 0xca]); // vpaddb xmm9,xmm9,xmm10
+        code.push(0xf4);
+        let expected = interpreted_with_cpu(cpu.clone(), &code, rx, 4);
+        let (actual, _) = translated_with_cpu(cpu, &code, rx, 4, true);
+        assert_eq!(actual, expected);
+        assert_eq!(actual.final_state.xmm[9], u128::from_le_bytes([21; 16]));
+        assert_eq!(actual.final_state.ymm_high[9], 0);
+    }
+
+    #[test]
+    fn xmm_chain_spills_at_full_block_quota() {
+        let rx = MemoryPermissions::READ_EXECUTE;
+        let mut cpu = link_cpu();
+        cpu.xmm[9] = u128::from_le_bytes([250; 16]);
+        cpu.xmm[10] = u128::from_le_bytes([1; 16]);
+        cpu.ymm_high[9] = u128::MAX;
+        let mut code = PADDB_9_10.repeat(40);
+        code.push(0xf4);
+        for budget in [15, 16, 17, 31, 32, 33, 40, 41] {
+            let expected = interpreted_with_cpu(cpu.clone(), &code, rx, budget);
+            for linking in [false, true] {
+                let (actual, _) = translated_with_cpu(cpu.clone(), &code, rx, budget, linking);
+                assert_eq!(actual, expected);
+                let expected_byte = 250_u8.wrapping_add(budget.min(40) as u8);
+                assert_eq!(
+                    actual.final_state.xmm[9],
+                    u128::from_le_bytes([expected_byte; 16])
+                );
+                assert_eq!(actual.final_state.ymm_high[9], u128::MAX);
+            }
+        }
+    }
+
+    /// Intel SDM Vol. 1 Appendix B's condition predicates, independently
+    /// evaluated from the interpreter's materialized EFLAGS.
+    fn guest_branch_taken(flags: &RFlags, code: u8) -> bool {
+        match code {
+            0 => flags.of,
+            1 => !flags.of,
+            2 => flags.cf,
+            3 => !flags.cf,
+            4 => flags.zf,
+            5 => !flags.zf,
+            6 => flags.cf || flags.zf,
+            7 => !flags.cf && !flags.zf,
+            8 => flags.sf,
+            9 => !flags.sf,
+            10 => flags.pf,
+            11 => !flags.pf,
+            12 => flags.sf != flags.of,
+            13 => flags.sf == flags.of,
+            14 => flags.zf || flags.sf != flags.of,
+            15 => !flags.zf && flags.sf == flags.of,
+            _ => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn native_condition_forwarding_agrees_for_all_branches_and_widths() {
+        let rx = MemoryPermissions::READ_EXECUTE;
+        // Register arithmetic and logic encodings. The ModRM byte selects
+        // RAX/EAX and RBX/EBX (or RAX/EAX in the aliasing cases).
+        for (opcode, name) in [
+            (0x01, "add"),
+            (0x11, "adc"),
+            (0x29, "sub"),
+            (0x19, "sbb"),
+            (0x39, "cmp"),
+            (0x21, "and"),
+            (0x09, "or"),
+            (0x31, "xor"),
+            (0x85, "test"),
+            (0xff, "inc"),
+            (0xff, "dec"),
+        ] {
+            for width in [32, 64] {
+                let sign = 1_u64 << (width - 1);
+                let mask = sign | (sign - 1);
+                for (left, right, carry, alias) in [
+                    (0, 0, false, false),
+                    (0, 1, true, false),
+                    (1, 0, false, false),
+                    (sign - 1, 1, false, false),
+                    (sign, 1, true, false),
+                    (mask, 1, false, false),
+                    (mask, mask, true, true),
+                    (sign, sign, false, true),
+                    (0x80, 0x1, true, false),
+                ] {
+                    let mut initial = link_cpu();
+                    initial.set(Register::Rax, left);
+                    initial.set(Register::Rbx, right);
+                    initial.flags.cf = carry;
+                    initial.flags.af = true;
+                    for cc in 0..16_u8 {
+                        let mut code = Vec::new();
+                        if width == 64 {
+                            code.push(0x48);
+                        }
+                        code.push(opcode);
+                        code.push(match name {
+                            "inc" => 0xc0,
+                            "dec" => 0xc8,
+                            _ if alias => 0xc0,
+                            _ => 0xd8,
+                        });
+                        let producer_len = code.len() as u64;
+                        // Jcc +6; mov ecx,1; hlt; mov ecx,2; hlt.
+                        code.extend_from_slice(&[
+                            0x70 + cc,
+                            6,
+                            0xb9,
+                            1,
+                            0,
+                            0,
+                            0,
+                            0xf4,
+                            0xb9,
+                            2,
+                            0,
+                            0,
+                            0,
+                            0xf4,
+                        ]);
+                        let first = interpreted_with_cpu(initial.clone(), &code, rx, 1);
+                        let taken = guest_branch_taken(&first.final_state.flags, cc);
+                        // At a budget cut after the producer, every guest
+                        // flag must already be materialized. After Jcc, RIP
+                        // must select the expected branch from those flags.
+                        for budget in [1, 2, 64] {
+                            let expected = interpreted_with_cpu(initial.clone(), &code, rx, budget);
+                            let (actual, _) =
+                                translated_with_cpu(initial.clone(), &code, rx, budget, true);
+                            assert_eq!(
+                                actual, expected,
+                                "{name} {width} cc {cc:#x} budget {budget}, {left:#x}/{right:#x}/CF {carry}"
+                            );
+                            assert_eq!(actual.final_state.flags, first.final_state.flags);
+                            if budget == 2 {
+                                let expected_rip =
+                                    ENTRY + producer_len + 2 + if taken { 6 } else { 0 };
+                                assert_eq!(actual.final_state.rip, expected_rip);
+                            } else if budget == 64 {
+                                assert_eq!(
+                                    actual.final_state.get(Register::Rcx),
+                                    if taken { 2 } else { 1 }
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn paired_registers_spill_without_clobbering_forwarded_branch_condition() {
+        // add rax,1; add rbx,2; sub rax,rbx; jbe taken;
+        // mov ecx,1; hlt; taken: mov ecx,2; hlt.
+        let code = [
+            0x48, 0x83, 0xc0, 1, 0x48, 0x83, 0xc3, 2, 0x48, 0x29, 0xd8, 0x76, 6, 0xb9, 1, 0, 0, 0,
+            0xf4, 0xb9, 2, 0, 0, 0, 0xf4,
+        ];
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let memory = link_memory(&code, permissions);
+        let block = decode_block(&memory, ENTRY, 4).unwrap();
+        assert_eq!(plan_gpr_run(&block.insns, 0).unwrap().end, 3);
+        assert_eq!(
+            native_branch_condition(&block.insns[2], ALL_FLAGS, 6),
+            Some(Condition::Ls)
+        );
+        let mut asm = Arm64Assembler::new();
+        emit_translation_words(
+            &mut asm,
+            &mut Vec::new(),
+            &block.insns,
+            block.next_rip,
+            4,
+            None,
+        );
+        let mut witness = Arm64Assembler::new();
+        witness.str_uoff_64(X15, X19, reg_offset(Register::Rax as u8));
+        witness.str_uoff_64(X16, X19, reg_offset(Register::Rbx as u8));
+        let spill = witness.instructions();
+        let words = asm.instructions();
+        let spill_index = words.windows(spill.len()).position(|w| w == spill).unwrap();
+        let mut witness = Arm64Assembler::new();
+        witness.csel_64(X9, X10, X9, Condition::Ls);
+        let select = words
+            .iter()
+            .position(|w| w == &witness.instructions()[0])
+            .unwrap();
+        assert!(spill_index + spill.len() <= select);
+
+        for initial_rax in [0_u64, 1, 2, u64::MAX] {
+            let mut cpu = link_cpu();
+            cpu.set(Register::Rax, initial_rax);
+            let left = initial_rax.wrapping_add(1);
+            let taken = left <= 2;
+            for budget in 1..=6 {
+                let expected = interpreted_with_cpu(cpu.clone(), &code, permissions, budget);
+                for linking in [false, true] {
+                    let (actual, _) =
+                        translated_with_cpu(cpu.clone(), &code, permissions, budget, linking);
+                    assert_eq!(
+                        actual, expected,
+                        "initial {initial_rax:#x}, budget {budget}"
+                    );
+                    if budget >= 3 {
+                        assert_eq!(actual.final_state.get(Register::Rax), left.wrapping_sub(2));
+                        assert_eq!(actual.final_state.get(Register::Rbx), 2);
+                    }
+                    if budget >= 5 {
+                        assert_eq!(
+                            actual.final_state.get(Register::Rcx),
+                            if taken { 2 } else { 1 }
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn native_condition_forwarding_uses_the_equivalent_host_predicate() {
+        // CMP subtracts, so x86 BE is ARM LS (C=0 or Z=1).
+        let code = [0x48, 0x39, 0xd8, 0x76, 0];
+        let memory = link_memory(&code, MemoryPermissions::READ_EXECUTE);
+        let block = decode_block(&memory, ENTRY, 2).unwrap();
+        let mut asm = Arm64Assembler::new();
+        let words = emit_translation_words(
+            &mut asm,
+            &mut Vec::new(),
+            &block.insns,
+            block.next_rip,
+            2,
+            None,
+        );
+        let mut expected = Arm64Assembler::new();
+        expected.csel_64(X9, X10, X9, Condition::Ls);
+        expected.str_uoff_64(X9, X19, RIP_OFFSET);
+        let [csel, rip_store] = expected.instructions() else {
+            unreachable!()
+        };
+        let code_words = asm.instructions();
+        let csel_index = code_words.iter().position(|word| word == csel).unwrap();
+        assert_eq!(code_words[csel_index + 1], *rip_store);
+        let body_words = csel_index + 2 - words.body;
+
+        // Compare with the same lowering when the branch cannot forward its
+        // condition. The guest-flag path loads CF and ZF, ORs them and TSTs
+        // the result. Keeping the architectural stores saves exactly four
+        // native words (16 bytes) in this example.
+        let live = flags_live_after(&block.insns);
+        let mut materialized = Arm64Assembler::new();
+        let mut emitter = Emitter {
+            asm: &mut materialized,
+            fault_guards: Vec::new(),
+            portable: true,
+            forwarded_reg: None,
+            deferred_reg: None,
+            gpr_run: None,
+            xmm_run: None,
+        };
+        for (index, insn) in block.insns.iter().enumerate() {
+            emitter.lower(insn, index, live[index], None);
+        }
+        assert_eq!(materialized.instructions().len() - body_words, 4);
+    }
+
+    #[test]
+    fn native_condition_forwarding_stops_at_unmapped_and_nonadjacent_boundaries() {
+        let rx = MemoryPermissions::READ_EXECUTE;
+        let mut cpu = link_cpu();
+        cpu.set(Register::Rax, 1);
+        cpu.set(Register::Rbx, 2);
+        // cmp rax,rbx; xchg rax,rbx (shared semantics); jb target; hlt; hlt.
+        let helper = [0x48, 0x39, 0xd8, 0x48, 0x93, 0x72, 1, 0xf4, 0xf4];
+        for budget in 1..=4 {
+            let expected = interpreted_with_cpu(cpu.clone(), &helper, rx, budget);
+            let (actual, _) = translated_with_cpu(cpu.clone(), &helper, rx, budget, true);
+            assert_eq!(actual, expected);
+        }
+        // A previous CMP performed via the memory helper must not forward.
+        cpu.set(Register::Rbx, 0x9000);
+        let fault = [0x48, 0x3b, 0x03, 0x72, 1, 0xf4, 0xf4];
+        let expected = interpreted_with_cpu(cpu.clone(), &fault, rx, 64);
+        let (actual, _) = translated_with_cpu(cpu.clone(), &fault, rx, 64, true);
+        assert_eq!(actual, expected);
+        assert_eq!(actual.instructions_executed, 0);
+        assert_eq!(
+            actual.exit_reason,
+            ExitReason::MemoryFault(MemoryError::UnmappedAddress(0x9000))
+        );
+        assert_eq!(actual.final_state.flags, cpu.flags);
+
+        // The CMP is the sixteenth instruction. The branch in the next
+        // block must reload guest flags even when warmed block linking is on.
+        let mut code = vec![0x90; MAX_BLOCK_INSTRUCTIONS - 1];
+        code.extend_from_slice(&[0x48, 0x39, 0xd8, 0x72, 1, 0xf4, 0xf4]);
+        for budget in [15, 16, 17, 64] {
+            let expected = interpreted_with_cpu(cpu.clone(), &code, rx, budget);
+            let (actual, _) = translated_with_cpu(cpu.clone(), &code, rx, budget, true);
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn native_condition_forwarding_refuses_ineligible_producers_and_predicates() {
+        // A 64-bit CMP can supply all flags except PF, and a 64-bit ADD
+        // cannot supply the unsigned compound CF|ZF directly. INC preserves
+        // CF. Memory, partial-width CMP and an intervening NOP are boundaries.
+        for (bytes, cc) in [
+            (&[0x48, 0x39, 0xd8][..], 0xa),
+            (&[0x48, 0x39, 0xd8][..], 0xb),
+            (&[0x48, 0x01, 0xd8][..], 6),
+            (&[0x48, 0x01, 0xd8][..], 7),
+            (&[0x48, 0xff, 0xc0][..], 2),
+            (&[0x48, 0xff, 0xc0][..], 6),
+            (&[0x38, 0xd8][..], 4),       // cmp al,bl
+            (&[0x66, 0x39, 0xd8][..], 4), // cmp ax,bx
+            (&[0x48, 0x3b, 0x03][..], 4), // cmp rax,[rbx]
+            (&[0x90][..], 4),
+        ] {
+            let memory = link_memory(bytes, MemoryPermissions::READ_EXECUTE);
+            let block = decode_block(&memory, ENTRY, 1).unwrap();
+            assert_eq!(
+                native_branch_condition(&block.insns[0], ALL_FLAGS, cc),
+                None
+            );
+        }
+        // The forwarding register run and the subsequent condition use
+        // different scratch state. SUB must materialize the final EAX value
+        // before the branch; the selected path observes guest ZF.
+        let code = [0x01, 0xd8, 0x29, 0xc0, 0x74, 1, 0xf4, 0xf4];
+        let mut cpu = link_cpu();
+        cpu.set(Register::Rax, 0xffff_ffff_0000_0001);
+        cpu.set(Register::Rbx, 5);
+        for budget in 1..=5 {
+            let expected =
+                interpreted_with_cpu(cpu.clone(), &code, MemoryPermissions::READ_EXECUTE, budget);
+            let (actual, _) = translated_with_cpu(
+                cpu.clone(),
+                &code,
+                MemoryPermissions::READ_EXECUTE,
+                budget,
+                true,
+            );
+            assert_eq!(actual, expected);
+            if budget >= 2 {
+                assert_eq!(actual.final_state.get(Register::Rax), 0);
+                assert!(actual.final_state.flags.zf);
+            }
+        }
+    }
+
     /// `rel8` from the end of an instruction at `next` to `target`.
     fn rel8(next: u64, target: u64) -> u8 {
         let offset = target.wrapping_sub(next) as i64;
@@ -6694,6 +9259,684 @@ mod tests {
         code.push(rel8(next, head));
         code.push(0xF4);
         code
+    }
+
+    #[test]
+    fn indirect_prediction_follows_checked_returns_and_obeys_budget() {
+        // mov ecx,100; L: call F; dec ecx; jnz L; hlt; F: inc eax; ret.
+        let code = [
+            0xB9, 100, 0, 0, 0, 0xE8, 5, 0, 0, 0, 0xFF, 0xC9, 0x75, 0xF7, 0xF4, 0xFF, 0xC0, 0xC3,
+        ];
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut engine = DbtEngine::new_with_dynamic_link_prediction(256 * 1024).unwrap();
+        for budget in [1000, 1, 2, 15, 16, 17, 19, 500, 501, 502] {
+            let mut memory = link_memory(&code, permissions);
+            let actual = engine.run(&mut link_cpu(), &mut memory, budget);
+            assert_eq!(
+                outcome(actual, &memory),
+                interpreted(&code, permissions, budget)
+            );
+        }
+        let baseline = agree_three_ways(&code, permissions, 1000);
+        let mut memory = link_memory(&code, permissions);
+        let before = engine.link_metrics.links_followed;
+        let actual = engine.run(&mut link_cpu(), &mut memory, 1000);
+        assert_eq!(actual.final_state.get(Register::Rax), 100);
+        assert_eq!(actual.final_state.get(Register::Rsp), LINK_STACK_TOP);
+        assert_eq!(actual.instructions_executed, 502);
+        assert!(engine.link_metrics.links_followed - before > baseline.link_metrics.links_followed);
+        // The RET site's cache holds its last continuation and has no patch site.
+        let cached = &engine.block_cache[&(ENTRY + 15)];
+        let slot = unsafe { &(*cached.links).slots[0] };
+        assert!(slot.dynamic);
+        assert_eq!(slot.rip, ENTRY + 10);
+        assert!(slot.branch_site.is_none());
+    }
+
+    #[test]
+    fn indirect_prediction_does_not_override_alternating_returns() {
+        // mov ecx,20; L: call F; add ebx,1; call F; add ebx,2;
+        // dec ecx; jnz L; hlt; F: inc eax; ret.
+        let code = [
+            0xB9, 20, 0, 0, 0, 0xE8, 16, 0, 0, 0, 0x83, 0xC3, 1, 0xE8, 8, 0, 0, 0, 0x83, 0xC3, 2,
+            0xFF, 0xC9, 0x75, 0xEC, 0xF4, 0xFF, 0xC0, 0xC3,
+        ];
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut memory = link_memory(&code, permissions);
+        let mut engine = DbtEngine::new_with_dynamic_link_prediction(256 * 1024).unwrap();
+        let actual = engine.run(&mut link_cpu(), &mut memory, 1000);
+        assert_eq!(actual.final_state.get(Register::Rax), 40);
+        assert_eq!(actual.final_state.get(Register::Rbx), 60);
+        assert_eq!(
+            outcome(actual, &memory),
+            interpreted(&code, permissions, 1000)
+        );
+        // At this return site the two callers must replace the single target.
+        let slot = unsafe { &(*engine.block_cache[&(ENTRY + 26)].links).slots[0] };
+        assert_eq!(slot.rip, ENTRY + 18);
+    }
+
+    #[test]
+    fn indirect_prediction_follows_repeated_jumps_only_when_linking_enabled() {
+        // jmp rax; RAX points at the jump itself. No static successor exists.
+        let code = [0xFF, 0xE0];
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut engine = DbtEngine::new_with_dynamic_link_prediction(256 * 1024).unwrap();
+        for (linking, profiling) in [(true, false), (false, false), (true, true), (true, false)] {
+            engine.set_block_linking(linking);
+            engine.set_hot_block_profiling(profiling);
+            let mut cpu = link_cpu();
+            cpu.set(Register::Rax, ENTRY);
+            let expected = interpreted_with_cpu(cpu.clone(), &code, permissions, 200);
+            let mut memory = link_memory(&code, permissions);
+            let before = engine.link_metrics.links_followed;
+            let actual = engine.run(&mut cpu, &mut memory, 200);
+            assert_eq!(outcome(actual, &memory), expected);
+            let followed = engine.link_metrics.links_followed - before;
+            if linking && !profiling {
+                assert!(followed > 100);
+            } else {
+                assert_eq!(followed, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn indirect_prediction_checks_alternating_jump_targets_and_mutation() {
+        // JMP RAX; A: add ebx,1; mov eax,B; jmp entry;
+        // B: add ebx,2; mov eax,A; jmp entry.
+        let mut code = vec![0xFF, 0xE0, 0x83, 0xC3, 1, 0xB8];
+        code.extend_from_slice(&((ENTRY + 12) as u32).to_le_bytes());
+        code.extend_from_slice(&[0xEB, 0xF4, 0x83, 0xC3, 2, 0xB8]);
+        code.extend_from_slice(&((ENTRY + 2) as u32).to_le_bytes());
+        code.extend_from_slice(&[0xEB, 0xEA]);
+        let permissions = MemoryPermissions::READ_WRITE_EXECUTE;
+        let mut memory = link_memory(&code, permissions);
+        let mut engine = DbtEngine::new_with_dynamic_link_prediction(256 * 1024).unwrap();
+        for increment in [1, 7, 3] {
+            code[4] = increment;
+            memory.write_u8(ENTRY + 4, increment).unwrap();
+            let mut cpu = link_cpu();
+            cpu.set(Register::Rax, ENTRY + 2);
+            let expected = interpreted_with_cpu(cpu.clone(), &code, permissions, 200);
+            let actual = engine.run(&mut cpu, &mut memory, 200);
+            assert_eq!(outcome(actual, &memory), expected);
+            assert_eq!(cpu.get(Register::Rbx), 25 * (increment as u64 + 2));
+        }
+        assert!(engine.link_metrics.targets_retired >= 2);
+        let slot = unsafe { &(*engine.block_cache[&ENTRY].links).slots[0] };
+        assert!(slot.dynamic);
+        assert!(slot.branch_site.is_none());
+    }
+
+    #[test]
+    fn indirect_prediction_preserves_precise_return_faults_after_recycling() {
+        // RET; HLT. First exercise a valid stack and train the return slot.
+        let code = [0xC3, 0xF4];
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut memory = link_memory(&code, permissions);
+        let mut engine = DbtEngine::new_with_dynamic_link_prediction(256 * 1024).unwrap();
+        for recycle in [false, true] {
+            if recycle {
+                engine.recycle_jit();
+                assert_eq!(engine.jit_recycles(), 1);
+            }
+            let mut cpu = link_cpu();
+            cpu.set(Register::Rsp, LINK_STACK_TOP - 8);
+            memory.write_u64(LINK_STACK_TOP - 8, ENTRY + 1).unwrap();
+            let result = engine.run(&mut cpu, &mut memory, 32);
+            assert_eq!(result.exit_reason, ExitReason::Halt);
+            assert_eq!(result.instructions_executed, 2);
+            assert_eq!(cpu.get(Register::Rsp), LINK_STACK_TOP);
+            let slot = unsafe { &(*engine.block_cache[&ENTRY].links).slots[0] };
+            assert_ne!(slot.target, 0);
+
+            // A stack read fault must occur before the dynamic exit stub.
+            let mut cpu = link_cpu();
+            let result = engine.run(&mut cpu, &mut memory, 32);
+            assert_eq!(
+                result.exit_reason,
+                ExitReason::MemoryFault(MemoryError::UnmappedAddress(LINK_STACK_TOP))
+            );
+            assert_eq!(result.instructions_executed, 0);
+            assert_eq!(cpu.rip, ENTRY);
+            assert_eq!(cpu.get(Register::Rsp), LINK_STACK_TOP);
+
+            // A successful stack read with an invalid target commits RET and
+            // faults on the next instruction fetch, even after training.
+            cpu.set(Register::Rsp, LINK_STACK_TOP - 8);
+            memory.write_u64(LINK_STACK_TOP - 8, 0x9000).unwrap();
+            let result = engine.run(&mut cpu, &mut memory, 32);
+            assert_eq!(
+                result.exit_reason,
+                ExitReason::MemoryFault(MemoryError::UnmappedAddress(0x9000))
+            );
+            assert_eq!(result.instructions_executed, 1);
+            assert_eq!(cpu.rip, 0x9000);
+            assert_eq!(cpu.get(Register::Rsp), LINK_STACK_TOP);
+        }
+    }
+
+    #[test]
+    fn indirect_call_prediction_uses_checked_target_and_separate_return_slot() {
+        // mov ecx,100; L: indirect call; dec ecx; jnz L; hlt;
+        // F: add eax,1; ret; G: add eax,2; ret.
+        for (call, memory_operand) in [(0xD3, false), (0x13, true)] {
+            let code = [
+                0xB9, 100, 0, 0, 0, 0xFF, call, 0xFF, 0xC9, 0x75, 0xFA, 0xF4, 0x83, 0xC0, 1, 0xC3,
+                0x83, 0xC0, 2, 0xC3,
+            ];
+            let permissions = MemoryPermissions::READ_EXECUTE;
+            let mut engine = DbtEngine::new_with_return_stack_prediction(256 * 1024).unwrap();
+            for target in [ENTRY + 12, ENTRY + 16, ENTRY + 12] {
+                let mut initial = link_cpu();
+                initial.set(
+                    Register::Rbx,
+                    if memory_operand { LINK_DATA } else { target },
+                );
+                for budget in [1, 2, 16, 17, 501, 502, 1000] {
+                    let mut reference = link_memory(&code, permissions);
+                    let mut actual = link_memory(&code, permissions);
+                    if memory_operand {
+                        reference.write_u64(LINK_DATA, target).unwrap();
+                        actual.write_u64(LINK_DATA, target).unwrap();
+                    }
+                    let expected =
+                        crate::cpu::Interpreter::new(initial.clone(), &mut reference, budget).run();
+                    let before = engine.link_metrics.links_followed;
+                    let mut cpu = initial.clone();
+                    let result = engine.run(&mut cpu, &mut actual, budget);
+                    if budget == 1000 {
+                        assert_eq!(result.instructions_executed, 502);
+                        assert_eq!(
+                            result.final_state.get(Register::Rax),
+                            if target == ENTRY + 12 { 100 } else { 200 }
+                        );
+                        assert_eq!(result.final_state.get(Register::Rsp), LINK_STACK_TOP);
+                        assert!(engine.link_metrics.links_followed - before > 200);
+                    }
+                    assert_eq!(outcome(result, &actual), outcome(expected, &reference));
+                }
+                let records = unsafe { &*engine.block_cache[&(ENTRY + 5)].links };
+                assert!(records.slots[0].dynamic);
+                assert_eq!(records.slots[0].rip, target);
+                assert_ne!(records.slots[0].target, 0);
+                assert!(!records.slots[1].dynamic);
+                assert_eq!(records.slots[1].rip, ENTRY + 7);
+                assert_ne!(records.slots[1].target, 0);
+                assert!(records.slots.iter().all(|slot| slot.branch_site.is_none()));
+            }
+
+            // The warmed CALL site still reads its target and writes the
+            // architectural stack before using either prediction slot.
+            let mut memory = link_memory(&code, permissions);
+            if memory_operand {
+                memory.write_u64(LINK_DATA, ENTRY + 12).unwrap();
+            }
+            let mut faulting = CpuState::new(ENTRY + 5, LINK_STACK_TOP - 0x1000);
+            faulting.set(
+                Register::Rbx,
+                if memory_operand {
+                    LINK_DATA
+                } else {
+                    ENTRY + 12
+                },
+            );
+            let mut reference = link_memory(&code, permissions);
+            if memory_operand {
+                reference.write_u64(LINK_DATA, ENTRY + 12).unwrap();
+            }
+            let expected =
+                crate::cpu::Interpreter::new(faulting.clone(), &mut reference, 100).run();
+            let before = engine.link_metrics.links_followed;
+            let result = engine.run(&mut faulting, &mut memory, 100);
+            assert_eq!(
+                result.exit_reason,
+                ExitReason::MemoryFault(MemoryError::UnmappedAddress(LINK_STACK_TOP - 0x1008))
+            );
+            assert_eq!(result.instructions_executed, 0);
+            assert_eq!(faulting.rip, ENTRY + 5);
+            assert_eq!(faulting.get(Register::Rsp), LINK_STACK_TOP - 0x1000);
+            assert_eq!(outcome(result, &memory), outcome(expected, &reference));
+            assert_eq!(engine.link_metrics.links_followed, before);
+
+            if memory_operand {
+                let mut faulting = CpuState::new(ENTRY + 5, LINK_STACK_TOP);
+                faulting.set(Register::Rbx, 0x9000);
+                let result = engine.run(&mut faulting, &mut memory, 100);
+                assert_eq!(
+                    result.exit_reason,
+                    ExitReason::MemoryFault(MemoryError::UnmappedAddress(0x9000))
+                );
+                assert_eq!(result.instructions_executed, 0);
+                assert_eq!(faulting.rip, ENTRY + 5);
+                assert_eq!(faulting.get(Register::Rsp), LINK_STACK_TOP);
+                assert_eq!(engine.link_metrics.links_followed, before);
+            }
+        }
+    }
+
+    #[test]
+    fn indirect_call_prediction_checks_mutable_memory_target_on_every_call() {
+        // mov ecx,20; L: call [rbx]; xor qword ptr [rbx],4; dec ecx;
+        // jnz L; hlt; F: add eax,1; ret; G: add eax,2; ret.
+        // F and G differ in address bit 2, so the guest alternates targets.
+        let code = [
+            0xB9, 20, 0, 0, 0, 0xFF, 0x13, 0x48, 0x83, 0x33, 4, 0xFF, 0xC9, 0x75, 0xF6, 0xF4, 0x83,
+            0xC0, 1, 0xC3, 0x83, 0xC0, 2, 0xC3,
+        ];
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut reference = link_memory(&code, permissions);
+        let mut memory = link_memory(&code, permissions);
+        reference.write_u64(LINK_DATA, ENTRY + 16).unwrap();
+        memory.write_u64(LINK_DATA, ENTRY + 16).unwrap();
+        let mut initial = link_cpu();
+        initial.set(Register::Rbx, LINK_DATA);
+        let expected = crate::cpu::Interpreter::new(initial.clone(), &mut reference, 1000).run();
+        let mut engine = DbtEngine::new_with_return_stack_prediction(256 * 1024).unwrap();
+        let result = engine.run(&mut initial, &mut memory, 1000);
+        assert_eq!(result.final_state.get(Register::Rax), 30);
+        assert_eq!(memory.read_u64(LINK_DATA).unwrap(), ENTRY + 16);
+        assert_eq!(outcome(result, &memory), outcome(expected, &reference));
+        let records = unsafe { &*engine.block_cache[&(ENTRY + 5)].links };
+        assert_eq!(records.slots[0].rip, ENTRY + 20);
+        assert_eq!(records.slots[1].rip, ENTRY + 7);
+        assert_ne!(records.slots[1].target, 0);
+    }
+
+    #[test]
+    fn return_stack_prediction_tracks_two_callers_of_a_shared_ret() {
+        // mov ecx,20; L: call F; add ebx,1; call F; add ebx,2;
+        // dec ecx; jnz L; hlt; F: inc eax; ret.
+        let code = [
+            0xB9, 20, 0, 0, 0, 0xE8, 16, 0, 0, 0, 0x83, 0xC3, 1, 0xE8, 8, 0, 0, 0, 0x83, 0xC3, 2,
+            0xFF, 0xC9, 0x75, 0xEC, 0xF4, 0xFF, 0xC0, 0xC3,
+        ];
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut engine = DbtEngine::new_with_return_stack_prediction(256 * 1024).unwrap();
+        let mut baseline = DbtEngine::new_with_dynamic_link_prediction(256 * 1024).unwrap();
+        let mut memory = link_memory(&code, permissions);
+        let actual = engine.run(&mut link_cpu(), &mut memory, 1000);
+        assert_eq!(
+            outcome(actual, &memory),
+            interpreted(&code, permissions, 1000)
+        );
+        let mut memory = link_memory(&code, permissions);
+        let reference = baseline.run(&mut link_cpu(), &mut memory, 1000);
+        assert_eq!(
+            outcome(reference, &memory),
+            interpreted(&code, permissions, 1000)
+        );
+        assert!(engine.link_metrics.links_followed > baseline.link_metrics.links_followed);
+        for (start, continuation) in [(ENTRY + 5, ENTRY + 10), (ENTRY + 10, ENTRY + 18)] {
+            let slot = unsafe { &(*engine.block_cache[&start].links).slots[1] };
+            assert_eq!(slot.rip, continuation);
+            assert_ne!(slot.target, 0);
+            assert!(slot.branch_site.is_none());
+        }
+    }
+
+    #[test]
+    fn return_stack_prediction_handles_overflow_and_exact_budgets() {
+        // mov ecx,40; call F; hlt; F: dec ecx; jz done; call F;
+        // done: inc eax; ret. Forty recursive frames exceed the 32 slots.
+        let code = [
+            0xB9, 40, 0, 0, 0, 0xE8, 1, 0, 0, 0, 0xF4, 0xFF, 0xC9, 0x74, 5, 0xE8, 0xF7, 0xFF, 0xFF,
+            0xFF, 0xFF, 0xC0, 0xC3,
+        ];
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut engine = DbtEngine::new_with_return_stack_prediction(256 * 1024).unwrap();
+        for budget in [1, 2, 16, 39, 128, 200, 201, 202, 1000] {
+            let mut memory = link_memory(&code, permissions);
+            let actual = engine.run(&mut link_cpu(), &mut memory, budget);
+            assert_eq!(
+                outcome(actual, &memory),
+                interpreted(&code, permissions, budget)
+            );
+        }
+        let mut memory = link_memory(&code, permissions);
+        let actual = engine.run(&mut link_cpu(), &mut memory, 1000);
+        assert_eq!(actual.final_state.get(Register::Rax), 40);
+        assert_eq!(actual.final_state.get(Register::Rsp), LINK_STACK_TOP);
+        assert_eq!(actual.instructions_executed, 202);
+    }
+
+    #[test]
+    fn return_stack_prediction_respects_actual_rewritten_stack_target() {
+        // call F; mov eax,1; hlt; mov eax,2; hlt; F: mov qword ptr
+        // [rsp], continuation; ret. The guest changes the return address.
+        let code = [
+            0xE8, 12, 0, 0, 0, 0xB8, 1, 0, 0, 0, 0xF4, 0xB8, 2, 0, 0, 0, 0xF4, 0x48, 0xC7, 0x04,
+            0x24, 5, 0x10, 0, 0, 0xC3,
+        ];
+        let permissions = MemoryPermissions::READ_WRITE_EXECUTE;
+        let mut memory = link_memory(&code, permissions);
+        let mut engine = DbtEngine::new_with_return_stack_prediction(256 * 1024).unwrap();
+        let result = engine.run(&mut link_cpu(), &mut memory, 100);
+        assert_eq!(result.exit_reason, ExitReason::Halt);
+        assert_eq!(result.final_state.get(Register::Rax), 1);
+        let slot = unsafe { &(*engine.block_cache[&ENTRY].links).slots[1] };
+        assert_eq!(slot.rip, ENTRY + 5);
+        assert_ne!(slot.target, 0);
+
+        // Rewrite the callee so its checked RET disagrees with the trained
+        // continuation slot. Source verification must also retire that block.
+        let mut changed = code;
+        changed[21] = 11;
+        memory.write_u8(ENTRY + 21, 11).unwrap();
+        let result = engine.run(&mut link_cpu(), &mut memory, 100);
+        assert_eq!(result.final_state.get(Register::Rax), 2);
+        assert_eq!(
+            outcome(result, &memory),
+            interpreted(&changed, permissions, 100)
+        );
+        assert!(engine.link_metrics.targets_retired > 0);
+        let slot = unsafe { &(*engine.block_cache[&ENTRY].links).slots[1] };
+        assert_eq!(slot.rip, ENTRY + 5);
+    }
+
+    #[test]
+    fn return_stack_prediction_does_not_cross_execution_slices() {
+        // CALL to RET; HLT. The first guest slice executes only the CALL.
+        let code = [0xE8, 1, 0, 0, 0, 0xF4, 0xC3];
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut engine = DbtEngine::new_with_return_stack_prediction(256 * 1024).unwrap();
+        let mut first_memory = link_memory(&code, permissions);
+        let first = engine.run_slice(&mut link_cpu(), &mut first_memory, 1);
+        assert_eq!(first.instructions_executed, 1);
+        assert_eq!(first.final_state.rip, ENTRY + 6);
+        let slot = unsafe { &(*engine.block_cache[&ENTRY].links).slots[1] };
+        assert_eq!(slot.target, 0);
+
+        // A different guest CPU and address space starts at RET, with the
+        // same stack value. It must train its own indirect-site fallback.
+        let mut memory = link_memory(&code, permissions);
+        let mut cpu = CpuState::new(ENTRY + 6, LINK_STACK_TOP - 8);
+        memory.write_u64(LINK_STACK_TOP - 8, ENTRY + 5).unwrap();
+        let second = engine.run(&mut cpu, &mut memory, 32);
+        assert_eq!(second.exit_reason, ExitReason::Halt);
+        assert_eq!(second.instructions_executed, 2);
+        let call_slot = unsafe { &(*engine.block_cache[&ENTRY].links).slots[1] };
+        let ret_slot = unsafe { &(*engine.block_cache[&(ENTRY + 6)].links).slots[0] };
+        assert_eq!(call_slot.target, 0);
+        assert_ne!(ret_slot.target, 0);
+    }
+
+    #[test]
+    fn return_stack_prediction_discards_arena_pointers_during_recycle() {
+        // A chain of 128 distinct nested calls fills the small JIT cache
+        // while the architectural guest call stack is still in use.
+        const FUNCTIONS: usize = 128;
+        let mut code = vec![0xE8, 1, 0, 0, 0, 0xF4];
+        for _ in 1..FUNCTIONS {
+            code.extend_from_slice(&[0xE8, 4, 0, 0, 0, 0x83, 0xC0, 1, 0xC3]);
+        }
+        code.extend_from_slice(&[0x83, 0xC0, 1, 0xC3]);
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut engine = DbtEngine::new_with_return_stack_prediction(16 * 1024).unwrap();
+        engine.set_jit_recycling(true);
+        let mut memory = link_memory(&code, permissions);
+        let actual = engine.run(&mut link_cpu(), &mut memory, 1000);
+        assert_eq!(actual.final_state.get(Register::Rax), FUNCTIONS as u64);
+        assert_eq!(actual.final_state.get(Register::Rsp), LINK_STACK_TOP);
+        assert_eq!(
+            outcome(actual, &memory),
+            interpreted(&code, permissions, 1000)
+        );
+        assert!(engine.jit_recycles() > 0);
+    }
+
+    /// One indirect JMP site alternates two independently encoded target
+    /// blocks, with the target addresses controlling the hash collision case.
+    fn hash_jump_fixture(second: usize, first_increment: u8) -> Vec<u8> {
+        let first = 0x20;
+        let mut code = vec![0xFF, 0xE0]; // jmp rax
+        for (offset, increment, next) in [(first, first_increment, second), (second, 2, first)] {
+            code.resize(offset, 0x90);
+            code.extend_from_slice(&[0x83, 0xC3, increment, 0xB8]); // add ebx, K; mov eax, next
+            code.extend_from_slice(&((ENTRY + next as u64) as u32).to_le_bytes());
+            code.push(0xE9); // jmp entry
+            let relative = -((code.len() + 4) as i32);
+            code.extend_from_slice(&relative.to_le_bytes());
+        }
+        code
+    }
+
+    #[test]
+    fn rip_hash_predictions_follow_verified_noncolliding_targets_and_obey_budgets() {
+        let code = hash_jump_fixture(0x30, 1);
+        assert_ne!(rip_hash_index(ENTRY + 0x20), rip_hash_index(ENTRY + 0x30));
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut initial = link_cpu();
+        initial.set(Register::Rax, ENTRY + 0x20);
+        let mut engine = DbtEngine::new_with_rip_hash_prediction(256 * 1024).unwrap();
+        for budget in [1, 2, 15, 16, 17, 18, 32, 33, 200] {
+            let mut memory = link_memory(&code, permissions);
+            let expected = interpreted_with_cpu(initial.clone(), &code, permissions, budget);
+            let mut cpu = initial.clone();
+            let result = engine.run(&mut cpu, &mut memory, budget);
+            assert_eq!(outcome(result, &memory), expected);
+        }
+        let mut engine = DbtEngine::new_with_rip_hash_prediction(256 * 1024).unwrap();
+        let mut memory = link_memory(&code, permissions);
+        let mut cpu = initial.clone();
+        let result = engine.run(&mut cpu, &mut memory, 200);
+        assert_eq!(result.final_state.get(Register::Rbx), 75);
+        let metrics = engine.rip_hash_metrics;
+        assert!(metrics.followed > 10, "{metrics:?}");
+        assert!(metrics.probes > metrics.followed, "{metrics:?}");
+        assert_eq!(metrics.evictions, 0);
+        eprintln!("noncolliding jump targets: {metrics:?}");
+    }
+
+    #[test]
+    fn rip_hash_predictions_follow_alternating_checked_returns() {
+        // PUSH RAX; RET is an architecturally valid transfer without a CALL
+        // frame, so no return-stack candidate can account for these hits.
+        let mut code = hash_jump_fixture(0x30, 1);
+        code[..2].copy_from_slice(&[0x50, 0xC3]);
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut initial = link_cpu();
+        initial.set(Register::Rax, ENTRY + 0x20);
+        let mut memory = link_memory(&code, permissions);
+        let expected = interpreted_with_cpu(initial.clone(), &code, permissions, 250);
+        let mut engine = DbtEngine::new_with_rip_hash_prediction(256 * 1024).unwrap();
+        let result = engine.run(&mut initial, &mut memory, 250);
+        assert_eq!(result.final_state.get(Register::Rbx), 75);
+        assert_eq!(result.final_state.get(Register::Rsp), LINK_STACK_TOP);
+        assert_eq!(outcome(result, &memory), expected);
+        assert!(engine.rip_hash_metrics.followed > 10);
+        eprintln!("noncolliding return targets: {:?}", engine.rip_hash_metrics);
+    }
+
+    #[test]
+    fn rip_hash_predictions_follow_alternating_checked_indirect_calls() {
+        // mov ecx,20; L: call [rbx]; xor [rbx],16; dec ecx; jnz L; hlt.
+        // Targets discard the architectural return slot and jump directly to
+        // the continuation, so the only dynamic transfer is the checked CALL.
+        let mut code = vec![
+            0xB9, 20, 0, 0, 0, 0xFF, 0x13, 0x48, 0x83, 0x33, 16, 0xFF, 0xC9, 0x75, 0xF6, 0xF4,
+        ];
+        for (offset, increment) in [(0x20, 1), (0x30, 2)] {
+            code.resize(offset, 0x90);
+            code.extend_from_slice(&[0x83, 0xC0, increment, 0x48, 0x83, 0xC4, 8, 0xE9]);
+            let displacement = 7 - (code.len() + 4) as i32;
+            code.extend_from_slice(&displacement.to_le_bytes());
+        }
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut initial = link_cpu();
+        initial.set(Register::Rbx, LINK_DATA);
+        let mut memory = link_memory(&code, permissions);
+        let mut reference = link_memory(&code, permissions);
+        memory.write_u64(LINK_DATA, ENTRY + 0x20).unwrap();
+        reference.write_u64(LINK_DATA, ENTRY + 0x20).unwrap();
+        let expected = crate::cpu::Interpreter::new(initial.clone(), &mut reference, 1000).run();
+        let mut engine = DbtEngine::new_with_rip_hash_prediction(256 * 1024).unwrap();
+        let result = engine.run(&mut initial, &mut memory, 1000);
+        assert_eq!(result.final_state.get(Register::Rax), 30);
+        assert_eq!(result.final_state.get(Register::Rsp), LINK_STACK_TOP);
+        assert_eq!(outcome(result, &memory), outcome(expected, &reference));
+        assert!(engine.rip_hash_metrics.followed > 5);
+        eprintln!("noncolliding call targets: {:?}", engine.rip_hash_metrics);
+    }
+
+    #[test]
+    fn rip_hash_collision_checks_full_guest_rip_and_evicts_safely() {
+        let code = hash_jump_fixture(0x420, 1);
+        assert_eq!(rip_hash_index(ENTRY + 0x20), rip_hash_index(ENTRY + 0x420));
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut initial = link_cpu();
+        initial.set(Register::Rax, ENTRY + 0x20);
+        let mut engine = DbtEngine::new_with_rip_hash_prediction(256 * 1024).unwrap();
+        let mut memory = link_memory(&code, permissions);
+        let mut cpu = initial.clone();
+        let result = engine.run(&mut cpu, &mut memory, 200);
+        assert_eq!(result.final_state.get(Register::Rbx), 75);
+        assert_eq!(
+            outcome(result, &memory),
+            interpreted_with_cpu(initial, &code, permissions, 200)
+        );
+        let metrics = engine.rip_hash_metrics;
+        assert!(metrics.probes > 20 && metrics.evictions > 20, "{metrics:?}");
+        assert_eq!(metrics.followed, 0);
+        eprintln!("colliding jump targets: {metrics:?}");
+    }
+
+    #[test]
+    fn rip_hash_revalidates_changed_guest_code_and_new_address_spaces() {
+        let permissions = MemoryPermissions::READ_WRITE_EXECUTE;
+        let mut initial = link_cpu();
+        initial.set(Register::Rax, ENTRY + 0x20);
+        let mut engine = DbtEngine::new_with_rip_hash_prediction(256 * 1024).unwrap();
+        let mut memory = link_memory(&hash_jump_fixture(0x30, 1), permissions);
+        for (increment, fresh_space) in [(1, false), (7, false), (3, true)] {
+            let code = hash_jump_fixture(0x30, increment);
+            if fresh_space {
+                memory = link_memory(&code, permissions);
+            } else {
+                memory.write_u8(ENTRY + 0x22, increment).unwrap();
+            }
+            let mut cpu = initial.clone();
+            let result = engine.run(&mut cpu, &mut memory, 200);
+            assert_eq!(
+                result.final_state.get(Register::Rbx),
+                25 * (increment as u64 + 2)
+            );
+            assert_eq!(
+                outcome(result, &memory),
+                interpreted_with_cpu(initial.clone(), &code, permissions, 200)
+            );
+        }
+        assert!(engine.link_metrics.targets_retired >= 2);
+        assert!(engine.rip_hash_metrics.followed > 0);
+    }
+
+    #[test]
+    fn rip_hash_drops_verified_targets_after_in_slice_code_write() {
+        // Two alternating targets. B rewrites A's ADD immediate before
+        // jumping back, forcing a new epoch while hash records are live.
+        let mut code = vec![0xFF, 0xE0]; // jmp rax
+        code.resize(0x20, 0x90);
+        code.extend_from_slice(&[0x83, 0xC3, 1, 0xB8]);
+        code.extend_from_slice(&((ENTRY + 0x40) as u32).to_le_bytes());
+        code.push(0xE9);
+        code.extend_from_slice(&(-((code.len() + 4) as i32)).to_le_bytes());
+        code.resize(0x40, 0x90);
+        code.extend_from_slice(&[0xC6, 0x05]); // mov byte ptr [rip+disp],7
+        let displacement = 0x22_i32 - (code.len() as i32 + 5);
+        code.extend_from_slice(&displacement.to_le_bytes());
+        code.push(7);
+        code.push(0xB8);
+        code.extend_from_slice(&((ENTRY + 0x20) as u32).to_le_bytes());
+        code.push(0xE9);
+        code.extend_from_slice(&(-((code.len() + 4) as i32)).to_le_bytes());
+        let permissions = MemoryPermissions::READ_WRITE_EXECUTE;
+        let mut initial = link_cpu();
+        initial.set(Register::Rax, ENTRY + 0x20);
+        let mut engine = DbtEngine::new_with_rip_hash_prediction(256 * 1024).unwrap();
+        let mut memory = link_memory(&code, permissions);
+        let mut cpu = initial.clone();
+        let result = engine.run(&mut cpu, &mut memory, 200);
+        assert_eq!(result.final_state.get(Register::Rbx), 1 + 24 * 7);
+        assert_eq!(memory.read_u8(ENTRY + 0x22).unwrap(), 7);
+        assert_eq!(
+            outcome(result, &memory),
+            interpreted_with_cpu(initial, &code, permissions, 200)
+        );
+        assert!(engine.link_metrics.targets_retired > 0);
+        assert!(engine.link_metrics.epochs > 20);
+    }
+
+    #[test]
+    fn rip_hash_does_not_probe_before_indirect_call_or_return_faults() {
+        // CALL [RBX]; HLT; RET. Train verified targets and call/return slots.
+        let code = [0xFF, 0x13, 0xF4, 0xC3];
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut memory = link_memory(&code, permissions);
+        memory.write_u64(LINK_DATA, ENTRY + 3).unwrap();
+        let mut engine = DbtEngine::new_with_rip_hash_prediction(256 * 1024).unwrap();
+        let mut initial = link_cpu();
+        initial.set(Register::Rbx, LINK_DATA);
+        let mut cpu = initial.clone();
+        let result = engine.run(&mut cpu, &mut memory, 100);
+        assert_eq!(result.exit_reason, ExitReason::Halt);
+        for (rip, rsp, rbx, fault) in [
+            (ENTRY, LINK_STACK_TOP, 0x9000, 0x9000),
+            (
+                ENTRY,
+                LINK_STACK_TOP - 0x1000,
+                LINK_DATA,
+                LINK_STACK_TOP - 0x1008,
+            ),
+            (ENTRY + 3, LINK_STACK_TOP, LINK_DATA, LINK_STACK_TOP),
+        ] {
+            let mut cpu = CpuState::new(rip, rsp);
+            cpu.set(Register::Rbx, rbx);
+            let before = engine.rip_hash_metrics;
+            let result = engine.run(&mut cpu, &mut memory, 100);
+            assert_eq!(
+                result.exit_reason,
+                ExitReason::MemoryFault(MemoryError::UnmappedAddress(fault))
+            );
+            assert_eq!(result.instructions_executed, 0);
+            assert_eq!(cpu.rip, rip);
+            assert_eq!(cpu.get(Register::Rsp), rsp);
+            assert_eq!(engine.rip_hash_metrics.probes, before.probes);
+            assert_eq!(engine.rip_hash_metrics.followed, before.followed);
+        }
+    }
+
+    #[test]
+    fn rip_hash_table_clears_before_arena_recycle_and_respects_linking_mode() {
+        const FUNCTIONS: usize = 128;
+        let mut code = vec![0xE8, 1, 0, 0, 0, 0xF4];
+        for _ in 1..FUNCTIONS {
+            code.extend_from_slice(&[0xE8, 4, 0, 0, 0, 0x83, 0xC0, 1, 0xC3]);
+        }
+        code.extend_from_slice(&[0x83, 0xC0, 1, 0xC3]);
+        let permissions = MemoryPermissions::READ_EXECUTE;
+        let mut engine = DbtEngine::new_with_rip_hash_prediction(16 * 1024).unwrap();
+        engine.set_jit_recycling(true);
+        let mut memory = link_memory(&code, permissions);
+        let result = engine.run(&mut link_cpu(), &mut memory, 1000);
+        assert_eq!(result.final_state.get(Register::Rax), FUNCTIONS as u64);
+        assert_eq!(
+            outcome(result, &memory),
+            interpreted(&code, permissions, 1000)
+        );
+        assert!(engine.jit_recycles() > 0);
+        assert!(engine.rip_hash_metrics.insertions > 100);
+        for (linking, profiling) in [(false, false), (true, true)] {
+            engine.set_block_linking(linking);
+            engine.set_hot_block_profiling(profiling);
+            let before = engine.rip_hash_metrics;
+            let result = engine.run(&mut link_cpu(), &mut memory, 1000);
+            assert_eq!(
+                outcome(result, &memory),
+                interpreted(&code, permissions, 1000)
+            );
+            assert_eq!(engine.rip_hash_metrics, before);
+        }
     }
 
     #[test]
@@ -7193,6 +10436,7 @@ mod tests {
             runs.push(LinkMetrics {
                 links_installed: after.links_installed - before.links_installed,
                 links_followed: after.links_followed - before.links_followed,
+                flag_spills_elided: after.flag_spills_elided - before.flag_spills_elided,
                 link_fallbacks: after.link_fallbacks - before.link_fallbacks,
                 epochs: after.epochs - before.epochs,
                 targets_retired: after.targets_retired - before.targets_retired,

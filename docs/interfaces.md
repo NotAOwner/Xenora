@@ -85,6 +85,109 @@ byte offset and byte length. The backend validates slot zero, little-endian
 range into a Metal buffer. Slot one holds a separate output buffer. The call
 returns owned words after command completion or a stage-specific error.
 
+## Guarded ARM64 floating-point translation
+
+Legacy SSE and SSE2 scalar and 128-bit packed arithmetic, square root,
+minimum/maximum, comparison, binary32/binary64 conversion and signed
+integer-to-float forms have a native-eligible path. Nonalternating FMA3
+scalar and 128-bit packed register forms also use the guarded path. `dbt::is_native` indicates eligibility and
+`dbt::is_guarded_native` identifies forms whose runtime operands determine
+whether the shared semantics is needed. Native execution is bounded to masked
+round-to-nearest-even MXCSR, default host FPCR and finite normal or signed-zero
+active floating-point inputs. Every signed integer input is representable
+as a conversion source. Precision-only results update the guest precision
+flag, and arithmetic preserves the caller's FPSR. Exceptional controls, input classes,
+arithmetic exceptions and inexact results at the tiny/normal boundary use the
+existing shared semantics. Each such execution increments
+`DbtMetrics::interpreter_fallbacks`. The static PE probe reports guarded
+eligibility explicitly. FMA3 memory, 256-bit and alternating-sign forms and
+floating-point-to-integer conversions use shared semantics.
+
+## Indirect branch and return prediction
+
+`DbtEngine::new_with_dynamic_link_prediction` enables a replaceable data-only
+last-target slot per near return and indirect jump or call site.
+`DbtEngine::new_with_return_stack_prediction` additionally enables a bounded
+32-entry stack of call-site continuation slots within each execution slice.
+The architectural target is obtained through the existing checked operand or
+stack access before any prediction. A candidate link must match the target,
+verification epoch and remaining instruction budget. A return-stack mismatch
+clears the stack and checks the indirect site's last-target slot. An
+unavailable or invalid link returns to the existing dispatcher, which can
+train that slot after selecting a verified translation. Stack overflow,
+execution slice boundaries, service/fault stops and arena recycling clear the
+return prediction stack. Cached site slots require epoch revalidation.
+Both constructors are opt-in. The standard constructor uses ordinary linking.
+
+`DbtEngine::new_with_rip_hash_prediction` additionally enables a 64-entry
+RIP hash table within one execution slice. Only dispatcher-selected verified
+full blocks populate the table. A predicted target uses the same key, epoch
+and budget checks before entering its native body. Collisions overwrite a
+single slot. `RipHashMetrics` reports probes, followed links, insertions and
+evictions separately from existing dispatch/link counters.
+
+## ARM64 vector data movement
+
+The native vector permutation path covers decoded immediate shuffles and
+blends, broadcasts, lane duplication, VEX zeroing and 128-bit half insertion,
+extraction and permutation. AArch64 byte-table and lane operations preserve
+source bytes exactly. VEX 256-bit lane-local operations apply their selectors
+to both 128-bit halves, while whole-vector permutations select across both
+halves. The decoder supplies the checked memory footprint and destination
+length. Variable-selector VPERMIL forms continue through shared semantics.
+
+## Register-only ARM64 DBT forwarding
+
+Consecutive native 32- or 64-bit register/immediate ADD, SUB, AND, OR, XOR,
+ADC, SBB, INC and DEC operations can retain up to twelve repeatedly used
+guest general-purpose registers in caller-saved ARM64 registers. Repeated
+writers receive priority, followed by other operands used across multiple
+instructions. A destination becomes resident on its first write; a selected
+read-only operand loads once on first use. Unassigned registers use the
+ordinary state loads and stores. Only dirty resident destinations spill at
+the end of the contiguous admitted run, including the zero-extended upper
+bits of 32-bit writes. The single-destination X11 forwarding path remains
+available for a chain without other repeated operands.
+
+A contiguous run of legacy 128-bit XMM register-only lane-binary integer
+operations with exact native NEON rules maps guest XMM0–15 to caller-saved
+V16–31. Every explicit operand loads on first use and subsequent operations
+read the resident value, including aliases and noncommutative operands.
+The translator stores only dirty lower 128-bit destinations when the run
+ends and preserves all upper YMM halves.
+
+Partial-register operations, other instruction classes, VEX forms, memory
+operands, shared semantics, control transfers and block boundaries end an
+admitted register run. A budget-limited translation follows the same rule
+at its own end. All dirty state is materialized before a helper, possible
+fault, deferred CMP or guest block exit. Register spills preserve host NZCV;
+per-flag liveness and fault retirement follow the existing translation
+contract.
+
+For an immediately following conditional branch, native register-only ADD,
+ADC, SUB, SBB, CMP, INC, DEC, AND, OR, XOR and TEST can supply a directly
+equivalent ARM64 negative, zero, carry or overflow condition. The preceding
+instruction normally materializes every guest flag. Parity, unsigned compound
+conditions after addition, and carry-dependent conditions after INC or DEC
+reload the guest flags. An original CMP/JBE witness saves four ARM64 words
+in the block body. The paired-register spills preserve these host conditions.
+
+A full block ending in non-faulting native CMP and a Jcc with an equivalent
+host condition can defer the CMP flag writeback when a static successor
+appears to begin with a complete flag writer. The original operands stay in
+caller-saved registers through the branch and static link checks. Only the
+metadata of the current RIP-, epoch- and budget-verified target authorizes
+skipping the writeback. The first target instruction must be a non-faulting
+native register/immediate ADD, SUB or CMP that writes all six arithmetic
+flags before reading any. A verified target that needs the flags receives
+all six before entry. Link misses, disabled linking, instruction-budget
+stops and unverified or retired targets reconstruct the CMP flags at the
+original operand width before returning to the dispatcher. Fault guards
+before the CMP retain the preceding architectural flags. The lookahead
+cannot surface a speculative guest fault. `LinkMetrics::flag_spills_elided`
+counts complete CMP writebacks omitted on followed verified edges. Independent
+acceptance and idle-machine workload speed measurements are pending.
+
 ## Persistent ARM64 DBT translation cache
 
 `xenora_loader::dbt_cache` stores bounded ARM64 translations in a caller-owned

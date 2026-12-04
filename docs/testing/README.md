@@ -163,6 +163,17 @@ XENORA_DBT_BENCH_WORKLOAD=fp-loop XENORA_DBT_BENCH_SAMPLES=101 \
   cargo bench --locked -j 4 -p xenora-loader --bench dbt_bench
 ```
 
+The experimental return and indirect prediction can be selected with
+`XENORA_DBT_BENCH_LINKING=predicted`. `predicted-paired` alternates ordinary
+linking with prediction, exporting `.on.json` and `.predicted.json`. Each
+sample still checks the same guest results and instruction count.
+
+The `polymorphic-loop` workload alternates two register-indirect jump
+targets from one site, with 8,005 retired instructions and a final RAX of
+1,500. Select `XENORA_DBT_BENCH_LINKING=hash` to add the bounded RIP hash
+lookup to return prediction, or `hash-paired` to alternate predicted and hash
+modes. The exports report the four RIP hash counters for cold and warm runs.
+
 The `frame-loop` workload runs 60 synthetic CPU frames with 32 indirect
 update calls per frame. Each update performs paired integer arithmetic and
 an exact packed binary32 addition. The gate checks 17,469 retired guest
@@ -172,9 +183,180 @@ average CPU time per synthetic frame (the corresponding median complete
 sample divided by 60, including setup) and dispatcher returns per frame.
 This measures the authored CPU loop without rendering or presentation.
 
+The `compare-loop` workload alternates two static CMP/Jcc successors whose
+first instructions overwrite all six arithmetic flags. The 3,000 iterations
+retire exactly 19,504 instructions and leave RAX at 4,500, RCX and RDX at
+zero, a balanced stack and the final zero/even-parity flags. It isolates
+conditional-edge workloads with the same correctness gate. The report and
+JSON include `flag_spills_elided` for complete CMP flag writebacks avoided
+on verified linked edges.
+
+The `gpr-cache-loop` and `xmm-cache-loop` workloads each perform 2,000
+updates of four dependent accumulators within 1,000 iterations. The scalar
+loop retires 11,006 instructions and checks RAX 2,000, RBX 2,001,000, RDX
+1,335,334,000 and R8 668,668,500,500, with a terminal CMP/Jcc and a balanced
+stack. The packed integer loop retires 10,010 instructions and checks all
+four lanes of XMM0–3 against the same closed-form sums modulo 2^32, the
+read-only all-one vector, RAX, RCX, flags and MXCSR. Each measured sample
+checks the original guest results.
+
 Run the same workload and build configuration on an idle host for a baseline
 and candidate comparison. The fallback count is per fully checked guest run.
 Each workload is an original synthetic PE32+ program; none represents game code.
+
+Native eligibility can be reproduced from the checked-in LLVM instruction
+corpora with:
+
+```sh
+cargo test --locked -j 4 -p xenora-loader --test dbt_native_inventory -- --nocapture
+```
+
+On Apple M1 Max, the eight corpora contain 8,463 decoded fixture rows. At
+`b73c02d12`, 1,494 rows were native-eligible and 142 of the 400 operation
+identifiers had at least one eligible fixture. The expanded translator reports
+3,174 eligible rows and 251 eligible operation identifiers, comprising 123
+identifiers with only eligible observed rows and 128 with mixed eligible and
+shared rows. Of 919 declared form IDs, 441 have an eligible observed row.
+292 rows are eligible for a guarded native route and can use shared semantics
+at runtime. Twenty-two operation identifiers and 37 form IDs lack a row in
+these corpora. These counts describe the observed decoded fixtures, with
+runtime hardware feature detection. They do not establish exhaustive x86
+encoding coverage or zero runtime fallbacks.
+
+Initial local release counter validation used an Apple M1 Max running macOS
+27.2.1 with Rust 1.100.0 (`aarch64-apple-darwin`), three checked samples after
+one warmup per mode, and profiling and validation disabled. The host was
+under concurrent load.
+
+| Checked execution counter | `b73c02d12` benchmark baseline | Expanded translator |
+| --- | ---: | ---: |
+| FP loop fallbacks / 4,007 retired instructions | 2,001 | 0 |
+| Crypto loop fallbacks / 7,009 retired instructions | 3,000 | 0 |
+| Indirect CALL warm dispatches / 15,004 retired instructions | 6,003 | 5 (prediction enabled) |
+| Add-chain cold emitted native bytes / 10,002 retired instructions | 305,168 | 267,672 |
+
+The paired polymorphic jump workload retired 8,005 instructions per run.
+Ordinary return/site prediction needed 1,004 warm dispatches. With the RIP
+hash enabled, it needed six, with 501 hash probes, 499 followed targets, six
+insertions and zero evictions. Both modes produced the exact guest result.
+These local class A synthetic execution counters establish fallback and
+dispatch behavior. An idle-host comparison is required for throughput claims.
+
+Local verification of the expanded translator on this host passed the full
+`cargo test --locked -j 4 -p xenora-loader --no-fail-fast` suite with 2,854
+passes, zero failures and 29 ignored tests. The separate native inventory
+case and all 24 benchmark harness tests passed. Formatting, strict loader
+Clippy and dependency and claims audits passed. The loopback service tests
+ran with local networking available. The 354 test executables in the full
+suite were verified as Mach-O arm64 with `file`, `lipo` and `otool`.
+Independent project acceptance remains pending.
+
+A subsequent release comparison used the benchmark-only revision
+`fe1e759c8` over the frozen loader base `b73c02d12` and the integrated
+translator `7109e0b1b`. Both clean checkouts used 101 measured samples and
+10 warmups per mode, with the same Apple M1 Max, macOS 27.2.1,
+Rust 1.100.0, bench profile, AC power and validation disabled. The one-minute
+host load averages immediately before and after the comparison were 76.20
+and 79.87. The execution gate checked every sample. Seven pairs of JSON
+exports passed the benchmark's metadata comparison.
+
+| Synthetic workload | Baseline warm median µs (IQR) | Candidate warm median µs (IQR) | Baseline / candidate MIPS | Warm fallbacks | Warm dispatches |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| FP loop | 257.916 (35.167) | 51.333 (0.375) | 15.54 / 78.06 | 2,001 / 0 | 1,001 / 3 |
+| Crypto loop | 369.458 (5.500) | 10.375 (0.375) | 18.97 / 675.57 | 3,000 / 0 | 1,001 / 3 |
+| Indirect CALL loop | 357.041 (12.458) | 71.208 (0.875) | 42.02 / 210.71 | 0 / 0 | 6,003 / 5 |
+| CPU frame loop | 614.541 (7.333) | 98.750 (1.083) | 28.43 / 176.90 | 1,921 / 0 | 5,821 / 7 |
+| Add chain | 227.416 (6.250) | 226.584 (12.000) | 43.98 / 44.14 | 0 / 0 | 626 / 626 |
+| Branch loop | 13.542 (0.291) | 12.667 (0.209) | 738.59 / 789.61 | 0 / 0 | 3 / 3 |
+
+The indirect CALL and CPU frame candidates use opt-in prediction; the other
+candidate rows use ordinary linking. The CPU frame loop's warm time averaged
+10.242 µs and 1.646 µs per synthetic frame, including setup. The last checked
+warm run returned to the dispatcher 97.02 and 0.12 times per frame. The
+candidate with ordinary linking returned 3,845 times in the complete run and
+had a warm median of 424.875 µs (IQR 6.917 µs). Cold emitted bytes for the
+add chain were 305,168 and 267,672; for the branch loop they were 728 and
+696. The predicted frame workload emitted 2,492 bytes versus 1,704 in the
+baseline. On the candidate alone, the alternating polymorphic workload's
+warm medians were 60.167 µs (IQR 3.375) for ordinary return/site prediction
+and 7.958 µs (IQR 0.250) with RIP hash prediction; the checked dispatch counts
+remained 1,004 and six respectively.
+
+These are local class A observations from the checked synthetic runs. Heavy
+concurrent load limits elapsed-time conclusions; repeat the timing comparison
+on an idle host. The integrated translator's native loader suite passed
+2,865 tests with zero failures and 29 ignored, including the native inventory
+case. All 26 benchmark harness tests passed. Formatting, strict all-target
+loader Clippy, dependencies, claims and 18 PR-template tests passed. All 355
+loader test executables were inspected with `file`, `lipo` and `otool` and
+were Mach-O arm64. Independent project acceptance remains pending.
+
+The conditional-edge flag optimization was measured separately with the
+same 34 guest bytes at benchmark-only reference `410eca46f` and translator
+`075331fdc`. Three alternating before/after runs each used 101 samples per
+linking mode after 10 warmups, bench profile, AC power and validation off
+on Apple M1 Max with macOS 27.2.1 and Rust 1.100.0. One-minute host load
+averages were 13.48 before and 14.40 after the series. Every sample passed
+its guest-output gate, and all six pairs of JSON exports passed metadata
+comparison.
+
+| Round | Reference warm linked median µs (IQR) | Candidate warm linked median µs (IQR) | Reference / candidate MIPS |
+| --- | ---: | ---: | ---: |
+| 1 | 19.584 (0.375) | 18.292 (0.583) | 995.92 / 1,066.26 |
+| 2 | 19.416 (0.292) | 18.167 (0.292) | 1,004.53 / 1,073.59 |
+| 3 | 19.459 (0.292) | 18.041 (0.292) | 1,002.31 / 1,081.09 |
+
+All three linked runs returned to the dispatcher six times in the warm
+sample, with zero shared-semantics instructions. The candidate omitted
+2,997 complete CMP writebacks in the cold run and 2,998 in the warm run,
+which avoids 17,988 guest arithmetic-flag byte stores per warm run. Linked
+cold emitted code increased from 1,660 to 1,828 bytes; the unlinked control
+emitted 1,660 bytes in both revisions and the candidate recorded zero elided
+writebacks. Experimental native branch publication also passed the gate and
+reported the same elision counts. The reference and candidate warm linked
+median differences were 6.60%, 6.43% and 7.29% lower for the candidate. Cold
+medians varied in both directions. These are local class A synthetic results
+under concurrent host load; idle-host throughput measurements remain pending.
+
+The integrated conditional-edge revision passed 2,873 loader tests with no
+failures and 29 ignored, including eight new flag-liveness regressions. The
+focused DBT suite passed 156 tests with one ignored, and the benchmark
+harness passed all 27 tests. All nine pre-existing release benchmark workloads
+and the new compare loop passed their correctness gates. Native-eligible
+inventory remained at 251 of 400 observed operation identifiers. Formatting,
+strict loader Clippy, dependency and claims audits, and the 18 PR-template
+tests passed. All 355 loader test executables and both benchmark builds
+were verified as Mach-O arm64 with `file`, `lipo` and `otool`.
+Independent project acceptance remains pending.
+
+The expanded register cache was measured at benchmark-only reference
+`8ede6a5f8` and translator `465794f65` on Apple M1 Max, macOS 27.2.1,
+with the optimized bench profile and validation disabled. The benchmark
+sources were byte-identical. Three alternating reference/candidate runs
+used 101 samples per linking mode after 10 warmups. Every sample passed
+the guest-output gate, and all 12 metadata comparisons passed. The GPR
+workload retires 11,006 instructions and the XMM workload retires 10,010.
+
+| Workload / round | Reference warm linked median µs (IQR) | Candidate warm linked median µs (IQR) | Reference / candidate MIPS |
+| --- | ---: | ---: | ---: |
+| GPR 1 | 4.875 (0.251) | 4.084 (0.166) | 2,257.6 / 2,694.9 |
+| GPR 2 | 4.875 (0.292) | 4.125 (0.249) | 2,257.6 / 2,668.1 |
+| GPR 3 | 4.833 (0.250) | 4.125 (0.208) | 2,277.3 / 2,668.1 |
+| XMM 1 | 8.708 (0.208) | 5.209 (0.125) | 1,149.5 / 1,921.7 |
+| XMM 2 | 8.667 (0.167) | 5.250 (0.125) | 1,155.0 / 1,906.7 |
+| XMM 3 | 8.709 (0.208) | 5.208 (0.166) | 1,149.4 / 1,922.0 |
+
+The candidate's linked warm medians were 14.65–16.23% lower for GPR and
+39.43–40.20% lower for XMM. Linked cold emitted code fell from 1,252 to
+1,188 bytes for GPR and from 1,284 to 1,116 bytes for XMM. The GPR and XMM
+warm dispatch counts were unchanged at three and four, respectively, with
+zero shared-semantics instructions. The unlinked controls changed by
+−1.68% to −1.16% for GPR and −0.98% to +0.16% for XMM. These class A
+observations were collected under heavy concurrent host load (one-minute
+load averages around 40–47). Idle-host timing and independent acceptance
+remain pending. All ten earlier benchmark workloads also passed their
+correctness gates on `465794f65`, including predicted and hash-linked
+call, indirect, polymorphic and frame loops.
 
 For import dispatch, run `cargo bench --locked -j 4 -p xenora-loader --bench
 service_dispatch`. On the same host, the synthetic registered import verified
