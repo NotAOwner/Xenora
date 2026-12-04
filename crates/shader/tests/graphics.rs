@@ -177,6 +177,24 @@ fn rejects_invalid_smem_constant_buffer_uses() {
 }
 
 #[test]
+fn compiles_mvp_constant_buffer_vertex_and_sampling_pixel_pipeline() {
+    let vertex = include_bytes!("../../../fixtures/rdna2/x9-mvp-vs.bin");
+    let pixel = include_bytes!("../../../fixtures/rdna2/x9-sample-ps.bin");
+    let compiled = compile_graphics(Gfx1030, vertex, pixel).expect("compile MVP texture pipeline");
+
+    assert_eq!(compiled.graphics_constant_buffer_bytes, [64, 0, 0, 0]);
+    assert!(
+        compiled
+            .msl
+            .contains("constant uint* xenora_cbv0 [[buffer(2)]]"),
+        "{}",
+        compiled.msl
+    );
+    assert!(compiled.ir.contains("load.cbv0.u32 byte 0x3c"));
+    assert!(compiled.ir.contains("sample_lz.2d.f32 tex0, samp0"));
+}
+
+#[test]
 fn links_constant_and_varying_graphics_fixtures() {
     let constant = compile_graphics(Gfx1030, CONSTANT_VS, CONSTANT_PS).unwrap();
     assert!(

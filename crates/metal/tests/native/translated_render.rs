@@ -715,3 +715,136 @@ fn translated_image_sample_lz_pixel_shader_matches_cpu_reference() {
         gpu.device_name()
     );
 }
+
+/// One indexed translated scene with an identity-like exact MVP scale, four
+/// triangles and a persistent depth attachment. The background quad samples
+/// four texture quadrants; the foreground quad is nearer and samples the white
+/// texel everywhere. Positions are binary-exact multiples transformed by an
+/// exact power-of-two matrix, so the expected image and depth are independent
+/// analytic facts rather than outputs copied from the implementation.
+#[test]
+fn translated_indexed_mvp_texture_depth_scene() {
+    let compiled = compile_graphics(
+        Architecture::Gfx1030,
+        include_bytes!("../../../../fixtures/rdna2/x9-mvp-vs.bin"),
+        include_bytes!("../../../../fixtures/rdna2/x9-sample-ps.bin"),
+    )
+    .expect("compile indexed MVP texture graphics fixture");
+    assert_eq!(compiled.graphics_constant_buffer_bytes, [64, 0, 0, 0]);
+
+    let gpu = context();
+    let texels: [u8; 16] = [
+        255, 0, 0, 255, // top-left red
+        0, 255, 0, 255, // top-right green
+        0, 0, 255, 255, // bottom-left blue
+        255, 255, 255, 255, // bottom-right white
+    ];
+    let texture_desc = xenora_metal::texture_pipeline::Rgba8TextureDesc::new(2, 2, 1)
+        .expect("valid texture dimensions");
+    let texture = xenora_metal::texture_pipeline::MetalRgba8Texture::upload(
+        gpu.device(),
+        texture_desc,
+        &[xenora_metal::texture_pipeline::Rgba8MipLevel::new_packed(
+            0, 2, 2, &texels,
+        )],
+    )
+    .expect("upload scene texture");
+    let sampler = xenora_metal::sampler::MetalSampler::new(
+        gpu.device(),
+        xenora_texture::SamplerDesc::nearest_clamp(),
+    )
+    .expect("create nearest clamp sampler");
+
+    // Object-space positions are exactly twice the intended clip positions;
+    // the matrix halves x/y exactly. Vertices 0..3 are the background quad at
+    // z=1/2 and vertices 4..7 are the foreground quad at z=1/4.
+    let positions = [
+        [-2.0, -2.0, 0.5, 1.0],
+        [2.0, -2.0, 0.5, 1.0],
+        [-2.0, 2.0, 0.5, 1.0],
+        [2.0, 2.0, 0.5, 1.0],
+        [-1.0, -1.0, 0.25, 1.0],
+        [1.0, -1.0, 0.25, 1.0],
+        [-1.0, 1.0, 0.25, 1.0],
+        [1.0, 1.0, 0.25, 1.0],
+    ];
+    let mut attributes = [
+        [0.0, 1.0, 0.0, 1.0],
+        [1.0, 1.0, 0.0, 1.0],
+        [0.0, 0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0, 1.0],
+        [0.75, 0.75, 0.0, 1.0],
+        [0.75, 0.75, 0.0, 1.0],
+        [0.75, 0.75, 0.0, 1.0],
+        [0.75, 0.75, 0.0, 1.0],
+    ];
+    // The vertex shader forwards the position input unchanged as parameters in
+    // this ABI only when it is v4-v7; the attributes above are those inputs.
+    // Keep the foreground UV constant at the center of the white texel.
+    attributes[4..].fill([0.75, 0.75, 0.0, 1.0]);
+    let indices = [0_u16, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7];
+    let mut matrix = [0_u8; 256];
+    for (index, value) in [
+        0.5_f32, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    ]
+    .iter()
+    .enumerate()
+    {
+        matrix[index * 4..index * 4 + 4].copy_from_slice(&value.to_le_bytes());
+    }
+
+    let output = gpu
+        .render_translated_indexed(&xenora_metal::TranslatedIndexedScene {
+            source: &compiled.msl,
+            entries: ENTRIES,
+            extent: [8, 8],
+            clear_color: CLEAR,
+            positions: &positions,
+            attributes: &attributes,
+            indices: xenora_metal::IndexBuffer::U16(&indices),
+            start_index: 0,
+            index_count: indices.len(),
+            base_vertex: 0,
+            texture: Some((&texture, &sampler)),
+            vertex_constants: &[xenora_metal::TranslatedConstantBuffer {
+                slot: 0,
+                bytes: &matrix,
+            }],
+            fragment_constants: &[],
+            depth: Some(xenora_metal::TranslatedDepth {
+                clear: 1.0,
+                compare: xenora_metal::DepthCompare::Less,
+                write: true,
+            }),
+        })
+        .expect("render translated indexed MVP texture depth scene");
+
+    let red = [255, 0, 0, 255];
+    let green = [0, 255, 0, 255];
+    let blue = [0, 0, 255, 255];
+    let white = [255, 255, 255, 255];
+    let mut expected = Vec::new();
+    let mut expected_depth = Vec::new();
+    for y in 0..8 {
+        for x in 0..8 {
+            let foreground = (2..=5).contains(&x) && (2..=5).contains(&y);
+            let color = if foreground {
+                white
+            } else if y < 4 {
+                if x < 4 { red } else { green }
+            } else if x < 4 {
+                blue
+            } else {
+                white
+            };
+            expected.extend_from_slice(&color);
+            expected_depth.push(if foreground { 0.25 } else { 0.5 });
+        }
+    }
+    assert_eq!(output.color, expected);
+    assert_eq!(output.depth.as_deref(), Some(expected_depth.as_slice()));
+    println!(
+        "device={} checked 64 colors and 64 depth values from a translated indexed MVP texture scene",
+        gpu.device_name()
+    );
+}
