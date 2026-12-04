@@ -563,6 +563,7 @@ version = "0.1.0"
 dependencies = [
  "xenora-frame",
  "xenora-isa",
+ "xenora-loader",
  "xenora-metal",
  "xenora-ref",
  "xenora-shader",
