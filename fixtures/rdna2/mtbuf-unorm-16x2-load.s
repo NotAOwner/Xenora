@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+.text
+tbuffer_load_format_xy v[4:5], v0, s[0:3], 0 format:[BUF_FMT_16_16_UNORM] idxen
+s_waitcnt vmcnt(0)
+v_mov_b32_e32 v8, 1
+v_lshlrev_b32_e32 v1, v8, v0
+buffer_store_dwordx2 v[4:5], v1, s[4:7], 0 idxen
+s_waitcnt_vscnt null, 0
+s_endpgm

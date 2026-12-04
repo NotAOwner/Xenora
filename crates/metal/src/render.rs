@@ -11,8 +11,8 @@ use objc2_metal::{
     MTLAutoreleasedRenderPipelineReflection, MTLBinding, MTLBindingType, MTLBlendFactor,
     MTLBlendOperation, MTLClearColor, MTLColorWriteMask, MTLCommandBuffer, MTLCommandEncoder,
     MTLCommandQueue, MTLCompareFunction, MTLDepthStencilDescriptor, MTLDepthStencilState,
-    MTLDevice, MTLFunction, MTLIndexType, MTLLoadAction, MTLOrigin, MTLPipelineOption,
-    MTLPixelFormat, MTLPrimitiveType, MTLRegion, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
+    MTLDevice, MTLIndexType, MTLLoadAction, MTLOrigin, MTLPipelineOption, MTLPixelFormat,
+    MTLPrimitiveType, MTLRegion, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
     MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResidencySet, MTLSamplerState,
     MTLShaderValidation, MTLSharedEvent, MTLSize, MTLStorageMode, MTLStoreAction, MTLTexture,
     MTLTextureDescriptor, MTLTextureUsage, MTLViewport,
@@ -24,9 +24,12 @@ use super::{
     ComputeInput, MetalError, NativeCompute, check_command_status, compile_options,
     complete_command, find_function, validate_source,
 };
+use crate::cache_key::{AttachmentKey, BindingLayout, PipelineKey, ShaderIdentity, Specialization};
 
 const MAX_PIXELS: usize = 4096;
 const PIXEL_FORMAT: MTLPixelFormat = MTLPixelFormat::RGBA8Unorm;
+/// The cache-key identifier of an RGBA8 attachment, as graphics passes use.
+const RGBA8_FORMAT_ID: u16 = 1;
 
 /// A GPU timeline on the render device. Signal commands use the render
 /// context's queue; queue waits use a separate Metal command queue.
@@ -445,44 +448,51 @@ impl NativeCompute {
         }
 
         autoreleasepool(|_| {
-            let options = compile_options()?;
-            let library = self.compile_library(source, &options)?;
-            let vertex = find_function(&library, entries[0])?;
-            let fragment = find_function(&library, entries[1])?;
-            let descriptor = MTLRenderPipelineDescriptor::new();
-            descriptor.setVertexFunction(Some(&vertex));
-            descriptor.setFragmentFunction(Some(&fragment));
-            for index in 0..target_count {
-                // SAFETY: target_count is bounded at four contiguous slots.
-                unsafe {
-                    descriptor
-                        .colorAttachments()
-                        .objectAtIndexedSubscript(index)
+            let key = rgba8_pipeline_key(source, entries, target_count, sampled.is_some())?;
+            let pipeline = self.cached_render_pipeline(key, source, entries, || {
+                let options = compile_options()?;
+                let library = self.compile_library(source, &options)?;
+                let vertex = find_function(&library, entries[0])?;
+                let fragment = find_function(&library, entries[1])?;
+                let descriptor = MTLRenderPipelineDescriptor::new();
+                descriptor.setVertexFunction(Some(&vertex));
+                descriptor.setFragmentFunction(Some(&fragment));
+                for index in 0..target_count {
+                    // SAFETY: target_count is bounded at four contiguous slots.
+                    unsafe {
+                        descriptor
+                            .colorAttachments()
+                            .objectAtIndexedSubscript(index)
+                    }
+                    .setPixelFormat(PIXEL_FORMAT);
                 }
-                .setPixelFormat(PIXEL_FORMAT);
-            }
-            let mut reflection: Option<Retained<MTLAutoreleasedRenderPipelineReflection>> = None;
-            let pipeline = self
-                .device
-                .newRenderPipelineStateWithDescriptor_options_reflection_error(
-                    &descriptor,
-                    MTLPipelineOption::BindingInfo,
-                    Some(&mut reflection),
-                )
-                .map_err(|error| {
+                // The key says whether a texture and sampler are bound, so a
+                // cached pipeline has passed this check for the same bindings.
+                let mut reflection: Option<Retained<MTLAutoreleasedRenderPipelineReflection>> =
+                    None;
+                let pipeline = self
+                    .device
+                    .newRenderPipelineStateWithDescriptor_options_reflection_error(
+                        &descriptor,
+                        MTLPipelineOption::BindingInfo,
+                        Some(&mut reflection),
+                    )
+                    .map_err(|error| {
+                        MetalError::new(
+                            "newRenderPipelineStateWithDescriptor",
+                            error.localizedDescription().to_string(),
+                        )
+                    })?;
+                let reflection = reflection.ok_or_else(|| {
                     MetalError::new(
                         "newRenderPipelineStateWithDescriptor",
-                        error.localizedDescription().to_string(),
+                        "pipeline reflection was unavailable",
                     )
                 })?;
-            let reflection = reflection.ok_or_else(|| {
-                MetalError::new(
-                    "newRenderPipelineStateWithDescriptor",
-                    "pipeline reflection was unavailable",
-                )
+                validate_sampled_render_bindings(&reflection, sampled.is_some())?;
+                verify_render_validation(&pipeline)?;
+                Ok(pipeline)
             })?;
-            validate_sampled_render_bindings(&reflection, sampled.is_some())?;
-            verify_render_validation(&pipeline)?;
 
             // SAFETY: The nonzero dimensions are bounded by MAX_PIXELS, and
             // RGBA8Unorm is a renderable format on the selected Apple family.
@@ -846,24 +856,13 @@ impl NativeCompute {
             .transpose()?;
 
         autoreleasepool(|_| {
-            let options = compile_options()?;
-            let library = self.compile_library(DEPTH_SOURCE, &options)?;
-            let vertex = find_function(&library, "depth_vertex")?;
             let depth_format = if pass.clear_depth.is_some() {
                 DEPTH_FORMAT
             } else {
                 MTLPixelFormat::Invalid
             };
-            let flat = self.depth_pipeline(
-                &vertex,
-                &*find_function(&library, "depth_flat")?,
-                depth_format,
-            )?;
-            let textured = self.depth_pipeline(
-                &vertex,
-                &*find_function(&library, "depth_textured")?,
-                depth_format,
-            )?;
+            let flat = self.depth_pipeline("depth_flat", false, depth_format)?;
+            let textured = self.depth_pipeline("depth_textured", true, depth_format)?;
             let color = self.new_target(
                 PIXEL_FORMAT,
                 width,
@@ -1017,22 +1016,46 @@ impl NativeCompute {
         })
     }
 
+    /// The cached pipeline of one fragment stage of [`DEPTH_SOURCE`].
     fn depth_pipeline(
         &self,
-        vertex: &ProtocolObject<dyn MTLFunction>,
-        fragment: &ProtocolObject<dyn MTLFunction>,
+        entry: &str,
+        textured: bool,
         depth_format: MTLPixelFormat,
     ) -> Result<Retained<ProtocolObject<dyn MTLRenderPipelineState>>, MetalError> {
+        let key = fixture_pipeline_key(entry, textured, depth_format == DEPTH_FORMAT, 0)?;
+        self.cached_render_pipeline(key, DEPTH_SOURCE, ["depth_vertex", entry], || {
+            let descriptor = self.fixture_descriptor(entry)?;
+            descriptor.setDepthAttachmentPixelFormat(depth_format);
+            self.build_fixture_pipeline(&descriptor)
+        })
+    }
+
+    /// A descriptor drawing [`DEPTH_SOURCE`] into one RGBA8 attachment.
+    fn fixture_descriptor(
+        &self,
+        entry: &str,
+    ) -> Result<Retained<MTLRenderPipelineDescriptor>, MetalError> {
+        let options = compile_options()?;
+        let library = self.compile_library(DEPTH_SOURCE, &options)?;
+        let vertex = find_function(&library, "depth_vertex")?;
+        let fragment = find_function(&library, entry)?;
         let descriptor = MTLRenderPipelineDescriptor::new();
-        descriptor.setVertexFunction(Some(vertex));
-        descriptor.setFragmentFunction(Some(fragment));
+        descriptor.setVertexFunction(Some(&vertex));
+        descriptor.setFragmentFunction(Some(&fragment));
         // SAFETY: Slot zero is the only color attachment for this pipeline.
         unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) }
             .setPixelFormat(PIXEL_FORMAT);
-        descriptor.setDepthAttachmentPixelFormat(depth_format);
+        Ok(descriptor)
+    }
+
+    fn build_fixture_pipeline(
+        &self,
+        descriptor: &MTLRenderPipelineDescriptor,
+    ) -> Result<Retained<ProtocolObject<dyn MTLRenderPipelineState>>, MetalError> {
         let pipeline = self
             .device
-            .newRenderPipelineStateWithDescriptor_error(&descriptor)
+            .newRenderPipelineStateWithDescriptor_error(descriptor)
             .map_err(|error| {
                 MetalError::new(
                     "newRenderPipelineStateWithDescriptor",
@@ -1235,19 +1258,8 @@ impl NativeCompute {
             .transpose()?;
 
         autoreleasepool(|_| {
-            let options = compile_options()?;
-            let library = self.compile_library(DEPTH_SOURCE, &options)?;
-            let vertex = find_function(&library, "depth_vertex")?;
-            let flat = self.depth_pipeline(
-                &vertex,
-                &*find_function(&library, "depth_flat")?,
-                MTLPixelFormat::Invalid,
-            )?;
-            let textured = self.depth_pipeline(
-                &vertex,
-                &*find_function(&library, "depth_textured")?,
-                MTLPixelFormat::Invalid,
-            )?;
+            let flat = self.depth_pipeline("depth_flat", false, MTLPixelFormat::Invalid)?;
+            let textured = self.depth_pipeline("depth_textured", true, MTLPixelFormat::Invalid)?;
             let color = self.new_target(
                 PIXEL_FORMAT,
                 width,
@@ -1632,14 +1644,10 @@ impl NativeCompute {
         }
 
         autoreleasepool(|_| {
-            let options = compile_options()?;
-            let library = self.compile_library(DEPTH_SOURCE, &options)?;
-            let vertex = find_function(&library, "depth_vertex")?;
-            let fragment = find_function(&library, "depth_flat")?;
             let pipelines = pass
                 .draws
                 .iter()
-                .map(|draw| self.blend_pipeline(&vertex, &fragment, draw))
+                .map(|draw| self.blend_pipeline(draw))
                 .collect::<Result<Vec<_>, _>>()?;
             let color = self.new_target(
                 PIXEL_FORMAT,
@@ -1731,38 +1739,106 @@ impl NativeCompute {
         })
     }
 
+    /// The cached pipeline of one draw's blend equation and write mask.
     fn blend_pipeline(
         &self,
-        vertex: &ProtocolObject<dyn MTLFunction>,
-        fragment: &ProtocolObject<dyn MTLFunction>,
         draw: &BlendDraw,
     ) -> Result<Retained<ProtocolObject<dyn MTLRenderPipelineState>>, MetalError> {
-        let descriptor = MTLRenderPipelineDescriptor::new();
-        descriptor.setVertexFunction(Some(vertex));
-        descriptor.setFragmentFunction(Some(fragment));
-        // SAFETY: Slot zero is the only color attachment for this pipeline.
-        let attachment = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
-        attachment.setPixelFormat(PIXEL_FORMAT);
-        attachment.setWriteMask(draw.write_mask.metal());
-        attachment.setBlendingEnabled(draw.blend.is_some());
-        if let Some(blend) = draw.blend {
-            attachment.setSourceRGBBlendFactor(blend.source_rgb.metal());
-            attachment.setDestinationRGBBlendFactor(blend.destination_rgb.metal());
-            attachment.setRgbBlendOperation(blend.rgb_operation.metal());
-            attachment.setSourceAlphaBlendFactor(blend.source_alpha.metal());
-            attachment.setDestinationAlphaBlendFactor(blend.destination_alpha.metal());
-            attachment.setAlphaBlendOperation(blend.alpha_operation.metal());
-        }
-        let pipeline = self
-            .device
-            .newRenderPipelineStateWithDescriptor_error(&descriptor)
-            .map_err(|error| {
-                MetalError::new(
-                    "newRenderPipelineStateWithDescriptor",
-                    error.localizedDescription().to_string(),
-                )
-            })?;
-        verify_render_validation(&pipeline)?;
-        Ok(pipeline)
+        let key = fixture_pipeline_key("depth_flat", false, false, blend_bits(draw))?;
+        self.cached_render_pipeline(key, DEPTH_SOURCE, ["depth_vertex", "depth_flat"], || {
+            let descriptor = self.fixture_descriptor("depth_flat")?;
+            // SAFETY: Slot zero is the only color attachment for this pipeline.
+            let attachment = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
+            attachment.setWriteMask(draw.write_mask.metal());
+            attachment.setBlendingEnabled(draw.blend.is_some());
+            if let Some(blend) = draw.blend {
+                attachment.setSourceRGBBlendFactor(blend.source_rgb.metal());
+                attachment.setDestinationRGBBlendFactor(blend.destination_rgb.metal());
+                attachment.setRgbBlendOperation(blend.rgb_operation.metal());
+                attachment.setSourceAlphaBlendFactor(blend.source_alpha.metal());
+                attachment.setDestinationAlphaBlendFactor(blend.destination_alpha.metal());
+                attachment.setAlphaBlendOperation(blend.alpha_operation.metal());
+            }
+            self.build_fixture_pipeline(&descriptor)
+        })
     }
+}
+
+/// The key of a translated or hosted RGBA8 triangle pipeline: positions and
+/// colours at vertex buffers 0 and 1, and optionally a texture and sampler.
+fn rgba8_pipeline_key(
+    source: &str,
+    entries: [&str; 2],
+    targets: usize,
+    sampled: bool,
+) -> Result<PipelineKey, MetalError> {
+    let mut fragment = BindingLayout::empty();
+    if sampled {
+        fragment = fragment.with_texture(0)?.with_sampler(0)?;
+    }
+    let mut color_formats = [0_u16; 4];
+    color_formats[..targets].fill(RGBA8_FORMAT_ID);
+    Ok(PipelineKey::render(
+        (
+            ShaderIdentity::new(source, entries[0]),
+            BindingLayout::empty().with_buffer(0)?.with_buffer(1)?,
+        ),
+        (ShaderIdentity::new(source, entries[1]), fragment),
+        Specialization::current(crate::archive::current_shader_validation()),
+        AttachmentKey {
+            color_formats,
+            color_count: targets as u8,
+            depth_format: 0,
+            sample_count: 1,
+            blend: 0,
+        },
+    ))
+}
+
+/// The key of a [`DEPTH_SOURCE`] pipeline.
+fn fixture_pipeline_key(
+    entry: &str,
+    textured: bool,
+    depth: bool,
+    blend: u64,
+) -> Result<PipelineKey, MetalError> {
+    let mut fragment = BindingLayout::empty().with_buffer(0)?;
+    if textured {
+        fragment = fragment.with_texture(0)?;
+    }
+    Ok(PipelineKey::render(
+        (
+            ShaderIdentity::new(DEPTH_SOURCE, "depth_vertex"),
+            BindingLayout::empty().with_buffer(0)?,
+        ),
+        (ShaderIdentity::new(DEPTH_SOURCE, entry), fragment),
+        Specialization::current(crate::archive::current_shader_validation()),
+        AttachmentKey {
+            color_formats: [RGBA8_FORMAT_ID, 0, 0, 0],
+            color_count: 1,
+            depth_format: u16::from(depth),
+            sample_count: 1,
+            blend,
+        },
+    ))
+}
+
+/// An exact, nonzero encoding of a blend draw's attachment state: the write
+/// mask in bits 0 to 3, a set bit 4, then the blend flag and equation.
+fn blend_bits(draw: &BlendDraw) -> u64 {
+    let mut bits = draw.write_mask.metal().0 as u64 | 1 << 4;
+    if let Some(blend) = draw.blend {
+        bits |= 1 << 5;
+        for (shift, value) in [
+            (8, blend.source_rgb.metal().0),
+            (16, blend.destination_rgb.metal().0),
+            (24, blend.rgb_operation.metal().0),
+            (32, blend.source_alpha.metal().0),
+            (40, blend.destination_alpha.metal().0),
+            (48, blend.alpha_operation.metal().0),
+        ] {
+            bits |= (value as u64) << shift;
+        }
+    }
+    bits
 }

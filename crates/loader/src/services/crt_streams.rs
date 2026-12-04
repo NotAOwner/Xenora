@@ -1265,7 +1265,7 @@ impl StandardStreams {
                     Err(errno) => return Ok(Err(Failed(EOF, errno))),
                 };
                 let mut source = Bytes {
-                    bytes,
+                    bytes: &bytes,
                     at: start,
                     text,
                 };
@@ -1881,6 +1881,25 @@ impl StandardStreams {
     /// lookup for the deferred-child plumbing, as `descriptor_kernel_handle`.
     pub(super) fn descriptor_kernel_handle(&self, fd: u32) -> Option<u64> {
         self.opened.descriptor_kernel_handle(fd)
+    }
+
+    /// `_open_osfhandle` for a Winsock socket: the descriptor that takes the
+    /// CRT's ownership of the endpoint. The service layer matches the handle
+    /// against the socket table, which this type cannot see.
+    pub(super) fn open_socket_descriptor(&mut self, socket: u64) -> Result<u32, u32> {
+        self.opened.open_socket_descriptor(socket)
+    }
+
+    /// The socket a descriptor wraps, following duplications. `None` for every
+    /// descriptor that is not a socket.
+    pub(super) fn descriptor_socket(&self, fd: u32) -> Option<u64> {
+        self.opened.descriptor_socket(fd)
+    }
+
+    /// Whether any descriptor still wraps `socket`. The close path destroys
+    /// the endpoint only when this answers false.
+    pub(super) fn socket_is_referenced(&self, socket: u64) -> bool {
+        self.opened.socket_is_referenced(socket)
     }
 
     /// `_open_osfhandle`: the descriptor number wrapping the kernel handle,
@@ -3023,11 +3042,7 @@ impl StandardStreams {
         let path = drive.drive_follow(&path, true).unwrap_or(path);
         let entry = drive.drive_entry(&path);
         let (present, directory, size) = match entry {
-            DriveEntry::File => (
-                true,
-                false,
-                drive.drive_file(&path).map_or(0, |f| f.len() as u64),
-            ),
+            DriveEntry::File => (true, false, drive.drive_file_len(&path).unwrap_or(0)),
             DriveEntry::Directory => (true, true, 0),
             DriveEntry::Link | DriveEntry::Missing { .. } => (false, false, 0),
         };
@@ -3391,7 +3406,10 @@ mod tests {
             .expect("write")
             .expect("no errno");
         assert!(streams.output().is_empty());
-        assert_eq!(drive.drive_file("target"), Some(&b"directredirected"[..]));
+        assert_eq!(
+            drive.drive_file_bytes("target").as_deref(),
+            Some(&b"directredirected"[..])
+        );
         // Restoring the standard wiring - `_dup2` of a saved copy of the
         // standard stream back onto 1 - returns the writes to the capture.
         streams

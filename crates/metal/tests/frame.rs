@@ -14,7 +14,7 @@ use xenora_frame::{
     FilterMode, Format, FrameBackend, FrameError, Op, PipelineDesc, Program, Region, SamplerDesc,
     Scissor, SoftwareBackend, StencilMode, TextureBinding, TextureDesc, VertexStream, Viewport,
 };
-use xenora_metal::{MetalFrameBackend, NativeCompute};
+use xenora_metal::{BindingStats, MetalFrameBackend, NativeCompute};
 
 const TARGET: u64 = 1;
 const IDENTITY: [f32; 16] = [
@@ -883,4 +883,148 @@ fn a_shadow_map_rendered_on_the_gpu_darkens_the_floor() {
         let expected = if index % 128 < 64 { 0.25 } else { 1.0 };
         assert_eq!(*depth, expected, "occluder depth {index}");
     }
+}
+
+fn quadrant(base: &Draw, x: f32, y: f32) -> Draw {
+    let mut call = base.clone();
+    call.viewport = Viewport {
+        x,
+        y,
+        width: 4.0,
+        height: 4.0,
+        min_depth: 0.0,
+        max_depth: 1.0,
+    };
+    call
+}
+
+#[test]
+fn a_draw_re_encodes_only_the_slots_that_changed() {
+    let cover = |colour| {
+        [
+            flat(-1.0, 1.0, colour),
+            flat(3.0, 1.0, colour),
+            flat(-1.0, -3.0, colour),
+        ]
+    };
+    let tinted = |call: &mut Draw, tint: [f32; 4]| {
+        call.pixel_constants = constants(&[tint[0], tint[1], tint[2], tint[3]]);
+    };
+    let base = draw(8, 8, &cover([1.0; 4]));
+    // Only the pixel tint changes, then only the vertex stream.
+    let mut red = quadrant(&base, 0.0, 0.0);
+    tinted(&mut red, [1.0, 0.0, 0.0, 1.0]);
+    let mut green = quadrant(&base, 4.0, 0.0);
+    tinted(&mut green, [0.0, 1.0, 0.0, 1.0]);
+    let mut blue = quadrant(&base, 0.0, 4.0);
+    tinted(&mut blue, [0.0, 0.0, 1.0, 1.0]);
+    let mut black = quadrant(&blue, 4.0, 4.0);
+    black.vertices = stream(&cover([0.0, 0.0, 0.0, 1.0]), 32);
+    let draws = vec![red, green, blue, black];
+
+    let mut native = metal();
+    let actual = render(&mut native, 8, 8, draws.clone());
+    assert_eq!(actual, render(&mut SoftwareBackend::new(), 8, 8, draws));
+    assert_eq!(texel(&actual, 8, 1, 1), [255, 0, 0, 255]);
+    assert_eq!(texel(&actual, 8, 5, 1), [0, 255, 0, 255]);
+    assert_eq!(texel(&actual, 8, 1, 5), [0, 0, 255, 255]);
+    assert_eq!(texel(&actual, 8, 5, 5), [0, 0, 0, 255]);
+    // Five slots for the first draw, then exactly one for each later draw.
+    assert_eq!(
+        native.binding_stats(),
+        BindingStats {
+            encoded: 8,
+            skipped: 12
+        }
+    );
+}
+
+#[test]
+fn unchanged_textures_and_samplers_stay_bound() {
+    let nearest = SamplerDesc::nearest_clamp();
+    let base = textured(8, [0.0, 1.0], 0.0, nearest);
+    let first = quadrant(&base, 0.0, 0.0);
+    let mut tinted = quadrant(&base, 4.0, 0.0);
+    tinted.pixel_constants = constants(&[1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0]);
+    let mut wrapped = quadrant(&base, 0.0, 4.0);
+    wrapped.sampler = Some(SamplerDesc {
+        address_u: AddressMode::Wrap,
+        ..nearest
+    });
+    let mut deeper = quadrant(&wrapped, 4.0, 4.0);
+    deeper.texture = Some(TextureBinding {
+        id: SOURCE,
+        first_level: 1,
+        levels: source_desc().mip_levels - 1,
+    });
+    let draws = vec![first, tinted, wrapped, deeper];
+
+    let run_all = |backend: &mut dyn FrameBackend| {
+        backend
+            .create_texture(SOURCE, source_desc())
+            .expect("source");
+        backend
+            .create_texture(TARGET, target(8, 8))
+            .expect("target");
+        let mut ops = source_uploads();
+        ops.push(Op::RenderPass {
+            color: Some(TARGET),
+            depth: None,
+            draws: draws.clone(),
+        });
+        ops.push(read_target());
+        run(backend, &ops).pop().expect("readback")
+    };
+    let mut native = metal();
+    let actual = run_all(&mut native);
+    assert_eq!(actual, run_all(&mut SoftwareBackend::new()));
+    // Seven slots, then the tint; the tint back and the sampler; the view.
+    assert_eq!(
+        native.binding_stats(),
+        BindingStats {
+            encoded: 11,
+            skipped: 17
+        }
+    );
+}
+
+#[test]
+fn submissions_stay_ordered_on_the_timeline_and_poll_without_blocking() {
+    let mut backend = metal();
+    let (width, height) = (1920, 1080);
+    backend
+        .create_texture(TARGET, target(width, height))
+        .expect("target");
+    let clear = |shade: f32| Op::ClearColor {
+        id: TARGET,
+        color: [shade, 0.0, 0.0, 1.0],
+    };
+    let mut first = backend
+        .submit(&[clear(0.25), read_target()])
+        .expect("first");
+    let mut second = backend
+        .submit(&[clear(0.75), read_target()])
+        .expect("second");
+    // Waiting on the later submission first still sees both in order.
+    let later = second
+        .wait(Duration::from_secs(20))
+        .expect("execution")
+        .expect("complete");
+    let earlier = loop {
+        if let Some(results) = first.wait(Duration::ZERO).expect("execution") {
+            break results;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    for (results, red) in [(&earlier, 64u8), (&later, 191)] {
+        let bytes: &[u8] = (*results[0]).as_ref();
+        assert!(
+            bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|t| *t == [red, 0, 0, 255])
+        );
+    }
+    assert!(first.wait(Duration::ZERO).is_err(), "results once");
 }

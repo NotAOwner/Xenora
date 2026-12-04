@@ -39,6 +39,12 @@ pub(super) const EDEADLOCK: u32 = 36;
 pub(super) const EMFILE: u32 = 24;
 pub(super) const ERANGE: u32 = 34;
 pub(super) const ENOSPC: u32 = 28;
+/// The socket transfer errors the descriptor path can report. The values are
+/// the Microsoft C runtime's, not the host's: `EAGAIN` 11, `EFAULT` 14 and
+/// `EMSGSIZE` 115.
+pub(super) const EAGAIN: u32 = 11;
+pub(super) const EFAULT: u32 = 14;
+pub(super) const EMSGSIZE: u32 = 115;
 
 /// The most streams `fopen` keeps open at once.
 pub(super) const MAX_OPEN_STREAMS: usize = 64;
@@ -207,6 +213,13 @@ enum Descriptor {
     /// A wrapped regular file. Duplicates and spawned children own a
     /// reference to the same handle and share its position in the drive.
     FileHandle(Arc<u64>),
+    /// A Winsock socket wrapped by `_open_osfhandle`. The socket table lives
+    /// on the service state, so this entry records the endpoint only; the
+    /// service layer routes reads, writes and the final close to it. Each
+    /// duplication is another entry for the same socket, and the socket is
+    /// destroyed when the last entry goes, so a `_dup` survives the close of
+    /// the descriptor it came from.
+    Socket(u64),
     /// `_dup` or `_dup2` made it from one of the three standard descriptors:
     /// the state is the standard stream's, which the runtime keeps outside
     /// the table - so the entry only records which one it is a copy of.
@@ -258,6 +271,13 @@ impl FileStreams {
                     Descriptor::Alias(other) => Descriptor::Alias(*other),
                     Descriptor::Handle(handle) => Descriptor::Handle(*handle),
                     Descriptor::FileHandle(handle) => Descriptor::FileHandle(Arc::clone(handle)),
+                    // A socket descriptor does not carry into a spawned
+                    // child. The Winsock table is process state and the
+                    // child starts with an empty one, so copying the entry
+                    // would leave a descriptor naming an endpoint the child
+                    // cannot see. Windows inherits a duplicated handle; this
+                    // machine cannot duplicate the endpoint itself.
+                    Descriptor::Socket(_) => return None,
                     Descriptor::Standard(fd) => Descriptor::Standard(*fd),
                     Descriptor::Owned(stream) => Descriptor::Owned(stream.clone()),
                     Descriptor::Shared(file) => Descriptor::Owned(self.open.get(file)?.clone()),
@@ -532,7 +552,7 @@ impl FileStreams {
         };
         // "All write operations occur at the end of the file."
         if stream.append {
-            stream.position = drive.drive_file(&stream.path).ok_or(EBADF)?.len() as u64;
+            stream.position = drive.drive_file_len(&stream.path).ok_or(EBADF)?;
         }
         let outcome = match drive.drive_write(&stream.path, stream.position, &stored) {
             Some(true) => {
@@ -598,15 +618,17 @@ impl FileStreams {
             stream.error = true;
             return Err(EBADF);
         }
-        let data = drive.drive_file(&stream.path).ok_or(EBADF)?;
-        let mut at = usize::try_from(stream.position).map_or(data.len(), |at| at.min(data.len()));
+        let file_arc = drive.drive_file_arc(&stream.path).ok_or(EBADF)?;
+        let file_data = file_arc.lock().expect("synthetic file");
+        let len = file_data.len();
+        let mut at = stream.position.min(len);
         if limit == 0 {
-            let ended = at == data.len() || (stream.text && data[at] == CTRL_Z);
+            let ended = at == len || (stream.text && file_data.read_byte(at) == Some(CTRL_Z));
             return Ok((!ended).then(Vec::new));
         }
         let mut line = Vec::new();
         while line.len() < limit {
-            let Some(mut byte) = data.get(at).copied() else {
+            let Some(mut byte) = file_data.read_byte(at) else {
                 stream.eof = true;
                 break;
             };
@@ -615,7 +637,7 @@ impl FileStreams {
                     stream.eof = true;
                     break;
                 }
-                if byte == b'\r' && data.get(at + 1) == Some(&b'\n') {
+                if byte == b'\r' && file_data.read_byte(at + 1) == Some(b'\n') {
                     at += 1;
                     byte = b'\n';
                 }
@@ -626,7 +648,7 @@ impl FileStreams {
                 break;
             }
         }
-        stream.position = at as u64;
+        stream.position = at;
         Ok((!line.is_empty()).then_some(line))
     }
 
@@ -646,16 +668,16 @@ impl FileStreams {
     /// is `EINVAL`; one past the end is allowed, and a write there fills the
     /// gap with zeros. A stream whose file was deleted fails with `EBADF`.
     /// The raw file bytes and cursor for a formatted byte read.
-    pub(super) fn reading<'d>(
+    pub(super) fn reading(
         &mut self,
-        drive: &'d ObjectState,
+        drive: &ObjectState,
         file: u64,
-    ) -> Result<(&'d [u8], usize, bool), u32> {
+    ) -> Result<(Vec<u8>, usize, bool), u32> {
         let stream = self.open.get_mut(&file).ok_or(EBADF)?;
         if !stream.readable || !orient(stream, false) {
             return Err(EBADF);
         }
-        let data = drive.drive_file(&stream.path).ok_or(EBADF)?;
+        let data = drive.drive_file_bytes(&stream.path).ok_or(EBADF)?;
         let at = usize::try_from(stream.position).map_or(data.len(), |at| at.min(data.len()));
         Ok((data, at, stream.text))
     }
@@ -681,14 +703,14 @@ impl FileStreams {
         let base = match origin {
             0 => 0,
             1 => stream.position,
-            2 => drive.drive_file(&stream.path).ok_or(EBADF)?.len() as u64,
+            2 => drive.drive_file_len(&stream.path).ok_or(EBADF)?,
             _ => return Err(EINVAL),
         };
         let target = i128::from(base) + i128::from(offset);
         if !(0..=i128::from(i64::MAX)).contains(&target) {
             return Err(EINVAL);
         }
-        drive.drive_file(&stream.path).ok_or(EBADF)?;
+        drive.drive_file_len(&stream.path).ok_or(EBADF)?;
         stream.position = target as u64;
         // A successful seek or fsetpos clears the end-of-file indicator
         // (ISO C 7.21.9.2 and 7.21.9.3) and undoes the pushback, as a seek
@@ -742,30 +764,28 @@ impl FileStreams {
         // The NUL device reads end of file from an empty backing, after any
         // pushed-back bytes exactly as a file does.
         let device = is_nul_path(&stream.path);
-        let data = if device {
-            &[][..]
-        } else {
-            drive.drive_file(&stream.path).ok_or(EBADF)?
-        };
-        let mut at = usize::try_from(stream.position).map_or(data.len(), |at| at.min(data.len()));
-        let start = at;
-        while bytes.len() < limit && at < data.len() {
-            let mut byte = data[at];
-            if stream.text {
-                if byte == CTRL_Z {
-                    break;
+        if !device {
+            let file_arc = drive.drive_file_arc(&stream.path).ok_or(EBADF)?;
+            let file_data = file_arc.lock().expect("synthetic file");
+            let len = file_data.len();
+            let mut at = stream.position.min(len);
+            let start = at;
+            while bytes.len() < limit && at < len {
+                let mut byte = file_data.read_byte(at).unwrap_or(0);
+                if stream.text {
+                    if byte == CTRL_Z {
+                        break;
+                    }
+                    if byte == b'\r' && file_data.read_byte(at + 1) == Some(b'\n') {
+                        at += 1;
+                        byte = b'\n';
+                    }
                 }
-                if byte == b'\r' && data.get(at + 1) == Some(&b'\n') {
-                    at += 1;
-                    byte = b'\n';
-                }
+                at += 1;
+                bytes.push(byte);
             }
-            at += 1;
-            bytes.push(byte);
+            stream.position += at - start;
         }
-        // The position advances by the bytes read, from where it was: a read
-        // past the end reads nothing and leaves it there, as POSIX leaves it.
-        stream.position += (at - start) as u64;
         Ok(bytes)
     }
 
@@ -944,20 +964,10 @@ impl FileStreams {
             Descriptor::Shared(file) => {
                 let stream = self.open.get(file).ok_or(EBADF)?;
                 let _ = stream;
-                return Ok((
-                    drive
-                        .drive_file(&stream.path)
-                        .map_or(0, |data| data.len() as u64),
-                    REGULAR,
-                ));
+                return Ok((drive.drive_file_len(&stream.path).unwrap_or(0), REGULAR));
             }
             Descriptor::Owned(stream) => {
-                return Ok((
-                    drive
-                        .drive_file(&stream.path)
-                        .map_or(0, |data| data.len() as u64),
-                    REGULAR,
-                ));
+                return Ok((drive.drive_file_len(&stream.path).unwrap_or(0), REGULAR));
             }
             Descriptor::Handle(handle) => *handle,
             Descriptor::FileHandle(handle) => **handle,
@@ -965,12 +975,9 @@ impl FileStreams {
         };
         match drive.handles.get(&handle) {
             Some(GuestObject::Pipe { .. }) => Ok((0, FIFO)),
-            Some(GuestObject::File(file)) => Ok((
-                drive
-                    .drive_file(file.path())
-                    .map_or(0, |data| data.len() as u64),
-                REGULAR,
-            )),
+            Some(GuestObject::File(file)) => {
+                Ok((drive.drive_file_len(file.path()).unwrap_or(0), REGULAR))
+            }
             _ => Err(EBADF),
         }
     }
@@ -1270,6 +1277,9 @@ impl FileStreams {
                 if let Some(Descriptor::FileHandle(handle)) = self.descriptors.get(&fd) {
                     return self.insert_descriptor(Descriptor::FileHandle(Arc::clone(handle)));
                 }
+                if let Some(socket) = self.descriptor_socket(fd) {
+                    return self.insert_descriptor(Descriptor::Socket(socket));
+                }
                 self.insert_descriptor(Descriptor::Alias(fd))
             }
         }
@@ -1325,6 +1335,10 @@ impl FileStreams {
         } else if let Some(Descriptor::FileHandle(handle)) = self.descriptors.get(&fd) {
             self.descriptors
                 .insert(target, Descriptor::FileHandle(Arc::clone(handle)));
+        } else if let Some(socket) = self.descriptor_socket(fd) {
+            // A duplication of a socket wraps the same endpoint; the last
+            // descriptor to close is the one that destroys it.
+            self.descriptors.insert(target, Descriptor::Socket(socket));
         } else if self.descriptors.contains_key(&fd) {
             self.descriptors.insert(target, Descriptor::Alias(fd));
         } else {
@@ -1428,8 +1442,8 @@ impl FileStreams {
             locks: Vec::new(),
             pipe: None,
         };
-        if append && let Some(data) = drive.drive_file(&stream.path) {
-            stream.position = data.len() as u64;
+        if append && let Some(len) = drive.drive_file_len(&stream.path) {
+            stream.position = len;
         }
         self.insert_descriptor(Descriptor::Owned(stream))
     }
@@ -1455,31 +1469,29 @@ impl FileStreams {
             return Err(EBADF);
         }
         let position_path = stream.path.clone();
-        let data = if is_nul_path(&position_path) {
-            &[][..]
-        } else {
-            drive.drive_file(&position_path).ok_or(EBADF)?
-        };
-        let mut at = usize::try_from(stream.position).map_or(data.len(), |at| at.min(data.len()));
-        let start = at;
         let mut bytes = Vec::new();
-        while bytes.len() < limit && at < data.len() {
-            let mut byte = data[at];
-            if stream.text {
-                if byte == CTRL_Z {
-                    break;
+        if !is_nul_path(&position_path) {
+            let file_arc = drive.drive_file_arc(&position_path).ok_or(EBADF)?;
+            let file_data = file_arc.lock().expect("synthetic file");
+            let len = file_data.len();
+            let mut at = stream.position.min(len);
+            let start = at;
+            while bytes.len() < limit && at < len {
+                let mut byte = file_data.read_byte(at).unwrap_or(0);
+                if stream.text {
+                    if byte == CTRL_Z {
+                        break;
+                    }
+                    if byte == b'\r' && file_data.read_byte(at + 1) == Some(b'\n') {
+                        at += 1;
+                        byte = b'\n';
+                    }
                 }
-                if byte == b'\r' && data.get(at + 1) == Some(&b'\n') {
-                    at += 1;
-                    byte = b'\n';
-                }
+                at += 1;
+                bytes.push(byte);
             }
-            at += 1;
-            bytes.push(byte);
+            stream.position += at - start;
         }
-        // The position advances by the bytes read, from where it was: a read
-        // past the end reads nothing and leaves it there, as POSIX leaves it.
-        stream.position += (at - start) as u64;
         Ok(bytes)
     }
 
@@ -1520,7 +1532,7 @@ impl FileStreams {
             stored.extend_from_slice(bytes);
         }
         let position = if stream.append {
-            drive.drive_file(&path).map(|data| data.len() as u64)
+            drive.drive_file_len(&path)
         } else {
             Some(stream.position)
         };
@@ -1595,14 +1607,14 @@ impl FileStreams {
         let base = match origin {
             0 => 0,
             1 => stream.position,
-            2 => drive.drive_file(&path).ok_or(EBADF)?.len() as u64,
+            2 => drive.drive_file_len(&path).ok_or(EBADF)?,
             _ => return Err(EINVAL),
         };
         let target = i128::from(base) + i128::from(offset);
         if !(0..=i128::from(i32::MAX)).contains(&target) {
             return Err(EINVAL);
         }
-        drive.drive_file(&stream.path).ok_or(EBADF)?;
+        drive.drive_file_len(&stream.path).ok_or(EBADF)?;
         stream.position = target as u64;
         self.sync_osfhandle_position(drive, fd, target as u64);
         Ok(target as i64)
@@ -1637,14 +1649,14 @@ impl FileStreams {
         let base = match origin {
             0 => 0,
             1 => stream.position,
-            2 => drive.drive_file(&path).ok_or(EBADF)?.len() as u64,
+            2 => drive.drive_file_len(&path).ok_or(EBADF)?,
             _ => return Err(EINVAL),
         };
         let target = i128::from(base) + i128::from(offset);
         if !(0..=i128::from(i64::MAX)).contains(&target) {
             return Err(EINVAL);
         }
-        drive.drive_file(&stream.path).ok_or(EBADF)?;
+        drive.drive_file_len(&stream.path).ok_or(EBADF)?;
         stream.position = target as u64;
         self.sync_osfhandle_position(drive, fd, target as u64);
         Ok(target as i64)
@@ -1700,6 +1712,38 @@ impl FileStreams {
         self.insert_descriptor(descriptor)
     }
 
+    /// `_open_osfhandle` for a Winsock socket. The caller has already matched
+    /// the handle against the socket table, which this table cannot see; the
+    /// entry it records takes the CRT's ownership of the endpoint exactly as
+    /// a pipe entry does.
+    pub(super) fn open_socket_descriptor(&mut self, socket: u64) -> Result<u32, u32> {
+        self.insert_descriptor(Descriptor::Socket(socket))
+    }
+
+    /// The socket a descriptor wraps, following duplications. `None` for every
+    /// descriptor that is not a socket, which keeps the Win32 handle and file
+    /// streams on their existing paths.
+    pub(super) fn descriptor_socket(&self, fd: u32) -> Option<u64> {
+        let mut at = fd;
+        for _ in 0..MAX_DESCRIPTORS {
+            match self.descriptors.get(&at)? {
+                Descriptor::Alias(next) => at = *next,
+                Descriptor::Socket(socket) => return Some(*socket),
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// Whether any descriptor still wraps `socket`. The CRT close path asks
+    /// this after removing one entry: only the last reference destroys the
+    /// socket, so a duplication keeps it alive.
+    pub(super) fn socket_is_referenced(&self, socket: u64) -> bool {
+        self.descriptors
+            .keys()
+            .any(|fd| self.descriptor_socket(*fd) == Some(socket))
+    }
+
     /// `_get_osfhandle`: the kernel handle a descriptor wraps. One made by
     /// `_open_osfhandle` answers the handle it took ownership of. One the
     /// CRT opened itself synthesizes the kernel file object the real CRT
@@ -1718,6 +1762,9 @@ impl FileStreams {
         match self.descriptors.get(&fd) {
             Some(Descriptor::Handle(handle)) => return Ok(*handle),
             Some(Descriptor::FileHandle(handle)) => return Ok(**handle),
+            // A socket descriptor answers the SOCKET it wraps, exactly the
+            // inverse of `_open_osfhandle`: the Winsock verbs accept it again.
+            Some(Descriptor::Socket(socket)) => return Ok(*socket),
             Some(Descriptor::Owned(_) | Descriptor::Shared(_)) => {}
             _ => return Err(EBADF),
         }
@@ -1816,6 +1863,9 @@ impl FileStreams {
             // The copy alone closes: the standard stream is not the
             // table's to destroy.
             Some(Descriptor::Standard(_)) => true,
+            // The service layer closes the socket once the last descriptor
+            // of it is gone; removing this entry is all this table owns.
+            Some(Descriptor::Socket(_)) => true,
             Some(Descriptor::Shared(file)) => {
                 if let Some(stream) = self.open.remove(&file)
                     && let Some(backing) = &stream.pipe
@@ -1881,22 +1931,24 @@ impl FileStreams {
         if !orient(stream, false) {
             return Err(EBADF);
         }
-        let data = drive.drive_file(&stream.path).ok_or(EBADF)?;
-        let mut at = usize::try_from(stream.position).map_or(data.len(), |at| at.min(data.len()));
-        let ended = at == data.len() || (stream.text && data[at] == CTRL_Z);
+        let file_arc = drive.drive_file_arc(&stream.path).ok_or(EBADF)?;
+        let file_data = file_arc.lock().expect("synthetic file");
+        let len = file_data.len();
+        let mut at = stream.position.min(len);
+        let ended = at == len || (stream.text && file_data.read_byte(at) == Some(CTRL_Z));
         if limit == 0 {
             // No room to read a character: an empty line unless the stream
             // has ended.
             return Ok((!ended).then(Vec::new));
         }
         let mut line = Vec::new();
-        while line.len() < limit && at < data.len() {
-            let mut byte = data[at];
+        while line.len() < limit && at < len {
+            let mut byte = file_data.read_byte(at).unwrap_or(0);
             if stream.text {
                 if byte == CTRL_Z {
                     break;
                 }
-                if byte == b'\r' && data.get(at + 1) == Some(&b'\n') {
+                if byte == b'\r' && file_data.read_byte(at + 1) == Some(b'\n') {
                     at += 1;
                     byte = b'\n';
                 }
@@ -1909,7 +1961,7 @@ impl FileStreams {
         }
         // The position advances by the bytes read, from where it was: a read
         // past the end reads nothing and leaves it there, as POSIX leaves it.
-        stream.position = at as u64;
+        stream.position = at;
         if line.is_empty() {
             // End of file: the indicator is set, as ISO C says of the read
             // functions.
@@ -1960,11 +2012,13 @@ fn handle_read(drive: &super::ObjectState, handle: u64, limit: usize) -> Result<
             if file.access & FILE_READ == 0 {
                 return Err(EACCES);
             }
-            let data = drive.drive_file(file.path()).ok_or(EBADF)?;
+            let file_arc = drive.drive_file_arc(file.path()).ok_or(EBADF)?;
+            let file_data = file_arc.lock().expect("synthetic file");
             let position = file.position().load(Ordering::Relaxed);
-            let at = usize::try_from(position).map_or(data.len(), |at| at.min(data.len()));
-            let taken = limit.min(data.len() - at);
-            let bytes = data[at..at + taken].to_vec();
+            let available = file_data.len().saturating_sub(position);
+            let taken = usize::try_from(available).unwrap_or(usize::MAX).min(limit);
+            let mut bytes = vec![0; taken];
+            file_data.read_at(position, &mut bytes);
             file.position()
                 .store(position + taken as u64, Ordering::Relaxed);
             Ok(bytes)
