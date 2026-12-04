@@ -1883,6 +1883,25 @@ impl StandardStreams {
         self.opened.descriptor_kernel_handle(fd)
     }
 
+    /// `_open_osfhandle` for a Winsock socket: the descriptor that takes the
+    /// CRT's ownership of the endpoint. The service layer matches the handle
+    /// against the socket table, which this type cannot see.
+    pub(super) fn open_socket_descriptor(&mut self, socket: u64) -> Result<u32, u32> {
+        self.opened.open_socket_descriptor(socket)
+    }
+
+    /// The socket a descriptor wraps, following duplications. `None` for every
+    /// descriptor that is not a socket.
+    pub(super) fn descriptor_socket(&self, fd: u32) -> Option<u64> {
+        self.opened.descriptor_socket(fd)
+    }
+
+    /// Whether any descriptor still wraps `socket`. The close path destroys
+    /// the endpoint only when this answers false.
+    pub(super) fn socket_is_referenced(&self, socket: u64) -> bool {
+        self.opened.socket_is_referenced(socket)
+    }
+
     /// `_open_osfhandle`: the descriptor number wrapping the kernel handle,
     /// which the CRT takes ownership of. -1 with `EBADF` for a handle that
     /// is no kernel pipe end — the only object this interop knows.

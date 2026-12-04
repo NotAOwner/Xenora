@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 const MODULE: &str = "ws2_32.dll";
 const VERSION: u16 = 0x0202;
 const WSADATA_SIZE: usize = 408;
-const MAX_DATAGRAM: usize = 65_507;
+pub(super) const MAX_DATAGRAM: usize = 65_507;
 const MAX_PENDING_DATAGRAMS: usize = 16;
 const STREAM_WINDOW: usize = 65_536;
 const MAX_WSABUF_COUNT: u32 = 64;
@@ -95,6 +95,33 @@ struct Socket {
     events_occurred: u32,
 }
 
+/// The C runtime `errno` the descriptor path reports for a Winsock failure.
+/// The values are the Microsoft CRT's, not the host's: a socket descriptor
+/// preserves the error class the equivalent `recv`/`send` would have set as a
+/// Winsock error, and a class this runtime has no distinct documented code for
+/// reports `EINVAL` rather than a fabricated one.
+pub(super) fn crt_errno(error: u32) -> u32 {
+    use super::crt_files::{EAGAIN, EBADF, EFAULT, EINVAL, EMSGSIZE, EPIPE};
+    match error {
+        WSAEWOULDBLOCK => EAGAIN,
+        WSAEFAULT => EFAULT,
+        WSAEMSGSIZE => EMSGSIZE,
+        WSAENOTSOCK => EBADF,
+        WSAEINVAL => EINVAL,
+        WSAESHUTDOWN => EPIPE,
+        _ => EINVAL,
+    }
+}
+
+/// Bytes one `recv` or one CRT read took from a socket, and whether this
+/// endpoint truncated a datagram. A truncated message still consumes the
+/// datagram, as `recv` documents, and the caller reports `WSAEMSGSIZE`.
+#[derive(Default)]
+pub(super) struct Received {
+    pub copied: usize,
+    pub truncated: bool,
+}
+
 pub(super) const FD_READ: u32 = 0x01;
 pub(super) const FD_WRITE: u32 = 0x02;
 pub(super) const FD_ACCEPT: u32 = 0x08;
@@ -154,6 +181,159 @@ impl Winsock {
             return Err(WSANOTINITIALISED);
         }
         self.sockets.get(&handle).ok_or(WSAENOTSOCK)
+    }
+
+    /// Whether `handle` names a live socket of this machine and the Winsock
+    /// table is initialised. The CRT interop asks this before it treats a
+    /// handle as one of its own kernel objects, because a socket may share a
+    /// numeric value with nothing else the CRT knows.
+    pub(super) fn is_socket(&self, handle: u64) -> bool {
+        self.refs != 0 && self.sockets.contains_key(&handle)
+    }
+
+    /// Whether the socket is a byte stream rather than a datagram endpoint.
+    /// The CRT write path needs it to choose between chunked transfer and a
+    /// single datagram, which must never be split.
+    pub(super) fn is_stream_socket(&self, handle: u64) -> Result<bool, u32> {
+        Ok(self.socket(handle)?.stream)
+    }
+
+    /// `closesocket`: remove the endpoint, give its paired stream the orderly
+    /// end-of-file and signal the peer's event selection. Shared by the
+    /// Winsock service and the CRT descriptor close, so a socket wrapped by
+    /// `_open_osfhandle` is destroyed exactly once, by whichever layer owns
+    /// the last reference.
+    pub(super) fn close_socket(
+        &mut self,
+        state: &Arc<ServicesState>,
+        handle: u64,
+    ) -> Result<(), u32> {
+        if self.refs == 0 {
+            return Err(WSANOTINITIALISED);
+        }
+        let Some(removed) = self.sockets.remove(&handle) else {
+            return Err(WSAENOTSOCK);
+        };
+        if let Some(peer) = removed.stream_peer {
+            if let Some(endpoint) = self.sockets.get_mut(&peer) {
+                endpoint.stream_eof = true;
+                endpoint.stream_peer = None;
+            }
+            fire_event(state, self, peer, FD_CLOSE);
+        }
+        state.winsock_changed.notify_all();
+        Ok(())
+    }
+
+    /// `send` without the guest-memory decode: the bytes are already read.
+    /// A stream socket appends to the paired endpoint inside the flow-control
+    /// window and answers the accepted length, which may be short. A datagram
+    /// socket queues one message and answers the full length.
+    pub(super) fn send_bytes(
+        &mut self,
+        state: &Arc<ServicesState>,
+        handle: u64,
+        data: &[u8],
+    ) -> Result<usize, u32> {
+        let (stream, shutdown_send, peer_port, source_port) = {
+            let socket = self.socket(handle)?;
+            (
+                socket.stream,
+                socket.shutdown_send,
+                socket.peer,
+                socket.port,
+            )
+        };
+        if shutdown_send {
+            return Err(WSAESHUTDOWN);
+        }
+        if stream {
+            let peer = {
+                let socket = self.socket(handle)?;
+                socket.stream_peer.ok_or(WSAENOTCONN)?
+            };
+            let Some(target) = self.sockets.get_mut(&peer) else {
+                return Err(WSAECONNREFUSED);
+            };
+            let room = STREAM_WINDOW.saturating_sub(target.stream_read.len());
+            let accepted = room.min(data.len());
+            target.stream_read.extend(data[..accepted].iter().copied());
+            if accepted != 0 {
+                fire_event(state, self, peer, FD_READ);
+                state.winsock_changed.notify_all();
+            }
+            return Ok(accepted);
+        }
+        let peer = peer_port.ok_or(WSAENOTCONN)?;
+        let source = source_port.expect("connected socket is bound");
+        if data.len() > MAX_DATAGRAM {
+            return Err(WSAEMSGSIZE);
+        }
+        queue_loopback_datagram(state, self, source, peer, data.to_vec())?;
+        Ok(data.len())
+    }
+
+    /// `recv` into a guest buffer. A stream answers the bytes queued, zero at
+    /// the peer's orderly close, or `WSAEWOULDBLOCK` when the machine has
+    /// nothing yet. A datagram answers one message and reports whether this
+    /// endpoint truncated it.
+    ///
+    /// The guest destination is written before a datagram is consumed, so a
+    /// buffer the guest cannot write consumes nothing and reports `WSAEFAULT`,
+    /// exactly the `recv` contract: a failed copy is not a received message.
+    pub(super) fn receive_bytes(
+        &mut self,
+        state: &Arc<ServicesState>,
+        handle: u64,
+        memory: &mut GuestMemory,
+        buffer: u64,
+        limit: usize,
+    ) -> Result<Received, u32> {
+        let (stream, bound, shutdown_receive) = {
+            let socket = self.socket(handle)?;
+            (
+                socket.stream,
+                socket.port.is_some(),
+                socket.shutdown_receive,
+            )
+        };
+        if !bound {
+            return Err(WSAEINVAL);
+        }
+        if shutdown_receive {
+            return Err(WSAESHUTDOWN);
+        }
+        if stream {
+            let socket = self.sockets.get_mut(&handle).expect("validated socket");
+            if socket.stream_read.is_empty() {
+                if socket.stream_eof {
+                    return Ok(Received::default());
+                }
+                return Err(WSAEWOULDBLOCK);
+            }
+            let copied = limit.min(socket.stream_read.len());
+            let data: Vec<u8> = socket.stream_read.drain(..copied).collect();
+            if copied != 0 {
+                memory.write_bytes(buffer, &data).map_err(|_| WSAEFAULT)?;
+            }
+            state.winsock_changed.notify_all();
+            return Ok(Received {
+                copied,
+                truncated: false,
+            });
+        }
+        let socket = self.sockets.get_mut(&handle).expect("validated socket");
+        let (_, data) = socket.pending.front().ok_or(WSAEWOULDBLOCK)?;
+        let copied = limit.min(data.len());
+        if copied != 0 {
+            memory
+                .write_bytes(buffer, &data[..copied])
+                .map_err(|_| WSAEFAULT)?;
+        }
+        let truncated = copied < data.len();
+        socket.pending.pop_front();
+        state.winsock_changed.notify_all();
+        Ok(Received { copied, truncated })
     }
 
     fn port(&self, requested: u16) -> Result<u16, u32> {
@@ -421,23 +601,10 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
     let close = Arc::clone(state);
     registry.register(MODULE, "closesocket", move |args, cpu, _| {
         let mut net = close.winsock.lock().expect("guest Winsock state");
-        if net.refs == 0 {
-            return close.fail(cpu.gs_base, WSANOTINITIALISED, SOCKET_ERROR);
+        match net.close_socket(&close, args.rcx) {
+            Ok(()) => Ok(0),
+            Err(error) => close.fail(cpu.gs_base, error, SOCKET_ERROR),
         }
-        let Some(removed) = net.sockets.remove(&args.rcx) else {
-            return close.fail(cpu.gs_base, WSAENOTSOCK, SOCKET_ERROR);
-        };
-        if let Some(peer) = removed.stream_peer
-            && let Some(endpoint) = net.sockets.get_mut(&peer)
-        {
-            endpoint.stream_eof = true;
-            endpoint.stream_peer = None;
-        }
-        if let Some(peer) = removed.stream_peer {
-            fire_event(&close, &mut net, peer, FD_CLOSE);
-        }
-        close.winsock_changed.notify_all();
-        Ok(0)
     });
 
     register_address_conversion(registry, state);
@@ -880,45 +1047,22 @@ fn register_loopback(registry: &mut ImportRegistry, state: &Arc<ServicesState>) 
         move |args, cpu, memory| {
             let mut net = send.winsock.lock().expect("guest Winsock state");
             let result = (|| {
-                let socket = net.socket(args.rcx)?;
-                if socket.shutdown_send {
-                    return Err(WSAESHUTDOWN);
-                }
-                if socket.stream {
-                    // Byte stream: bytes append to the paired endpoint's
-                    // fifo within the flow-control window, no boundaries.
-                    let peer_handle = socket.stream_peer.ok_or(WSAENOTCONN)?;
-                    let length = args.r8 as i32;
-                    if length < 0 || args.r9 as u32 != 0 {
-                        return Err(WSAEINVAL);
-                    }
-                    let length = length as usize;
-                    let mut data = vec![0; length];
-                    if length != 0 {
-                        memory
-                            .read_bytes(args.rdx, &mut data)
-                            .map_err(|_| WSAEFAULT)?;
-                    }
-                    let Some(target) = net.sockets.get_mut(&peer_handle) else {
-                        return Err(WSAECONNREFUSED);
-                    };
-                    let room = STREAM_WINDOW.saturating_sub(target.stream_read.len());
-                    let accepted = room.min(length);
-                    target.stream_read.extend(data[..accepted].iter().copied());
-                    if accepted != 0 {
-                        fire_event(&send, &mut net, peer_handle, FD_READ);
-                        send.winsock_changed.notify_all();
-                    }
-                    return Ok(accepted as u64);
-                }
-                let peer = socket.peer.ok_or(WSAENOTCONN)?;
-                let source = socket.port.expect("connected socket is bound");
                 let length = args.r8 as i32;
                 if length < 0 || args.r9 as u32 != 0 {
                     return Err(WSAEINVAL);
                 }
                 let length = length as usize;
-                if length > MAX_DATAGRAM {
+                // Reject an oversized datagram before materialising it, in the
+                // order the documented `send` contract uses. A stream send has
+                // no message bound and keeps its flow-control answer.
+                let (stream, shutdown_send, connected) = {
+                    let socket = net.socket(args.rcx)?;
+                    (socket.stream, socket.shutdown_send, socket.peer.is_some())
+                };
+                if shutdown_send {
+                    return Err(WSAESHUTDOWN);
+                }
+                if !stream && connected && length > MAX_DATAGRAM {
                     return Err(WSAEMSGSIZE);
                 }
                 let mut data = vec![0; length];
@@ -927,8 +1071,8 @@ fn register_loopback(registry: &mut ImportRegistry, state: &Arc<ServicesState>) 
                         .read_bytes(args.rdx, &mut data)
                         .map_err(|_| WSAEFAULT)?;
                 }
-                queue_loopback_datagram(&send, &mut net, source, peer, data)?;
-                Ok(length as u64)
+                net.send_bytes(&send, args.rcx, &data)
+                    .map(|accepted| accepted as u64)
             })();
             socket_result(&send, cpu.gs_base, result)
         },
@@ -942,48 +1086,16 @@ fn register_loopback(registry: &mut ImportRegistry, state: &Arc<ServicesState>) 
         move |args, cpu, memory| {
             let mut net = recv.winsock.lock().expect("guest Winsock state");
             let result = (|| {
-                if net.socket(args.rcx)?.port.is_none() {
-                    return Err(WSAEINVAL);
-                }
-                if net.socket(args.rcx)?.shutdown_receive {
-                    return Err(WSAESHUTDOWN);
-                }
                 let length = args.r8 as i32;
                 if length < 0 || args.r9 as u32 != 0 {
                     return Err(WSAEINVAL);
                 }
-                if net.socket(args.rcx)?.stream {
-                    let socket = net.sockets.get_mut(&args.rcx).expect("validated socket");
-                    if socket.stream_read.is_empty() {
-                        if socket.stream_eof {
-                            // Orderly shutdown: zero bytes is the eof.
-                            return Ok(0);
-                        }
-                        return Err(WSAEWOULDBLOCK);
-                    }
-                    let copied = (length as usize).min(socket.stream_read.len());
-                    let data: Vec<u8> = socket.stream_read.drain(..copied).collect();
-                    if copied != 0 {
-                        memory.write_bytes(args.rdx, &data).map_err(|_| WSAEFAULT)?;
-                    }
-                    recv.winsock_changed.notify_all();
-                    return Ok(copied as u64);
-                }
-                let socket = net.sockets.get_mut(&args.rcx).expect("validated socket");
-                let (_, data) = socket.pending.front().ok_or(WSAEWOULDBLOCK)?;
-                let copied = (length as usize).min(data.len());
-                if copied != 0 {
-                    memory
-                        .write_bytes(args.rdx, &data[..copied])
-                        .map_err(|_| WSAEFAULT)?;
-                }
-                let truncated = copied < data.len();
-                socket.pending.pop_front();
-                recv.winsock_changed.notify_all();
-                if truncated {
+                let received =
+                    net.receive_bytes(&recv, args.rcx, memory, args.rdx, length as usize)?;
+                if received.truncated {
                     return Err(WSAEMSGSIZE);
                 }
-                Ok(copied as u64)
+                Ok(received.copied as u64)
             })();
             socket_result(&recv, cpu.gs_base, result)
         },

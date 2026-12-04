@@ -4,10 +4,15 @@
 //!
 //! This original middleware core uses an audio sample clock as the master
 //! clock and makes bounded hold/present/drop decisions for timestamped video
-//! frames. It is not a Media Foundation ABI, decoder or renderer integration.
+//! frames. The native module adds a bounded host-only AVFoundation/VideoToolbox
+//! decoder boundary; it is not a Media Foundation ABI, guest ABI or renderer
+//! integration.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 #![deny(missing_docs)]
+
+pub mod native;
+pub mod pcm;
 
 use std::collections::VecDeque;
 use std::fmt;

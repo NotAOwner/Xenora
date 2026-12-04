@@ -1,9 +1,10 @@
 # Deterministic local user profiles
 
 `xenora-profile` is an original host-side fixture model for local user and
-profile state. It is informed only by public Microsoft XUser documentation. It
-is not the guest `xgameruntime` ABI and has no Xbox Live, network, account UI,
-authentication-token, real Microsoft account or privilege capability.
+profile state, plus a persistent local guest profile. It is informed only by
+public Microsoft XUser documentation. It is not the guest `xgameruntime` ABI
+and has no Xbox Live, network, account UI, authentication-token, real Microsoft
+account or privilege capability.
 
 The crate has `#![forbid(unsafe_code)]` and no external dependencies.
 
@@ -54,6 +55,29 @@ expires every derived handle. One directory supports at most 256 live handles;
 closed or dropped handles return their slots. User data is immutable after
 validation, so concurrent queries and duplication are race-free.
 
+## Persistent local guest profile
+
+A `GuestProfileStore` keeps one local guest profile in a dedicated host
+directory. The guest concept follows only the public signed-in-guest
+vocabulary; there is no account association, no sign-in state and no guest ABI.
+A profile is one bounded UTF-8 display name (defaulting to `Guest`) plus typed
+settings and preferences: boolean, `u32`, `u64`, `i64`, UTF-8 text and opaque
+byte arrays. Setting keys use the fixture-key grammar (1 to 64 bytes of ASCII
+letters, digits, `_`, `-`).
+
+Changes accumulate in memory and are published by an explicit `save`: the
+profile is serialized into the original integrity-checked `XNPROF01` format
+(CRC-32 over the version and body), written to a synchronized temporary file
+and renamed over the stored profile, so a failed save leaves the previously
+stored profile intact. Reopening validates the stored bytes and fails closed
+on truncation, foreign magic, checksum mismatch, duplicate keys, invalid keys,
+oversized values or an over-bound file. Stale temporary files from interrupted
+saves are removed on open. Symlinked storage roots, stored files and sibling
+entries are refused.
+
+Bounds: 256 settings per profile, 64 KiB per text or byte-array value, 1 MiB
+serialized profile file. These are Xenora host bounds, not console rules.
+
 ## Explicit unsupported operations
 
 The following operations always fail with `Unsupported` rather than fabricating
@@ -83,4 +107,12 @@ The integration suite covers deterministic defaults, gamertag components,
 exact and short output buffers, malformed fixtures, duplicate keys, duplicate
 handles and comparison, independent expiry, directory expiry, explicit network
 and privilege failure, handle-table exhaustion/reuse and concurrent duplicate
-queries. Evidence is local Apple Silicon host evidence only.
+queries.
+
+The guest-profile suite covers typed round-trip persistence across reopen,
+display-name and setting replacement, key deletion, default state, key, value
+and count bounds enforced before anything is persisted, corrupt fail-closed
+behavior for truncated, foreign-magic and checksum-broken files with the last
+valid snapshot surviving, atomic replacement without leftover temporary files,
+stale temporary cleanup, close expiry and symlinked storage refusal. Evidence
+is local Apple Silicon host evidence only.

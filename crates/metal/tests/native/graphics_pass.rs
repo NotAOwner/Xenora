@@ -340,3 +340,88 @@ fn reflected_used_constant_buffer_must_be_bound() {
         "unexpected error: {error}"
     );
 }
+
+#[test]
+fn repeated_passes_reuse_library_and_pipeline_without_spurious_misses() {
+    let gpu = context();
+    let draws = [GraphicsPassDraw {
+        positions: fullscreen(0.5),
+        depth: DepthState::DISABLED,
+    }];
+    let rgba8 = [GraphicsColorTarget {
+        format: GraphicsColorFormat::Rgba8Unorm,
+        clear: [0.0, 0.0, 0.0, 1.0],
+    }];
+    let rgba16 = [GraphicsColorTarget {
+        format: GraphicsColorFormat::Rgba16Float,
+        clear: [0.0, 0.0, 0.0, 1.0],
+    }];
+
+    let first = native(gpu.render_graphics_pass(&GraphicsPass {
+        source: CLEAR_SOURCE,
+        entries: ["clear_vertex", "clear_fragment"],
+        width: 32,
+        height: 32,
+        color_targets: &rgba8,
+        clear_depth: None,
+        draws: &draws,
+        vertex_constants: &[],
+        fragment_constants: &[],
+    }));
+    let initial = gpu.cache_stats();
+    assert_eq!(initial.library_misses, 1);
+    assert_eq!(initial.render_pipeline_misses, 1);
+
+    // Same shader, sources and attachment formats, but new dimensions: both
+    // caches must hit and the pixels must match exactly.
+    let second = native(gpu.render_graphics_pass(&GraphicsPass {
+        source: CLEAR_SOURCE,
+        entries: ["clear_vertex", "clear_fragment"],
+        width: 16,
+        height: 16,
+        color_targets: &rgba8,
+        clear_depth: None,
+        draws: &draws,
+        vertex_constants: &[],
+        fragment_constants: &[],
+    }));
+    assert_eq!(second.colors[0][..4], first.colors[0][..4]);
+    let repeated = gpu.cache_stats();
+    assert_eq!(repeated.library_misses, 1);
+    assert!(repeated.library_hits >= 1);
+    assert_eq!(repeated.render_pipeline_misses, 1);
+    assert_eq!(repeated.render_pipeline_hits, 1);
+
+    // A different attachment format is a real pipeline change.
+    let _ = native(gpu.render_graphics_pass(&GraphicsPass {
+        source: CLEAR_SOURCE,
+        entries: ["clear_vertex", "clear_fragment"],
+        width: 16,
+        height: 16,
+        color_targets: &rgba16,
+        clear_depth: None,
+        draws: &draws,
+        vertex_constants: &[],
+        fragment_constants: &[],
+    }));
+    let recolored = gpu.cache_stats();
+    assert_eq!(recolored.library_misses, 1);
+    assert_eq!(recolored.render_pipeline_misses, 2);
+    assert_eq!(recolored.render_pipeline_hits, 1);
+
+    // Adding a depth attachment is another deterministic miss.
+    let _ = native(gpu.render_graphics_pass(&GraphicsPass {
+        source: CLEAR_SOURCE,
+        entries: ["clear_vertex", "clear_fragment"],
+        width: 16,
+        height: 16,
+        color_targets: &rgba16,
+        clear_depth: Some(1.0),
+        draws: &draws,
+        vertex_constants: &[],
+        fragment_constants: &[],
+    }));
+    let with_depth = gpu.cache_stats();
+    assert_eq!(with_depth.render_pipeline_misses, 3);
+    assert_eq!(with_depth.render_pipeline_hits, 1);
+}
