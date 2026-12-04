@@ -32,17 +32,20 @@ if that pointer is not writable.
 | Export | Arguments | Effect |
 | --- | --- | --- |
 | `XenoraFrameCreateBuffer` | `device`, `heapType`, `size`, `ppResource` | A zeroed buffer in a `DEFAULT` (1), `UPLOAD` (2) or `READBACK` (3) heap. |
-| `XenoraFrameCreateTexture2D` | `device`, `pDesc`, `ppResource` | A default-heap texture of zero texels. `pDesc` is `{u32 width, u32 height, u32 mipLevels, u32 format, u32 flags, u32 initialState}`; there is one level, `format` is `R8G8B8A8_UNORM` (28) and the only flag is `ALLOW_RENDER_TARGET` (1). |
+| `XenoraFrameCreateTexture2D` | `device`, `pDesc`, `ppResource` | A default-heap texture of zero texels. `pDesc` is `{u32 width, u32 height, u32 mipLevels, u32 format, u32 flags, u32 initialState}`; `mipLevels` is 1 up to the full chain. Colour formats are `R8G8B8A8_UNORM` (28), `B8G8R8A8_UNORM` (87) and `R16G16B16A16_FLOAT` (10); depth formats are `D32_FLOAT` (40) and `D24_UNORM_S8_UINT` (45). The flags are `ALLOW_RENDER_TARGET` (1), for colour formats, and `ALLOW_DEPTH_STENCIL` (2), which depth formats require; depth textures have one level. |
 | `XenoraFrameMap` | `resource`, `ppData` | Writes the guest address of an upload or readback buffer. |
 | `XenoraFrameUnmap` | `resource` | Balances one map. |
 | `XenoraFrameDestroyResource` | `resource` | Releases a resource and its mapped pages. |
 | `XenoraFrameGetMemoryInfo` | `pInfo` | Eight `u64`: upload, readback, default-buffer and texture bytes, their peak sum, the byte budget, live resources, refused creations. |
 | `XenoraFrameGetInfo` | `pInfo` | Eight `u64`: backend (0 reference, 1 Metal), executed lists, render passes, draws, bytes uploaded, bytes read back, pipeline cache hits and misses. |
-| `XenoraFrameCreateDescriptorHeap` | `device`, `type`, `count`, `ppHeap` | A heap of `CBV_SRV_UAV` (0) or `RTV` (2) descriptors, 1 to 256. |
+| `XenoraFrameCreateDescriptorHeap` | `device`, `type`, `count`, `ppHeap` | A heap of `CBV_SRV_UAV` (0), `SAMPLER` (1), `RTV` (2) or `DSV` (3) descriptors, 1 to 256. |
 | `XenoraFrameDestroyDescriptorHeap` | `heap` | Releases a heap. |
 | `XenoraFrameCreateConstantBufferView` | `heap`, `slot`, `resource`, `offset`, `size` | A view of 256 to 4096 bytes of an upload or default buffer. Offset and size are multiples of 256. |
-| `XenoraFrameCreateRenderTargetView` | `heap`, `slot`, `resource` | A view of a render-target texture. |
-| `XenoraFrameCreatePipelineState` | `device`, `pDesc`, `ppState` | `pDesc` is ten `u32`: program, render-target format, then eight zeros. Program 0 is the colour program. |
+| `XenoraFrameCreateRenderTargetView` | `heap`, `slot`, `resource` | A view of level 0 of a render-target texture. |
+| `XenoraFrameCreateDepthStencilView` | `heap`, `slot`, `resource` | A view of a depth-stencil texture. |
+| `XenoraFrameCreateShaderResourceView` | `heap`, `slot`, `resource`, `pDesc` | A view of a texture's mips. `pDesc` is `{u32 format, u32 mostDetailedMip, u32 mipLevels}`; the format is the texture's, or `R32_FLOAT` (41) for a `D32_FLOAT` depth texture, and `mipLevels` `0xffffffff` takes every remaining level. |
+| `XenoraFrameCreateSampler` | `heap`, `slot`, `pDesc` | A sampler from a 52-byte `D3D12_SAMPLER_DESC`. |
+| `XenoraFrameCreatePipelineState` | `device`, `pDesc`, `ppState` | `pDesc` is ten `u32`: program, render-target format (0 for depth only), depth-stencil format (0 for none), depth enable, depth write, `D3D12_COMPARISON_FUNC`, `D3D12_CULL_MODE` (0 is none), front counter-clockwise, stencil mode (0 disabled, 1 replace on pass, 2 test equal) and zero. Without a depth format the depth fields are zero. |
 | `XenoraFrameDestroyPipelineState` | `state` | Releases a pipeline state. |
 | `XenoraFrameCreateCommandList` | `device`, `ppList` | A direct command list, open for recording. |
 | `XenoraFrameCloseCommandList` | `list` | Ends recording. |
@@ -50,36 +53,84 @@ if that pointer is not writable.
 | `XenoraFrameDestroyCommandList` | `list` | Releases a closed list. |
 | `XenoraFrameResourceBarrier` | `list`, `resource`, `before`, `after` | One state transition of a default-heap resource. |
 | `XenoraFrameCopyBufferRegion` | `list`, `dst`, `dstOffset`, `src`, `srcOffset`, `size` | Copies between buffers. Upload buffers are only sources, readback buffers only destinations. |
-| `XenoraFrameCopyBufferToTexture` | `list`, `pFootprint` | Copies a whole texture from a buffer. |
-| `XenoraFrameCopyTextureToBuffer` | `list`, `pFootprint` | Copies a whole texture into a readback buffer. |
-| `XenoraFrameSetRenderTargets` | `list`, `rtvHeap`, `rtvSlot`, `dsvHeap`, `dsvSlot` | Binds one render target. `dsvHeap` must be zero. |
+| `XenoraFrameCopyBufferToTexture` | `list`, `pFootprint` | Copies a whole mip level from a buffer. |
+| `XenoraFrameCopyBufferToTextureRegion` | `list`, `pFootprint`, `pRegion` | Copies a rectangle of a mip level; `pRegion` is `{u32 x, u32 y, u32 width, u32 height}` and the footprint holds that rectangle. |
+| `XenoraFrameCopyTextureToBuffer` | `list`, `pFootprint` | Copies a whole mip level into a readback buffer. |
+| `XenoraFrameSetRenderTargets` | `list`, `rtvHeap`, `rtvSlot`, `dsvHeap`, `dsvSlot` | Binds the targets; a zero heap binds none of that kind, and at least one is given. |
 | `XenoraFrameClearRenderTargetView` | `list`, `rtvHeap`, `rtvSlot`, `pColor` | Fills a target with four floats. |
+| `XenoraFrameClearDepthStencilView` | `list`, `dsvHeap`, `dsvSlot`, `flags`, `depthBits`, `stencil` | Clears depth (flag 1) to the float with bits `depthBits`, and stencil (flag 2). |
+| `XenoraFrameSetStencilRef` | `list`, `reference` | The stencil reference, 0 to 255. |
 | `XenoraFrameSetViewport` | `list`, `pViewport` | Six floats as in `D3D12_VIEWPORT`. |
 | `XenoraFrameSetScissorRect` | `list`, `pRect` | Four `i32` as in `D3D12_RECT`. |
 | `XenoraFrameSetPipelineState` | `list`, `state` | Binds the pipeline state. |
-| `XenoraFrameSetDescriptorHeaps` | `list`, `viewHeap`, `samplerHeap` | Binds the `CBV_SRV_UAV` heap. `samplerHeap` must be zero. |
+| `XenoraFrameSetDescriptorHeaps` | `list`, `viewHeap`, `samplerHeap` | Binds the `CBV_SRV_UAV` heap and, unless zero, the sampler heap. |
 | `XenoraFrameSetGraphicsConstantBuffer` | `list`, `parameter`, `slot` | Root parameter 0 is vertex `b0`, 1 is pixel `b1`; the slot is of the bound heap. |
-| `XenoraFrameSetVertexBuffer` | `list`, `inputSlot`, `resource`, `offset`, `size`, `stride` | Input slot 0. The stride is 32 to 2048 and a multiple of 4. |
+| `XenoraFrameSetGraphicsShaderResource` | `list`, `register`, `slot` | Binds pixel texture `t0` or `t1` to a view of the bound heap. |
+| `XenoraFrameSetGraphicsSampler` | `list`, `register`, `slot` | Binds pixel sampler `s0` to a sampler of the bound sampler heap. |
+| `XenoraFrameSetVertexBuffer` | `list`, `inputSlot`, `resource`, `offset`, `size`, `stride` | Input slot 0 holds vertices and slot 1 instance records. The stride is 32 to 2048 and a multiple of 4. |
 | `XenoraFrameSetIndexBuffer` | `list`, `resource`, `offset`, `size`, `format` | `R16_UINT` (57) or `R32_UINT` (42). |
-| `XenoraFrameDrawInstanced` | `list`, `vertexCount`, `instanceCount`, `startVertex`, `startInstance` | A triangle list. One instance, starting at instance zero. |
-| `XenoraFrameDrawIndexedInstanced` | `list`, `indexCount`, `instanceCount`, `startIndex`, `baseVertex`, `startInstance` | An indexed triangle list, with the same instance limits. |
-| `XenoraFrameExecute` | `queue`, `list` | Executes a closed list and writes the readback buffers before returning. |
+| `XenoraFrameDrawInstanced` | `list`, `vertexCount`, `instanceCount`, `startVertex`, `startInstance` | A triangle list of up to 4096 instances. |
+| `XenoraFrameDrawIndexedInstanced` | `list`, `indexCount`, `instanceCount`, `startIndex`, `baseVertex`, `startInstance` | An indexed triangle list, instanced the same way. |
+| `XenoraFrameExecute` | `queue`, `list` | Executes a closed list and writes the readback buffers before returning. Earlier asynchronous submissions complete first. |
+| `XenoraFrameExecuteAsync` | `queue`, `list`, `fence`, `value` | Submits a closed list without waiting; its completion writes the readback buffers and signals the fence. |
+| `XenoraFrameWaitFence` | `fence`, `value`, `timeoutMs` | Blocks for at most `timeoutMs`, up to 10,000, until the fence reaches `value`; `ERROR_TIMEOUT` otherwise. |
 
-A footprint is `{u64 buffer, u64 offset, u32 rowPitch, u32 mipLevel, u64 texture}`
-with level zero.
+A footprint is `{u64 buffer, u64 offset, u32 rowPitch, u32 mipLevel, u64 texture}`.
 The offset is a multiple of 512 and the row pitch a multiple of 256, as for
 Direct3D 12 placed footprints; the last row needs only its texels.
 
 ## Programs
 
-A vertex is a record of two `float4`: position and attribute. The vertex
-constants (`b0`) hold four matrix rows at byte 0, and the clip position is the
-four dot products of the rows with the position. The pixel constants (`b1`)
-hold a `float4` tint at byte 0.
+A vertex is a record of two `float4`: position and attribute. An instance
+record, from the stream at input slot 1, is a `float4` offset (`xyz`) and scale
+(`w`) followed by a `float4` tint; without a stream the offset is zero, the scale
+and tint one. `SV_InstanceID` counts from zero in every draw, while the record
+fetched is `startInstance` plus it, as in Direct3D.
+
+The vertex constants (`b0`) hold four matrix rows at byte 0, a `float4`
+instance step at byte 64 and four rows of a light matrix at byte 80. With vertex
+position `p`, record `r` and instance identifier `i`, the local position is
+`(p.xyz * r.w + r.xyz + i * step.xyz, p.w)`; the clip and light positions are
+the dot products of the matrix rows with it. The pixel constants (`b1`) hold a
+`float4` tint at byte 0 and a `float4` of sampling parameters at byte 16. Every
+program multiplies its colour by the instance tint and the pixel tint.
 
 | Program | Pixel |
 | --- | --- |
-| 0, colour | The perspective-correct attribute multiplied by the tint. |
+| 0, colour | The perspective-correct attribute. With no render target it renders depth only. |
+| 1, textured | `t0` sampled with `s0` at the attribute's `xy`. A non-negative sampling `x` is an explicit level of detail (`SampleLevel`); a negative one selects the implicit level from screen-space derivatives (`Sample`). |
+| 2, shadowed | As textured, then, if the light position divided by its `w` is inside the light's view and the depth texel of `t1` there is less than its depth minus sampling `y`, the colour is multiplied by sampling `z`. |
+
+## Depth, stencil and formats
+
+The pipeline's formats must be the bound targets'. The depth test compares the
+screen-linear depth with the `D3D12_COMPARISON_FUNC`; the stencil modes are a
+subset of Direct3D 12 stencil state. A draw that writes depth or stencil needs
+`DEPTH_WRITE`; a read-only test also accepts `DEPTH_READ`. Culling follows
+Direct3D's screen winding, clockwise front unless the pipeline says otherwise.
+
+Apple GPUs have no 24-bit depth format, so both backends keep `D24_UNORM_S8_UINT`
+depth as 32-bit float: depth comparisons are more precise than on a 24-bit
+buffer, and the 24-bit value is produced only when the texture is read back, as
+one `u32` with the stencil in the top byte. A `D32_FLOAT` readback is one float
+per texel.
+
+## Textures and samplers
+
+A texture is a mip chain; each level halves the previous one, rounding down, to
+at least one texel. Levels are filled by copies from buffers, either whole or a
+rectangle at a time, so a guest can update a mapped texture incrementally. A
+shader resource view's level 0 is its most detailed mip, and it needs the
+texture in `PIXEL_SHADER_RESOURCE`.
+
+A sampler takes point or linear minification, magnification and mip filters
+(`D3D12_FILTER` bits 0, 2 and 4), the address modes wrap, mirror, clamp, border
+and mirror once on U and V, a level-of-detail range, and the border colours
+transparent black, opaque black or opaque white when an axis reads the border.
+Anisotropy, comparison, reduction filters, LOD bias and other border colours are
+refused. The software reference keeps eight fractional bits of linear and mip
+weights, the minimum Direct3D requires; native results for filtered samples may
+differ from it by one step of 1/255.
 
 ## Heaps and memory
 
@@ -118,6 +169,27 @@ in Direct3D 12. A resource, heap or pipeline state that a recording list names
 cannot be destroyed. A view of a destroyed resource is stale and fails the list
 that uses it. A device cannot be destroyed while any frame object of it exists.
 
+## Asynchronous submission and fences
+
+`XenoraFrameExecuteAsync` plans and submits a list as the synchronous call
+does, so states change and upload buffers are read at submission, and returns
+while the backend may still be working. A submission completes only when it is
+collected: by `XenoraFrameWaitFence`, by `XenoraGetFenceCompletedValue`, which
+collects whatever has finished, by `XenoraQueueSignal` on its queue, which waits
+for the queue's submissions first so that signals stay ordered, or by a later
+synchronous execution. Collection applies the readback writes and then signals
+the fence, in submission order. Because the guest observes completion only
+through these calls, it never sees a readback buffer before the fence value
+that covers it.
+
+Values on one fence may not decrease. At most eight submissions are pending in a
+context; a ninth first collects the finished ones and fails with
+`E_OUTOFMEMORY` if none has. Resources a pending submission uses, its fence and
+its queue cannot be destroyed. A submission that fails in the backend never
+signals. On Metal every command buffer of the frame backend is ordered on one
+shared-event timeline, and fences are Metal shared events when the CLI installs
+them.
+
 ## Backends
 
 Lists execute on the software reference of `xenora-frame` unless a native
@@ -125,13 +197,42 @@ backend is installed. The CLI installs `xenora-metal`'s `MetalFrameBackend`
 when it selects Metal; a context configured for Metal without a native frame
 backend refuses frame work rather than falling back.
 
+## The scene fixture
+
+[`fixtures/pe/frame-scene.c`](../../fixtures/pe/frame-scene.c) is an original
+PE32+ guest, linked against nothing but the two DLL names it imports, that
+renders three animated frames in one command list each: a depth-only pass of
+three indexed, instanced cubes into a 512 by 512 shadow map, a 640 by 360 pass
+with depth where a ground plane samples a mipmapped texture and the shadow map,
+and a composite into a 1280 by 720 target copied to a readback buffer. Camera
+matrices change every frame through constant buffer views, cube positions
+through the instance stream, and the guest rewrites a quadrant of the ground
+texture through its mapped upload buffer. The frames are submitted
+asynchronously and collected with one fence wait. Rebuild or compare the
+checked-in executable with `fixtures/pe/build-frame-scene.sh --check`.
+
+[`crates/loader/tests/guest_frame_scene.rs`](../../crates/loader/tests/guest_frame_scene.rs)
+checks every pixel against a ray caster written from the scene description,
+which shares no code with either rasteriser. A scene pixel is left undecided
+when rays three quarters of a pixel away, or a shadow footprint two shadow-map
+texels wider or narrower, would see something else; fewer than 8 per cent of
+each frame may be undecided and every decided channel must be within 1/255.
+The reference run must be deterministic. On Metal the same checks apply, the
+run must be deterministic, and at most 200 of the 921,600 pixels of a frame may
+differ from the software reference by more than two steps of 1/255: those are
+edge pixels where the two rasterisers decide coverage differently. On an Apple
+M1 Max with Metal API and shader validation, 4.8 to 6.7 per cent of each frame
+was undecided, 0, 4 and 4 pixels of the three frames differed from the software
+reference, and every other pixel was identical.
+
 ## Reproducing
 
 ```sh
 cargo test --locked -p xenora-frame
 cargo test --locked -p xenora-loader --lib frame
 MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-metal --features gpu-tests --test frame -- --test-threads=1
-MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test frame_metal
+MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test frame_metal --test guest_frame_scene -- --nocapture
+cargo bench --locked -p xenora-benchmarks --bench frame_multipass
 ```
 
 The Metal tests require interpolated channels to be within one step of 1/255 of

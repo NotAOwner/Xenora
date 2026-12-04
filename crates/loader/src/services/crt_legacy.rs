@@ -90,6 +90,7 @@ fn wide_reverse_search(
 
 pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
     super::msvc_math::register(registry, state);
+    super::crt_wcstok::register(registry, state);
 
     // The VCRUNTIME byte-string exports use the UCRT search contracts.
     // These aliases are installed after the CRT utility registrations.

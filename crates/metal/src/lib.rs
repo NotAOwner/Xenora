@@ -19,12 +19,19 @@ pub mod texture_detile;
 
 pub mod texture_pipeline;
 
+pub mod cache_key;
+
+pub use cache_key::{
+    AttachmentKey, BindingKind, BindingLayout, BindingTable, FastHasher, MAX_BINDING_SLOTS,
+    PipelineKey, ShaderIdentity, Specialization, fast_hash,
+};
+
 pub use compute::{
     BlendDraw, BlendFactor, BlendOperation, BlendPass, BlendState, ColorWriteMask,
     ConstantBufferBinding, DepthCompare, DepthDraw, DepthFill, DepthOutput, DepthPass, DepthState,
     GraphicsColorFormat, GraphicsColorTarget, GraphicsPass, GraphicsPassDraw, GraphicsPassOutput,
     GuestBuffer, GuestBufferView, IndexBuffer, IndexedDraw, IndexedPass, MetalError, NativeCompute,
-    RunProfile, Submission, SubmissionGate,
+    PipelineCacheStats, RunProfile, Submission, SubmissionGate, validate_msl_source,
 };
 
 #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
@@ -37,11 +44,15 @@ pub use presentation::{
 pub use sampler::MetalSampler;
 
 #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
-pub use frame::MetalFrameBackend;
+pub use frame::{BindingStats, MetalFrameBackend};
 
 pub use texture_detile::{
     MAX_DETILE_BLOCKS, MAX_DETILE_BYTES, MAX_DETILE_DIMENSION, MAX_DETILE_SUBRESOURCES,
     MetalBcDetileReport, MetalBcTexture,
+};
+
+pub use xenora_texture::{
+    BcFormat, SwizzleMode, TiledBcTextureDesc, TiledBcTextureLayout, TiledBcUpload,
 };
 
 pub use texture_pipeline::{
@@ -53,12 +64,14 @@ pub mod timeline;
 
 pub use timeline::{
     MAX_TIMELINE_DEPENDENCIES, MAX_TIMELINE_IN_FLIGHT, MetalTimeline, MetalTimelineCompletion,
-    MetalTimelineDependency, MetalTimelineQueue, MetalTimelineSubmission,
+    MetalTimelineDependency, MetalTimelineQueue, MetalTimelineSubmission, MetalTimelineTicket,
 };
 
 pub mod uma;
 
-pub use uma::{APPLE_VM_PAGE_SIZE, MAX_UMA_BUFFER_BYTES, UmaRunTiming, UmaSharedBuffer};
+pub use uma::{
+    APPLE_VM_PAGE_SIZE, MAX_UMA_BUFFER_BYTES, NativeBuffer, UmaRunTiming, UmaSharedBuffer,
+};
 
 pub mod archive;
 
