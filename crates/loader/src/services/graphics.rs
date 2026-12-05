@@ -83,6 +83,7 @@ fn hresult(error: &GraphicsError) -> u64 {
         | GraphicsError::InvalidQueueHandle
         | GraphicsError::InvalidAllocatorHandle
         | GraphicsError::InvalidCommandListHandle
+        | GraphicsError::InvalidCommandSignatureHandle
         | GraphicsError::InvalidFenceHandle
         | GraphicsError::InvalidResourceHandle
         | GraphicsError::InvalidScissorRect
@@ -103,6 +104,7 @@ fn is_invalid_handle(error: &GraphicsError) -> bool {
             | GraphicsError::InvalidQueueHandle
             | GraphicsError::InvalidAllocatorHandle
             | GraphicsError::InvalidCommandListHandle
+            | GraphicsError::InvalidCommandSignatureHandle
             | GraphicsError::InvalidFenceHandle
             | GraphicsError::InvalidResourceHandle
     )
@@ -1215,7 +1217,10 @@ fn xenora_set_vertex_buffer(
     let resource = args.get(2, memory).map_err(ExitReason::MemoryFault)?;
     let offset = args.get(3, memory).map_err(ExitReason::MemoryFault)? as usize;
     let stride = args.get(4, memory).map_err(ExitReason::MemoryFault)? as usize;
-    if slot != 0 || stride < MIN_VERTEX_STRIDE {
+    if slot > 1
+        || (slot == 0 && stride < MIN_VERTEX_STRIDE)
+        || (slot == 1 && resource == 0 && (offset != 0 || stride != 0))
+    {
         return Ok(invalid_arg());
     }
     let mut graphics = lock_graphics(state)?;
@@ -1224,12 +1229,22 @@ fn xenora_set_vertex_buffer(
         memory,
         GraphicsError::InvalidCommandListHandle,
         |list_handle| {
+            if slot == 1 && resource == 0 {
+                return graphics.cmd_set_translated_instance_buffer(list_handle, None);
+            }
             with_handle(
                 resource,
                 memory,
                 GraphicsError::InvalidResourceHandle,
                 |resource_handle| {
-                    graphics.cmd_set_vertex_buffer(list_handle, resource_handle, offset, stride)
+                    if slot == 0 {
+                        graphics.cmd_set_vertex_buffer(list_handle, resource_handle, offset, stride)
+                    } else {
+                        graphics.cmd_set_translated_instance_buffer(
+                            list_handle,
+                            Some((resource_handle, offset, stride)),
+                        )
+                    }
                 },
             )
         },
@@ -1962,6 +1977,24 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
     export!("XenoraSetViewport", xenora_set_viewport);
     export!("XenoraDraw", xenora_draw);
     export!("XenoraDrawIndexed", xenora_draw_indexed);
+    export!(
+        "XenoraDrawIndexedInstanced",
+        translated_mrt::draw_indexed_instanced
+    );
+    export!(
+        "XenoraSetTranslatedInputLayout",
+        translated_mrt::set_input_layout
+    );
+    export!(
+        "XenoraCreateCommandSignature",
+        translated_mrt::create_command_signature
+    );
+    export!("XenoraExecuteIndirect", translated_mrt::execute_indirect);
+    export!(
+        "XenoraDestroyCommandSignature",
+        translated_mrt::destroy_command_signature
+    );
+    export!("XenoraResourceBarrier", translated_mrt::resource_barrier);
     export!("XenoraCloseCommandList", xenora_close_command_list);
     export!("XenoraExecuteCommandLists", xenora_execute_command_lists);
     export!("XenoraReadbackResource", xenora_readback_resource);

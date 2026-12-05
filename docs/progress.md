@@ -17,8 +17,9 @@ reproducible tests, not by estimated game compatibility percentages.
 | --- | --- | --- | --- | --- | --- | --- |
 | native-compute | arm64 macOS | implemented | initial-native-suite-passed | verified on Apple M5 | A | Trusted MSL with bounded word buffers and an original native offscreen rendering test on Apple M5. |
 | synthetic-gfx1030 | gfx1030 Wave32 | three-fixture-demo-implemented | three-way-output-passed | verified on Apple M5 | A, B | Synthetic memory contract, statically resolved forward control flow, exact positive normal FP32 only. |
-| guest-graphics-path | arm64 macOS | implemented | guest-frame-readback-passed | verified on Apple M4 and Apple M1 Max | A | One instance per textured or indexed draw (a flat non-indexed draw of any positive instance count draws the image of one instance; zero instances draw nothing), a float4 position per vertex at the bound stride plus an optional float4 texture coordinate for a textured draw, R8G8B8A8 render targets and textures of at most 512 by 512 pixels, a point sampler with clamp addressing, and synchronous draw execution and readback. Flat, textured and indexed draws are triangle lists. The legacy translated-RDNA2 path supports one root b0 constant buffer and indexed multi-triangle draws with D32 depth test/write; the original 512 by 512 scene has exact reference and Metal validation on M1 Max. See translated-graphics-attachments for extended attachment, scissor and stencil support on M1 Max. Upload/readback heaps and render target views remain outside this ABI. |
-| translated-graphics-attachments | arm64 macOS and synthetic gfx1030 | implemented | guest-attachment-readback-passed | verified on Apple M1 Max | A | Bounded indexed triangle lists and translated synthetic shaders. The original 4 by 3 PE fixture has exact color, depth and stencil readback through both CPU execution engines on the software reference and native Metal on Apple M1 Max. One sampled RGBA8 texture with point-clamp sampler; synthetic guest pipeline and resource ABI. Independent acceptance, Xbox and game execution remain unverified. |
+| guest-graphics-path | arm64 macOS | implemented | guest-frame-readback-passed | verified on Apple M4 and Apple M1 Max | A | One instance per authored textured or indexed draw (a flat non-indexed draw of any positive instance count draws the image of one instance; zero instances draw nothing), a float4 position per vertex at the bound stride plus an optional float4 texture coordinate for a textured draw, R8G8B8A8 render targets and textures of at most 512 by 512 pixels, a point sampler with clamp addressing, and synchronous draw execution and readback. Flat, textured and indexed draws are triangle lists. The legacy translated-RDNA2 path supports one root b0 constant buffer and indexed multi-triangle draws with D32 depth test/write; the original 512 by 512 scene has exact reference and Metal validation on M1 Max. See translated-graphics-attachments and translated-instancing-sampling-indirect for extended translated draws on M1 Max. Upload/readback heaps and render target views remain outside this ABI. |
+| translated-graphics-attachments | arm64 macOS and synthetic gfx1030 | implemented | guest-attachment-readback-passed | verified on Apple M1 Max | A | Bounded indexed triangle lists and translated synthetic shaders. The original 4 by 3 PE fixture has exact color, depth and stencil readback through both CPU execution engines on the software reference and native Metal on Apple M1 Max. The original attachment witness uses one RGBA8 point-clamp texture. The translated instancing and sampling extension is recorded separately. Independent acceptance, Xbox and game execution remain unverified. |
+| translated-instancing-sampling-indirect | arm64 macOS, synthetic gfx1030 and x86-64 PE32+ guest | implemented | guest-cpu-metal-parity-passed | verified on Apple M1 Max | A | Synthetic ABI, 512x512 guest targets/textures, 1-8 mips, 1,024 vertices/instances, 4,096 indices, 65,536 index-instance pairs per draw and 64 records/262,144 pairs per indirect batch. Exact point/BC1 and one-LSB filtered RGB comparison in original fixtures. Canonical BC1 expansion handles measured native interpolation differences. Explicit synthetic derivative LOD rule, no implicit derivative generation, generalized edge precision, GPU-native indirect command submission, game execution or Xbox verification. Maintainer acceptance pending. |
 | guest-frame-pipeline | arm64 macOS | implemented | guest-scene-readback-passed | verified on Apple M1 Max | A | A synthetic ABI, not Direct3D 12, with three authored programs instead of translated console shaders; triangle lists, one colour target, a bounded stencil subset, D24S8 depth kept as float, targets up to 1920 by 1080, textures up to 2048 by 2048, 128 MiB per context and eight pending submissions. No game or Xbox execution. |
 | guest-raytracing | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | synthetic-guest-parity-passed | verified on Apple M1 Max | A | 64 BLAS, 16 TLAS, 64 MiB live structure budget, 1,024 instances, 65,536 rays per batch, synchronous operations. Local unambiguous-scene evidence on one Apple M1 Max with Metal API/shader validation, maintainer acceptance pending. Game execution unsupported. DXR and Xbox compatibility unverified. |
 | guest-cpp-path | arm64 macOS | implemented | guest-cpp-program-passed | not-applicable | A | The hosted program uses the Itanium C++ ABI guard services for thread-safe function-local statics. That program itself is built with -fno-exceptions and -fno-rtti; Microsoft FH4 exception witnesses are covered separately and remain bounded. One worker thread, one guest at a time under the deterministic cooperative scheduler, and a bounded command-line and file environment. |
@@ -170,6 +171,26 @@ translator in local runs on Apple Silicon. A file holds at most 64 MiB and the
 overlay 256 MiB and 4096 files. Independent acceptance and the human
 host-filesystem security review are pending; there is no Windows or Xbox
 comparison and no authentic package format.
+
+## Translated indexed instancing and mip sampling
+
+The translated guest graphics ABI now supports paired per-vertex and
+per-instance input streams, absolute instance IDs, up to four sampled
+texture views, RGBA8/BC1 mip chains, sampler addressing and filtering,
+explicit-gradient sampling, gather and resource queries. Direct and
+count-buffer indirect indexed draws retain MRT, depth and stencil outputs.
+The original 8×3 PE witness and independent native tests passed on one Apple
+M1 Max with Metal API and shader validation. Both guest CPU engines ran the
+software reference, and the ARM64 DBT ran native Metal. The known-answer
+checks require exact point/BC1, depth, stencil, query and ID results and permit
+at most one UNORM8 LSB for filtered RGB. The measured native/reference report
+matched all 1,696 bytes after backend ID normalization. Interpolated BC1 palettes are
+canonically expanded before native upload when native compressed rounding
+would differ from the reference. The evidence is local class A
+(`CLAIM-GUEST-TRANSLATED-INSTANCING-METAL`,
+`CLAIM-TRANSLATED-MIP-INSTANCE-METAL`). Game execution, arbitrary shaders,
+Windows/Xbox comparison and independent maintainer acceptance remain outside
+these results. See [the translated guest ABI](runtime/guest-graphics.md#translated-instancing-mip-sampling-and-indexed-indirect-draws).
 
 ## Remaining work
 

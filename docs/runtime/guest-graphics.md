@@ -55,12 +55,18 @@ before creating the object.
 | `XenoraCreateDepthStencil` | `device`, `width`, `height`, `ppResource` | Creates a `D32_FLOAT` depth resource with each dimension in `1..=512`. This legacy creation call has no stencil plane. |
 | `XenoraCreateTexture2D` | `device`, `width`, `height`, `format`, `guestAddr`, `ppResource` | Creates a single-level 2D texture from tightly packed `R8G8B8A8_UNORM` texels (28) or `BC1_UNORM` blocks (71) at `guestAddr`. `guestAddr` may be `0` for a texture with no guest backing. |
 | `XenoraCreateTexture2DFromDesc` | `device`, `guestDesc`, `ppResource` | Creates a 2D texture with one to eight mip levels from an 8-byte aligned, 64-byte guest block: the Win64 `D3D12_RESOURCE_DESC` (56 bytes) followed by Xenora's extension, the `u64` guest address of the tightly packed mip chain, level 0 first (`0` for none). See [Mip chains](#mip-chains). |
-| `XenoraSetVertexBuffer` | `list`, `slot`, `resource`, `offset`, `stride` | Binds a vertex buffer at `slot`, which must be `0`. `stride` is the size of one vertex record in bytes and must be at least 16. |
+| `XenoraSetVertexBuffer` | `list`, `slot`, `resource`, `offset`, `stride` | Binds slot 0 (per vertex). Translated indexed draws additionally accept slot 1 (per instance) with a 16–4096-byte stride. Slot 1 can be unbound with zero resource, offset and stride. |
+| `XenoraSetTranslatedInputLayout` | `list`, `positionOffset`, `attributeOffset`, `instanceAttributeOffset`, `stepRate` | Declares the three float4 element offsets. The slot-zero elements must not overlap; offsets are 4-byte aligned and step rate must be 1. |
 | `XenoraSetIndexBuffer` | `list`, `resource`, `offset`, `dxgiFormat` | Binds an index buffer. `dxgiFormat` is `57` (`R16_UINT`) or `42` (`R32_UINT`). |
 | `XenoraSetRenderTarget` | `list`, `resource`, `clearColor` | Binds the colour target and the clear colour. `resource` may be `0` for no target. `clearColor` is packed `R | G<<8 | B<<16 | A<<24`. |
 | `XenoraSetViewport` | `list`, `width`, `height` | Sets the viewport. Both dimensions must be in `1..=4096`. |
 | `XenoraDraw` | `list`, `vertexCount`, `instanceCount`, `startVertex` | Records a non-indexed draw. |
 | `XenoraDrawIndexed` | `list`, `indexCount`, `instanceCount`, `startIndexBase` | Records an indexed draw. `startIndexBase` packs `startIndex` in the low 32 bits and a sign-extended 16-bit `baseVertex` in the high 32 bits. |
+| `XenoraDrawIndexedInstanced` | `list`, `indexCount`, `instanceCount`, `startIndex`, `baseVertex`, `startInstance` | Records an indexed draw with a signed 32-bit base vertex and absolute start instance. |
+| `XenoraCreateCommandSignature` | `device`, `byteStride`, `argumentType`, `outSignature` | Creates a device-owned signature for one `DRAW_INDEXED` argument (type 1, stride 20 bytes). |
+| `XenoraExecuteIndirect` | `list`, `signature`, `maxCount`, `argumentBuffer`, `argumentOffset`, `countBuffer`, `countOffset` | Records a translated indexed batch; reads a bounded argument span and optional count at execution. |
+| `XenoraDestroyCommandSignature` | `signature` | Releases a live signature when no recorded list references it. |
+| `XenoraResourceBarrier` | `list`, `resource`, `before`, `after` | Records a state transition. The previous state, including COMMON, must match at execution. |
 | `XenoraCloseCommandList` | `list` | Ends recording so the list can be executed. |
 | `XenoraExecuteCommandLists` | `queue`, `list` | Executes a closed list. The rendered pixels are written into the bound render target. |
 | `XenoraReadbackResource` | `resource`, `guestAddr`, `byteLength` | Copies exactly `byteLength` bytes from the start of a resource into guest memory at `guestAddr`. A zero length, a length beyond the resource, or an unwritable output span returns `E_INVALIDARG` without writing bytes. |
@@ -71,7 +77,7 @@ before creating the object.
 | `XenoraCreateSampler` | `device`, `heap`, `slot`, `filter`, `addressU`, `addressV`, `addressW` | Writes a sampler into the heap slot. The filter must be `0` (point). U and V each accept clamp (`1` or `3`), mirror (`2`), or mirror-once (`5`); W must be clamp. |
 | `XenoraCreateSamplerFromDesc` | `device`, `heap`, `slot`, `guestDesc` | Reads one aligned 52-byte `D3D12_SAMPLER_DESC` from guest memory. Unlike the legacy call, U/V value `1` means wrap; border (`4`) uses the supplied colour. |
 | `XenoraCreateRootSignature` | `device`, `srvParameter`, `samplerParameter`, `ppRootSignature` | Creates a root signature with exactly two pixel-stage descriptor tables: one for the shader resource view at root parameter index `srvParameter` and one for the sampler at `samplerParameter`. The two indices must differ. |
-| `XenoraCreateRootSignatureRts0` | `device`, `payloadAddress`, `payloadBytes`, `ppRootSignature` | Creates a root signature by decoding a standalone RTS0 payload from guest memory. The payload address must be 4-byte aligned and the length must be a nonzero whole-DWORD length of at most 64 KiB. The runtime requires an unambiguous pixel-visible SRV binding for `t0` and sampler binding for `s0` in register space 0. Descriptor tables may use bounded multi-descriptor SRV or sampler ranges, explicit offsets or `APPEND`, and unused tables for other stages; every range must fit the 64-descriptor heap bound. Root constants, root descriptors other than one direct vertex-or-all-visible b0 CBV, CBV/UAV ranges, static samplers, nonzero root flags and descriptor-range flags are rejected rather than ignored. |
+| `XenoraCreateRootSignatureRts0` | `device`, `payloadAddress`, `payloadBytes`, `ppRootSignature` | Creates a root signature by decoding a standalone RTS0 payload from guest memory. The payload address must be 4-byte aligned and the length must be a nonzero whole-DWORD length of at most 64 KiB. The runtime requires unambiguous pixel-visible `t0` and `s0` bindings in register space 0; translated shaders may additionally use `t1`–`t3` and `s1`–`s3`. Descriptor tables may use bounded multi-descriptor SRV or sampler ranges, explicit offsets or `APPEND`, and unused tables for other stages; every range must fit the 64-descriptor heap bound. Root constants, root descriptors other than one direct vertex-or-all-visible b0 CBV, CBV/UAV ranges, static samplers, nonzero root flags and descriptor-range flags are rejected rather than ignored. |
 | `XenoraSetDescriptorHeaps` | `list`, `srvHeap`, `samplerHeap` | Binds at most one heap of each type. A heap of `0` means no heap of that type. |
 | `XenoraSetGraphicsRootSignature` | `list`, `rootSignature` | Binds the root signature. |
 | `XenoraSetGraphicsRootDescriptorTable` | `list`, `rootParameterIndex`, `heap`, `slot` | Binds the descriptor table for one root parameter. |
@@ -166,18 +172,18 @@ Xenora accepts dimension `TEXTURE2D`, alignment `0` or 65536, one array slice,
 one sample, unknown layout, no flags, format `R8G8B8A8_UNORM` (28) or
 `BC1_UNORM` (71), at most 512 by 512 texels, and `MipLevels` from 1 to the full
 chain of the size (never more than 8). `MipLevels` 0, which asks Direct3D 12 for
-the full chain, is refused. Every level of a BC1 texture must have dimensions
-that are multiples of four, so an 8 by 8 BC1 texture may have two levels but not
-three. Levels are packed one after another without padding; this is Xenora's
-guest layout, not a Direct3D 12 subresource footprint.
+the full chain, is refused. BC1 base dimensions must be multiples of four;
+smaller levels use rounded 4×4 blocks, including a single block for 2×2 and
+1×1. Each block occupies eight bytes. Levels are packed one after another
+without padding, in Xenora's guest resource layout.
 
 `XenoraCreateShaderResourceViewFromDesc` accepts the view dimension
 `TEXTURE2D`, the default four-component mapping (`0x1688`), plane slice 0, a
 `ResourceMinLODClamp` of 0, the resource's own format, and a range that starts at
 `MostDetailedMip` inside the resource and covers a positive number of levels, or
-`0xFFFFFFFF` for the rest. A textured draw samples the view's most detailed mip.
-The draw path samples at level zero only, so the other levels of a view are
-never selected by level of detail.
+`0xFFFFFFFF` for the rest. An authored textured draw samples the view's most
+detailed mip. A translated draw sees the entire selected mip range with the
+most detailed level as its logical mip zero.
 
 
 ## Translated pipelines, constant buffers and depth
@@ -193,9 +199,10 @@ additional stage-slot bindings are described below. A missing required CBV,
 a misaligned CBV address, an unsupported texture or sampler, or a mismatched
 depth target causes an explicit error.
 
-Positions are a `float4` at the start of each vertex record and translated
-vertex attributes (texture coordinates in the validated fixture) are the next
-`float4`, so the stride must be at least 32 bytes. The draw executes as one
+The default slot-zero layout is a `float4` position followed by a `float4`
+attribute, with a stride of at least 32 bytes. The translated input layout
+can select different offsets within the record and a second per-instance
+stream, described below. The draw executes as one
 indexed scene in API order, preserving depth ordering across triangles. The
 validated scene uses the RDNA2 `x9-mvp-vs` and `x9-sample-ps` fixtures, a
 256-byte matrix constant buffer whose first 64 bytes are read through scalar
@@ -301,8 +308,8 @@ The extended stage-slot bindings are independent of the legacy root-CBV
 descriptor layout. An extended pipeline may use the legacy root CBV for
 vertex `b0` if no explicit vertex-slot binding exists. Pixel `b0` requires
 its own stage-slot binding. The legacy pipeline retains its shared vertex
-and pixel root-CBV behavior. Pixel texture sampling retains the existing pixel
-`t0`/`s0` binding contract, with a level-zero RGBA8 view and point-clamp sampler.
+and pixel root-CBV behavior. Pixel texture sampling retains the existing `t0`/`s0` binding and extends it
+with the translated sampling contract below.
 
 The extended translated path records indexed triangle-list draws in API
 order. Each successful draw consumes the current load/clear actions, and subsequent
@@ -310,8 +317,8 @@ draws retain the previous attachment contents unless a new binding requests
 a clear. Pipeline state, attachments, stage constant bindings and scissor
 can change between draws. Scissor bounds must lie inside the viewport;
 negative or inverted rectangles are rejected. An empty scissor applies loads
-and clears without covered pixels. Geometry remains in the bounded 32-byte
-minimum vertex layout; the software reference requires clip W equal to one
+and clears without covered pixels. Geometry uses the bounded float4 input layout; the software reference requires
+clip W equal to one
 and refuses covered pixel centers exactly on triangle edges. Each successful draw commits its own attachment readbacks.
 After the entire command list succeeds, the last-frame record describes the
 first color target of its last draw and the number of draws. A later draw
@@ -338,6 +345,128 @@ registration, with no reported leak stack attributed to the translated graphics
 or Metal path in these runs. These heap observations do not establish the
 lifetime of every GPU allocation or other guest service.
 
+## Translated instancing, mip sampling and indexed indirect draws
+
+The translated vertex ABI supplies slot-zero position in VGPRs `v0`–`v3`
+and attributes in `v4`–`v7`. A shader that reads `v8`–`v11` requires the
+slot-one float4 stream whose index is the absolute instance ID. VGPR `v12`
+contains that ID as raw unsigned 32-bit bits, exposed through Metal's
+`[[instance_id]]` and `baseInstance`. Each instance advances the stream by
+one record. The vertex-stage MSL uses buffers 0/1, stage constants at 2–5,
+and the optional instance stream at 6. Input offsets and all indexed and
+instance fetches are checked against their resource length before drawing.
+Per draw the bounds are 1,024 vertex records, 4,096 indices, 1,024 instances,
+and 65,536 index-instance pairs. A bound instance stream is limited to the
+first 1,024 records including the starting index. Zero instances and fewer
+than three indices consume no translated attachment load/clear actions.
+
+Translated pixel shaders can use four logical paired texture/sampler slots.
+In the synthetic instruction-binding convention, a texture at slot N uses
+resource selector `s[12*N:12*N+7]`, and its sampler uses
+`s[12*N+8:12*N+11]`. These are logical, operation-specific selectors. Scalar constant-buffer
+loads keep their separate descriptor convention.
+The RTS0 table's register and descriptor offsets determine each required
+binding. `t0` and `s0` are still mandatory root-signature entries for legacy
+compatibility. A resource query uses its texture without requiring a sampler.
+Mismatched pairs, missing descriptors, write-state inputs, target aliases and
+cross-device resources fail explicitly.
+
+`ImageSampleLz` and `ImageSampleL` use logical mip zero or the runtime explicit
+LOD, respectively. `ImageSampleD` consumes the four explicit gradients in
+RDNA2 operand order `(du/dx, dv/dx, du/dy, dv/dy, u, v)`. Xenora derives a
+bounded scalar LOD using `log2(max(abs(gradient) * corresponding_extent))`
+with a finite lower floor. This preserves the existing synthetic derivative
+contract. It does not infer gradients from implicit screen derivatives or
+claim the exact console hardware LOD algorithm. `ImageGather4` returns the
+four channels of the base-view mip in Metal gather order (bottom-left,
+bottom-right, top-right, top-left) using a dedicated level-zero sampler.
+`ImageGetResinfo` reports the selected view-relative mip's width, height,
+depth (one) and visible mip count, or zeros for a mip outside the view.
+
+The translated path accepts all eight standard point/linear minification,
+magnification and mip-filter combinations in the public D3D12 filter bits;
+normalized U/V addressing supports wrap, mirror, clamp, border and
+mirror-once. W remains clamp in the guest descriptor. Bias is finite in
+`[-16, 15.99]`, and finite nonnegative minimum/maximum LOD must be ordered.
+Bias is applied to explicit level selection before the sampler's clamps.
+The three supported border colors are transparent black, opaque black and
+opaque white. Comparison and anisotropic filters remain outside the model.
+The authored legacy textured path continues to execute point samples from a
+single selected mip and refuses advanced sampler state at draw time.
+The native adapter uploads the selected RGBA8 or BC1 mip chain and binds
+native Metal textures and samplers. Apple M1 Max's compressed BC1 sampling
+was observed to produce [171,0,84] for a red/blue selector whose canonical
+integer palette is [170,0,85]. To preserve exact guest-format texels, views
+whose used selectors are representable extreme endpoints or transparent
+black use native compressed textures. Other BC1 views explicitly decode
+with `xenora_texture::decode_bc1` into packed RGBA8 mips, then upload them and
+sample on native Metal. This is a deterministic representation choice made
+before rendering. The independent CPU reference derives the BC1 palette
+separately. The guest witness exercises both representations. Nonfinite coordinates,
+explicit LOD and derivative inputs fail the reference draw. The translated
+Metal fragment stage reports an atomic fault before sampling invalid inputs,
+and the backend checks that flag before returning attachment bytes.
+
+An indirect command signature names the single public 20-byte
+`D3D12_DRAW_INDEXED_ARGUMENTS` record: index count, instance count, start index,
+signed 32-bit base vertex, start instance. The command list admits at most 64
+records, and 262,144 index-instance pairs per batch. Argument and optional
+count offsets must be four-byte aligned, the entire maximum argument span
+must fit the buffer, and both buffers must belong to the list device and be
+in COMMON or a read-only state containing `INDIRECT_ARGUMENT` (0x200) at
+execution. Each command snapshots its count once and the selected records
+before drawing. A count greater than `maxCount` is an explicit Xenora refusal.
+A null count buffer requires a zero count offset and executes exactly
+`maxCount` records. A zero count is a no-op. Records execute in order without
+individual guest draw calls. Native rendering and attachment readback remain
+synchronous at the host boundary. No root argument changes, arbitrary command
+signatures or GPU-native indirect command-buffer submission are modeled.
+A failing batch restores all its target bytes to their pre-batch contents
+and retains previous successful command-list work. A zero-only translated
+submission leaves the last recorded presentation intact. Signatures and
+argument/instance resources cannot be destroyed while recorded lists refer
+to them.
+
+The original 8×3 PE witness uses a 90-degree transform and translation in
+`b0`/`b1`, padded vertex and instance layouts, a negative base vertex and
+absolute start instance 1. It reads back four stages: a four-instance direct
+draw, a two-record indirect batch selected by a live count buffer, an
+explicit-gradient/gather/query draw, and an absolute-instance-ID draw.
+The witness checks refused resource states, layouts, mip ranges, counts,
+alignment, overflowing offsets, missing/out-of-range instance streams,
+device and signature lifetime, zero-count behavior and failed-batch
+attachment restoration. Reproduction uses the original gfx1030 fixtures and
+native Clang/LLD cross-compilation:
+
+```sh
+fixtures/pe/build-guest-translated-instancing.sh --check
+cargo test --locked -p xenora-shader -p xenora-ref
+MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test translated_guest_instancing -- --test-threads=1
+```
+
+Local validation on Apple M1 Max used Metal API and shader validation for the
+PE and the four focused native tests. The PE's complete 1,696-byte report
+matched the CPU reference with zero differing bytes after normalizing the
+backend identifier, including the filtered attachment. A `leaks --atExit` run of those native
+tests reported zero process heap leaks. Separate reference-only and
+reference/native PE processes each reported 148 allocations (6,272 bytes),
+all in the existing GameInput v0 service-name registration stacks. No reported
+leak stack was attributed to the translated graphics or Metal path. These
+observations cover the tested processes and do not establish every GPU
+allocation's lifetime.
+
+Reference rasterization remains limited to clip W equal to one and excludes
+pixel centers exactly on triangle edges. Sampling evidence covers the
+original exact point/BC1 and filtered fixtures, with at most one UNORM8 LSB
+only for permitted filtered color channels. General boundary precision,
+implicit/quad-derived shader gradients, arbitrary D3D12/console shaders and
+commercial game execution remain unverified.
+
+The public contracts are described in [D3D12 indexed indirect arguments](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ns-d3d12-d3d12_draw_indexed_arguments),
+[D3D12 sampler description](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ns-d3d12-d3d12_sampler_desc),
+[Direct3D 11.3 functional specification](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm),
+and [Metal shading language specification](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf).
+
 ## The execution path
 
 A guest draw now travels the whole way:
@@ -361,19 +490,20 @@ reference rasteriser remains the default on hosts without a GPU.
 
 ## Limits
 
-- No primitive restart. A flat draw is a triangle list with a discarded
-  trailing partial triangle. Any positive instance count draws the image of
-  one instance, and zero instances draw nothing. The guest service uses start
-  instance zero. Textured non-indexed and indexed draws accept one
-  instance of a triangle list, discarding a trailing partial triangle.
-- Vertex records are a `float4` position, plus a `float4` texture coordinate
-  for a textured draw.
-- Render targets remain `R8G8B8A8_UNORM`. Sampled textures can also use `BC1_UNORM`, with both dimensions divisible by four. Both targets and textures are limited to 512 by 512 texels.
-- The 2D point sampler supports clamp, mirror and mirror-once. Value `1` retains its legacy guest meaning of clamp, not wrap. The descriptor entry point additionally supports wrap and border on U/V; W remains clamp. It requires point filtering, zero bias and minimum LOD, finite nonnegative maximum LOD, anisotropy 1 and comparison NEVER. Border colours are transparent black, opaque black and opaque white.
+- No primitive restart. Authored flat draws repeat the image of one instance
+  for any positive count; authored textured and indexed draws accept one
+  instance. Translated indexed draws support the bounded instance contract
+  above. Trailing partial triangles are discarded.
+- Authored vertex records contain a `float4` position plus a `float4`
+  texture coordinate for textured draws. Translated layouts remain limited
+  to three float4 elements across two slots.
+- Render targets remain `R8G8B8A8_UNORM`. Sampled textures can also use `BC1_UNORM`, with both base dimensions divisible by four. Both targets and textures are limited to 512 by 512 texels.
+- The 2D point sampler supports clamp, mirror and mirror-once. Value `1` retains its legacy guest meaning of clamp, not wrap. The descriptor entry point additionally supports wrap and border on U/V; W remains clamp. The descriptor supports translated point/linear filtering and bounded LOD as described above, with anisotropy 1 and comparison NEVER. Border colours are transparent black, opaque black and opaque white.
 - Descriptor heaps, shader resource views, samplers and root signatures are
   reachable. Root signatures can be built either through the legacy positional
-  helper or a validated standalone RTS0 payload. The executable contract still
-  samples only pixel-stage `t0` and `s0`, but RTS0 tables may contain bounded
+  helper or a validated standalone RTS0 payload. The authored path samples
+  pixel-stage `t0` and `s0`; translated draws can use slots 0–3. RTS0 tables
+  may contain bounded
   multi-descriptor SRV/sampler ranges, offsets and unused tables. One direct
   root CBV descriptor for vertex-or-all-visible `b0` is reachable by the
   translated pipeline path. Root constants, other root descriptors, CBV/UAV

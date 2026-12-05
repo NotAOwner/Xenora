@@ -64,7 +64,7 @@ retired prototype's fixture and coverage record is in
 - [Windows platform infrastructure](runtime/windows-platform-infrastructure.md) — HSTRING, bounded COM objects, WinRT activation/errors, CNG hashing, loopback networking, ETW registration and OLE Automation ownership limits.
 - [Guest threads](runtime/threads.md) — Deterministic scheduler, thread services, limits and tests.
 - [USER32 windows and posted messages](runtime/thread-messages.md) — Headless guest windows, procedure callbacks, per-thread queues and lifecycle limits.
-- [Guest graphics command path](runtime/guest-graphics.md) — The guest-callable graphics ABI, ordered resource destruction, and the path from a guest program to a rendered framebuffer.
+- [Guest graphics command path](runtime/guest-graphics.md) — The guest-callable graphics ABI, translated instancing and mip sampling, indexed indirect commands, attachment readback and resource ownership.
 - [Guest frame pipeline](runtime/guest-frame.md) — A synthetic Direct3D 12-shaped ABI with upload, default and readback heaps, constant buffer views and command lists, on the software reference and native Metal.
 - [Guest triangle ray tracing](runtime/guest-raytracing.md) — A synthetic Win64 ABI for persistent triangle/instance structures and batched primary and shadow rays through the software BVH and native Metal backends.
 - [Live guest presentation](runtime/live-guest-presentation.md) — The `XPF1` Rust-to-Swift frame transport, pending-frame pacing, Metal surface and its three-texture upload ring, display latency, input forwarding, statistics and honest limits of showing an authored guest's frames as it renders them.

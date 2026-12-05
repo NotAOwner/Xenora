@@ -52,16 +52,38 @@ use super::{
 };
 use crate::memory::GuestMemory;
 use xenora_ref::graphics::{
-    RefAttachment, RefColorTarget, RefConstantBuffer, RefDepthTarget, RefScissor, RefStencilTarget,
+    RefAttachment, RefColorTarget, RefConstantBuffer, RefDepthTarget, RefGraphicsSampler,
+    RefGraphicsTexture, RefGraphicsTextureFormat, RefScissor, RefStencilTarget,
     render_translated_draw,
 };
 use xenora_ref::indexed::RefIndices;
+
+/// Bounded float4 input layout. The two slot-zero elements are per vertex;
+/// the slot-one element advances once per absolute instance ID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TranslatedInputLayout {
+    pub position_offset: usize,
+    pub attribute_offset: usize,
+    pub instance_attribute_offset: usize,
+}
+
+impl Default for TranslatedInputLayout {
+    fn default() -> Self {
+        Self {
+            position_offset: 0,
+            attribute_offset: 16,
+            instance_attribute_offset: 0,
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub enum TranslatedCommand {
     RenderTargets(Vec<TranslatedColorBinding>),
     DepthStencil(Option<TranslatedDepthBinding>),
     StencilReference(u8),
+    InputLayout(TranslatedInputLayout),
+    InstanceBuffer(Option<(GraphicsHandle, usize, usize)>),
     ConstantBuffer {
         stage: usize,
         slot: usize,
@@ -76,6 +98,7 @@ impl TranslatedCommand {
                 bindings.iter().any(|binding| binding.target == resource)
             }
             Self::DepthStencil(Some(binding)) => binding.target == resource,
+            Self::InstanceBuffer(Some((handle, _, _))) => *handle == resource,
             _ => false,
         }
     }
@@ -86,6 +109,8 @@ pub(super) struct TranslatedBindings {
     pub colors: Option<Vec<TranslatedColorBinding>>,
     pub depth: Option<TranslatedDepthBinding>,
     pub stencil_reference: u8,
+    pub input_layout: TranslatedInputLayout,
+    pub instance_buffer: Option<(GraphicsHandle, usize, usize)>,
     pub constants: [[Option<TranslatedConstantBinding>; 4]; 2],
 }
 
@@ -95,6 +120,8 @@ impl TranslatedBindings {
             TranslatedCommand::RenderTargets(targets) => self.colors = Some(targets.clone()),
             TranslatedCommand::DepthStencil(binding) => self.depth = *binding,
             TranslatedCommand::StencilReference(reference) => self.stencil_reference = *reference,
+            TranslatedCommand::InputLayout(layout) => self.input_layout = *layout,
+            TranslatedCommand::InstanceBuffer(buffer) => self.instance_buffer = *buffer,
             TranslatedCommand::ConstantBuffer {
                 stage,
                 slot,
@@ -183,6 +210,62 @@ impl GraphicsContext {
         }
         list.commands.push(GraphicsCommand::Translated(command));
         Ok(())
+    }
+
+    /// Select positions and attributes inside slot zero, and the instance
+    /// float4 inside optional slot one. Offsets are bytes; step rate is one.
+    pub fn cmd_set_translated_input_layout(
+        &mut self,
+        list: GraphicsHandle,
+        layout: TranslatedInputLayout,
+        step_rate: u32,
+    ) -> Result<(), GraphicsError> {
+        let offsets = [
+            layout.position_offset,
+            layout.attribute_offset,
+            layout.instance_attribute_offset,
+        ];
+        if step_rate != 1
+            || offsets
+                .iter()
+                .any(|offset| !offset.is_multiple_of(4) || *offset > 4080)
+            || layout.position_offset.abs_diff(layout.attribute_offset) < 16
+        {
+            return Err(GraphicsError::InvalidDescriptor);
+        }
+        self.record_translated_command(list, TranslatedCommand::InputLayout(layout))
+    }
+
+    /// Bind or unbind a second vertex buffer for the translated instance
+    /// stream. Its range is revalidated for the actual draw at execution.
+    pub fn cmd_set_translated_instance_buffer(
+        &mut self,
+        list: GraphicsHandle,
+        binding: Option<(GraphicsHandle, usize, usize)>,
+    ) -> Result<(), GraphicsError> {
+        let device = self
+            .command_lists
+            .get(&list)
+            .ok_or(GraphicsError::InvalidCommandListHandle)?
+            .device;
+        if let Some((handle, offset, stride)) = binding {
+            let resource = self
+                .resources
+                .get(&handle)
+                .ok_or(GraphicsError::InvalidResourceHandle)?;
+            if resource.device != device
+                || resource.desc.dimension != ResourceDimension::Buffer
+                || !(16..=4096).contains(&stride)
+                || !stride.is_multiple_of(4)
+                || !offset.is_multiple_of(4)
+                || offset
+                    .checked_add(16)
+                    .is_none_or(|end| end > resource.data.len())
+            {
+                return Err(GraphicsError::InvalidDescriptor);
+            }
+        }
+        self.record_translated_command(list, TranslatedCommand::InstanceBuffer(binding))
     }
 
     pub fn cmd_set_translated_render_targets(
@@ -297,6 +380,8 @@ pub(super) struct TranslatedDrawParams<'a> {
     pub start_index: usize,
     pub index_count: usize,
     pub base_vertex: i32,
+    pub instance_count: usize,
+    pub start_instance: usize,
     pub extent: [usize; 2],
     pub colors: &'a [TranslatedColorBinding],
     pub depth: Option<TranslatedDepthBinding>,
@@ -561,8 +646,13 @@ impl GraphicsContext {
         )?;
         let vertex_constants = constant_views(&vertex_constants);
         let pixel_constants = constant_views(&pixel_constants);
-        let texture = self.translated_sampled_texture(memory, params, pipeline)?;
-        let geometry = self.translated_geometry(memory, params)?;
+        let textures = self.translated_sampled_textures(memory, params, pipeline)?;
+        let sampled_textures: Vec<_> = textures.iter().map(SampledTexture::view).collect();
+        let geometry = self.translated_geometry(
+            memory,
+            params,
+            pipeline.compiled.graphics_uses_instance_attributes,
+        )?;
         let draw = RefTranslatedDraw {
             vertex_shader: &pipeline.vertex_shader,
             pixel_shader: &pipeline.pixel_shader,
@@ -573,9 +663,11 @@ impl GraphicsContext {
             start_index: params.start_index,
             index_count: params.index_count,
             base_vertex: params.base_vertex,
-            texture: texture
-                .as_ref()
-                .map(|texture| (texture.bytes.as_slice(), texture.width, texture.height)),
+            instance_count: params.instance_count,
+            start_instance_location: params.start_instance,
+            instances: geometry.instances.as_deref(),
+            texture: None,
+            sampled_textures: &sampled_textures,
             vertex_constant_buffers: &vertex_constants,
             pixel_constant_buffers: &pixel_constants,
             colors: &targets,
@@ -617,6 +709,17 @@ impl GraphicsContext {
                         .flatten()
                         .any(Option::is_some)
                     || targets.len() != 1
+                    || params.instance_count != 1
+                    || params.start_instance != 0
+                    || params.translated.instance_buffer.is_some()
+                    || pipeline.compiled.graphics_uses_instance_attributes
+                    || textures.len() > 1
+                    || textures.first().is_some_and(|texture| {
+                        texture.slot != 0
+                            || texture.format != TextureFormat::Rgba8Unorm
+                            || texture.mips != 1
+                            || texture.sampler != SamplerDesc::point_clamp()
+                    })
                     || scissor.is_some()
                     || stencil.is_some()
                     || pipeline.compiled.graphics_constant_buffer_bytes[1..]
@@ -657,7 +760,7 @@ impl GraphicsContext {
                     start_index: params.start_index,
                     index_count: params.index_count,
                     base_vertex: params.base_vertex,
-                    texture: texture.as_ref().map(|texture| TextureView {
+                    texture: textures.first().map(|texture| TextureView {
                         format: TextureFormat::Rgba8Unorm,
                         width: texture.width as u32,
                         height: texture.height as u32,
@@ -730,81 +833,138 @@ impl GraphicsContext {
         }
     }
 
-    fn translated_sampled_texture(
+    fn translated_sampled_textures(
         &self,
         memory: &GuestMemory,
         params: &TranslatedDrawParams<'_>,
         pipeline: &GraphicsPipelineState,
-    ) -> Result<Option<SampledTexture>, GraphicsError> {
-        if !pipeline.compiled.graphics_uses_texture {
-            return Ok(None);
-        }
+    ) -> Result<Vec<SampledTexture>, GraphicsError> {
         let (_, signature) = params
             .bindings
             .root_signature
             .as_ref()
             .ok_or(GraphicsError::InvalidDescriptor)?;
-        let srv = self.resolve_table(params.bindings, signature.srv, params.bindings.srv_heap)?;
-        let sampler = self.resolve_table(
-            params.bindings,
-            signature.sampler,
-            params.bindings.sampler_heap,
-        )?;
-        let (
-            Descriptor::Srv {
+        let mut result = Vec::new();
+        for slot in 0..4 {
+            if pipeline.compiled.graphics_texture_mask & (1 << slot) == 0 {
+                continue;
+            }
+            let srv = self.resolve_table(
+                params.bindings,
+                signature.translated_srvs[slot].ok_or(GraphicsError::InvalidDescriptor)?,
+                params.bindings.srv_heap,
+            )?;
+            let Descriptor::Srv {
                 resource: handle,
-                format: TextureFormat::Rgba8Unorm,
-                level: 0,
-            },
-            Descriptor::Sampler(sampler),
-        ) = (srv, sampler)
-        else {
-            return Err(GraphicsError::InvalidDescriptor);
-        };
-        if sampler != SamplerDesc::point_clamp()
-            || params.colors.iter().any(|binding| binding.target == handle)
-            || params.depth.is_some_and(|binding| binding.target == handle)
-        {
-            return Err(GraphicsError::InvalidDescriptor);
+                format,
+                level,
+                mip_levels,
+            } = srv
+            else {
+                return Err(GraphicsError::InvalidDescriptor);
+            };
+            let sampler = if pipeline.compiled.graphics_sampler_mask & (1 << slot) != 0 {
+                let sampler = self.resolve_table(
+                    params.bindings,
+                    signature.translated_samplers[slot].ok_or(GraphicsError::InvalidDescriptor)?,
+                    params.bindings.sampler_heap,
+                )?;
+                let Descriptor::Sampler(sampler) = sampler else {
+                    return Err(GraphicsError::InvalidDescriptor);
+                };
+                sampler.validate()?;
+                sampler
+            } else {
+                SamplerDesc::point_clamp()
+            };
+            if params.colors.iter().any(|binding| binding.target == handle)
+                || params.depth.is_some_and(|binding| binding.target == handle)
+            {
+                return Err(GraphicsError::InvalidDescriptor);
+            }
+            let resource = self
+                .resources
+                .get(&handle)
+                .ok_or(GraphicsError::InvalidResourceHandle)?;
+            let end = level
+                .checked_add(mip_levels)
+                .filter(|end| *end <= u32::from(resource.desc.mip_levels))
+                .ok_or(GraphicsError::InvalidDescriptor)?;
+            if resource.device != params.device
+                || resource.depth_stencil
+                || resource.texture_format != Some(format)
+                || mip_levels == 0
+                || resource.desc.dimension != ResourceDimension::Texture2D
+            {
+                return Err(GraphicsError::InvalidDescriptor);
+            }
+            let state = resource.state.0;
+            if state != ResourceStates::COMMON.0
+                && (state & ResourceStates::PIXEL_SHADER_RESOURCE.0 == 0
+                    || state & !READ_STATES != 0)
+            {
+                return Err(GraphicsError::ResourceLifetimeViolation);
+            }
+            let full_width = resource.desc.width as u32;
+            let full_height = resource.desc.height;
+            let (width, height) = TextureFormat::level_extent(full_width, full_height, level);
+            let offset = format.level_offset(full_width, full_height, level);
+            let length = format.level_offset(full_width, full_height, end) - offset;
+            let mut bytes = vec![0; length];
+            Self::read_resource(resource, memory, offset, &mut bytes)?;
+            result.push(SampledTexture {
+                slot: slot as u8,
+                width: width as usize,
+                height: height as usize,
+                mips: mip_levels,
+                format,
+                sampler,
+                bytes,
+            });
         }
-        let resource = self
-            .resources
-            .get(&handle)
-            .ok_or(GraphicsError::InvalidResourceHandle)?;
-        if resource.device != params.device
-            || resource.depth_stencil
-            || resource.texture_format != Some(TextureFormat::Rgba8Unorm)
-        {
-            return Err(GraphicsError::InvalidDescriptor);
-        }
-        let state = resource.state.0;
-        // COMMON promotes to a shader-resource read; explicit read states
-        // may combine PIXEL_SHADER_RESOURCE with other read-only states.
-        if state != ResourceStates::COMMON.0
-            && (state & ResourceStates::PIXEL_SHADER_RESOURCE.0 == 0 || state & !READ_STATES != 0)
-        {
-            return Err(GraphicsError::ResourceLifetimeViolation);
-        }
-        let width = resource.desc.width as usize;
-        let height = resource.desc.height as usize;
-        let mut bytes = vec![0; width * height * 4];
-        Self::read_resource(resource, memory, 0, &mut bytes)?;
-        Ok(Some(SampledTexture {
-            width,
-            height,
-            bytes,
-        }))
+        Ok(result)
     }
 }
 
 struct SampledTexture {
+    slot: u8,
     width: usize,
     height: usize,
+    mips: u32,
+    format: TextureFormat,
+    sampler: SamplerDesc,
     bytes: Vec<u8>,
 }
+
+impl SampledTexture {
+    fn view(&self) -> RefGraphicsTexture<'_> {
+        RefGraphicsTexture {
+            slot: self.slot,
+            format: match self.format {
+                TextureFormat::Rgba8Unorm => RefGraphicsTextureFormat::Rgba8Unorm,
+                TextureFormat::Bc1Unorm => RefGraphicsTextureFormat::Bc1Unorm,
+            },
+            width: self.width,
+            height: self.height,
+            mips: self.mips,
+            bytes: &self.bytes,
+            sampler: RefGraphicsSampler {
+                filter: self.sampler.filter,
+                address_u: self.sampler.address_u,
+                address_v: self.sampler.address_v,
+                mip_lod_bias: self.sampler.mip_lod_bias,
+                min_lod: self.sampler.min_lod,
+                max_lod: self.sampler.max_lod.min(f32::MAX),
+                border_color: self.sampler.border_color,
+            },
+        }
+    }
+}
+
 struct TranslatedGeometry {
     positions: Vec<[f32; 4]>,
     attributes: Vec<[f32; 4]>,
+    instances: Option<Vec<[f32; 4]>>,
     indices: OwnedIndices,
 }
 enum OwnedIndices {
@@ -825,6 +985,7 @@ impl GraphicsContext {
         &self,
         memory: &GuestMemory,
         params: &TranslatedDrawParams<'_>,
+        uses_instance_buffer: bool,
     ) -> Result<TranslatedGeometry, GraphicsError> {
         let (vertex_handle, vertex_offset, vertex_stride) = params.vertex;
         let (index_handle, index_offset, format) = params.index;
@@ -836,11 +997,13 @@ impl GraphicsContext {
             .resources
             .get(&index_handle)
             .ok_or(GraphicsError::InvalidResourceHandle)?;
+        let layout = params.translated.input_layout;
         if vertex.device != params.device
             || index.device != params.device
             || vertex.desc.dimension != ResourceDimension::Buffer
             || index.desc.dimension != ResourceDimension::Buffer
-            || vertex_stride < 32
+            || layout.position_offset + 16 > vertex_stride
+            || layout.attribute_offset + 16 > vertex_stride
             || params.index_count == 0
             || !params.index_count.is_multiple_of(3)
         {
@@ -894,6 +1057,15 @@ impl GraphicsContext {
             }
             max_vertex = max_vertex.max(addressed as usize);
         }
+        let read_float4 = |resource: &GraphicsResource, offset: usize| {
+            let mut bytes = [0; 16];
+            Self::read_resource(resource, memory, offset, &mut bytes)?;
+            let result = std::array::from_fn(|i| f32::from_le_bytes(bytes.as_chunks::<4>().0[i]));
+            if result.iter().any(|value| !value.is_finite()) {
+                return Err(GraphicsError::InvalidDescriptor);
+            }
+            Ok(result)
+        };
         let mut positions = Vec::with_capacity(max_vertex + 1);
         let mut attributes = Vec::with_capacity(max_vertex + 1);
         for at in 0..=max_vertex {
@@ -901,22 +1073,62 @@ impl GraphicsContext {
                 .checked_mul(vertex_stride)
                 .and_then(|offset| offset.checked_add(vertex_offset))
                 .ok_or(GraphicsError::IndexOutOfRange)?;
-            let mut bytes = [0; 32];
-            Self::read_resource(vertex, memory, offset, &mut bytes)?;
-            let mut record = [[0.0f32; 4]; 2];
-            for (value, bytes) in record
-                .as_flattened_mut()
-                .iter_mut()
-                .zip(bytes.as_chunks::<4>().0)
-            {
-                *value = f32::from_le_bytes(*bytes);
-                if !value.is_finite() {
-                    return Err(GraphicsError::InvalidDescriptor);
-                }
-            }
-            positions.push(record[0]);
-            attributes.push(record[1]);
+            positions.push(read_float4(
+                vertex,
+                offset
+                    .checked_add(layout.position_offset)
+                    .ok_or(GraphicsError::IndexOutOfRange)?,
+            )?);
+            attributes.push(read_float4(
+                vertex,
+                offset
+                    .checked_add(layout.attribute_offset)
+                    .ok_or(GraphicsError::IndexOutOfRange)?,
+            )?);
         }
+        let instance_end = params
+            .start_instance
+            .checked_add(params.instance_count)
+            .filter(|end| *end <= u32::MAX as usize)
+            .ok_or(GraphicsError::IndexOutOfRange)?;
+        if params.instance_count > 1024
+            || params
+                .index_count
+                .checked_mul(params.instance_count)
+                .is_none_or(|count| count > 65536)
+        {
+            return Err(GraphicsError::InvalidDescriptor);
+        }
+        let instances = if let Some((handle, offset, stride)) = params.translated.instance_buffer {
+            let resource = self
+                .resources
+                .get(&handle)
+                .ok_or(GraphicsError::InvalidResourceHandle)?;
+            if resource.device != params.device
+                || resource.desc.dimension != ResourceDimension::Buffer
+                || layout.instance_attribute_offset + 16 > stride
+                || instance_end > 1024
+            {
+                return Err(GraphicsError::InvalidDescriptor);
+            }
+            if !valid_read_state(resource.state, ResourceStates::VERTEX_AND_CONSTANT_BUFFER.0) {
+                return Err(GraphicsError::ResourceLifetimeViolation);
+            }
+            let mut records = vec![[0.0; 4]; instance_end];
+            for (at, record) in records.iter_mut().enumerate().skip(params.start_instance) {
+                let address = at
+                    .checked_mul(stride)
+                    .and_then(|at| at.checked_add(offset))
+                    .and_then(|at| at.checked_add(layout.instance_attribute_offset))
+                    .ok_or(GraphicsError::IndexOutOfRange)?;
+                *record = read_float4(resource, address)?;
+            }
+            Some(records)
+        } else if uses_instance_buffer {
+            return Err(GraphicsError::InvalidDescriptor);
+        } else {
+            None
+        };
         let indices = match format {
             IndexFormat::R16Uint => {
                 OwnedIndices::U16(indices.into_iter().map(|value| value as u16).collect())
@@ -926,6 +1138,7 @@ impl GraphicsContext {
         Ok(TranslatedGeometry {
             positions,
             attributes,
+            instances,
             indices,
         })
     }
