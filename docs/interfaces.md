@@ -1658,6 +1658,18 @@ arbitrary game execution and real-game compatibility remain unsupported. This ch
 into runtime services; it does not prove physical Xbox controller behavior and
 was not compared with Windows or Xbox hardware.
 
+### GameInput v0 guest interface
+
+`gameinput.dll` and `xenora_gameinput_v0.dll` expose `GameInputCreate` plus ordinal 1 to guest callers. The factory returns a bounded in-process COM-shaped `IGameInput` object implemented by Xenora from the public MIT `microsoftconnect/GameInput` v0 interface metadata. `QueryInterface` recognizes the public v0 `IGameInput`, `IGameInputReading`, `IGameInputDevice` and `IGameInputDispatcher` interface identifiers only on their corresponding object kinds; unknown identifiers return `E_NOINTERFACE` with null output.
+
+The objects are backed by the deterministic host `xenora_gameinput` model rather than direct physical HID interception. XInput slot updates mirror one synthetic gamepad per slot. The session input router additionally mirrors a raw keyboard bitmap and accumulated mouse position/buttons into the same host model when the application publishes input. Keyboard scan codes are Xenora synthetic key positions, not translated Windows scan codes; because no keyboard-layout translation occurs, `GameInputKeyState::codePoint` remains zero. Mouse wheel Y is zero until the host ABI supplies wheel evidence. This is deterministic synthetic input plumbing, not Windows comparison evidence.
+
+`GetCurrentReading`, `GetNextReading`, `GetPreviousReading` and `GetTemporalReading` retain immutable reading objects and use the public v0 gamepad, key and mouse layouts. Within one live reference lifetime, repeated retrieval of the same host reading or device returns the same nano-COM object address with an added reference, so guests can use the documented pointer-identity comparison. Gamepad buttons use the public GameInput bit assignments independently of the XInput bit order, triggers are floats in the inclusive zero-to-one range and sticks use signed normalized floats. Null outputs return `E_POINTER`, malformed object references return `E_INVALIDARG`, disconnected explicit devices return `GAMEINPUT_E_DEVICE_DISCONNECTED`, and absent readings return `GAMEINPUT_E_READING_NOT_FOUND` after the output is cleared. Keyboard output copies at most the caller's array length and reports the copied count; a null array copies nothing.
+
+Reading objects can return a device object, and `FindDeviceFromId` accepts the app-local identifier embedded in `GameInputDeviceInfo`. Although the public v0 platform-object lookup was deprecated and documented as unimplemented, Xenora additionally accepts one of its own live device objects in `FindDeviceFromObject` as a bounded synthetic round trip; foreign platform objects still return device-not-found. Device info is a bounded synthetic HID-style description carrying vendor `0x045e`, product `0x0b12`, input-kind bits, keyboard/mouse/gamepad detail blocks and a printable display-name object. Device status reports connected and input-enabled, plus output-enabled for gamepads. `SetRumbleState` forwards low- and high-frequency float levels to the same XInput vibration path after saturating conversion to 16-bit motor units. Reading objects expose no raw HID report (`GetRawReport` returns false with a null report). Touch, motion, arcade-stick, flight-stick, racing-wheel and UI-navigation counts are zero in the host-only device model. Haptic playback, raw report creation/features/output, force-feedback effects, aggregate devices, platform handles/strings and OEM filtering return explicit unsupported or not-found results rather than pretending side effects occurred.
+
+`CreateDispatcher` creates an `IGameInputDispatcher` whose `Dispatch` method pumps callbacks only while guest code reenters the dispatcher. Reading callbacks and device callbacks are registered with bounded capacity (64 total callbacks), support per-device and input-kind filters, generate initial blocking-enumeration connection events, receive Win64 arguments in registers and on the stack as required, and are skipped once `StopCallback` or `UnregisterCallback` takes effect. The v0 reading callback ABI is accepted exactly, including its floating-point `analogThreshold` position, but Xenora currently delivers every matching state-change reading and does not coalesce analog changes below that threshold. Callback readings are released after the callback returns, so retaining one requires an explicit `AddRef` as in normal COM. `OpenWaitHandle` is explicitly unsupported. Dispatch treats the public microsecond quota as the documented best-effort hint rather than a hard slicing contract: even a zero quota flushes the currently collected callback queue synchronously, and the method returns false once that queue is empty. There is no spontaneous host-thread callback and no reentrancy outside the interpreter/ARM64-DBT scheduler-controlled guest call path.
+
 ### Host input router
 
 Each native application session owns one host input router, from the `xenora-input` crate (Campaign F, [#942](https://github.com/ranveersoni98/Xenora/issues/942)). The router is described in [the input campaign document](coordination/input-campaign.md). The app feeds it through the `xenora_session_input_*` functions:
@@ -1671,13 +1683,13 @@ Each native application session owns one host input router, from the `xenora-inp
 
 `xenora_controller_recognize` turns a GameController product category and the presence of paddle and Share buttons into a family number. It uses the crate's exact-match rule, so the app does not carry its own copy of that rule.
 
-`xenora_session_input_snapshot` writes the router's four slots in the `xenora_xinput_state` form without touching the guest, so a settings or test screen reads the same router that guest execution uses. `xenora_session_input_publish` installs those four slots into the running frame loop's XInput slots through the existing snapshot-and-battery path. Without a running loop it returns `XENORA_INVALID_STATE`.
+`xenora_session_input_snapshot` writes the router's four slots in the `xenora_xinput_state` form without touching the guest, so a settings or test screen reads the same router that guest execution uses. `xenora_session_input_publish` installs those four slots into the running frame loop's XInput slots through the existing snapshot-and-battery path and mirrors the raw keyboard bitmap and accumulated mouse state into the GameInput host model in the same publish operation. Without a running loop it returns `XENORA_INVALID_STATE`.
 
 Every argument is validated before any state changes. Unknown devices, out-of-range modes, families, key codes and buttons, non-finite deltas, malformed raw structures, malformed batteries and malformed profile text return `XENORA_INVALID_ARGUMENT`. A fifth controller returns `XENORA_LIMIT_EXCEEDED`.
 
 A slot reports the vibration bit and battery evidence only in automatic and physical-only modes, and only when a controller owns that slot. A merged or keyboard-only slot reports neither. This is Xenora host policy.
 
-The router is not yet used by the app's frame loop. That comes with the app wiring.
+The frame loop consumes this router when the native application publishes input. Physical-device authorization, macOS HID interception outside the application event path and independent hardware verification remain outside this contract.
 
 ### Guest heaps
 
@@ -4052,8 +4064,9 @@ kinds must match device kinds. Reading queries expose current, next, previous
 and at-or-before-time lookup over bounded retained history. Device lifecycle
 callbacks are registered by token, independently queue at most 256 events and
 are invoked only outside the input-state lock by explicit dispatch. At most 16
-devices, 64 callbacks and 1,024 retained readings exist. COM, vtables, guest
-registration, physical HID capture, XInput shaping/rumble, aggregate devices,
+devices, 64 callbacks and 1,024 retained readings exist. The guest-facing COM
+subset is described in [GameInput v0 guest interface](#gameinput-v0-guest-interface).
+Physical HID capture outside the application input path, aggregate devices,
 keyboard-layout translation and commercial-title behavior remain unsupported.
 
 ## Synthetic frame pipeline (`xenora_frame`)

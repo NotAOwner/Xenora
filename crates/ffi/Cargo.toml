@@ -21,3 +21,6 @@ xenora-input = { path = "../input" }
 xenora-loader = { path = "../loader" }
 xenora-metal = { path = "../metal" }
 xenora-shader = { path = "../shader" }
+
+[dev-dependencies]
+xenora-gameinput = { path = "../gameinput" }
