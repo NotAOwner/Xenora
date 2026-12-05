@@ -617,7 +617,7 @@ void entry(void) {
     queue->vtbl->EnqueueRequest(queue, 0);
     expect_error(queue, E_POINTER, 0);
     queue->vtbl->EnqueueSignal(queue, 0, 7);
-    expect_error(queue, E_NOTIMPL, 2);
+    expect_error(queue, E_INVALIDARG, 2);
     queue->vtbl->EnqueueStatus(queue, 0, 0);
     expect_error(queue, E_DSTORAGE_INVALID_STATUS_ARRAY, 1);
 
