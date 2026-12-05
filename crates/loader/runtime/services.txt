@@ -11090,6 +11090,56 @@ service shell32.dll CommandLineToArgvW(arg0: ptr, arg1: ptr) -> ptr
     test runtime_shell_paths::command_line_to_argv_w_rejects_null_arguments
     test guest_shell_paths::guest_program_exercises_the_shell_path_surface
 
+
+service d3dcompiler_47.dll D3DCreateBlob(size: u64, out: ptr) -> u32
+    handler d3d_create_blob
+    status partial
+    fails E_POINTER or E_OUTOFMEMORY for invalid result or oversized allocation
+    ref d3dcompiler.h D3DCreateBlob
+    test guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines
+
+service d3dcompiler_47.dll D3DReflect(src: ptr, size: u64, iid: ptr, out: ptr) -> u32
+    handler d3d_reflect
+    status partial
+    fails HRESULT for malformed bytecode, unsupported interface or invalid pointers
+    ref d3dcompiler.h D3DReflect
+    test guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines
+
+service d3dcompiler_47.dll D3DGetBlobPart(src: ptr, size: u64, part: u32, flags: u32, out: ptr) -> u32
+    handler d3d_get_blob_part
+    status partial
+    fails E_INVALIDARG for unavailable or unsupported public parts, E_POINTER for invalid pointers
+    ref d3dcompiler.h D3DGetBlobPart
+    test guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines
+
+service d3dcompiler_47.dll D3DStripShader(src: ptr, size: u64, flags: u32, out: ptr) -> u32
+    handler d3d_strip_shader
+    status partial
+    fails E_INVALIDARG for malformed bytecode or unknown flags, E_NOTIMPL for test-blob classification of unknown parts, E_POINTER for invalid pointers
+    ref d3dcompiler.h D3DStripShader
+    test guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines
+
+service d3dcompiler_47.dll D3DDisassemble(src: ptr, size: u64, flags: u32, comments: ptr, out: ptr) -> u32
+    handler d3d_disassemble
+    status partial
+    fails HRESULT for malformed bytecode, unsupported flags or invalid pointers
+    ref d3dcompiler.h D3DDisassemble
+    test guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines
+
+service d3dcompiler_47.dll D3DCompile(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, code: ptr, errors: ptr) -> u32
+    handler d3d_compile
+    status stub
+    fails E_NOTIMPL with an optional error blob for unsupported HLSL compilation
+    ref d3dcompiler.h D3DCompile
+    test guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines
+
+service d3dcompiler_47.dll D3DCompile2(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, secondary_flags: u32, secondary: ptr, secondary_size: u64, code: ptr, errors: ptr) -> u32
+    handler d3d_compile2
+    status stub
+    fails E_NOTIMPL with an optional error blob for unsupported HLSL compilation
+    ref d3dcompiler.h D3DCompile2
+    test guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines
+
 # Multimedia time, timers, joystick snapshots and wave-device counts
 # (winmm.dll). The multimedia clock is the injected guest clock; due timer
 # callbacks run cooperatively from timeGetTime and timeGetSystemTime.

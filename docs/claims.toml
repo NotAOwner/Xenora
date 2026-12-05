@@ -655,3 +655,13 @@ retrieved = "2026-12-05"
 architecture = "Apple Silicon, macOS, native ARM64 host with an x86-64 PE32+ guest"
 test = "cargo test --locked -p xenora-loader --test runtime_shell_paths --test guest_shell_paths"
 uncertainty = "One original synthetic witness and the documented Microsoft Learn contracts on one host. Known folders are a fixed public table for the synthetic profile; no host directory is touched, case folding is ASCII-only, the PathCch flags beyond the four documented ones are accepted and ignored, and PathIsDirectoryEmpty is absent. No Windows or Xbox comparison, real package mount, game execution or independent maintainer acceptance is claimed."
+
+[[claim]]
+id = "CLAIM-DXBC-SM5-LOCAL"
+class = "A"
+claim = "Xenora's original SM5 compute fixture produced eight hand-derived words through the bounded CPU interpreter and separate native Metal execution on one Apple M1 Max. The original SM5 vertex/pixel pair produced exact RGBA8 samples and discard coverage against independent analytic expectations, including a varying homogeneous W case. Both native tests passed with API and shader validation. The original D3DCompiler PE32+ guest passed under the ARM64 DBT and x86-64 interpreter at scheduler quanta 1 and 64."
+sources = ["crates/dxbc/tests/native_metal.rs", "crates/dxbc/tests/common/mod.rs", "crates/dxbc/tests/cpu.rs", "fixtures/dxbc/generate.py", "crates/loader/tests/guest_d3dcompiler_dxbc.rs", "fixtures/pe/d3dcompiler-dxbc/witness.c", "docs/runtime/dxbc-sm5.md"]
+retrieved = "2026-12-05"
+architecture = "Apple M1 Max, native ARM64 macOS and original PE32+ x86-64 guest"
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-dxbc --features gpu-tests -- --test-threads=1; cargo test --locked -p xenora-loader --test guest_d3dcompiler_dxbc"
+uncertainty = "Original synthetic shaders and one local GPU. Limited bindings, shader operators and reflection records. Independent static source review is distinct from an independent native runtime rerun. No Microsoft compiler equivalence, Windows, Xbox, game execution or production renderer compatibility evidence. Maintainer acceptance pending."

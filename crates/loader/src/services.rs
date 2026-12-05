@@ -48,6 +48,7 @@ mod cxx;
 mod cxx_abi;
 mod d3d12_xs_fixture;
 mod d3d_root_blob;
+mod d3dcompiler;
 mod datetime;
 mod dbghelp;
 mod delayload;
@@ -659,6 +660,7 @@ pub struct ServicesState {
     /// Process-local Media Foundation startup accounting and COM identities.
     mf_startup_count: Mutex<u32>,
     mf_readwrite: mfreadwrite::Shared,
+    d3dcompiler: d3dcompiler::Shared,
     pub(crate) com_ext: Mutex<com_ext::ComExt>,
     dbghelp: Mutex<dbghelp::DebugHelpState>,
     pub(crate) oleauto: Mutex<oleauto::OleAuto>,
@@ -1012,6 +1014,7 @@ impl ServicesState {
             com_fixture: Mutex::default(),
             mf_startup_count: Mutex::default(),
             mf_readwrite: Arc::default(),
+            d3dcompiler: Arc::default(),
             dbghelp: Mutex::default(),
             com_ext: Mutex::default(),
             oleauto: Mutex::default(),
@@ -1799,6 +1802,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     gameinput_v0::register(registry, &state);
     d3d12_xs_fixture::register(registry, &state);
     d3d_root_blob::register(registry);
+    d3dcompiler::register(registry, &state);
     xg_linear_computer::register(registry);
     bvh_fixture_bridge::register(registry);
     if registry
@@ -2348,6 +2352,10 @@ pub(crate) mod handlers {
         cert_get_name_string_w, cert_verify_certificate_chain_policy,
         crypt_verify_detached_message_signature, crypt_verify_message_signature,
         xenora_attach_tls_private_key,
+    };
+    pub(crate) use super::d3dcompiler::{
+        d3d_compile, d3d_compile2, d3d_create_blob, d3d_disassemble, d3d_get_blob_part,
+        d3d_reflect, d3d_strip_shader,
     };
     pub(crate) use super::media_foundation::{mf_get_system_time, mf_shutdown, mf_startup};
     pub(crate) use super::mfreadwrite::{
