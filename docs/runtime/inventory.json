@@ -32301,6 +32301,16 @@
       "source": "manual",
       "status": "implemented",
       "status_explicit": true,
+      "symbol": "XenoraCreateBufferShaderResourceViewFromDesc"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
       "symbol": "XenoraCreateCommandAllocator"
     },
     {
@@ -32322,6 +32332,46 @@
       "status": "implemented",
       "status_explicit": true,
       "symbol": "XenoraCreateCommandQueue"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "XenoraCreateComputeBuffer"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "XenoraCreateComputePipelineState"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "XenoraCreateComputeRootSignature"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "XenoraCreateConstantBufferViewFromDesc"
     },
     {
       "data_import": false,
@@ -32501,6 +32551,16 @@
       "source": "manual",
       "status": "implemented",
       "status_explicit": true,
+      "symbol": "XenoraCreateUnorderedAccessViewFromDesc"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
       "symbol": "XenoraDestroyAccelerationStructure"
     },
     {
@@ -32541,6 +32601,36 @@
       "source": "manual",
       "status": "implemented",
       "status_explicit": true,
+      "symbol": "XenoraDestroyComputePipelineState"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "XenoraDestroyComputeRootSignature"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "XenoraDestroyDescriptorHeap"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
       "symbol": "XenoraDestroyDevice"
     },
     {
@@ -32562,6 +32652,16 @@
       "status": "implemented",
       "status_explicit": true,
       "symbol": "XenoraDestroyResource"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "XenoraDispatch"
     },
     {
       "data_import": false,
@@ -33082,6 +33182,36 @@
       "status": "implemented",
       "status_explicit": true,
       "symbol": "XenoraReadbackResource"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "XenoraSetComputePipelineState"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "XenoraSetComputeRootDescriptorTable"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "XenoraSetComputeRootSignature"
     },
     {
       "data_import": false,
@@ -36847,13 +36977,13 @@
   "summary": {
     "aliases": 1242,
     "api_set_aliases": 1017,
-    "canonical_services": 2423,
+    "canonical_services": 2436,
     "data_import_services": 24,
     "duplicate_registrations": 0,
-    "implemented": 448,
+    "implemented": 461,
     "implicit_status_services": 19,
     "libraries": 74,
-    "manual_services": 1237,
+    "manual_services": 1250,
     "ordinal_aliases": 36,
     "partial": 1895,
     "structural_consistency_findings": 6,

@@ -274,6 +274,16 @@ test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-
 uncertainty = "One bounded synthetic scene and one Apple GPU. The test calls the service handlers directly rather than running a PE through the ARM64 DBT; it covers one instance of a triangle-list draw, pixel t0/s0, one root b0 CBV, D32 depth without stencil and the translated shader subset used by the fixtures. No console hardware was observed and no commercial-title compatibility is claimed."
 
 [[claim]]
+id = "CLAIM-GUEST-COMPUTE-METAL"
+class = "A"
+claim = "An original PE32+ x86-64 guest recorded two translated gfx1030 compute dispatches in a 2 by 2 by 2 grid of 64-thread groups through the synthetic guest graphics services. The 1,033 UAV words matched independent wrapping integer calculations bit for bit on the interpreter, ARM64 DBT software reference and ARM64 DBT native Metal paths. A refused dynamic index preserved all four UAV buffers."
+sources = ["fixtures/rdna2/guest-compute-dispatch.s", "fixtures/pe/guest-compute-dispatch.c", "crates/loader/tests/guest_compute_dispatch.rs", "crates/metal/tests/guest_compute_dispatch.rs", "docs/runtime/guest-compute.md"]
+retrieved = "2026-12-05"
+architecture = "Apple M1 Max, macOS 27.2.1, native aarch64-apple-darwin Rust 1.100.0 and LLVM 23.1.6, Metal API and shader validation"
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_compute_dispatch -- --test-threads=1"
+uncertainty = "One original PE and one Apple GPU. The native host tests also cover several 3D shapes, 32/64/128/256-thread groups and ordinary LDS writes and barriers inside a counted loop. They verify a bounded synthetic integer subset rather than arbitrary AMD or Xbox compute semantics. Game execution remains unsupported and maintainer acceptance is pending."
+
+[[claim]]
 id = "CLAIM-TRANSLATED-ATTACHMENT-METAL"
 class = "A"
 claim = "Original gfx1030 vertex and pixel fixtures translated to MSL rendered four RGBA8 color targets and a combined D32_FLOAT/S8 depth-stencil target on an Apple M1 Max. The native Metal tests compared exact attachment readbacks with hand-derived known answers for independent color masks, blending, scissor, depth export, stencil operations, loaded contents and four independently observable vertex constant-buffer slots."

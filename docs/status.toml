@@ -29,6 +29,19 @@ limitations = "Synthetic memory contract, statically resolved forward control fl
 test = "scripts/demo.sh"
 
 [[feature]]
+id = "guest-compute-dispatch"
+implementation = "implemented"
+correctness = "synthetic-guest-parity-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-GUEST-COMPUTE-METAL"]
+architecture = "gfx1030 Wave32, ARM64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Translated guest compute dispatch with 3D group counts, one CBV, four SRV and four UAV dword views, uniform bounded loop, group-private LDS, barriers and wrapping integer atomics"
+metal_mapping = "Native Metal compute over separate buffers and complete threadgroups, checked logical ranges and staged guest resource publication"
+limitations = "32–256 threads in multiples of 32, 256 groups, 65,536 threads per dispatch, 256 KiB per buffer and one uniform CBV-driven countdown. Synthetic integer subset. Tested on one Apple M1 Max with Metal validation, maintainer acceptance pending. Game execution unsupported. Xbox ABI and other GPUs unverified."
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_compute_dispatch -- --test-threads=1"
+
+[[feature]]
 id = "guest-graphics-path"
 implementation = "implemented"
 correctness = "guest-frame-readback-passed"

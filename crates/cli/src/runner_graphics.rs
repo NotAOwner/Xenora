@@ -132,6 +132,12 @@ fn install_metal_backend(
         Ok(adapter)
     })?;
     graphics.set_frame_backend(MetalFrameBackend::new(&gpu)?)?;
+    let compute_gpu = Arc::clone(&gpu);
+    graphics.set_metal_compute_backend(move |source, dispatch| {
+        compute_gpu
+            .run_guest_dispatch(source, dispatch)
+            .map_err(backend_error)
+    });
     let flat_gpu = Arc::clone(&gpu);
     let flat_profile = profile.clone();
     graphics.set_metal_backend(move |vertices, (width, height), clear| {

@@ -24,6 +24,27 @@ wait. A multi-wave dispatch uses a threadgroup width divisible by 32.
 
 The native backend exposes `NativeCompute::new()` and `run_words(source, entry, input)` for trusted MSL. It binds input at index 0 and output at index 1, dispatches one invocation per word and returns owned readback after completion. The output is poison-filled in that legacy path as a write-coverage diagnostic. Compute translation exposes `CompiledShader::compute_output`: `LaneLocal` uses `run_words`, `SharedIndexed` requires `run_words_zeroed` to initialize the shared MUBUF output, and `FlatAperture` requires `run_words_flat` for a four-word-per-invocation output. Graphics translation has no compute output contract. `run_words_profiled` returns the same output plus measured library, pipeline, GPU and host durations for the benchmark harness; those timings are single submissions, not distributions. The caller runs generated MSL in a bounded child process. Raw MSL is a trusted developer input. Errors report the operation and backend detail. Across other stages, diagnostics carry a stage, error kind, optional byte offset and human-readable context.
 
+## Multi-group guest compute dispatch
+
+The normal guest graphics service path provides a separate
+[synthetic compute ABI](runtime/guest-compute.md) using the existing
+device, command-list, queue, resource, descriptor heap and fence objects.
+`xenora_shader::compile_guest_compute` verifies original gfx1030
+bytes against a fixed nine-view binding layout and a bounded integer
+Wave32 subset. Groups have 32–256 threads and share 1,024 bytes of LDS
+across all their waves. Three-dimensional group counts are bounded to
+256 groups. The compiler admits a verified uniform runtime countdown,
+dword SRV/UAV operations, CBV loads and group barriers with integer
+atomic addition. It supplies MSL and binding requirements.
+
+`xenora_ref::guest_compute::execute` independently decodes the bytes and
+executes whole groups with private LDS. `NativeCompute::run_guest_dispatch`
+binds eleven separate Metal buffers and submits complete threadgroups.
+Both consume the current UAV snapshots and return new contents after
+success. Guest list execution stages these contents and resource states
+until all commands succeed. The original two-buffer host fixture ABI
+above remains available with its original wave-local LDS model.
+
 ## Typed formatted buffer contract
 
 Non-D16 MTBUF compute fixtures use a tightly packed synthetic structured

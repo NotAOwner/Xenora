@@ -809,6 +809,7 @@ impl RootSignature {
 /// One filled descriptor.
 #[derive(Clone, Copy, Debug)]
 enum Descriptor {
+    Compute(compute::ComputeView),
     Srv {
         resource: GraphicsHandle,
         format: TextureFormat,
@@ -931,6 +932,7 @@ pub type SharedTranslatedBackend =
 /// Primitive Draw Command recorded in a Command List.
 #[derive(Clone, Debug)]
 pub enum GraphicsCommand {
+    Compute(compute::ComputeCommand),
     Translated(translated_mrt::TranslatedCommand),
     ResourceBarrier {
         resource: GraphicsHandle,
@@ -1138,6 +1140,7 @@ pub struct GraphicsContext {
     backend_id: GraphicsBackendId,
     /// The objects of the frame pipeline, which share devices and queues.
     frame: frame::FrameState,
+    compute: compute::ComputeState,
     raytracing: raytracing::RaytracingState,
     dxgi: dxgi::DxgiGraphicsState,
 }
@@ -1169,6 +1172,7 @@ impl GraphicsContext {
             translated_pass_backend: None,
             backend_id: GraphicsBackendId::SoftwareReference,
             frame: frame::FrameState::default(),
+            compute: compute::ComputeState::default(),
             raytracing: raytracing::RaytracingState::default(),
             dxgi: dxgi::DxgiGraphicsState::default(),
         }
@@ -1231,6 +1235,7 @@ impl GraphicsContext {
     pub fn set_require_metal_without_backend(&mut self) {
         self.backend = None;
         self.textured_backend = None;
+        self.compute.clear_backend();
         self.translated_backend = None;
         self.translated_pass_backend = None;
         self.clear_dxgi_present_backend();
@@ -1546,7 +1551,9 @@ impl GraphicsContext {
             .allocators
             .get(&allocator)
             .ok_or(GraphicsError::InvalidAllocatorHandle)?;
-        if alloc.list_type != list_type {
+        if alloc.list_type != list_type
+            || (list_type == CommandListType::Compute && alloc.device != device)
+        {
             return Err(GraphicsError::InvalidAllocatorHandle);
         }
 
@@ -1686,9 +1693,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         let state = self
             .pipelines
             .get(&pipeline)
@@ -1717,9 +1722,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         if root_parameter_index >= 64 || address == 0 || !address.is_multiple_of(256) {
             return Err(GraphicsError::InvalidDescriptor);
         }
@@ -1742,9 +1745,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         if let Some(handle) = target {
             let resource = self
                 .resources
@@ -1771,9 +1772,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         let resource = self
             .resources
             .get(&target)
@@ -1801,9 +1800,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         cmd_list
             .commands
             .push(GraphicsCommand::SetDepthStencilState { test, write });
@@ -1826,6 +1823,7 @@ impl GraphicsContext {
         if !cmd_list.is_recording {
             return Err(GraphicsError::CommandListNotRecording);
         }
+        compute::check_shared_record_capacity(cmd_list)?;
         if !self.resources.contains_key(&resource) {
             return Err(GraphicsError::InvalidResourceHandle);
         }
@@ -1849,9 +1847,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         if let Some(target) = color_target
             && !self.resources.contains_key(&target)
         {
@@ -1890,9 +1886,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         let resource = self
             .resources
             .get(&target)
@@ -1936,9 +1930,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         if width == 0 || height == 0 || width > 4096 || height > 4096 {
             return Err(GraphicsError::InvalidViewport);
         }
@@ -1966,9 +1958,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         if right < left || bottom < top {
             return Err(GraphicsError::InvalidScissorRect);
         }
@@ -1993,9 +1983,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         let res = self
             .resources
             .get(&resource)
@@ -2037,6 +2025,7 @@ impl GraphicsContext {
         if !cmd_list.is_recording {
             return Err(GraphicsError::CommandListNotRecording);
         }
+        compute::check_shared_record_capacity(cmd_list)?;
         let dst_res = self
             .resources
             .get(&dst)
@@ -2095,9 +2084,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         let dst_res = self
             .resources
             .get(&dst)
@@ -2184,9 +2171,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         cmd_list.commands.push(GraphicsCommand::DrawInstanced {
             vertex_count_per_instance,
             instance_count,
@@ -2210,9 +2195,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         let format =
             IndexFormat::from_dxgi(format).ok_or(GraphicsError::InvalidIndexFormat(format))?;
         let res = self
@@ -2256,9 +2239,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         cmd_list
             .commands
             .push(GraphicsCommand::DrawIndexedInstanced {
@@ -2630,11 +2611,11 @@ impl GraphicsContext {
             }
             types.push(heap_type);
         }
-        self.recording_list(list)?
-            .commands
-            .push(GraphicsCommand::SetDescriptorHeaps {
-                heaps: heaps.to_vec(),
-            });
+        let cmd_list = self.recording_list(list)?;
+        compute::check_shared_record_capacity(cmd_list)?;
+        cmd_list.commands.push(GraphicsCommand::SetDescriptorHeaps {
+            heaps: heaps.to_vec(),
+        });
         Ok(())
     }
 
@@ -2658,7 +2639,9 @@ impl GraphicsContext {
                 "root signature belongs to another device",
             ));
         }
-        self.recording_list(list)?
+        let cmd_list = self.recording_list(list)?;
+        compute::check_graphics_recording(cmd_list)?;
+        cmd_list
             .commands
             .push(GraphicsCommand::SetGraphicsRootSignature { root_signature });
         Ok(())
@@ -2673,7 +2656,9 @@ impl GraphicsContext {
         root_parameter_index: u32,
         base: GpuDescriptorHandle,
     ) -> Result<(), GraphicsError> {
-        self.recording_list(list)?
+        let cmd_list = self.recording_list(list)?;
+        compute::check_graphics_recording(cmd_list)?;
+        cmd_list
             .commands
             .push(GraphicsCommand::SetGraphicsRootDescriptorTable {
                 root_parameter_index,
@@ -2701,13 +2686,20 @@ impl GraphicsContext {
         list: GraphicsHandle,
         allocator: GraphicsHandle,
     ) -> Result<(), GraphicsError> {
-        if !self.allocators.contains_key(&allocator) {
-            return Err(GraphicsError::InvalidAllocatorHandle);
-        }
+        let allocator_info = self
+            .allocators
+            .get(&allocator)
+            .ok_or(GraphicsError::InvalidAllocatorHandle)?;
         let cmd_list = self
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
+        if allocator_info.device != cmd_list.device
+            || allocator_info.list_type != cmd_list.list_type
+        {
+            return Err(GraphicsError::InvalidAllocatorHandle);
+        }
+        cmd_list.allocator = allocator;
         cmd_list.commands.clear();
         cmd_list.is_recording = true;
         Ok(())
@@ -2720,7 +2712,7 @@ impl GraphicsContext {
         if !self.devices.contains_key(&device) {
             return Err(GraphicsError::InvalidDeviceHandle);
         }
-        if self.frame.owns_objects_of(device) {
+        if self.frame.owns_objects_of(device) || self.compute.owns_objects_of(device) {
             return Err(GraphicsError::ResourceLifetimeViolation);
         }
         let has_children = self.queues.values().any(|queue| queue.device == device)
@@ -2822,15 +2814,16 @@ impl GraphicsContext {
         }
         let referenced = self.command_lists.values().any(|list| {
             list.is_recording
-                && list
-                    .commands
-                    .iter()
-                    .any(|command| Self::command_references_resource(command, resource))
+                && list.commands.iter().any(|command| {
+                    Self::command_references_resource(command, resource)
+                        || self.compute_table_references(command, resource)
+                })
         });
         if referenced {
             return Err(GraphicsError::ResourceLifetimeViolation);
         }
         self.resources.remove(&resource);
+        self.compute.forget_buffer(resource);
         Ok(())
     }
 
@@ -2943,6 +2936,14 @@ impl GraphicsContext {
             return Err(GraphicsError::EmptyCommandList);
         }
 
+        if compute::is_compute_list(cmd_list) {
+            return self.execute_compute_list(queue, list, backend_id);
+        }
+        if self.queues[&queue].list_type == CommandListType::Compute {
+            return Err(GraphicsError::Unsupported(
+                "non-compute command list on compute queue",
+            ));
+        }
         self.apply_queue_waits(queue, backend_id)?;
         let cmd_list = self.command_lists.get(&list).unwrap();
         self.queues
@@ -3051,6 +3052,11 @@ impl GraphicsContext {
 
         for cmd in &cmd_list.commands {
             match cmd {
+                GraphicsCommand::Compute(_) => {
+                    return Err(GraphicsError::Unsupported(
+                        "mixed graphics and compute commands",
+                    ));
+                }
                 GraphicsCommand::ResourceBarrier {
                     resource,
                     before,
@@ -4370,6 +4376,7 @@ fn decode_texture(texture: &TextureView<'_>) -> Result<Vec<u8>, GraphicsError> {
     }
 }
 
+pub mod compute;
 pub mod dxgi;
 /// Top-left fill rule of the draw-composition mask (#1777).
 pub mod frame;
