@@ -91,10 +91,11 @@ window is created or checked for visibility, or when a class is unregistered.
 
 ## Window private data
 
-`SetWindowLongPtrA/W` and `GetWindowLongPtrA/W` support `GWLP_USERDATA`,
-`GWLP_WNDPROC`, `GWL_STYLE`, `GWL_EXSTYLE` and `GWLP_HINSTANCE`. The 32-bit
-forms support the two styles and the class extra buffer but refuse to
-truncate pointer-valued indices. A non-negative index addresses the class's
+`SetWindowLongPtrA/W` and `GetWindowLongPtrA/W` read `GWLP_USERDATA`,
+`GWLP_WNDPROC`, `GWL_STYLE`, `GWL_EXSTYLE` and `GWLP_HINSTANCE`; setting
+supports all but `GWLP_HINSTANCE`, which stays owned by the class. The
+32-bit forms support the two styles and the class extra buffer but refuse
+to truncate pointer-valued indices. A non-negative index addresses the class's
 `cbWndExtra` bytes: the pointer-sized form requires an eight-byte-aligned
 offset with eight bytes available, and the 32-bit form requires four. An
 unaligned or out-of-range offset fails with `ERROR_INVALID_PARAMETER`.
