@@ -9482,7 +9482,17 @@ pub(crate) mod handlers {
             0x01 if !guard => Ok((MemoryPermissions::NO_ACCESS, false)),
             0x02 => Ok((MemoryPermissions::READ_ONLY, guard)),
             0x04 => Ok((MemoryPermissions::READ_WRITE, guard)),
-            0x10 | 0x20 | 0x40 | 0x80 => Err(exec_error),
+            0x10 => Ok((
+                MemoryPermissions {
+                    read: false,
+                    write: false,
+                    execute: true,
+                },
+                guard,
+            )),
+            0x20 => Ok((MemoryPermissions::READ_EXECUTE, guard)),
+            0x40 => Ok((MemoryPermissions::READ_WRITE_EXECUTE, guard)),
+            0x80 => Err(exec_error),
             _ => Err(ERROR_INVALID_PARAMETER),
         }
     }
@@ -9499,7 +9509,6 @@ pub(crate) mod handlers {
         if size == 0 {
             return state.fail(context.teb, ERROR_INVALID_PARAMETER, 0);
         }
-        // Executable allocations require guest translation cache invalidation.
         let (permissions, guard) = match decode_virtual_protect(protect, ERROR_INVALID_PARAMETER) {
             Ok(decoded) => decoded,
             Err(error) => return state.fail(context.teb, error, 0),
@@ -9679,9 +9688,10 @@ pub(crate) mod handlers {
             (false, false, false) => 0x01,
             (true, false, false) => 0x02,
             (true, true, false) => 0x04,
+            (false, false, true) => 0x10,
             (true, false, true) => 0x20,
             (true, true, true) => 0x40,
-            // Xenora never creates write-only or execute-only regions.
+            // Xenora never creates write-only regions.
             _ => 0,
         }
     }
@@ -9702,7 +9712,6 @@ pub(crate) mod handlers {
     }
 
     /// Change protection of committed pages, including one-shot `PAGE_GUARD`.
-    /// Executable cache invalidation remains unsupported.
     pub fn virtual_protect(
         context: &mut ServiceContext<'_>,
         address: u64,

@@ -12,16 +12,16 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 2436 |
-| Typed registry services | 1186 |
-| Manual code registrations | 1250 |
+| Canonical services | 2463 |
+| Typed registry services | 1205 |
+| Manual code registrations | 1258 |
 | Canonical libraries | 74 |
 | Implemented | 461 |
-| Partial | 1895 |
+| Partial | 1922 |
 | Stub | 80 |
 | Data-import services | 24 |
-| Aliases of every kind | 1242 |
-| API-set aliases | 1017 |
+| Aliases of every kind | 1252 |
+| API-set aliases | 1027 |
 | Ordinal aliases | 36 |
 | Statuses never explicitly set | 19 |
 | Duplicate canonical registrations | 0 |
@@ -49,7 +49,7 @@ independent acceptance or compatibility claims.
 | <code>dxgi.dll</code> | <code>other</code> | 3 | 0 | 3 | 0 | 0 | 3 | 0 | 0 |
 | <code>gameinput.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>iphlpapi.dll</code> | <code>other</code> | 27 | 27 | 0 | 0 | 20 | 7 | 0 | 0 |
-| <code>kernel32.dll</code> | <code>windows-system</code> | 390 | 324 | 66 | 0 | 20 | 364 | 6 | 4 |
+| <code>kernel32.dll</code> | <code>windows-system</code> | 413 | 343 | 70 | 0 | 20 | 387 | 6 | 4 |
 | <code>libgcc_s_seh-1.dll</code> | <code>c++-support</code> | 1 | 0 | 1 | 0 | 1 | 0 | 0 | 0 |
 | <code>libhttpclient.gdk.dll</code> | <code>other</code> | 58 | 0 | 58 | 0 | 0 | 58 | 0 | 0 |
 | <code>libstdc++-6.dll</code> | <code>c++-support</code> | 18 | 3 | 15 | 0 | 15 | 3 | 0 | 0 |
@@ -61,7 +61,7 @@ independent acceptance or compatibility claims.
 | <code>msvcp140_atomic_wait.dll</code> | <code>other</code> | 12 | 12 | 0 | 0 | 3 | 9 | 0 | 0 |
 | <code>msvcp140_codecvt_ids.dll</code> | <code>other</code> | 4 | 4 | 0 | 4 | 0 | 4 | 0 | 0 |
 | <code>msvcrt.dll</code> | <code>c-runtime</code> | 39 | 30 | 9 | 7 | 13 | 26 | 0 | 7 |
-| <code>ntdll.dll</code> | <code>other</code> | 20 | 20 | 0 | 0 | 16 | 4 | 0 | 0 |
+| <code>ntdll.dll</code> | <code>other</code> | 24 | 20 | 4 | 0 | 16 | 8 | 0 | 0 |
 | <code>oleaut32.dll</code> | <code>other</code> | 20 | 20 | 0 | 0 | 10 | 10 | 0 | 0 |
 | <code>psapi.dll</code> | <code>windows-system</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>rpcrt4.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
@@ -113,7 +113,7 @@ metadata, are in `inventory.json`.
 
 | Alias kind | Count |
 | --- | --- |
-| API-set | 1017 |
+| API-set | 1027 |
 | Ordinal | 36 |
 | Other module | 189 |
 
