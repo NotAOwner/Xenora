@@ -942,6 +942,13 @@ impl Scheduler {
             thread_deadline
                 .into_iter()
                 .chain(self.state.audio_deadline())
+                .chain(
+                    self.state
+                        .threadpool()
+                        .lock()
+                        .expect("threadpool state")
+                        .next_deadline(),
+                )
                 .min(),
         )
     }
@@ -1021,6 +1028,41 @@ impl Scheduler {
                 | ExitReason::PersistentCacheRejected
         );
         report.instructions += result.instructions_executed + usize::from(stopped);
+        // Parallel workers use the same cooperative service boundary as the
+        // scalar scheduler. Memory remains the outermost lock here, matching
+        // service dispatch; the interrupted context is restored by the
+        // callback frame before the blocked service is retried.
+        let mut threadpool_injected = false;
+        if matches!(
+            result.exit_reason,
+            ExitReason::GuestBlocked | ExitReason::GuestYield
+        ) && let Some(registry) = engine.import_registry.as_deref()
+        {
+            let _memory_guard = crate::parallel::shared_memory::PARALLEL_MEMORY_LOCK
+                .lock()
+                .expect("parallel guest memory lock");
+            // SAFETY: the guard above is the shared-memory exclusion boundary.
+            let memory = unsafe { &mut *memory.pointer };
+            // DLL notification turns remain exclusive. Defer unrelated guest
+            // callbacks until TLS and DllMain have completed.
+            if modules.is_none_or(|modules| !modules.notifying()) {
+                match crate::services::threadpool::inject_ready(
+                    &self.state,
+                    registry,
+                    &mut cpu,
+                    memory,
+                ) {
+                    Ok(injected) => threadpool_injected = injected,
+                    Err(reason) => {
+                        return Stop::Outcome(Outcome::Fault {
+                            thread: id,
+                            reason,
+                            rip: cpu.rip,
+                        });
+                    }
+                }
+            }
+        }
         let rip = cpu.rip;
         let returned =
             (rip == THREAD_RETURN && id != main_id).then(|| cpu.get(Register::Rax) as u32);
@@ -1157,6 +1199,7 @@ impl Scheduler {
             thread.cpu = Some(cpu);
         }
         match result.exit_reason {
+            _ if threadpool_injected => Stop::Preempted { front: true },
             ExitReason::StepLimitExceeded => Stop::Preempted { front: false },
             // Do not consume the service signal here: the worker uses it to
             // wake leases already parked in native dispatch. Parallel mode has
@@ -1181,7 +1224,7 @@ impl Scheduler {
         limit: usize,
         report: &mut ScheduleReport,
     ) -> Stop {
-        let (mut cpu, attach_cutoff) = {
+        let (mut cpu, attach_cutoff, was_blocked) = {
             let mut table = self.state.threads.lock().expect("guest thread table");
             let Some(thread) = table.threads.get_mut(&id) else {
                 return Stop::Ended;
@@ -1189,7 +1232,11 @@ impl Scheduler {
             let Some(cpu) = thread.cpu.take() else {
                 return Stop::Ended;
             };
-            (cpu, thread.attach_cutoff.take())
+            (
+                cpu,
+                thread.attach_cutoff.take(),
+                matches!(thread.run, RunState::Blocked(_)),
+            )
         };
         let catalog = engine
             .imports()
@@ -1218,6 +1265,30 @@ impl Scheduler {
                 .notification = Some(notification);
         }
         self.state.hooks.take_switch();
+        // A waiter wakes with RIP still positioned on its service trampoline.
+        // If threadpool work became ready while the waiter was asleep, enter it
+        // before retrying that service; otherwise a finite wait can consume its
+        // whole timeout without ever giving a matured timer or newly signaled
+        // wait object a chance to run.
+        let mut preinjected = false;
+        if was_blocked
+            && modules.is_none_or(|modules| !modules.notifying())
+            && let Some(registry) = engine.imports()
+            && registry.is_service_trampoline(cpu.rip)
+        {
+            match crate::services::threadpool::inject_ready(&self.state, registry, &mut cpu, memory)
+            {
+                Ok(injected) => preinjected = injected,
+                Err(reason) => {
+                    return Stop::Outcome(Outcome::Fault {
+                        thread: id,
+                        reason,
+                        rip: cpu.rip,
+                    });
+                }
+            }
+        }
+        let _ = preinjected;
         let result = engine.run_slice(&mut cpu, memory, limit);
         // The engine does not count a call that stops it.
         let stopped = matches!(
@@ -1229,6 +1300,29 @@ impl Scheduler {
                 | ExitReason::PersistentCacheRejected
         );
         report.instructions += result.instructions_executed + usize::from(stopped);
+        // A cooperative service boundary is the threadpool's opportunity to
+        // run ready work on this guest thread. Injection preserves the whole
+        // interrupted context, so a blocked wait is retried after the callback
+        // chain rather than completed early.
+        let mut threadpool_injected = false;
+        if matches!(
+            result.exit_reason,
+            ExitReason::GuestBlocked | ExitReason::GuestYield
+        ) && modules.is_none_or(|modules| !modules.notifying())
+            && let Some(registry) = engine.imports()
+        {
+            match crate::services::threadpool::inject_ready(&self.state, registry, &mut cpu, memory)
+            {
+                Ok(injected) => threadpool_injected = injected,
+                Err(reason) => {
+                    return Stop::Outcome(Outcome::Fault {
+                        thread: id,
+                        reason,
+                        rip: cpu.rip,
+                    });
+                }
+            }
+        }
         let rip = cpu.rip;
         let returned =
             (rip == THREAD_RETURN && id != main_id).then(|| cpu.get(Register::Rax) as u32);
@@ -1355,6 +1449,7 @@ impl Scheduler {
             thread.cpu = Some(cpu);
         }
         match result.exit_reason {
+            _ if threadpool_injected => Stop::Preempted { front: true },
             ExitReason::StepLimitExceeded => Stop::Preempted { front: false },
             ExitReason::GuestYield => Stop::Preempted {
                 front: !self.state.hooks.take_switch(),

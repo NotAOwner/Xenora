@@ -1754,6 +1754,27 @@ pub fn get_proc_address(
     }
 }
 
+/// The Win32 unload transition shared by FreeLibrary and callback finalizers.
+/// Native loader rollback also uses the same PEB-synchronized implementation.
+pub(crate) fn start_free_library(
+    catalog_handle: ModuleCatalog,
+    release_trampolines: DynamicTrampolines,
+    release_state: &Arc<ServicesState>,
+    module: u64,
+    teb: u64,
+    memory: &mut GuestMemory,
+) -> Result<CallbackStart, ExitReason> {
+    release_library(
+        release_state,
+        &catalog_handle,
+        &release_trampolines,
+        module,
+        teb,
+        memory,
+        false,
+    )
+}
+
 fn release_library(
     release_state: &Arc<ServicesState>,
     release: &ModuleCatalog,
@@ -2244,14 +2265,13 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
         "FreeLibrary",
         ServiceStatus::Implemented,
         move |args, teb, memory, _scratch| {
-            release_library(
+            start_free_library(
+                release.clone(),
+                release_trampolines.clone(),
                 &release_state,
-                &release,
-                &release_trampolines,
                 args.rcx,
                 teb,
                 memory,
-                false,
             )
         },
     );

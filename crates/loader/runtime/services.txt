@@ -2997,6 +2997,308 @@ service msvcp140_atomic_wait.dll __std_atomic_wait_get_remaining_timeout(deadlin
     test guest_msvc_atomic_deadline::atomic_deadlines_follow_the_guest_clock
 
 
+
+# Win32 threadpool pools, environments, objects, instances and cleanup groups.
+service kernel32.dll CreateThreadpool(reserved: ptr) -> ptr
+    handler create_threadpool
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails null with ERROR_INVALID_PARAMETER for a non-null reserved argument or ERROR_NOT_ENOUGH_MEMORY at the bounded pool capacity
+    ref threadpoolapiset.h CreateThreadpool
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll CloseThreadpool(pool: ptr) -> void
+    handler close_threadpool
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails never of its own; an invalid handle is outside the documented contract
+    ref threadpoolapiset.h CloseThreadpool
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll SetThreadpoolThreadMaximum(pool: ptr, maximum: u32) -> void
+    handler set_threadpool_thread_maximum
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER for a zero or inconsistent maximum or an unknown pool
+    ref threadpoolapiset.h SetThreadpoolThreadMaximum
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll SetThreadpoolThreadMinimum(pool: ptr, minimum: u32) -> bool32
+    handler set_threadpool_thread_minimum
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER for a zero or inconsistent minimum or an unknown pool
+    ref threadpoolapiset.h SetThreadpoolThreadMinimum
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll CreateThreadpoolCleanupGroup() -> ptr
+    handler create_threadpool_cleanup_group
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails null with ERROR_NOT_ENOUGH_MEMORY at the bounded cleanup-group capacity
+    ref threadpoolapiset.h CreateThreadpoolCleanupGroup
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll CloseThreadpoolCleanupGroup(group: ptr) -> void
+    handler close_threadpool_cleanup_group
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails never of its own; an invalid handle is outside the documented contract
+    ref threadpoolapiset.h CloseThreadpoolCleanupGroup
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+callback kernel32.dll CloseThreadpoolCleanupGroupMembers(group: ptr, cancel: bool32, cleanup_context: ptr) -> void
+    handler close_threadpool_cleanup_group_members
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails never of its own; an invalid handle is outside the documented contract
+    ref threadpoolapiset.h CloseThreadpoolCleanupGroupMembers
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll TrySubmitThreadpoolCallback(callback: ptr, context: ptr, environment: ptr) -> bool32
+    handler try_submit_threadpool_callback
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER for a null callback or malformed environment and ERROR_NOT_ENOUGH_MEMORY at the bounded queue capacity
+    ref threadpoolapiset.h TrySubmitThreadpoolCallback
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll CreateThreadpoolWork(callback: ptr, context: ptr, environment: ptr) -> ptr
+    handler create_threadpool_work
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails null with ERROR_INVALID_PARAMETER for a null callback or malformed environment and ERROR_NOT_ENOUGH_MEMORY at the bounded object capacity
+    ref threadpoolapiset.h CreateThreadpoolWork
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll SubmitThreadpoolWork(work: ptr) -> void
+    handler submit_threadpool_work
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER for a null or unknown work object
+    ref threadpoolapiset.h SubmitThreadpoolWork
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+callback kernel32.dll WaitForThreadpoolWorkCallbacks(work: ptr, cancel: bool32) -> void
+    handler wait_for_threadpool_work_callbacks
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails never of its own: a null or unknown object has no callbacks to drain
+    ref threadpoolapiset.h WaitForThreadpoolWorkCallbacks
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll CloseThreadpoolWork(work: ptr) -> void
+    handler close_threadpool_work
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER for a null or unknown work object
+    ref threadpoolapiset.h CloseThreadpoolWork
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll CreateThreadpoolTimer(callback: ptr, context: ptr, environment: ptr) -> ptr
+    handler create_threadpool_timer
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails null with ERROR_INVALID_PARAMETER for a null callback or malformed environment and ERROR_NOT_ENOUGH_MEMORY at the bounded object capacity
+    ref threadpoolapiset.h CreateThreadpoolTimer
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll SetThreadpoolTimer(timer: ptr, due_time: ptr, period_ms: u32, window_ms: u32) -> void
+    handler set_threadpool_timer
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER for a null or unknown timer object
+    ref threadpoolapiset.h SetThreadpoolTimer
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+callback kernel32.dll WaitForThreadpoolTimerCallbacks(timer: ptr, cancel: bool32) -> void
+    handler wait_for_threadpool_timer_callbacks
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails never of its own: a null or unknown object has no callbacks to drain
+    ref threadpoolapiset.h WaitForThreadpoolTimerCallbacks
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll CloseThreadpoolTimer(timer: ptr) -> void
+    handler close_threadpool_timer
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER for a null or unknown timer object
+    ref threadpoolapiset.h CloseThreadpoolTimer
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll IsThreadpoolTimerSet(timer: ptr) -> bool32
+    handler is_threadpool_timer_set
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER for a null or unknown timer object
+    ref threadpoolapiset.h IsThreadpoolTimerSet
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll SetThreadpoolTimerEx(timer: ptr, due_time: ptr, period_ms: u32, window_ms: u32) -> bool32
+    handler set_threadpool_timer_ex
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER for a null or unknown timer object; otherwise the recall result follows the documented previous state
+    ref threadpoolapiset.h SetThreadpoolTimerEx
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll CreateThreadpoolWait(callback: ptr, context: ptr, environment: ptr) -> ptr
+    handler create_threadpool_wait
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails null with ERROR_INVALID_PARAMETER for a null callback or malformed environment and ERROR_NOT_ENOUGH_MEMORY at the bounded object capacity
+    ref threadpoolapiset.h CreateThreadpoolWait
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll SetThreadpoolWait(wait: ptr, handle: handle, timeout: ptr) -> void
+    handler set_threadpool_wait
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER for a null or unknown wait object
+    ref threadpoolapiset.h SetThreadpoolWait
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+callback kernel32.dll WaitForThreadpoolWaitCallbacks(wait: ptr, cancel: bool32) -> void
+    handler wait_for_threadpool_wait_callbacks
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails never of its own: a null or unknown object has no callbacks to drain
+    ref threadpoolapiset.h WaitForThreadpoolWaitCallbacks
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll CloseThreadpoolWait(wait: ptr) -> void
+    handler close_threadpool_wait
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER for a null or unknown wait object
+    ref threadpoolapiset.h CloseThreadpoolWait
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll SetThreadpoolWaitEx(wait: ptr, handle: handle, timeout: ptr, reserved: ptr) -> bool32
+    handler set_threadpool_wait_ex
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER for a null or unknown object or non-null reserved argument; otherwise the recall result follows the documented previous state
+    ref threadpoolapiset.h SetThreadpoolWaitEx
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll SetEventWhenCallbackReturns(instance: ptr, event: handle) -> void
+    handler set_event_when_callback_returns
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER outside a live callback instance, for a null object or at the bounded finalizer capacity
+    ref threadpoolapiset.h SetEventWhenCallbackReturns
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll ReleaseMutexWhenCallbackReturns(instance: ptr, mutex: handle) -> void
+    handler release_mutex_when_callback_returns
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER outside a live callback instance, for a null object or at the bounded finalizer capacity
+    ref threadpoolapiset.h ReleaseMutexWhenCallbackReturns
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll ReleaseSemaphoreWhenCallbackReturns(instance: ptr, semaphore: handle, count: u32) -> void
+    handler release_semaphore_when_callback_returns
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER outside a live callback instance, for a null object, invalid count or at the bounded finalizer capacity
+    ref threadpoolapiset.h ReleaseSemaphoreWhenCallbackReturns
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll LeaveCriticalSectionWhenCallbackReturns(instance: ptr, critical_section: ptr) -> void
+    handler leave_critical_section_when_callback_returns
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER outside a live callback instance, for a null object or at the bounded finalizer capacity
+    ref threadpoolapiset.h LeaveCriticalSectionWhenCallbackReturns
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll FreeLibraryWhenCallbackReturns(instance: ptr, module: handle) -> void
+    handler free_library_when_callback_returns
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER outside a live callback instance, for a null module or at the bounded finalizer capacity
+    ref threadpoolapiset.h FreeLibraryWhenCallbackReturns
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll CallbackMayRunLong(instance: ptr) -> bool32
+    handler callback_may_run_long
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER outside a live callback instance
+    ref threadpoolapiset.h CallbackMayRunLong
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll DisassociateCurrentThreadFromCallback(instance: ptr) -> void
+    handler disassociate_current_thread_from_callback
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER outside a live callback instance
+    ref threadpoolapiset.h DisassociateCurrentThreadFromCallback
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
 # The MSVCP STL work-object exports forward exactly to the Win32 threadpool
 # work-object operations. They retain Partial status because Xenora's current
 # scheduler runs the callbacks while a guest thread waits, not on parallel
@@ -9773,8 +10075,8 @@ service crypt32.dll CryptUnprotectMemory(data: ptr, len: u32, flags: u32) -> boo
 service crypt32.dll CertOpenStore(provider: ptr, encoding: u32, crypt_prov: ptr, flags: u32, para: ptr) -> handle
     handler cert_open_store
     status partial
-    fails with ERROR_NOT_SUPPORTED for external providers Xenora does not implement and ERROR_INVALID_PARAMETER for nonzero provider-instance parameters
-    note opens bounded in-memory certificate stores for the memory provider and the documented system provider names, which are empty local memory stores because Xenora exposes no macOS or Windows system certificate database; unknown external providers fail with ERROR_NOT_SUPPORTED
+    fails with ERROR_NOT_SUPPORTED for unknown providers or store names and ERROR_INVALID_PARAMETER for unsupported provider-instance parameters
+    note opens bounded memory stores and explicit session-local ROOT or Disallowed stores, without accessing the host certificate database
     ref wincrypt.h CertOpenStore
     test guest_crypt32::dbt_string_dpapi_memory_and_certstore_workflow
     test guest_crypt32::interpreter_string_dpapi_memory_and_certstore_workflow
@@ -9809,8 +10111,8 @@ service crypt32.dll CertEnumCertificatesInStore(store: handle, prev: ptr) -> ptr
 service crypt32.dll CertFindCertificateInStore(store: handle, encoding: u32, find_flags: u32, find_type: u32, find_para: ptr, prev: ptr) -> ptr
     handler cert_find_certificate_in_store
     status partial
-    fails with ERROR_NOT_SUPPORTED for find types other than CERT_FIND_ANY and CERT_FIND_SHA1_HASH and ERROR_INVALID_PARAMETER for malformed search criteria
-    note implements CERT_FIND_ANY and CERT_FIND_SHA1_HASH over the encoded certificate bytes; every other find type fails with ERROR_NOT_SUPPORTED
+    fails with ERROR_NOT_SUPPORTED for unsupported find types and ERROR_INVALID_PARAMETER for malformed search criteria
+    note implements CERT_FIND_ANY, CERT_FIND_SHA1_HASH, CERT_FIND_SUBJECT_STR_A/W and CERT_FIND_ISSUER_NAME over local encoded certificate bytes
     ref wincrypt.h CertFindCertificateInStore
     test guest_crypt32::dbt_string_dpapi_memory_and_certstore_workflow
     test guest_crypt32::interpreter_string_dpapi_memory_and_certstore_workflow
@@ -10054,6 +10356,187 @@ service mfreadwrite.dll MFCreateSourceReaderFromByteStream(stream: ptr, attribut
     fails E_INVALIDARG for foreign or closed byte streams or HRESULT for unsupported media
     ref mfreadwrite.h MFCreateSourceReaderFromByteStream
     test guest_media_foundation::original_media_guest_on_both_cpu_engines
+
+service crypt32.dll CertGetCertificateChain(engine: handle, cert: ptr, time: ptr, additional: handle, para: ptr, flags: u32, reserved: ptr, out: ptr) -> bool32
+    handler cert_get_certificate_chain
+    status partial
+    fails FALSE on invalid arguments or allocation failure; trust failures are recorded in the chain context
+    ref wincrypt.h CertGetCertificateChain
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service crypt32.dll CertFreeCertificateChain(chain: ptr) -> void
+    handler cert_free_certificate_chain
+    status partial
+    fails invalid chain pointer sets ERROR_INVALID_PARAMETER
+    ref wincrypt.h CertFreeCertificateChain
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service crypt32.dll CertVerifyCertificateChainPolicy(policy: ptr, chain: ptr, para: ptr, out: ptr) -> bool32
+    handler cert_verify_certificate_chain_policy
+    status partial
+    fails FALSE on unsupported policy or invalid arguments; policy HRESULT stored in status
+    ref wincrypt.h CertVerifyCertificateChainPolicy
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service crypt32.dll CertGetNameStringA(cert: ptr, kind: u32, flags: u32, para: ptr, out: ptr, capacity: u32) -> u32
+    handler cert_get_name_string_a
+    status partial
+    fails 0 for invalid arguments, bounded simple-display and DNS names
+    ref wincrypt.h CertGetNameStringA
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service crypt32.dll CertGetNameStringW(cert: ptr, kind: u32, flags: u32, para: ptr, out: ptr, capacity: u32) -> u32
+    handler cert_get_name_string_w
+    status partial
+    fails 0 for invalid arguments, bounded simple-display and DNS names
+    ref wincrypt.h CertGetNameStringW
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service crypt32.dll CryptVerifyMessageSignature(para: ptr, signer: u32, blob: ptr, len: u32, decoded: ptr, decoded_len: ptr, signer_out: ptr) -> bool32
+    handler crypt_verify_message_signature
+    status partial
+    fails FALSE with a trust, size or argument error for invalid signed data
+    ref wincrypt.h CryptVerifyMessageSignature
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service crypt32.dll CryptVerifyDetachedMessageSignature(para: ptr, signer: u32, blob: ptr, len: u32, count: u32, data: ptr, lengths: ptr, signer_out: ptr) -> bool32
+    handler crypt_verify_detached_message_signature
+    status partial
+    fails FALSE with a trust or argument error for invalid detached signed data
+    ref wincrypt.h CryptVerifyDetachedMessageSignature
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service wintrust.dll WinVerifyTrust(hwnd: handle, action: ptr, data: ptr) -> u32
+    handler win_verify_trust
+    status partial
+    fails trust HRESULT for unsupported action, malformed, untrusted, expired or altered content
+    ref wintrust.h WinVerifyTrust
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service xenora_fixture.dll XenoraAttachTlsPrivateKey(cert: ptr, kind: u32, data: ptr, len: u32) -> u32
+    handler xenora_attach_tls_private_key
+    status partial
+    fails E_INVALIDARG for unsupported, mismatched or invalid synthetic credentials
+    ref Xenora original fixture API
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll AcquireCredentialsHandleA(principal: ptr, package: ptr, usage: u32, logon_id: ptr, auth_data: ptr, get_key_fn: ptr, get_key_arg: ptr, credentials: ptr, expiry: ptr) -> u32
+    handler acquire_credentials_handle_a
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for unsupported or invalid credentials
+    ref sspi.h AcquireCredentialsHandleA
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll InitializeSecurityContextA(credentials: ptr, old_context: ptr, target_name: ptr, requirements: u32, reserved1: u32, target_data_rep: u32, input: ptr, reserved2: u32, new_context: ptr, output: ptr, attributes: ptr, expiry: ptr) -> u32
+    handler initialize_security_context_a
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for invalid descriptors, untrusted peer or incomplete input
+    ref sspi.h InitializeSecurityContextA
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll QueryContextAttributesA(context: ptr, attribute: u32, buffer: ptr) -> u32
+    handler query_context_attributes_a
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for invalid context or unsupported attribute
+    ref sspi.h QueryContextAttributesA
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll AcquireCredentialsHandleW(principal: ptr, package: ptr, usage: u32, logon_id: ptr, auth_data: ptr, get_key_fn: ptr, get_key_arg: ptr, credentials: ptr, expiry: ptr) -> u32
+    handler acquire_credentials_handle_w
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for unsupported or invalid credentials
+    ref sspi.h AcquireCredentialsHandleW
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll InitializeSecurityContextW(credentials: ptr, old_context: ptr, target_name: ptr, requirements: u32, reserved1: u32, target_data_rep: u32, input: ptr, reserved2: u32, new_context: ptr, output: ptr, attributes: ptr, expiry: ptr) -> u32
+    handler initialize_security_context_w
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for invalid descriptors, untrusted peer or incomplete input
+    ref sspi.h InitializeSecurityContextW
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll QueryContextAttributesW(context: ptr, attribute: u32, buffer: ptr) -> u32
+    handler query_context_attributes_w
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for invalid context or unsupported attribute
+    ref sspi.h QueryContextAttributesW
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll AcceptSecurityContext(credentials: ptr, old_context: ptr, input: ptr, requirements: u32, target_data_rep: u32, new_context: ptr, output: ptr, attributes: ptr, expiry: ptr) -> u32
+    handler accept_security_context
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for invalid descriptors, credentials or incomplete input
+    ref sspi.h AcceptSecurityContext
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll EncryptMessage(context: ptr, qop: u32, message: ptr, seq: u32) -> u32
+    handler encrypt_message
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for invalid context, buffer or message
+    ref sspi.h EncryptMessage
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll DecryptMessage(context: ptr, message: ptr, seq: u32, qop: ptr) -> u32
+    handler decrypt_message
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_INCOMPLETE_MESSAGE for truncated input or SEC_E_DECRYPT_FAILURE for invalid authenticated record
+    ref sspi.h DecryptMessage
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll ApplyControlToken(context: ptr, input: ptr) -> u32
+    handler apply_control_token
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for invalid context or control token
+    ref sspi.h ApplyControlToken
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll DeleteSecurityContext(context: ptr) -> u32
+    handler delete_security_context
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_INVALID_HANDLE for foreign or already deleted context
+    ref sspi.h DeleteSecurityContext
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll FreeCredentialsHandle(credentials: ptr) -> u32
+    handler free_credentials_handle
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_INVALID_HANDLE for invalid or already released credentials
+    ref sspi.h FreeCredentialsHandle
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll FreeContextBuffer(buffer: ptr) -> u32
+    handler free_context_buffer
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_INVALID_HANDLE for unknown context allocations
+    ref sspi.h FreeContextBuffer
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
 #### Synthetic shell path services
 
 service shlwapi.dll PathCombineA(arg0: ptr, arg1: ptr, arg2: ptr) -> ptr

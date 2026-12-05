@@ -107,6 +107,7 @@ mod platform_fixture;
 mod pointer;
 mod process;
 mod registry;
+mod secur32;
 mod session_namespace;
 pub(crate) mod session_schedule;
 mod shell_paths;
@@ -116,7 +117,7 @@ mod synch;
 pub mod sysinfo;
 mod task_fixture;
 mod texture_layout_fixture;
-mod threadpool;
+pub(crate) mod threadpool;
 pub(crate) mod threads;
 mod user32;
 pub mod wasapi;
@@ -125,6 +126,7 @@ mod winhttp;
 mod winrt;
 mod winrt_activation;
 mod winsock;
+mod wintrust;
 mod xapu_queue;
 mod xasync;
 pub mod xaudio2;
@@ -717,6 +719,8 @@ pub struct ServicesState {
     pub(crate) narrow_environment_heap: Mutex<Option<u64>>,
     pub(crate) crypto_providers: Mutex<advapi::CryptoProviders>,
     pub(crate) crypt32: Mutex<crypt32::Crypt32State>,
+    pub(crate) secur32: Mutex<secur32::SspiState>,
+    pub(crate) wintrust: Mutex<wintrust::WinTrustState>,
     /// The legacy CRT's `rand` seeds per thread, independent of the UCRT's —
     /// the two libraries are separate CRT instances on Windows.
     pub(crate) crt_rand_legacy: crt_legacy::RandState,
@@ -981,6 +985,8 @@ impl ServicesState {
             narrow_environment_heap: Mutex::new(None),
             crypto_providers: Mutex::new(advapi::CryptoProviders::default()),
             crypt32: Mutex::new(crypt32::Crypt32State::default()),
+            secur32: Mutex::default(),
+            wintrust: Mutex::default(),
             cng: Mutex::default(),
             crt_rand_legacy: crt_legacy::RandState::default(),
             crt_rand_ucrt: crt_legacy::RandState::default(),
@@ -2345,6 +2351,12 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
 /// Implementations behind the generated adapters. A failure the guest can
 /// observe sets its last error; `Err` stops the guest.
 pub(crate) mod handlers {
+    pub(crate) use super::crypt32::{
+        cert_free_certificate_chain, cert_get_certificate_chain, cert_get_name_string_a,
+        cert_get_name_string_w, cert_verify_certificate_chain_policy,
+        crypt_verify_detached_message_signature, crypt_verify_message_signature,
+        xenora_attach_tls_private_key,
+    };
     pub(crate) use super::media_foundation::{mf_get_system_time, mf_shutdown, mf_startup};
     pub(crate) use super::mfreadwrite::{
         mf_create_aligned_memory_buffer, mf_create_file, mf_create_memory_buffer, mf_create_sample,
@@ -2361,6 +2373,13 @@ pub(crate) mod handlers {
         nt_query_information_process, nt_query_information_thread, nt_query_system_information,
         nt_query_virtual_memory, nt_set_information_process,
     };
+    pub(crate) use super::secur32::{
+        accept_security_context, acquire_credentials_handle_a, acquire_credentials_handle_w,
+        apply_control_token, decrypt_message, delete_security_context, encrypt_message,
+        free_context_buffer, free_credentials_handle, initialize_security_context_a,
+        initialize_security_context_w, query_context_attributes_a, query_context_attributes_w,
+    };
+    pub(crate) use super::wintrust::win_verify_trust;
 
     pub(crate) use super::delayload::{resolve_delay_loaded_api, resolve_delay_loads_from_dll};
 
@@ -2811,13 +2830,15 @@ pub(crate) mod handlers {
         context: &mut ServiceContext<'_>,
         callback: u64,
         context_argument: u64,
-        _environment: u64,
+        environment: u64,
     ) -> Outcome<u64> {
         super::threadpool::std_create_threadpool_work(
             context.state,
+            context.memory,
             context.teb,
             callback,
             context_argument,
+            environment,
         )
     }
 
@@ -2852,6 +2873,349 @@ pub(crate) mod handlers {
         cancel: bool,
     ) -> Result<crate::imports::CallbackStart, ExitReason> {
         super::threadpool::std_wait_for_threadpool_work_callbacks(state, work, cancel)
+    }
+
+    // Win32 threadpool services. The generated adapters remain thin: object
+    // membership, instances, deadlines and callback scheduling all live in
+    // services::threadpool.
+    pub(crate) fn create_threadpool(
+        context: &mut ServiceContext<'_>,
+        reserved: u64,
+    ) -> Outcome<u64> {
+        super::threadpool::create_pool_service(context.state, context.teb, reserved)
+    }
+
+    pub(crate) fn close_threadpool(context: &mut ServiceContext<'_>, pool: u64) -> Outcome<()> {
+        super::threadpool::close_pool_service(context.state, pool);
+        Ok(())
+    }
+
+    pub(crate) fn set_threadpool_thread_maximum(
+        context: &mut ServiceContext<'_>,
+        pool: u64,
+        maximum: u32,
+    ) -> Outcome<()> {
+        super::threadpool::set_pool_maximum_service(context.state, context.teb, pool, maximum)
+    }
+
+    pub(crate) fn set_threadpool_thread_minimum(
+        context: &mut ServiceContext<'_>,
+        pool: u64,
+        minimum: u32,
+    ) -> Outcome<bool> {
+        super::threadpool::set_pool_minimum_service(context.state, context.teb, pool, minimum)
+    }
+
+    pub(crate) fn create_threadpool_cleanup_group(
+        context: &mut ServiceContext<'_>,
+    ) -> Outcome<u64> {
+        super::threadpool::create_cleanup_group_service(context.state, context.teb)
+    }
+
+    pub(crate) fn close_threadpool_cleanup_group(
+        context: &mut ServiceContext<'_>,
+        group: u64,
+    ) -> Outcome<()> {
+        super::threadpool::close_cleanup_group_service(context.state, group);
+        Ok(())
+    }
+
+    pub(crate) fn close_threadpool_cleanup_group_members(
+        state: &Arc<ServicesState>,
+        _memory: &mut GuestMemory,
+        teb: u64,
+        _scratch: u64,
+        group: u64,
+        cancel: bool,
+        cleanup_context: u64,
+    ) -> Result<crate::imports::CallbackStart, ExitReason> {
+        super::threadpool::start_close_cleanup_group_members_typed(
+            state,
+            group,
+            cancel,
+            cleanup_context,
+            teb,
+        )
+    }
+
+    pub(crate) fn try_submit_threadpool_callback(
+        context: &mut ServiceContext<'_>,
+        callback: u64,
+        callback_context: u64,
+        environment: u64,
+    ) -> Outcome<bool> {
+        super::threadpool::try_submit_callback_service(
+            context.state,
+            context.memory,
+            context.teb,
+            callback,
+            callback_context,
+            environment,
+        )
+    }
+
+    pub(crate) fn create_threadpool_work(
+        context: &mut ServiceContext<'_>,
+        callback: u64,
+        callback_context: u64,
+        environment: u64,
+    ) -> Outcome<u64> {
+        super::threadpool::create_work_service(
+            context.state,
+            context.memory,
+            context.teb,
+            callback,
+            callback_context,
+            environment,
+        )
+    }
+
+    pub(crate) fn submit_threadpool_work(
+        context: &mut ServiceContext<'_>,
+        work: u64,
+    ) -> Outcome<()> {
+        super::threadpool::submit_work_service(context.state, context.teb, work)
+    }
+
+    pub(crate) fn wait_for_threadpool_work_callbacks(
+        state: &Arc<ServicesState>,
+        _memory: &mut GuestMemory,
+        _teb: u64,
+        _scratch: u64,
+        work: u64,
+        cancel: bool,
+    ) -> Result<crate::imports::CallbackStart, ExitReason> {
+        super::threadpool::start_work_wait_typed(state, work, cancel)
+    }
+
+    pub(crate) fn close_threadpool_work(
+        context: &mut ServiceContext<'_>,
+        work: u64,
+    ) -> Outcome<()> {
+        super::threadpool::close_work_service(context.state, context.teb, work)
+    }
+
+    pub(crate) fn create_threadpool_timer(
+        context: &mut ServiceContext<'_>,
+        callback: u64,
+        callback_context: u64,
+        environment: u64,
+    ) -> Outcome<u64> {
+        super::threadpool::create_timer_service(
+            context.state,
+            context.memory,
+            context.teb,
+            callback,
+            callback_context,
+            environment,
+        )
+    }
+
+    pub(crate) fn set_threadpool_timer(
+        context: &mut ServiceContext<'_>,
+        timer: u64,
+        due_filetime: u64,
+        period_ms: u32,
+        _window_ms: u32,
+    ) -> Outcome<()> {
+        super::threadpool::set_timer_service(
+            context.state,
+            context.memory,
+            context.teb,
+            timer,
+            due_filetime,
+            period_ms,
+        )
+    }
+
+    pub(crate) fn set_threadpool_timer_ex(
+        context: &mut ServiceContext<'_>,
+        timer: u64,
+        due_filetime: u64,
+        period_ms: u32,
+        _window_ms: u32,
+    ) -> Outcome<bool> {
+        super::threadpool::set_timer_ex_service(
+            context.state,
+            context.memory,
+            context.teb,
+            timer,
+            due_filetime,
+            period_ms,
+        )
+    }
+
+    pub(crate) fn is_threadpool_timer_set(
+        context: &mut ServiceContext<'_>,
+        timer: u64,
+    ) -> Outcome<bool> {
+        super::threadpool::is_timer_set_service(context.state, context.teb, timer)
+    }
+
+    pub(crate) fn wait_for_threadpool_timer_callbacks(
+        state: &Arc<ServicesState>,
+        _memory: &mut GuestMemory,
+        teb: u64,
+        _scratch: u64,
+        timer: u64,
+        cancel: bool,
+    ) -> Result<crate::imports::CallbackStart, ExitReason> {
+        super::threadpool::start_timer_wait_typed(state, timer, cancel, teb)
+    }
+
+    pub(crate) fn close_threadpool_timer(
+        context: &mut ServiceContext<'_>,
+        timer: u64,
+    ) -> Outcome<()> {
+        super::threadpool::close_timer_service(context.state, context.teb, timer)
+    }
+
+    pub(crate) fn create_threadpool_wait(
+        context: &mut ServiceContext<'_>,
+        callback: u64,
+        callback_context: u64,
+        environment: u64,
+    ) -> Outcome<u64> {
+        super::threadpool::create_wait_service(
+            context.state,
+            context.memory,
+            context.teb,
+            callback,
+            callback_context,
+            environment,
+        )
+    }
+
+    pub(crate) fn set_threadpool_wait(
+        context: &mut ServiceContext<'_>,
+        wait: u64,
+        handle: u64,
+        timeout_filetime: u64,
+    ) -> Outcome<()> {
+        super::threadpool::set_wait_service(
+            context.state,
+            context.memory,
+            context.teb,
+            wait,
+            handle,
+            timeout_filetime,
+        )
+    }
+
+    pub(crate) fn set_threadpool_wait_ex(
+        context: &mut ServiceContext<'_>,
+        wait: u64,
+        handle: u64,
+        timeout_filetime: u64,
+        reserved: u64,
+    ) -> Outcome<bool> {
+        super::threadpool::set_wait_ex_service(
+            context.state,
+            context.memory,
+            context.teb,
+            wait,
+            handle,
+            timeout_filetime,
+            reserved,
+        )
+    }
+
+    pub(crate) fn wait_for_threadpool_wait_callbacks(
+        state: &Arc<ServicesState>,
+        _memory: &mut GuestMemory,
+        teb: u64,
+        _scratch: u64,
+        wait: u64,
+        cancel: bool,
+    ) -> Result<crate::imports::CallbackStart, ExitReason> {
+        super::threadpool::start_wait_wait_typed(state, wait, cancel, teb)
+    }
+
+    pub(crate) fn close_threadpool_wait(
+        context: &mut ServiceContext<'_>,
+        wait: u64,
+    ) -> Outcome<()> {
+        super::threadpool::close_wait_service(context.state, context.teb, wait)
+    }
+
+    pub(crate) fn set_event_when_callback_returns(
+        context: &mut ServiceContext<'_>,
+        instance: u64,
+        event: u64,
+    ) -> Outcome<()> {
+        super::threadpool::add_instance_finalizer_service(
+            context.state,
+            context.teb,
+            instance,
+            super::threadpool::Finalizer::Event(event),
+        )
+    }
+
+    pub(crate) fn release_mutex_when_callback_returns(
+        context: &mut ServiceContext<'_>,
+        instance: u64,
+        mutex: u64,
+    ) -> Outcome<()> {
+        super::threadpool::add_instance_finalizer_service(
+            context.state,
+            context.teb,
+            instance,
+            super::threadpool::Finalizer::Mutex(mutex),
+        )
+    }
+
+    pub(crate) fn release_semaphore_when_callback_returns(
+        context: &mut ServiceContext<'_>,
+        instance: u64,
+        semaphore: u64,
+        count: u32,
+    ) -> Outcome<()> {
+        super::threadpool::add_instance_finalizer_service(
+            context.state,
+            context.teb,
+            instance,
+            super::threadpool::Finalizer::Semaphore(semaphore, count),
+        )
+    }
+
+    pub(crate) fn leave_critical_section_when_callback_returns(
+        context: &mut ServiceContext<'_>,
+        instance: u64,
+        critical_section: u64,
+    ) -> Outcome<()> {
+        super::threadpool::add_instance_finalizer_service(
+            context.state,
+            context.teb,
+            instance,
+            super::threadpool::Finalizer::CriticalSection(critical_section),
+        )
+    }
+
+    pub(crate) fn free_library_when_callback_returns(
+        context: &mut ServiceContext<'_>,
+        instance: u64,
+        module: u64,
+    ) -> Outcome<()> {
+        super::threadpool::add_instance_finalizer_service(
+            context.state,
+            context.teb,
+            instance,
+            super::threadpool::Finalizer::Library(module),
+        )
+    }
+
+    pub(crate) fn callback_may_run_long(
+        context: &mut ServiceContext<'_>,
+        instance: u64,
+    ) -> Outcome<bool> {
+        super::threadpool::callback_may_run_long_service(context.state, context.teb, instance)
+    }
+
+    pub(crate) fn disassociate_current_thread_from_callback(
+        context: &mut ServiceContext<'_>,
+        instance: u64,
+    ) -> Outcome<()> {
+        super::threadpool::disassociate_current_thread_service(context.state, context.teb, instance)
     }
 
     pub(crate) use super::static_cxx::{
@@ -3943,7 +4307,13 @@ pub(crate) mod handlers {
         store: u64,
         flags: u32,
     ) -> Outcome<bool> {
-        super::crypt32::cert_close_store_typed(context.state, context.teb, store, flags as u64)
+        super::crypt32::cert_close_store_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            store,
+            flags as u64,
+        )
     }
 
     /// CertAddEncodedCertificateToStore validates and stores a DER certificate.

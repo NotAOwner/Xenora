@@ -405,6 +405,11 @@ pub(crate) struct CallbackFrame {
     task: Option<Arc<Mutex<Box<dyn CallbackTask>>>>,
     /// RSP to restore when a task returns to its caller.
     after: u64,
+    /// Complete CPU context to restore instead of merely returning from a
+    /// service frame. Scheduler-injected callbacks use this because the code
+    /// they interrupt owns every volatile register, not just the Win64
+    /// nonvolatile service-call contract.
+    restore: Option<Box<CpuState>>,
 }
 
 impl CallbackFrame {
@@ -1131,6 +1136,44 @@ impl ImportRegistry {
         Ok(())
     }
 
+    /// Enter a host-owned callback at the current scheduler boundary and
+    /// restore the complete interrupted CPU context when its task finishes.
+    ///
+    /// Ordinary callback-task services are entered while their arguments are
+    /// already decoded by service dispatch. A scheduler injection is different:
+    /// it can interrupt a blocked service call (whose volatile argument
+    /// registers are part of the retry state) or a completed call at a yield
+    /// boundary. The full pre-injection context therefore travels in the frame.
+    pub(crate) fn inject_task_callback(
+        &self,
+        cpu: &mut CpuState,
+        memory: &mut GuestMemory,
+        task: Box<dyn CallbackTask>,
+        entry: u64,
+        args: [u64; 4],
+    ) -> Result<(), ExitReason> {
+        let after = cpu.get(Register::Rsp);
+        let slot = after
+            .checked_sub(TASK_FRAME)
+            .ok_or(ExitReason::MemoryFault(MemoryError::Overflow))?;
+        memory
+            .check_write(slot, (TASK_FRAME - 8) as usize)
+            .map_err(ExitReason::MemoryFault)?;
+        let mut preserved = Nonvolatile::of(cpu);
+        // As after any x64 CALL, the callback's RET leaves RSP one return slot
+        // above its entry frame. The full interrupted context is restored only
+        // after the ABI check has validated that callback contract.
+        preserved.gpr[4] = slot + 8;
+        let frame = CallbackFrame {
+            resume: cpu.rip,
+            preserved,
+            task: Some(Arc::new(Mutex::new(task))),
+            after,
+            restore: Some(Box::new(cpu.clone())),
+        };
+        self.enter_task_callback(cpu, memory, frame, slot, entry, args)
+    }
+
     /// Check if target RIP matches a synthetic service trampoline.
     pub fn is_service_trampoline(&self, rip: u64) -> bool {
         rip == CALLBACK_RETURN
@@ -1237,9 +1280,13 @@ impl ImportRegistry {
                     self.enter_task_callback(cpu, memory, frame, slot, entry, args)
                 }
                 CallbackStep::Return(value) => {
-                    cpu.set(Register::Rax, value);
-                    cpu.set(Register::Rsp, frame.after);
-                    cpu.rip = frame.resume;
+                    if let Some(restore) = frame.restore {
+                        *cpu = *restore;
+                    } else {
+                        cpu.set(Register::Rax, value);
+                        cpu.set(Register::Rsp, frame.after);
+                        cpu.rip = frame.resume;
+                    }
                     self.end_call()
                 }
             };
@@ -1250,19 +1297,6 @@ impl ImportRegistry {
             .copied()
             .or_else(|| self.dynamic_trampolines.get(rip))
             .ok_or(ExitReason::IllegalInstruction(0xFF))?;
-        if std::env::var_os("XENORA_SERVICE_TRACE").is_some() {
-            let descriptor = &self.handlers[service_idx];
-            eprintln!(
-                "[service-enter] module={} symbol={:?} status={:?}",
-                descriptor.module, descriptor.symbol, descriptor.status,
-            );
-            let result = self.dispatch_service(service_idx, cpu, memory);
-            eprintln!(
-                "[service-leave] result={result:?} rax={:#x}",
-                cpu.get(Register::Rax),
-            );
-            return result;
-        }
         self.dispatch_service(service_idx, cpu, memory)
     }
 
@@ -1321,6 +1355,7 @@ impl ImportRegistry {
                         preserved,
                         task: Some(Arc::new(Mutex::new(task))),
                         after,
+                        restore: None,
                     };
                     self.enter_task_callback(cpu, memory, frame, slot, entry, args)?;
                 }
@@ -1779,6 +1814,7 @@ mod wave78_provider_tests {
             preserved,
             task: None,
             after: 0x7f00,
+            restore: None,
         };
         let context = frame.resume_context(0x5000);
         assert_eq!(context.rip, 0x1_4000_0100);
