@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1186] = [
+pub static SERVICES: [ServiceMetadata; 1205] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -6204,7 +6204,7 @@ pub static SERVICES: [ServiceMetadata; 1186] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-namedpipe-l1-1-0.dll"],
-        failure: "0 with ERROR_INVALID_HANDLE for a handle that is not a pipe read end, ERROR_ACCESS_DENIED for the write end, ERROR_BROKEN_PIPE for an empty pipe the synchronous process world can never fill, and ERROR_NOACCESS for an unwritable copy buffer, exactly as documented",
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign or non-pipe handle, ERROR_ACCESS_DENIED for a write-only end, ERROR_BROKEN_PIPE after peer closure and drain, or ERROR_NOACCESS for unwritable outputs",
         reference: "namedpipeapi.h PeekNamedPipe",
         tests: &["runtime_pipes::peek_reports_without_taking"],
     },
@@ -6567,7 +6567,7 @@ pub static SERVICES: [ServiceMetadata; 1186] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "0 with ERROR_INVALID_HANDLE for a handle the machine does not know, exactly as documented; the flags are accepted and not stored because there is no child process to inherit into",
+        failure: "0 with ERROR_INVALID_HANDLE for a handle the machine does not know, exactly as documented; the flags are accepted but general handle inheritance flags are not stored; CreateProcess supports explicit standard-handle redirection",
         reference: "handleapi.h SetHandleInformation",
         tests: &["runtime_file_types::handle_information_and_the_size_form"],
     },
@@ -6578,7 +6578,7 @@ pub static SERVICES: [ServiceMetadata; 1186] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-synch-l1-1-0.dll"],
-        failure: "0 with ERROR_NOT_SUPPORTED for security attributes or a name exactly as documented",
+        failure: "0 with ERROR_NOT_SUPPORTED for security attributes, ERROR_INVALID_NAME or ERROR_NOACCESS for invalid names, and ERROR_INVALID_HANDLE for a name of a different object kind",
         reference: "synchapi.h CreateMutexA",
         tests: &["kernel32_mutex_narrow::the_narrow_mutex_forms_validate_and_create_exactly_as_the_wide_ones"],
     },
@@ -6589,7 +6589,7 @@ pub static SERVICES: [ServiceMetadata; 1186] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-synch-l1-1-0.dll"],
-        failure: "0 with ERROR_NOT_SUPPORTED for security attributes or a name exactly as documented",
+        failure: "0 with ERROR_NOT_SUPPORTED for security attributes, ERROR_INVALID_NAME or ERROR_NOACCESS for invalid names, and ERROR_INVALID_HANDLE for a name of a different object kind",
         reference: "synchapi.h CreateMutexW",
         tests: &["runtime_synch::mutexes_are_recursive_for_their_owner_and_exclusive_across_threads"],
     },
@@ -6600,7 +6600,7 @@ pub static SERVICES: [ServiceMetadata; 1186] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-synch-l1-1-0.dll"],
-        failure: "0 with ERROR_NOT_SUPPORTED for security attributes, a name or access bits beyond the mutex set and ERROR_INVALID_PARAMETER for unknown flags, exactly as documented",
+        failure: "0 with ERROR_NOT_SUPPORTED for security attributes or unsupported access bits, ERROR_INVALID_PARAMETER for unknown flags, and a documented name or object-kind error",
         reference: "synchapi.h CreateMutexExA",
         tests: &["kernel32_mutex_narrow::the_narrow_mutex_forms_validate_and_create_exactly_as_the_wide_ones"],
     },
@@ -6611,7 +6611,7 @@ pub static SERVICES: [ServiceMetadata; 1186] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-synch-l1-1-0.dll"],
-        failure: "0 with ERROR_NOT_SUPPORTED for security attributes, a name or access bits beyond the mutex set and ERROR_INVALID_PARAMETER for unknown flags, exactly as documented",
+        failure: "0 with ERROR_NOT_SUPPORTED for security attributes or unsupported access bits, ERROR_INVALID_PARAMETER for unknown flags, and a documented name or object-kind error",
         reference: "synchapi.h CreateMutexExW",
         tests: &["runtime_synch::mutexes_are_recursive_for_their_owner_and_exclusive_across_threads"],
     },
@@ -6633,7 +6633,7 @@ pub static SERVICES: [ServiceMetadata; 1186] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-synch-l1-1-0.dll"],
-        failure: "0 with ERROR_NOT_SUPPORTED for security attributes or a name exactly as documented",
+        failure: "0 with ERROR_NOT_SUPPORTED for security attributes, ERROR_INVALID_NAME or ERROR_NOACCESS for invalid names, and ERROR_INVALID_HANDLE for a name of a different object kind exactly as documented",
         reference: "synchapi.h CreateEventA",
         tests: &["runtime_x15::test_guest_event_signaling_through_iat"],
     },
@@ -6644,7 +6644,7 @@ pub static SERVICES: [ServiceMetadata; 1186] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-synch-l1-1-0.dll"],
-        failure: "0 with ERROR_NOT_SUPPORTED for security attributes or a name exactly as documented",
+        failure: "0 with ERROR_NOT_SUPPORTED for security attributes, ERROR_INVALID_NAME or ERROR_NOACCESS for invalid names, and ERROR_INVALID_HANDLE for a name of a different object kind exactly as documented",
         reference: "synchapi.h CreateEventW",
         tests: &["runtime_x15::test_guest_event_signaling_through_iat", "runtime_x15::test_guest_waits_for_multiple_events_through_iat"],
     },
@@ -6655,7 +6655,7 @@ pub static SERVICES: [ServiceMetadata; 1186] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-synch-l1-1-0.dll", "api-ms-win-core-synch-l1-2-0.dll", "api-ms-win-core-synch-l1-2-1.dll"],
-        failure: "0 with ERROR_NOT_SUPPORTED for security attributes, a name or access bits beyond the event set, and with ERROR_INVALID_PARAMETER for unknown flags, exactly as documented",
+        failure: "0 with ERROR_NOT_SUPPORTED for security attributes or unsupported access bits, ERROR_INVALID_PARAMETER for unknown flags, and a documented name or object-kind error",
         reference: "synchapi.h CreateEventExA",
         tests: &["event_rights::extended_event_api_sets_resolve_to_the_canonical_partial_services", "event_rights::rejected_event_creation_leaves_the_live_handle_table_unchanged"],
     },
@@ -6666,7 +6666,7 @@ pub static SERVICES: [ServiceMetadata; 1186] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-synch-l1-1-0.dll", "api-ms-win-core-synch-l1-2-0.dll", "api-ms-win-core-synch-l1-2-1.dll"],
-        failure: "0 with ERROR_NOT_SUPPORTED for security attributes, a name or access bits beyond the event set, and with ERROR_INVALID_PARAMETER for unknown flags, exactly as documented",
+        failure: "0 with ERROR_NOT_SUPPORTED for security attributes or unsupported access bits, ERROR_INVALID_PARAMETER for unknown flags, and a documented name or object-kind error",
         reference: "synchapi.h CreateEventExW",
         tests: &["event_rights::extended_event_api_sets_resolve_to_the_canonical_partial_services", "event_rights::rejected_event_creation_leaves_the_live_handle_table_unchanged"],
     },
@@ -10557,11 +10557,11 @@ pub static SERVICES: [ServiceMetadata; 1186] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "CreateNamedPipeA",
-        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "open_mode", kind: "u64" }, Parameter { name: "pipe_mode", kind: "u64" }, Parameter { name: "instances", kind: "u64" }, Parameter { name: "out_buffer", kind: "u64" }, Parameter { name: "in_buffer", kind: "u64" }, Parameter { name: "timeout", kind: "u64" }, Parameter { name: "security", kind: "ptr" }],
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "open_mode", kind: "u32" }, Parameter { name: "pipe_mode", kind: "u32" }, Parameter { name: "instances", kind: "u32" }, Parameter { name: "out_buffer", kind: "u32" }, Parameter { name: "in_buffer", kind: "u32" }, Parameter { name: "timeout", kind: "u32" }, Parameter { name: "security", kind: "ptr" }],
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-namedpipe-l1-1-0.dll"],
-        failure: "with the invalid handle value and ERROR_INVALID_NAME for a name outside the local pipe namespace, ERROR_INVALID_PARAMETER for unknown access, mode or instance counts, ERROR_ACCESS_DENIED for a duplicate first instance, and ERROR_NOT_SUPPORTED for duplex access or a second instance",
+        failure: "with the invalid handle value and ERROR_INVALID_NAME for an invalid local pipe name, ERROR_INVALID_PARAMETER for unsupported access, mode, instance or queue size, ERROR_ACCESS_DENIED for incompatible instances, ERROR_PIPE_BUSY at the instance limit, or ERROR_NOT_ENOUGH_MEMORY at the session quota",
         reference: "namedpipeapi.h CreateNamedPipeA",
         tests: &["runtime_pipes::named_pipe_server_instance_and_modes"],
     },
@@ -10572,7 +10572,7 @@ pub static SERVICES: [ServiceMetadata; 1186] = [
         result: "bool32",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-namedpipe-l1-1-0.dll"],
-        failure: "0 with ERROR_INVALID_NAME for a name outside the local pipe namespace, ERROR_INVALID_PARAMETER for a null name and ERROR_FILE_NOT_FOUND when no server instance exists; a synchronous machine cannot wait for a future instance",
+        failure: "0 with ERROR_INVALID_NAME for an invalid local pipe name, ERROR_FILE_NOT_FOUND when no server exists, or ERROR_SEM_TIMEOUT when the wait expires",
         reference: "namedpipeapi.h WaitNamedPipeW",
         tests: &["runtime_pipes::named_pipe_server_instance_and_modes"],
     },
@@ -13079,6 +13079,215 @@ pub static SERVICES: [ServiceMetadata; 1186] = [
         failure: "never fails, exactly as documented",
         reference: "wincrypt.h CertFreeCertificateContext",
         tests: &["guest_crypt32::dbt_string_dpapi_memory_and_certstore_workflow", "guest_crypt32::interpreter_string_dpapi_memory_and_certstore_workflow"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "OpenEventA",
+        parameters: &[Parameter { name: "access", kind: "u64" }, Parameter { name: "inherit", kind: "u64" }, Parameter { name: "name", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-synch-l1-1-0.dll"],
+        failure: "0 with ERROR_FILE_NOT_FOUND for an absent name, ERROR_INVALID_HANDLE for a different object kind, or a documented name/access error",
+        reference: "synchapi.h OpenEventA",
+        tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "OpenMutexA",
+        parameters: &[Parameter { name: "access", kind: "u64" }, Parameter { name: "inherit", kind: "u64" }, Parameter { name: "name", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-synch-l1-1-0.dll"],
+        failure: "0 with ERROR_FILE_NOT_FOUND for an absent name, ERROR_INVALID_HANDLE for a different object kind, or a documented name/access error",
+        reference: "synchapi.h OpenMutexA",
+        tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "OpenFileMappingA",
+        parameters: &[Parameter { name: "access", kind: "u64" }, Parameter { name: "inherit", kind: "u64" }, Parameter { name: "name", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-memory-l1-1-0.dll"],
+        failure: "0 with ERROR_FILE_NOT_FOUND for an absent name, ERROR_INVALID_HANDLE for a different object kind, or a documented name/access error",
+        reference: "memoryapi.h OpenFileMappingA",
+        tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CreateJobObjectA",
+        parameters: &[Parameter { name: "attributes", kind: "ptr" }, Parameter { name: "name", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_NOT_SUPPORTED for security attributes or a documented name/handle error",
+        reference: "jobapi2.h CreateJobObjectA",
+        tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "OpenJobObjectA",
+        parameters: &[Parameter { name: "access", kind: "u32" }, Parameter { name: "inherit", kind: "u64" }, Parameter { name: "name", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_FILE_NOT_FOUND for an absent name or a documented name/access error",
+        reference: "jobapi2.h OpenJobObjectA",
+        tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "OpenEventW",
+        parameters: &[Parameter { name: "access", kind: "u64" }, Parameter { name: "inherit", kind: "u64" }, Parameter { name: "name", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-synch-l1-1-0.dll"],
+        failure: "0 with ERROR_FILE_NOT_FOUND for an absent name, ERROR_INVALID_HANDLE for a different object kind, or a documented name/access error",
+        reference: "synchapi.h OpenEventW",
+        tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "OpenMutexW",
+        parameters: &[Parameter { name: "access", kind: "u64" }, Parameter { name: "inherit", kind: "u64" }, Parameter { name: "name", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-synch-l1-1-0.dll"],
+        failure: "0 with ERROR_FILE_NOT_FOUND for an absent name, ERROR_INVALID_HANDLE for a different object kind, or a documented name/access error",
+        reference: "synchapi.h OpenMutexW",
+        tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "OpenFileMappingW",
+        parameters: &[Parameter { name: "access", kind: "u64" }, Parameter { name: "inherit", kind: "u64" }, Parameter { name: "name", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-memory-l1-1-0.dll"],
+        failure: "0 with ERROR_FILE_NOT_FOUND for an absent name, ERROR_INVALID_HANDLE for a different object kind, or a documented name/access error",
+        reference: "memoryapi.h OpenFileMappingW",
+        tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CreateJobObjectW",
+        parameters: &[Parameter { name: "attributes", kind: "ptr" }, Parameter { name: "name", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_NOT_SUPPORTED for security attributes or a documented name/handle error",
+        reference: "jobapi2.h CreateJobObjectW",
+        tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "OpenJobObjectW",
+        parameters: &[Parameter { name: "access", kind: "u32" }, Parameter { name: "inherit", kind: "u64" }, Parameter { name: "name", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_FILE_NOT_FOUND for an absent name or a documented name/access error",
+        reference: "jobapi2.h OpenJobObjectW",
+        tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "AssignProcessToJobObject",
+        parameters: &[Parameter { name: "job", kind: "handle" }, Parameter { name: "process", kind: "handle" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_HANDLE or ERROR_ACCESS_DENIED on incompatible membership or limit",
+        reference: "jobapi2.h AssignProcessToJobObject",
+        tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "IsProcessInJob",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "job", kind: "handle" }, Parameter { name: "result", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_HANDLE or ERROR_NOACCESS",
+        reference: "jobapi2.h IsProcessInJob",
+        tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "SetInformationJobObject",
+        parameters: &[Parameter { name: "job", kind: "handle" }, Parameter { name: "class", kind: "u32" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "length", kind: "u32" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with a documented invalid handle, length, parameter or unsupported class/limit error",
+        reference: "jobapi2.h SetInformationJobObject",
+        tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "QueryInformationJobObject",
+        parameters: &[Parameter { name: "job", kind: "handle" }, Parameter { name: "class", kind: "u32" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "length", kind: "u32" }, Parameter { name: "return_length", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with a documented invalid handle, length, pointer or class error",
+        reference: "jobapi2.h QueryInformationJobObject",
+        tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "TerminateJobObject",
+        parameters: &[Parameter { name: "job", kind: "handle" }, Parameter { name: "code", kind: "u32" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_HANDLE or ERROR_ACCESS_DENIED",
+        reference: "jobapi2.h TerminateJobObject",
+        tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CreateNamedPipeW",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "open_mode", kind: "u32" }, Parameter { name: "pipe_mode", kind: "u32" }, Parameter { name: "instances", kind: "u32" }, Parameter { name: "out_buffer", kind: "u32" }, Parameter { name: "in_buffer", kind: "u32" }, Parameter { name: "timeout", kind: "u32" }, Parameter { name: "security", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-namedpipe-l1-1-0.dll"],
+        failure: "INVALID_HANDLE_VALUE on invalid names, modes, instances, buffer limits or security attributes",
+        reference: "namedpipeapi.h CreateNamedPipeW",
+        tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "WaitNamedPipeA",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "timeout", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-namedpipe-l1-1-0.dll"],
+        failure: "0 when a pipe is unavailable or a timeout expires",
+        reference: "namedpipeapi.h WaitNamedPipeA",
+        tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "ConnectNamedPipe",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "overlapped", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-namedpipe-l1-1-0.dll"],
+        failure: "0 with a documented invalid handle, already connected, disconnected or unsupported overlapped error",
+        reference: "namedpipeapi.h ConnectNamedPipe",
+        tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "DisconnectNamedPipe",
+        parameters: &[Parameter { name: "handle", kind: "handle" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-namedpipe-l1-1-0.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE or ERROR_PIPE_NOT_CONNECTED",
+        reference: "namedpipeapi.h DisconnectNamedPipe",
+        tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
     },
 ];
 
@@ -18411,7 +18620,7 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a2 = call.u64(2)?;
         let a3 = call.u64(3)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
-        let result: u64 = handlers::create_event(&mut context, a0, a1, a2, a3)?;
+        let result: u64 = handlers::create_event_a(&mut context, a0, a1, a2, a3)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
@@ -18422,7 +18631,7 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a2 = call.u64(2)?;
         let a3 = call.u64(3)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
-        let result: u64 = handlers::create_event(&mut context, a0, a1, a2, a3)?;
+        let result: u64 = handlers::create_event_w(&mut context, a0, a1, a2, a3)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
@@ -18433,7 +18642,7 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a2 = call.u64(2)?;
         let a3 = call.u64(3)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
-        let result: u64 = handlers::create_event_ex(&mut context, a0, a1, a2, a3)?;
+        let result: u64 = handlers::create_event_ex_a(&mut context, a0, a1, a2, a3)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
@@ -18444,7 +18653,7 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a2 = call.u64(2)?;
         let a3 = call.u64(3)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
-        let result: u64 = handlers::create_event_ex(&mut context, a0, a1, a2, a3)?;
+        let result: u64 = handlers::create_event_ex_w(&mut context, a0, a1, a2, a3)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
@@ -21579,12 +21788,12 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
     registry.register_with_status("kernel32.dll", "CreateNamedPipeA", ServiceStatus::Partial, move |args, cpu, memory| {
         let call = Call::new(args, cpu, memory);
         let a0 = call.u64(0)?;
-        let a1 = call.u64(1)?;
-        let a2 = call.u64(2)?;
-        let a3 = call.u64(3)?;
-        let a4 = call.u64(4)?;
-        let a5 = call.u64(5)?;
-        let a6 = call.u64(6)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u32(6)?;
         let a7 = call.u64(7)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: u64 = handlers::create_named_pipe_a(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
@@ -23894,6 +24103,196 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a0 = call.u64(0)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: bool = handlers::cert_free_certificate_context(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "OpenEventA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::open_event_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "OpenMutexA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::open_mutex_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "OpenFileMappingA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::open_file_mapping_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CreateJobObjectA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::create_job_object_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "OpenJobObjectA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::open_job_object_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "OpenEventW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::open_event_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "OpenMutexW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::open_mutex_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "OpenFileMappingW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::open_file_mapping_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CreateJobObjectW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::create_job_object_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "OpenJobObjectW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::open_job_object_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "AssignProcessToJobObject", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::assign_process_to_job_object(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "IsProcessInJob", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::is_process_in_job(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SetInformationJobObject", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::set_information_job_object(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "QueryInformationJobObject", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::query_information_job_object(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "TerminateJobObject", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::terminate_job_object(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CreateNamedPipeW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u32(6)?;
+        let a7 = call.u64(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::create_named_pipe_w(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "WaitNamedPipeA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::wait_named_pipe_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "ConnectNamedPipe", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::connect_named_pipe(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "DisconnectNamedPipe", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::disconnect_named_pipe(&mut context, a0)?;
         Ok(result.place(cpu))
     });
     for service in &SERVICES {

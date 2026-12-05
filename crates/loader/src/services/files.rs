@@ -107,7 +107,10 @@ impl OpenFile {
     }
 }
 
-fn read_guest_path(memory: &GuestMemory, address: u64) -> Result<Option<String>, MemoryError> {
+pub(super) fn read_guest_path(
+    memory: &GuestMemory,
+    address: u64,
+) -> Result<Option<String>, MemoryError> {
     if address == 0 {
         return Ok(None);
     }
@@ -291,7 +294,10 @@ fn guest_path(memory: &GuestMemory, address: u64) -> Result<Option<String>, Memo
 /// The narrow form of `read_guest_path`: the process code page is UTF-8, so
 /// the bytes are UTF-8 and no code page conversion applies. Invalid UTF-8
 /// is no path, like an invalid wide string.
-fn read_guest_path_a(memory: &GuestMemory, address: u64) -> Result<Option<String>, MemoryError> {
+pub(super) fn read_guest_path_a(
+    memory: &GuestMemory,
+    address: u64,
+) -> Result<Option<String>, MemoryError> {
     if address == 0 {
         return Ok(None);
     }
@@ -1277,6 +1283,15 @@ pub(super) fn create_file_typed(
     if matches!(disposition, 2 | 5) && access & WRITE == 0 {
         return state.fail(teb, ERROR_ACCESS_DENIED, INVALID_HANDLE);
     }
+    let raw_path = if narrow {
+        read_guest_path_a(memory, path_ptr)
+    } else {
+        read_guest_path(memory, path_ptr)
+    }
+    .map_err(ExitReason::MemoryFault)?;
+    if let Some(path) = raw_path.filter(|path| path.starts_with("\\\\.\\pipe\\")) {
+        return super::named_pipes::open(state, teb, &path, access, disposition, flags);
+    }
     if let Some(name) =
         package_name(state, memory, path_ptr, narrow).map_err(ExitReason::MemoryFault)?
     {
@@ -1490,6 +1505,36 @@ pub(super) fn read_write_file_typed(
     if count > MAX_TRANSFER {
         return state.fail(teb, ERROR_NOT_SUPPORTED, 0);
     }
+    {
+        let objects = state.objects.lock().expect("guest object state");
+        if matches!(
+            objects.handles.get(&handle),
+            Some(GuestObject::Pipe { .. } | GuestObject::NamedPipe(_))
+        ) && !objects.has_pipe_reference(handle, state.process_id)
+        {
+            return state.fail(teb, ERROR_INVALID_HANDLE, 0);
+        }
+    }
+    let named_end = {
+        let objects = state.objects.lock().expect("guest object state");
+        match objects.handles.get(&handle) {
+            Some(GuestObject::NamedPipe(endpoint)) => Some(Arc::clone(endpoint)),
+            _ => None,
+        }
+    };
+    if let Some(endpoint) = named_end {
+        return super::named_pipes::transfer(
+            state,
+            teb,
+            memory,
+            &endpoint,
+            buffer,
+            count,
+            transferred_out,
+            overlapped,
+            writing,
+        );
+    }
     let pipe_end = {
         let objects = state.objects.lock().expect("guest object state");
         match objects.handles.get(&handle) {
@@ -1507,54 +1552,70 @@ pub(super) fn read_write_file_typed(
         if writing != is_write_end {
             return state.fail(teb, ERROR_ACCESS_DENIED, 0);
         }
-        // A pipe the deferred CreateProcess child feeds cannot
-        // answer until the child has run: the synchronous world
-        // runs it exactly here, as the CRT read path does.
-        if !writing {
+        // Detached interpreter callers retain the deferred-child execution
+        // contract. Scheduled processes already take their own turns.
+        if !writing && !state.session_schedule.registered(state.process_id) {
             super::crt::run_pending_writer_for_pipe(state, &pipe_state, memory);
         }
         if transferred_out == 0 || memory.check_write(transferred_out, 4).is_err() {
             return state.fail(teb, ERROR_NOACCESS, 0);
         }
+        memory
+            .write_u32(transferred_out, 0)
+            .map_err(ExitReason::MemoryFault)?;
         let mut pipe = pipe_state.lock().expect("pipe state");
         let transferred = if writing {
-            if count == 0 {
-                0
-            } else {
-                if !pipe.read_open {
-                    return state.fail(teb, 109, 0); // ERROR_BROKEN_PIPE
-                }
-                if pipe.buffer.len() + count > MAX_BYTES {
-                    return state.fail(teb, ERROR_NOT_ENOUGH_MEMORY, 0);
-                }
+            if !pipe.read_open {
+                return state.fail(teb, 109, 0);
+            }
+            if pipe.buffer.len() + count > MAX_BYTES {
+                return if state.hooks.is_attached() {
+                    Err(ExitReason::GuestBlocked)
+                } else {
+                    state.fail(teb, ERROR_NOT_SUPPORTED, 0)
+                };
+            }
+            if count != 0 {
                 let mut input = vec![0; count];
                 if buffer == 0 || memory.read_bytes(buffer, &mut input).is_err() {
                     return state.fail(teb, ERROR_NOACCESS, 0);
                 }
                 pipe.buffer.extend(input);
-                count
             }
+            count
         } else if pipe.buffer.is_empty() {
-            if pipe.write_open {
-                // A blocking read cannot be served: the guest would have
-                // to run for the pipe to fill, and it is the one waiting.
-                return state.fail(teb, ERROR_NOT_SUPPORTED, 0);
+            if !pipe.write_open {
+                return state.fail(teb, 109, 0);
+            }
+            if count != 0 {
+                if pipe.wait_mode != 0 {
+                    return state.fail(teb, 232, 0);
+                }
+                return if state.hooks.is_attached() {
+                    Err(ExitReason::GuestBlocked)
+                } else {
+                    state.fail(teb, ERROR_NOT_SUPPORTED, 0)
+                };
             }
             0
         } else {
             let transferred = count.min(pipe.buffer.len());
-            let mut output = vec![0; transferred];
-            for byte in output.iter_mut() {
-                *byte = pipe.buffer.pop_front().expect("bounded length");
-            }
-            if buffer == 0 || memory.write_bytes(buffer, &output).is_err() {
-                return state.fail(teb, ERROR_NOACCESS, 0);
+            if transferred != 0 {
+                if memory.check_write(buffer, transferred).is_err() {
+                    return state.fail(teb, ERROR_NOACCESS, 0);
+                }
+                let output: Vec<u8> = pipe.buffer.drain(..transferred).collect();
+                memory
+                    .write_bytes(buffer, &output)
+                    .map_err(ExitReason::MemoryFault)?;
             }
             transferred
         };
         memory
             .write_u32(transferred_out, transferred as u32)
             .map_err(ExitReason::MemoryFault)?;
+        drop(pipe);
+        state.hooks.signal();
         return Ok(1);
     }
     if !writing && handle == state.standard_input_handle() {
@@ -2340,7 +2401,11 @@ pub(super) fn get_file_type_typed(
     match objects.handles.get(&handle) {
         Some(GuestObject::File(file)) if is_nul_path(&file.path) => Ok(2), // FILE_TYPE_CHAR
         Some(GuestObject::File(_)) => Ok(1),                               // FILE_TYPE_DISK
-        Some(GuestObject::Pipe { .. }) => Ok(3),                           // FILE_TYPE_PIPE
+        Some(GuestObject::Pipe { .. } | GuestObject::NamedPipe(_))
+            if objects.has_pipe_reference(handle, state.process_id) =>
+        {
+            Ok(3)
+        } // FILE_TYPE_PIPE
         Some(_) => Ok(0),                                                  // FILE_TYPE_UNKNOWN
         None => state.fail(teb, ERROR_INVALID_HANDLE, 0),
     }
@@ -2485,9 +2550,7 @@ pub(super) fn register(registry: &mut ImportRegistry, _state: &Arc<ServicesState
 #[derive(Default)]
 pub(crate) struct PipeState {
     pub buffer: std::collections::VecDeque<u8>,
-    /// The read and wait modes `SetNamedPipeHandleState` recorded. Byte mode
-    /// and blocking mode are zero, the defaults every pipe starts with.
-    pub read_mode: u32,
+    /// Blocking mode is zero, the default every pipe starts with.
     pub wait_mode: u32,
     pub write_open: bool,
     /// The mirror of `write_open` on the read side: once the last reference
@@ -3848,50 +3911,49 @@ pub(super) fn peek_named_pipe_typed(
     total_out: u64,
     left_out: u64,
 ) -> Result<u64, ExitReason> {
-    let pipe_end = {
-        let objects = state.objects.lock().expect("guest object state");
-        match objects.handles.get(&handle) {
-            Some(GuestObject::Pipe { state, write }) => Some((Arc::clone(state), *write)),
-            Some(_) => None,
-            None => return state.fail(teb, ERROR_INVALID_HANDLE, 0),
-        }
-    };
-    let Some((pipe_state, is_write_end)) = pipe_end else {
+    let objects = state.objects.lock().expect("guest object state");
+    if !objects.has_pipe_reference(handle, state.process_id) {
         return state.fail(teb, ERROR_INVALID_HANDLE, 0);
-    };
-    if is_write_end {
-        return state.fail(teb, ERROR_ACCESS_DENIED, 0);
     }
-    let pipe = pipe_state.lock().expect("pipe state");
-    if pipe.buffer.is_empty() {
-        drop(pipe);
-        return state.fail(teb, 109, 0); // ERROR_BROKEN_PIPE
-    }
-    let available = pipe.buffer.len() as u32;
-    let copied = if buffer != 0 && buffer_size != 0 {
-        let take = (buffer_size as u32).min(available) as usize;
-        let bytes: Vec<u8> = pipe.buffer.iter().take(take).copied().collect();
-        if memory.write_bytes(buffer, &bytes).is_err() {
-            return state.fail(teb, ERROR_NOACCESS, 0);
-        }
-        take as u32
-    } else {
+    let limit = if buffer == 0 {
         0
+    } else {
+        buffer_size as u32 as usize
     };
-    if copied_out != 0 {
-        memory
-            .write_u32(copied_out, copied)
-            .map_err(ExitReason::MemoryFault)?;
+    let (bytes, available, left) = match objects.handles.get(&handle) {
+        Some(GuestObject::NamedPipe(endpoint)) => match endpoint.read(limit, true) {
+            Ok(result) => result,
+            Err(error) => return state.fail(teb, error, 0),
+        },
+        Some(GuestObject::Pipe {
+            state: pipe,
+            write: false,
+        }) => {
+            let pipe = pipe.lock().expect("pipe state");
+            if pipe.buffer.is_empty() && !pipe.write_open {
+                return state.fail(teb, 109, 0);
+            }
+            let bytes = pipe.buffer.iter().take(limit).copied().collect();
+            (bytes, pipe.buffer.len(), 0)
+        }
+        Some(GuestObject::Pipe { write: true, .. }) => {
+            return state.fail(teb, ERROR_ACCESS_DENIED, 0);
+        }
+        _ => return state.fail(teb, ERROR_INVALID_HANDLE, 0),
+    };
+    if !bytes.is_empty() && memory.write_bytes(buffer, &bytes).is_err() {
+        return state.fail(teb, ERROR_NOACCESS, 0);
     }
-    if total_out != 0 {
-        memory
-            .write_u32(total_out, available)
-            .map_err(ExitReason::MemoryFault)?;
-    }
-    if left_out != 0 {
-        memory
-            .write_u32(left_out, 0)
-            .map_err(ExitReason::MemoryFault)?;
+    for (address, value) in [
+        (copied_out, bytes.len()),
+        (total_out, available),
+        (left_out, left),
+    ] {
+        if address != 0 {
+            memory
+                .write_u32(address, value as u32)
+                .map_err(ExitReason::MemoryFault)?;
+        }
     }
     Ok(1)
 }

@@ -312,6 +312,10 @@ pub(super) enum Pending {
         timeout_deadline: Option<u64>,
         deadline: Option<u64>,
     },
+    /// A local named pipe server instance to become available.
+    NamedPipe {
+        deadline: Option<u64>,
+    },
     /// A threadpool timer/wait callback wait. The scheduler retries when the
     /// deadline passes or another thread signals progress.
     Threadpool {
@@ -327,7 +331,7 @@ impl Pending {
             Self::Condition(sleep) if sleep.phase == SleepPhase::Asleep => sleep.deadline,
             Self::Address(wait) if !wait.woken => wait.deadline,
             Self::Sleep(deadline) => *deadline,
-            Self::TaskQueue { deadline, .. } => *deadline,
+            Self::TaskQueue { deadline, .. } | Self::NamedPipe { deadline } => *deadline,
             Self::Threadpool { deadline } => *deadline,
             Self::Srw { deadline, .. } => *deadline,
             Self::Condition(_) | Self::Address(_) => None,

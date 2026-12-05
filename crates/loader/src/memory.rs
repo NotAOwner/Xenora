@@ -700,6 +700,7 @@ struct RuntimeTlsSlot {
 #[derive(Default, Clone)]
 pub struct GuestMemory {
     regions: Vec<MappedRegion>,
+    job_process: Option<Arc<crate::services::jobs::Process>>,
     /// Exact requested size of each live heap allocation, keyed by owning
     /// heap and base. Heap commits are page granular (see
     /// `map_heap_allocation`), so the region length is the commit, not the
@@ -847,6 +848,9 @@ impl GuestMemory {
             });
         }
 
+        if !self.job_allows_growth(size_u64) {
+            return Err(MemoryError::AllocationFailed);
+        }
         let data = if allocation == AllocationKind::Wave49Committed {
             if !initial_data.is_empty() {
                 return Err(MemoryError::AllocationFailed);
@@ -883,6 +887,7 @@ impl GuestMemory {
                 allocation_protect: 0,
             },
         );
+        self.record_job_usage();
         Ok(())
     }
 
@@ -963,6 +968,7 @@ impl GuestMemory {
             .retain(|region| !(base <= region.base && region.base < end));
         self.function_tables
             .retain(|table| table.image_base() != base);
+        self.record_job_usage();
         true
     }
 
@@ -1195,6 +1201,33 @@ impl GuestMemory {
         self.map_dynamic_allocation(requested_base, size, permissions, AllocationKind::Xmem)
     }
 
+    /// Associate the live address space with its process's optional job
+    /// quotas. Account logical committed bytes rather than host RSS.
+    pub(crate) fn attach_job_process(
+        &mut self,
+        process: Arc<crate::services::jobs::Process>,
+    ) -> bool {
+        let current = self.usage().0;
+        let admitted = process.allows_memory_growth(current, 0);
+        if admitted {
+            process.record_memory_usage(current);
+        }
+        self.job_process = Some(process);
+        admitted
+    }
+
+    fn job_allows_growth(&self, additional: u64) -> bool {
+        self.job_process
+            .as_ref()
+            .is_none_or(|process| process.allows_memory_growth(self.usage().0, additional))
+    }
+
+    fn record_job_usage(&self) {
+        if let Some(process) = &self.job_process {
+            process.record_memory_usage(self.usage().0);
+        }
+    }
+
     /// Bytes mapped in total, held by virtual allocations, and held by heap
     /// blocks. Each of the last two kinds is bounded by [`DYNAMIC_BUDGET`].
     pub(crate) fn usage(&self) -> (u64, u64, u64) {
@@ -1245,6 +1278,7 @@ impl GuestMemory {
         self.regions
             .retain(|region| region.allocation != AllocationKind::Heap(heap));
         self.heap_exact_bytes.retain(|&(owner, _), _| owner != heap);
+        self.record_job_usage();
         true
     }
 
@@ -1403,7 +1437,9 @@ impl GuestMemory {
         let previous = self.regions[index].data.len();
         let commit = heap_commit(size);
         let other_bytes = self.dynamic_bytes(AllocationKind::Heap(heap)) - previous;
-        if commit > MAX_DYNAMIC_BYTES - other_bytes {
+        if commit > MAX_DYNAMIC_BYTES - other_bytes
+            || !self.job_allows_growth(commit.saturating_sub(previous) as u64)
+        {
             return Err(MemoryError::AllocationFailed);
         }
 
@@ -1458,6 +1494,7 @@ impl GuestMemory {
         }
         self.heap_exact_bytes.remove(&(heap, base));
         self.heap_exact_bytes.insert((heap, destination), size);
+        self.record_job_usage();
         Ok(destination)
     }
 
@@ -1741,7 +1778,11 @@ impl GuestMemory {
             self.regions.retain(|region| {
                 !(region.allocation == allocation && region.allocation_base == base)
             });
-            return self.regions.len() != before;
+            let removed = self.regions.len() != before;
+            if removed {
+                self.record_job_usage();
+            }
+            return removed;
         }
         // Equal-base empty heap markers can form a small cluster, but the
         // sorted table lets the search skip every unrelated region.
@@ -1763,6 +1804,7 @@ impl GuestMemory {
         {
             self.heap_exact_bytes.remove(&(heap, base));
         }
+        self.record_job_usage();
         true
     }
 
@@ -2436,7 +2478,7 @@ impl GuestMemory {
 
         let new_bytes: u64 = gaps.iter().map(|&(a, b)| b - a).sum();
         let remaining = (MAX_DYNAMIC_BYTES - self.dynamic_bytes(AllocationKind::Virtual)) as u64;
-        if new_bytes > remaining {
+        if new_bytes > remaining || !self.job_allows_growth(new_bytes) {
             return Err(VirtualError::OutOfMemory);
         }
 
@@ -2527,6 +2569,7 @@ impl GuestMemory {
                 },
             );
         }
+        self.record_job_usage();
         Ok(start)
     }
 
@@ -2650,6 +2693,7 @@ impl GuestMemory {
             }
         }
         self.regions = rebuilt;
+        self.record_job_usage();
         Ok(())
     }
 
@@ -2668,6 +2712,7 @@ impl GuestMemory {
         self.regions.retain(|region| {
             !(region.allocation == AllocationKind::Virtual && region.allocation_base == address)
         });
+        self.record_job_usage();
         Ok(())
     }
 
@@ -2866,6 +2911,9 @@ impl GuestMemory {
                 ALLOCATION_GRANULARITY,
             )?
         };
+        if !self.job_allows_growth(mapped_len as u64) {
+            return Err(MemoryError::AllocationFailed);
+        }
         let pos = self.regions.partition_point(|r| r.base <= base);
         self.regions.insert(
             pos,
@@ -2885,6 +2933,7 @@ impl GuestMemory {
                 allocation_protect,
             },
         );
+        self.record_job_usage();
         Ok(base)
     }
 
@@ -2893,7 +2942,11 @@ impl GuestMemory {
         self.regions.retain(|region| {
             !(region.base == base && region.allocation == AllocationKind::MappedView)
         });
-        self.regions.len() != before
+        let removed = self.regions.len() != before;
+        if removed {
+            self.record_job_usage();
+        }
+        removed
     }
 
     pub(crate) fn view_logical_len(&self, base: u64) -> Option<usize> {
