@@ -30021,6 +30021,16 @@
       "source": "manual",
       "status": "implemented",
       "status_explicit": true,
+      "symbol": "XenoraClearDepthStencilView"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
       "symbol": "XenoraCloseCommandList"
     },
     {
@@ -30071,6 +30081,16 @@
       "source": "manual",
       "status": "implemented",
       "status_explicit": true,
+      "symbol": "XenoraCreateDepthStencil"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
       "symbol": "XenoraCreateDescriptorHeap"
     },
     {
@@ -30092,6 +30112,16 @@
       "status": "implemented",
       "status_explicit": true,
       "symbol": "XenoraCreateFence"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "XenoraCreateGraphicsPipelineState"
     },
     {
       "data_import": false,
@@ -30761,7 +30791,37 @@
       "source": "manual",
       "status": "implemented",
       "status_explicit": true,
+      "symbol": "XenoraSetDepthStencilState"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "XenoraSetDepthStencilTarget"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
       "symbol": "XenoraSetDescriptorHeaps"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "XenoraSetGraphicsRootConstantBufferView"
     },
     {
       "data_import": false,
@@ -30792,6 +30852,16 @@
       "status": "implemented",
       "status_explicit": true,
       "symbol": "XenoraSetIndexBuffer"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "XenoraSetPipelineState"
     },
     {
       "data_import": false,
@@ -33887,13 +33957,13 @@
   "summary": {
     "aliases": 1214,
     "api_set_aliases": 994,
-    "canonical_services": 2155,
+    "canonical_services": 2162,
     "data_import_services": 24,
     "duplicate_registrations": 0,
-    "implemented": 428,
+    "implemented": 435,
     "implicit_status_services": 19,
     "libraries": 68,
-    "manual_services": 988,
+    "manual_services": 995,
     "ordinal_aliases": 36,
     "partial": 1648,
     "structural_consistency_findings": 6,

@@ -42,7 +42,9 @@ pub use graphics_pass::{
 pub use render::{
     BlendDraw, BlendFactor, BlendOperation, BlendPass, BlendState, ColorWriteMask, DepthCompare,
     DepthDraw, DepthFill, DepthOutput, DepthPass, DepthState, IndexBuffer, IndexedDraw,
-    IndexedPass,
+    IndexedPass, MAX_TRANSLATED_CONSTANT_BUFFER_BYTES, MAX_TRANSLATED_SCENE_HEIGHT,
+    MAX_TRANSLATED_SCENE_WIDTH, TranslatedConstantBuffer, TranslatedDepth, TranslatedIndexedOutput,
+    TranslatedIndexedScene,
 };
 
 const MAX_THREADS_PER_GROUP: usize = 64;
@@ -626,30 +628,54 @@ fn copy_slot_output(
 
 impl Drop for NativeCompute {
     fn drop(&mut self) {
-        // Tokens can be abandoned (or forgotten) while their work is pending.
-        // Open all remaining gates before draining the queue.
-        let table = self
-            .submissions
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner);
-        for resources in table
-            .entries
-            .values()
-            .filter_map(|entry| entry.resources.as_ref())
-        {
-            if let Some(gate) = &resources.gate {
-                gate.setSignaledValue(1);
-            }
-        }
-        for (_, entry) in std::mem::take(&mut table.entries) {
-            if let Some(resources) = entry.resources {
-                resources.command.waitUntilCompleted();
-                if !is_terminal(resources.command.status()) {
-                    // Preserve the resources if Metal unexpectedly returns before completion.
-                    std::mem::forget(resources);
+        autoreleasepool(|_| {
+            // Tokens can be abandoned (or forgotten) while their work is pending.
+            // Open all remaining gates before draining the queue.
+            let table = self
+                .submissions
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner);
+            for resources in table
+                .entries
+                .values()
+                .filter_map(|entry| entry.resources.as_ref())
+            {
+                if let Some(gate) = &resources.gate {
+                    gate.setSignaledValue(1);
                 }
             }
-        }
+            for (_, entry) in std::mem::take(&mut table.entries) {
+                if let Some(resources) = entry.resources {
+                    resources.command.waitUntilCompleted();
+                    if !is_terminal(resources.command.status()) {
+                        // Preserve the resources if Metal unexpectedly returns before completion.
+                        std::mem::forget(resources);
+                    }
+                }
+            }
+
+            self.buffer_pool
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner)
+                .idle
+                .clear();
+            self.compute_pipelines
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
+            self.libraries
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
+            self.render_pipelines
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
+            *self
+                .binary_archive
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner) = None;
+        });
     }
 }
 

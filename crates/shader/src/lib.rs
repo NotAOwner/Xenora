@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::fmt::{self, Write};
 
 mod graphics;
+mod runtime_loop;
 pub use graphics::{PIXEL_ENTRY_POINT, VERTEX_ENTRY_POINT, compile_graphics};
 
 pub use xenora_decoder::Architecture;
@@ -51,6 +52,10 @@ pub struct CompiledShader {
     pub msl: String,
     /// Compute output memory contract. Graphics pipelines have no compute output.
     pub compute_output: Option<ComputeOutputMemory>,
+    /// Required byte end of each translated graphics constant buffer
+    /// (`b0`-`b3`), or zero when the stage never loads from that slot. The
+    /// runtime must reject a missing or shorter binding before execution.
+    pub graphics_constant_buffer_bytes: [usize; 4],
 }
 
 /// Optional translation passes applied after verification.
@@ -1957,7 +1962,20 @@ pub fn compile_with(
     options: CompileOptions,
 ) -> Result<CompiledShader, CompileError> {
     let decoded = decode_fixture(architecture, bytes)?;
-    let mut operations = lift(&decoded, bytes.len())?;
+    let mut operations = match lift(&decoded, bytes.len()) {
+        Ok(operations) => operations,
+        Err(error) => {
+            let has_backward = decoded.iter().any(|instruction| {
+                instruction
+                    .branch_target()
+                    .is_some_and(|target| target <= instruction.offset)
+            });
+            if has_backward {
+                return runtime_loop::compile_runtime_loop(&decoded);
+            }
+            return Err(error);
+        }
+    };
     validate_bounded_sample_operations(&operations)?;
     if options.fold_constants {
         fold_constant_ops(&mut operations);
@@ -3350,6 +3368,7 @@ pub fn compile_with(
         ir,
         msl,
         compute_output: Some(output_memory),
+        graphics_constant_buffer_bytes: [0; 4],
     })
 }
 
@@ -5679,6 +5698,11 @@ fn lift(decoded: &[DecodedInstruction], code_len: usize) -> Result<Vec<(usize, O
                     image_store_pending = false;
                 }
                 continue;
+            }
+            Instruction::ScalarMemoryLoad { .. } => {
+                return Err(error(
+                    "s_load_dword forms are unsupported in the compute fixture ABI",
+                ));
             }
             // docs/shaders/scalar-memory.md.
             Instruction::ScalarBufferLoad {

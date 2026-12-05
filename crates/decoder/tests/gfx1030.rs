@@ -1518,6 +1518,9 @@ fn reference_op(instruction: Instruction) -> Op {
             register: soffset,
             dwords,
         },
+        Instruction::ScalarMemoryLoad { .. } => {
+            unreachable!("the compute reference has no scalar-address memory model")
+        }
         Instruction::WaitStore => Op::WaitWrite,
         Instruction::MoveB32 {
             dst,
@@ -2686,6 +2689,43 @@ fn scalar_buffer_load_operands_are_checked_when_decoding() {
             matches!(error.kind, DecodeErrorKind::UnsupportedForm { .. }),
             "{first:08x} {second:08x}: {error:?}"
         );
+    }
+}
+
+/// RDNA 2 ISA guide 7.1 and Table 73: `s_load` uses a 64-bit scalar address
+/// pair, unlike the four-register buffer descriptor of `s_buffer_load`.
+#[test]
+fn scalar_memory_load_operands_are_checked_when_decoding() {
+    let decode_words = |first: u32, second: u32| {
+        let bytes = [first.to_le_bytes(), second.to_le_bytes()].concat();
+        decode(Architecture::Gfx1030, &bytes).map(|decoded| decoded[0].to_string())
+    };
+    const NULL: u32 = 125 << 25;
+    for (first, second, text) in [
+        (0xf400_0201, NULL | 0x14, "s_load_dword s8, s[2:3], 0x14"),
+        (
+            0xf404_1a34,
+            NULL,
+            "s_load_dwordx2 s[104:105], s[104:105], null",
+        ),
+        (
+            0xf408_0200,
+            12 << 25 | 0x30,
+            "s_load_dwordx4 s[8:11], s[0:1], s12 offset:0x30",
+        ),
+    ] {
+        let decoded = decode_words(first, second).unwrap();
+        assert!(decoded.ends_with(text), "{decoded}");
+    }
+    for (first, second) in [
+        (0xf400_0235, NULL),           // past s105
+        (0xf400_1a80, NULL),           // vcc_lo destination
+        (0xf404_0241, NULL),           // odd x2 destination
+        (0xf408_1a00, NULL),           // x4 destination past s105
+        (0xf400_0200, 106 << 25),      // an offset in vcc_lo
+        (0xf400_0200, NULL | 1 << 20), // a negative offset
+    ] {
+        assert!(decode_words(first, second).is_err());
     }
 }
 

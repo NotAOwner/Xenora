@@ -99,6 +99,11 @@ fn freestanding(name: &str) -> PathBuf {
     build("build-gate-a1.sh", "run-program-a1", &OUT).join(format!("{name}.exe"))
 }
 
+fn lockfree_ring() -> PathBuf {
+    static OUT: OnceLock<PathBuf> = OnceLock::new();
+    build("build-lockfree-ring.sh", "run-program-lockfree-ring", &OUT).join("lockfree-ring.exe")
+}
+
 fn crt_sprintf(name: &str) -> PathBuf {
     static OUT: OnceLock<PathBuf> = OnceLock::new();
     build("build-crt-sprintf.sh", "run-program-crt-sprintf", &OUT).join(format!("{name}.exe"))
@@ -393,6 +398,18 @@ fn an_import_nobody_provides_is_refused_before_the_entry_point() {
         "{}",
         run.stderr
     );
+}
+
+#[test]
+fn parallel_workers_option_runs_a_threaded_program_end_to_end() {
+    let run = run_program(
+        &lockfree_ring(),
+        &["--parallel-workers", "2", "--max-steps", "40000000"],
+        &[],
+    );
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    assert_eq!(run.stdout, "");
+    assert_eq!(run.stderr, "");
 }
 
 #[test]

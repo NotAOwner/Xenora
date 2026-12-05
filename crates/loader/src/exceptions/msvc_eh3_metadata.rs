@@ -73,6 +73,12 @@ pub(super) struct CatchableType {
     pub(super) type_descriptor: u64,
     pub(super) size: u32,
     pub(super) class_object: bool,
+    /// Public Microsoft PMD displacement fields. A non-virtual base uses
+    /// `member_displacement` and keeps the virtual-table fields at -1/0.
+    pub(super) member_displacement: i32,
+    pub(super) base_pointer_displacement: i32,
+    pub(super) virtual_displacement: i32,
+    pub(super) copy_constructor: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -247,6 +253,26 @@ pub(super) fn throw_info(
     address: u64,
     throw_base: u64,
 ) -> Result<ThrowInfo, ExitReason> {
+    throw_info_impl(memory, address, throw_base, true)
+}
+
+/// Read `ThrowInfo` for the FH4 implementation. Unlike the completed EH3
+/// slice this reader admits public non-virtual base displacements and copy
+/// constructor metadata; virtual-base adjustment remains unsupported.
+pub(super) fn throw_info_fh4(
+    memory: &GuestMemory,
+    address: u64,
+    throw_base: u64,
+) -> Result<ThrowInfo, ExitReason> {
+    throw_info_impl(memory, address, throw_base, false)
+}
+
+fn throw_info_impl(
+    memory: &GuestMemory,
+    address: u64,
+    throw_base: u64,
+    strict_eh3_subset: bool,
+) -> Result<ThrowInfo, ExitReason> {
     let attributes = u32_at(memory, address)?;
     let destructor = optional_rva(memory, throw_base, at(address, 4)?)?;
     let forward = optional_rva(memory, throw_base, at(address, 8)?)?;
@@ -270,16 +296,21 @@ pub(super) fn throw_info(
         let copy_constructor = optional_rva(memory, throw_base, at(catchable, 24)?)?;
         let scalar = properties & TYPE_SIMPLE_SCALAR != 0;
         let class_object = properties == 0;
+        let unsupported_shape = if strict_eh3_subset || scalar {
+            copy_constructor != 0
+                || member_displacement != 0
+                || base_pointer_displacement != -1
+                || virtual_displacement != 0
+        } else {
+            base_pointer_displacement != -1 || virtual_displacement != 0
+        };
         if !(scalar || class_object)
             || size == 0
             || size > if scalar { 16 } else { MAX_CLASS_OBJECT_BYTES }
-            || copy_constructor != 0
+            || unsupported_shape
             // Only class objects can carry an exception-object destructor.
             // Scalar storage may be released at the end of its last handler.
             || (scalar && destructor != 0)
-            || member_displacement != 0
-            || base_pointer_displacement != -1
-            || virtual_displacement != 0
         {
             return Err(ExitReason::InvalidUnwind);
         }
@@ -287,6 +318,10 @@ pub(super) fn throw_info(
             type_descriptor,
             size,
             class_object,
+            member_displacement,
+            base_pointer_displacement,
+            virtual_displacement,
+            copy_constructor,
         });
     }
     Ok(ThrowInfo {

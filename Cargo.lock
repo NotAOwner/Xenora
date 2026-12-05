@@ -629,6 +629,7 @@ dependencies = [
  "xenora-frame",
  "xenora-gameinput",
  "xenora-metal",
+ "xenora-ref",
  "xenora-shader",
  "xenora-texture",
  "xenora-xaudio2",

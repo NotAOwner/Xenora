@@ -783,7 +783,7 @@ fn load_registers(
 // Dispatch
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Target {
     pub(crate) frame: u64,
     pub(crate) ip: u64,
@@ -912,20 +912,21 @@ fn eh3_parent_caller(
     catch_frame: u64,
     funclet: u64,
 ) -> Result<(CpuState, CpuState), ExitReason> {
-    let parent = memory
+    let catch = memory
         .eh3_catches
         .get(&(teb, catch_frame))
-        .ok_or(ExitReason::InvalidUnwind)?
-        .parent_context()?;
+        .ok_or(ExitReason::InvalidUnwind)?;
+    let parent = catch.parent_context()?;
     let Some((base, parent_entry)) = lookup(memory, parent.rip)? else {
         return Err(ExitReason::InvalidUnwind);
     };
     let Some((funclet_base, funclet_entry)) = lookup(memory, funclet)? else {
         return Err(ExitReason::InvalidUnwind);
     };
-    if base != funclet_base
-        || eh3_handler_identity(memory, base, parent_entry)?
-            != eh3_handler_identity(memory, base, funclet_entry)?
+    if !catch.fh4
+        && (base != funclet_base
+            || eh3_handler_identity(memory, base, parent_entry)?
+                != eh3_handler_identity(memory, base, funclet_entry)?)
     {
         return Err(ExitReason::InvalidUnwind);
     }

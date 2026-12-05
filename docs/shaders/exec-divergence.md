@@ -21,13 +21,14 @@ therefore observational, not structural: inactive lanes compute and discard.
 
 ## Producing a run-time EXEC
 
-`s_and_saveexec_b32`, `s_or_saveexec_b32` and `s_xor_saveexec_b32` accept a
-lane-derived VCC_LO as their source while EXEC or VCC is run-time. The
-combination is wave-uniform bit arithmetic on the two masks (guide 12.3):
-the destination SGPR receives the previous EXEC_LO as a run-time wave-uniform
-value, EXEC_LO becomes the combined mask, and SCC becomes a run-time wave
-uniform. The other nine EXEC-writing forms keep their compile-time-only
-restriction in this subset. A run-time EXEC may be restored by
+`s_and_saveexec_b32`, `s_or_saveexec_b32`, `s_xor_saveexec_b32` and the
+mask-inversion form `s_andn1_saveexec_b32` accept a lane-derived VCC_LO as
+their source while EXEC or VCC is run-time. The combination is wave-uniform
+bit arithmetic on the two masks (guide 12.3): the destination SGPR receives
+the previous EXEC_LO as a run-time wave-uniform value, EXEC_LO becomes the
+combined mask, and SCC becomes a run-time wave uniform. The other eight
+EXEC-writing forms keep their compile-time-only restriction in this subset. A
+run-time EXEC may be restored by
 `s_mov_b32 exec_lo, sD` when `sD` holds a saved run-time mask; the same move
 with a compile-time source resolves EXEC statically as before.
 
@@ -63,14 +64,38 @@ was not previously decoded.
 
 ## Loops
 
-Bounded structured loops whose trip count is compile-time are supported: a
-scalar countdown (or another compile-time-resolved condition) controlling a
-backward branch is unrolled statically by the lifter, with a fuel bound
-turning non-terminating programs into compile errors. The loop body may
-carry a run-time EXEC mask, so lanes enter and leave the predicated writes
-of each iteration exactly as the mask dictates. Run-time backward branches
-remain refused: a loop body may not contain a run-time branch region, and
-data-dependent loop masks are future work.
+Bounded structured loops whose trip count is compile-time remain supported by
+static unrolling. In addition, the compiler accepts a deliberately small
+reducible run-time-loop subset when the backward branch forms one structured
+`header -> body -> latch -> header` or do/while cycle:
+
+- a uniform loop proves one SGPR countdown by exactly one per iteration and
+  compares that same register against zero for `s_cbranch_scc0` control;
+- a divergent Wave32 loop proves one VGPR countdown by exactly one per active
+  iteration, recombines the lane compare through `s_and_saveexec_b32`, exits
+  when EXEC is empty, and restores the saved surrounding mask exactly;
+- forward if/else regions may be nested strictly inside the loop when their
+  mask inversion uses the recognized saveexec form and their join is inside
+  the same iteration;
+- irreducible or overlapping backward ranges, branches into the middle of a
+  structured region, counter overwrite/no-progress shapes, unsupported scalar
+  mask arithmetic, memory or waits in a potentially divergent loop, and
+  `s_barrier` in any runtime loop in this initial subset are verification
+  failures rather than silent no-ops. Loop-carried VGPR state must be
+  initialized before structured runtime control begins; a partial-EXEC write
+  to a previously uninitialized register is refused instead of becoming an
+  implicit zero in the mutable MSL register array.
+
+This is a termination-proof subset, not general CFG reconstruction. The
+uniform proof requires the counter compare that feeds the loop branch; the
+divergent proof requires the single lane-wise countdown step, constant one and
+zero registers, and recombination of the resulting VCC through
+`s_and_saveexec_b32`. Metal lowering uses mutable per-lane state and
+structured `while`/`do while` control flow. Vector writes remain predicated by
+the lane-local EXEC bit, so inactive lanes preserve their values and cannot
+write memory while inactive. The CPU references perform a structural
+no-progress screen before execution; their one-million-instruction fuel
+remains a backstop rather than the proof.
 
 ## Metal
 
@@ -93,10 +118,15 @@ Local Apple M1 Max readback matched 29 guide-derived programs with Metal API
 and shader validation enabled, including whole-wave masks reconstructed from
 predicated constants, carry masks, restoration of a saved run-time mask,
 loops carrying run-time masks, and the assembled static `s_cbranch_execnz`
-fixture. The same known-answer cases passed both CPU interpreters. Controlled
-refusals include run-time-mask memory, uninitialized destinations, arbitrary
-scalar mask operations, backward run-time branches and mutable output-atomic
-recomputation. Independent acceptance remains pending.
+fixture. The structured run-time-loop validation adds 15 Metal programs (15
+passing cases in the same run): uniform while and do/while countdowns,
+per-lane divergent countdowns at widths 32/64/100, and lane-and-iteration
+if/else nested in a divergent loop. The same cases passed both CPU
+interpreters. Controlled refusals include run-time-mask memory,
+uninitialized destinations and loop-carried state, arbitrary scalar mask
+operations, jumps into loop bodies, unstructured backward branches,
+non-provable termination, memory or barriers in divergent loops and mutable
+output-atomic recomputation. Independent acceptance remains pending.
 
 LLVM three-way validation covered the assembled ten-instruction EXECNZ
 fixture and a signed backward-branch encoding. The broader decoder fixture
