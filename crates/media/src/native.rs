@@ -425,8 +425,9 @@ impl NativeVideoDecoder {
                 "compressed sample exceeds bound",
             ));
         }
-        let expected_pts = cm_time_units(unsafe { sample.presentation_time_stamp() })?;
-        let expected_duration = cm_time_units(unsafe { sample.duration() })?;
+        // VideoToolbox callbacks report the edited output timeline.
+        let expected_pts = cm_time_units(unsafe { sample.output_presentation_time_stamp() })?;
+        let expected_duration = cm_time_units(unsafe { sample.output_duration() })?;
         let format = unsafe { sample.format_description() }.ok_or(
             NativeMediaError::Unsupported("missing video format description"),
         )?;
@@ -598,6 +599,20 @@ fn cf_dictionary_of(
     }
 }
 
+/// Codec and sample representation declared by the admitted audio track.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeAudioFormat {
+    /// MPEG-4 Advanced Audio Coding.
+    Aac,
+    /// Linear pulse-code modulation.
+    Pcm {
+        /// Number of significant bits in one source sample.
+        bits_per_sample: u32,
+        /// Whether the source samples are floating-point.
+        float: bool,
+    },
+}
+
 /// Bounded multi-track MOV/MP4 decoder: one H.264 video track decoded to
 /// verified BGRA pixels and one AAC/PCM audio track decoded to interleaved
 /// signed 16-bit PCM at the track rate, with exact timestamps and bounded
@@ -618,6 +633,8 @@ pub struct NativeAvDecoder {
     height: i32,
     audio_rate: u32,
     audio_channels: u32,
+    audio_format: Option<NativeAudioFormat>,
+    video_frame_rate: Option<(u32, u32)>,
     video_drop_before: u64,
     audio_drop_before: u64,
     presentation_index: Vec<u64>,
@@ -681,8 +698,9 @@ impl NativeAvDecoder {
         let video_track =
             video_track.ok_or(NativeMediaError::Unsupported("missing video track"))?;
         let duration_units = cm_time_units(unsafe { asset.duration() })?;
-        let presentation_index = video_presentation_index(&asset, &video_track)?;
-        let (reader, video_output, audio_output, audio_rate, audio_channels) =
+        let (presentation_index, video_frame_rate) =
+            video_presentation_index(&asset, &video_track)?;
+        let (reader, video_output, audio_output, audio_rate, audio_channels, audio_format) =
             Self::build_reader(&asset, &video_track, audio_track.as_deref())?;
         Ok(Self {
             asset,
@@ -699,6 +717,8 @@ impl NativeAvDecoder {
             height: 0,
             audio_rate,
             audio_channels,
+            audio_format,
+            video_frame_rate,
             video_drop_before: 0,
             audio_drop_before: 0,
             presentation_index,
@@ -744,6 +764,17 @@ impl NativeAvDecoder {
         self.audio_track.is_some()
     }
 
+    /// Native audio codec and sample representation from the track description.
+    pub fn audio_format(&self) -> Option<NativeAudioFormat> {
+        self.audio_format
+    }
+
+    /// Constant encoded frame rate as an exact numerator and denominator.
+    /// Variable-rate tracks have no single exact frame rate.
+    pub fn video_frame_rate(&self) -> Option<(u32, u32)> {
+        self.video_frame_rate
+    }
+
     fn build_reader(
         asset: &AVURLAsset,
         video_track: &AVAssetTrack,
@@ -763,8 +794,9 @@ impl NativeAvDecoder {
         let mut audio_output = None;
         let mut audio_rate = 0;
         let mut audio_channels = 0;
+        let mut audio_format = None;
         if let Some(audio_track) = audio_track {
-            let (rate, channels) = audio_track_format(audio_track)?;
+            let (rate, channels, format) = audio_track_format(audio_track)?;
             let settings = pcm_output_settings(rate, channels)?;
             // SAFETY: CFDictionary and NSDictionary are toll-free bridged.
             let output = unsafe {
@@ -782,6 +814,7 @@ impl NativeAvDecoder {
             audio_output = Some(output);
             audio_rate = rate;
             audio_channels = channels;
+            audio_format = Some(format);
         }
         if !unsafe { reader.startReading() } {
             return Err(NativeMediaError::Input("AVAssetReader failed to start"));
@@ -792,6 +825,7 @@ impl NativeAvDecoder {
             audio_output,
             audio_rate,
             audio_channels,
+            audio_format,
         ))
     }
 
@@ -876,8 +910,9 @@ impl NativeAvDecoder {
                 "compressed sample exceeds bound",
             ));
         }
-        let expected_pts = cm_time_units(unsafe { sample.presentation_time_stamp() })?;
-        let expected_duration = cm_time_units(unsafe { sample.duration() })?;
+        // VideoToolbox callbacks report the edited output timeline.
+        let expected_pts = cm_time_units(unsafe { sample.output_presentation_time_stamp() })?;
+        let expected_duration = cm_time_units(unsafe { sample.output_duration() })?;
         let format = unsafe { sample.format_description() }.ok_or(
             NativeMediaError::Unsupported("missing video format description"),
         )?;
@@ -992,9 +1027,9 @@ impl NativeAvDecoder {
                     "audio sample data is not ready",
                 ));
             }
-            let presentation = unsafe { sample.presentation_time_stamp() };
+            let presentation = unsafe { sample.output_presentation_time_stamp() };
             let presentation_units = cm_time_units(presentation)?;
-            let duration_units = cm_time_units(unsafe { sample.duration() })?;
+            let duration_units = cm_time_units(unsafe { sample.output_duration() })?;
             let format = unsafe { sample.format_description() }.ok_or(
                 NativeMediaError::Unsupported("audio sample has no format description"),
             )?;
@@ -1088,7 +1123,7 @@ impl NativeAvDecoder {
         if target_units > self.duration_units {
             return Err(NativeMediaError::SeekOutOfRange);
         }
-        let (reader, video_output, audio_output, audio_rate, audio_channels) =
+        let (reader, video_output, audio_output, audio_rate, audio_channels, audio_format) =
             Self::build_reader(&self.asset, &self.video_track, self.audio_track.as_deref())?;
         // The replacement pipeline is fully initialized before changing the
         // current reader or decompression state.
@@ -1105,6 +1140,7 @@ impl NativeAvDecoder {
         self.audio_output = audio_output;
         self.audio_rate = audio_rate;
         self.audio_channels = audio_channels;
+        self.audio_format = audio_format;
         self.next_presentation = 0;
         self.pending_video.clear();
         self.audio_end_units = None;
@@ -1132,6 +1168,7 @@ type ReaderParts = (
     Option<Retained<AVAssetReaderTrackOutput>>,
     u32,
     u32,
+    Option<NativeAudioFormat>,
 );
 
 fn add_reader_output(
@@ -1155,7 +1192,7 @@ fn add_reader_output(
 fn video_presentation_index(
     asset: &AVURLAsset,
     track: &AVAssetTrack,
-) -> Result<Vec<u64>, NativeMediaError> {
+) -> Result<(Vec<u64>, Option<(u32, u32)>), NativeMediaError> {
     // SAFETY: the retained asset owns the retained track. All operations
     // finish before the reader and its output are released.
     let reader = unsafe { AVAssetReader::assetReaderWithAsset_error(asset) }
@@ -1168,6 +1205,8 @@ fn video_presentation_index(
         return Err(NativeMediaError::Input("AVAssetReader failed to start"));
     }
     let mut index = Vec::new();
+    let mut frame_rate = None;
+    let mut variable_rate = false;
     let mut markers = 0usize;
     while let Some(sample) = unsafe { output.copyNextSampleBuffer() } {
         match unsafe { sample.num_samples() } {
@@ -1185,7 +1224,16 @@ fn video_presentation_index(
                         "video presentation index bound exceeded",
                     ));
                 }
-                index.push(cm_time_units(unsafe { sample.presentation_time_stamp() })?);
+                let duration = unsafe { sample.output_duration() };
+                let rate = exact_frame_rate(duration)?;
+                if index.is_empty() {
+                    frame_rate = rate;
+                } else if frame_rate != rate {
+                    variable_rate = true;
+                }
+                index.push(cm_time_units(unsafe {
+                    sample.output_presentation_time_stamp()
+                })?);
             }
             _ => return Err(NativeMediaError::Unsupported("multi-frame video sample")),
         }
@@ -1196,7 +1244,23 @@ fn video_presentation_index(
         ));
     }
     index.sort_unstable();
-    Ok(index)
+    Ok((index, if variable_rate { None } else { frame_rate }))
+}
+
+fn exact_frame_rate(duration: CMTime) -> Result<Option<(u32, u32)>, NativeMediaError> {
+    cm_time_units(duration)?;
+    if duration.value == 0 {
+        return Ok(None);
+    }
+    let numerator = duration.timescale as u64;
+    let denominator = duration.value as u64;
+    let (mut a, mut b) = (numerator, denominator);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    Ok(u32::try_from(numerator / a)
+        .ok()
+        .zip(u32::try_from(denominator / a).ok()))
 }
 
 /// Find the first PCM frame whose exact rational time is at or after the
@@ -1267,7 +1331,9 @@ fn validate_pcm_format(
 
 /// Reads the native rate and channel count of an audio track from its first
 /// format description.
-fn audio_track_format(track: &AVAssetTrack) -> Result<(u32, u32), NativeMediaError> {
+fn audio_track_format(
+    track: &AVAssetTrack,
+) -> Result<(u32, u32, NativeAudioFormat), NativeMediaError> {
     // SAFETY: the track is a live object; format descriptions are valid
     // CoreMedia objects owned by the track.
     let descriptions = unsafe { track.formatDescriptions() };
@@ -1278,6 +1344,7 @@ fn audio_track_format(track: &AVAssetTrack) -> Result<(u32, u32), NativeMediaErr
     }
     let mut rate = 0u32;
     let mut channels = 0u32;
+    let mut format = None;
     for index in 0..descriptions.count() {
         let object = descriptions.objectAtIndex(index);
         // SAFETY: CMFormatDescription is a toll-free-bridged CFType, so the
@@ -1297,21 +1364,27 @@ fn audio_track_format(track: &AVAssetTrack) -> Result<(u32, u32), NativeMediaErr
         // SAFETY: the returned pointer is valid for the description lifetime.
         let basic = unsafe { &*basic };
         use objc2_core_audio_types::{
-            kAudioFormatLinearPCM, kAudioFormatMPEG4AAC, kAudioFormatMPEG4AAC_HE,
-            kAudioFormatMPEG4AAC_HE_V2,
+            kAudioFormatFlagIsFloat, kAudioFormatLinearPCM, kAudioFormatMPEG4AAC,
+            kAudioFormatMPEG4AAC_HE, kAudioFormatMPEG4AAC_HE_V2,
         };
-        if ![
-            kAudioFormatLinearPCM,
+        let candidate_format = if basic.mFormatID == kAudioFormatLinearPCM {
+            NativeAudioFormat::Pcm {
+                bits_per_sample: basic.mBitsPerChannel,
+                float: basic.mFormatFlags & kAudioFormatFlagIsFloat != 0,
+            }
+        } else if [
             kAudioFormatMPEG4AAC,
             kAudioFormatMPEG4AAC_HE,
             kAudioFormatMPEG4AAC_HE_V2,
         ]
         .contains(&basic.mFormatID)
         {
+            NativeAudioFormat::Aac
+        } else {
             return Err(NativeMediaError::Unsupported(
                 "only AAC or PCM audio is supported",
             ));
-        }
+        };
         let candidate_rate = basic.mSampleRate as u32;
         if basic.mSampleRate != f64::from(candidate_rate) {
             return Err(NativeMediaError::Unsupported(
@@ -1322,13 +1395,18 @@ fn audio_track_format(track: &AVAssetTrack) -> Result<(u32, u32), NativeMediaErr
         if candidate_rate == 0 || candidate_channels == 0 {
             continue;
         }
-        if rate != 0 && (rate != candidate_rate || channels != candidate_channels) {
+        if rate != 0
+            && (rate != candidate_rate
+                || channels != candidate_channels
+                || format != Some(candidate_format))
+        {
             return Err(NativeMediaError::Unsupported(
                 "audio format changes within a track",
             ));
         }
         rate = candidate_rate;
         channels = candidate_channels;
+        format = Some(candidate_format);
     }
     if !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&rate)
         || !(1..=MAX_AUDIO_CHANNELS).contains(&channels)
@@ -1337,7 +1415,8 @@ fn audio_track_format(track: &AVAssetTrack) -> Result<(u32, u32), NativeMediaErr
             "audio track rate or channels outside bounds",
         ));
     }
-    Ok((rate, channels))
+    let format = format.ok_or(NativeMediaError::Unsupported("missing audio format"))?;
+    Ok((rate, channels, format))
 }
 
 use crate::{MAX_SAMPLE_RATE, MIN_SAMPLE_RATE};

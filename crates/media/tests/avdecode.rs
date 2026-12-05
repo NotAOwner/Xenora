@@ -6,7 +6,7 @@
 //! exact frequency-domain energy measurements with a documented AAC tolerance.
 
 use std::path::Path;
-use xenora_media::native::{NativeAvDecoder, NativeMediaError};
+use xenora_media::native::{NativeAudioFormat, NativeAvDecoder, NativeMediaError};
 
 const FIXTURE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -40,6 +40,8 @@ fn av_decoder_reads_exact_video_frames_and_pixels() {
     let mut decoder = decoder();
     assert_eq!(decoder.duration_units(), SECOND / 5);
     assert!(decoder.has_audio());
+    assert_eq!(decoder.audio_format(), Some(NativeAudioFormat::Aac));
+    assert_eq!(decoder.video_frame_rate(), Some((30, 1)));
     let mut frames = 0usize;
     while let Some(frame) = decoder.next_frame().expect("decode frame") {
         assert_eq!(frame.width(), 32);
@@ -233,4 +235,98 @@ fn av_decoder_rejects_invalid_inputs() {
     assert!(!decoder.has_audio());
     assert_eq!(decoder.audio_rate(), 0);
     assert!(decoder.next_audio().expect("audio query").is_none());
+}
+
+#[test]
+fn embedded_pcm_mono_matches_original_signal_and_timeline() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/media/echo-h264-pcm.mov"
+    );
+    let mut decoder = NativeAvDecoder::open(Path::new(path)).expect("open embedded PCM MOV");
+    assert_eq!(decoder.duration_units(), SECOND / 5);
+    assert_eq!(decoder.audio_rate(), 48_000);
+    assert_eq!(decoder.audio_channels(), 1);
+    let mut frames = 0usize;
+    while let Some(chunk) = decoder.next_audio().expect("decode embedded PCM") {
+        assert_eq!(chunk.sample_rate, 48_000);
+        assert_eq!(chunk.channels, 1);
+        assert_eq!(chunk.presentation_units, frames as u64 * SECOND / 48_000);
+        assert_eq!(
+            chunk.duration_units,
+            (chunk.pcm.len() / 2) as u64 * SECOND / 48_000
+        );
+        for bytes in chunk.pcm.chunks_exact(2) {
+            let actual = i16::from_le_bytes([bytes[0], bytes[1]]);
+            let expected = (8000.0
+                * (2.0 * std::f64::consts::PI * 480.0 * frames as f64 / 48_000.0).sin())
+            .round() as i16;
+            assert_eq!(actual, expected, "PCM sample {frames}");
+            frames += 1;
+        }
+        assert_eq!(chunk.pcm.len() % 2, 0);
+    }
+    assert_eq!(frames, 9_600);
+    // Seek to an off-grid time and verify the exact next PCM sample as well
+    // as the independent first eligible video timestamp.
+    let target = 1_000_001;
+    decoder.seek(target).unwrap();
+    let audio = decoder.next_audio().unwrap().unwrap();
+    assert_eq!(audio.presentation_units, 4_801 * SECOND / 48_000);
+    let first = i16::from_le_bytes(audio.pcm[..2].try_into().unwrap());
+    let expected =
+        (8000.0 * (2.0 * std::f64::consts::PI * 480.0 * 4801.0 / 48_000.0).sin()).round() as i16;
+    assert_eq!(first, expected);
+    assert_eq!(
+        decoder.next_frame().unwrap().unwrap().presentation_units(),
+        4 * SECOND / 30
+    );
+}
+
+#[test]
+fn reordered_h264_is_presented_monotonically_on_edited_timeline() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/media/echo-h264-reordered.mp4"
+    );
+    // The generator verifies that compressed AVAssetReader output has a
+    // descending PTS somewhere (decode order differs from presentation
+    // order). The decoded output must instead follow the source frame grid.
+    let mut decoder = NativeAvDecoder::open(Path::new(path)).expect("open reordered H.264 MP4");
+    assert_eq!(decoder.duration_units(), 4 * SECOND / 5);
+    let mut frames = 0usize;
+    while let Some(frame) = decoder.next_frame().expect("decode reordered H.264") {
+        assert_eq!(frame.presentation_units(), frames as u64 * SECOND / 30);
+        assert_eq!(frame.duration_units(), SECOND / 30);
+        assert_eq!((frame.width(), frame.height()), (128, 128));
+        let mut pixels = vec![0; 128 * 128 * 4];
+        frame.copy_pixels4(&mut pixels).unwrap();
+        let left = expected_left(frames % 6);
+        let right = left.map(|channel| 255 - channel);
+        for (column, expected) in [(32usize, left), (96usize, right)] {
+            let offset = (64 * 128 + column) * 4;
+            for channel in 0..3 {
+                assert!(
+                    pixels[offset + channel].abs_diff(expected[channel]) <= VIDEO_TOLERANCE,
+                    "presentation frame {frames}, column {column}, channel {channel}"
+                );
+            }
+            assert_eq!(pixels[offset + 3], 255);
+        }
+        frames += 1;
+    }
+    assert_eq!(frames, 24);
+    assert!(decoder.hardware_verified());
+    decoder.seek(2 * SECOND / 5).unwrap();
+    assert_eq!(
+        decoder.next_frame().unwrap().unwrap().presentation_units(),
+        2 * SECOND / 5
+    );
+    assert_eq!(
+        decoder.next_audio().unwrap().unwrap().presentation_units,
+        2 * SECOND / 5
+    );
+    decoder.seek(4 * SECOND / 5).unwrap();
+    assert!(decoder.next_frame().unwrap().is_none());
+    assert!(decoder.next_audio().unwrap().is_none());
 }
