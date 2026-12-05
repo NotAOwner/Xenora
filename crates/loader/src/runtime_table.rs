@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1206] = [
+pub static SERVICES: [ServiceMetadata; 1223] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -13300,6 +13300,193 @@ pub static SERVICES: [ServiceMetadata; 1206] = [
         reference: "namedpipeapi.h DisconnectNamedPipe",
         tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
     },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "timeGetTime",
+        parameters: &[],
+        result: "u32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "never: the injected clock always answers",
+        reference: "timeapi.h timeGetTime",
+        tests: &["winmm::clock_milliseconds_follow_the_injected_clock"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "timeGetSystemTime",
+        parameters: &[Parameter { name: "time", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "TIMERR_STRUCT (129) when size is smaller than sizeof(MMTIME); guest fault on a time it cannot write",
+        reference: "timeapi.h timeGetSystemTime, MMTIME",
+        tests: &["winmm::system_time_and_device_caps_use_the_documented_layout"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "timeGetDevCaps",
+        parameters: &[Parameter { name: "caps", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "TIMERR_NOCANDO (97) for a null caps or a size smaller than sizeof(TIMECAPS); guest fault on a caps it cannot write",
+        reference: "timeapi.h timeGetDevCaps, TIMECAPS",
+        tests: &["winmm::system_time_and_device_caps_use_the_documented_layout"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "timeBeginPeriod",
+        parameters: &[Parameter { name: "period", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "TIMERR_NOCANDO (97) outside the 1-to-1000 millisecond period range",
+        reference: "timeapi.h timeBeginPeriod",
+        tests: &["winmm::period_services_are_balanced_and_bounded"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "timeEndPeriod",
+        parameters: &[Parameter { name: "period", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "TIMERR_NOCANDO (97) outside the period range or without a matching timeBeginPeriod (stricter than Windows, which documents only the range check)",
+        reference: "timeapi.h timeEndPeriod",
+        tests: &["winmm::period_services_are_balanced_and_bounded"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "timeSetEvent",
+        parameters: &[Parameter { name: "delay", kind: "u32" }, Parameter { name: "resolution", kind: "u32" }, Parameter { name: "procedure", kind: "ptr" }, Parameter { name: "user", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 when the delay is outside 1-to-65535 milliseconds, the timer table is full, or an event-object or unknown flag is requested; an invalid callback is accepted and faults the guest when it fires",
+        reference: "timeapi.h timeSetEvent, TimeProc",
+        tests: &["winmm::multimedia_timer_calls_the_guest_callback_on_the_clock"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "timeKillEvent",
+        parameters: &[Parameter { name: "id", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "MMSYSERR_INVALPARAM (11) for an identifier no live timer holds",
+        reference: "timeapi.h timeKillEvent",
+        tests: &["winmm::multimedia_timer_calls_the_guest_callback_on_the_clock"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "joyGetNumDevs",
+        parameters: &[],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "never: the synthetic driver always answers four slots",
+        reference: "joystickapi.h joyGetNumDevs",
+        tests: &["winmm::joystick_snapshots_round_trip_through_the_documented_structures"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "joyGetPos",
+        parameters: &[Parameter { name: "id", kind: "u32" }, Parameter { name: "info", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "JOYERR_PARMS (165) outside the four modeled slots, MMSYSERR_INVALPARAM (11) for a null info, JOYERR_UNPLUGGED (167) without a host snapshot; guest fault on an info it cannot write",
+        reference: "joystickapi.h joyGetPos, JOYINFO",
+        tests: &["winmm::joystick_snapshots_round_trip_through_the_documented_structures"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "joyGetPosEx",
+        parameters: &[Parameter { name: "id", kind: "u32" }, Parameter { name: "info", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "JOYERR_PARMS (165) outside the four modeled slots, MMSYSERR_INVALPARAM (11) for a null info, a dwSize other than 52 or zero dwFlags, JOYERR_UNPLUGGED (167) without a host snapshot; guest fault on an info it cannot write",
+        reference: "joystickapi.h joyGetPosEx, JOYINFOEX",
+        tests: &["winmm::joystick_snapshots_round_trip_through_the_documented_structures"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "joyGetThreshold",
+        parameters: &[Parameter { name: "id", kind: "u32" }, Parameter { name: "threshold", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "JOYERR_PARMS (165) outside the four modeled slots, MMSYSERR_INVALPARAM (11) for a null threshold; guest fault on a threshold it cannot write",
+        reference: "joystickapi.h joyGetThreshold",
+        tests: &["winmm::joystick_snapshots_round_trip_through_the_documented_structures"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "joySetThreshold",
+        parameters: &[Parameter { name: "id", kind: "u32" }, Parameter { name: "threshold", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "JOYERR_PARMS (165) outside the four modeled slots",
+        reference: "joystickapi.h joySetThreshold",
+        tests: &["winmm::joystick_snapshots_round_trip_through_the_documented_structures"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutGetNumDevs",
+        parameters: &[],
+        result: "u32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "never: no waveform-audio output device class is modelled",
+        reference: "mmeapi.h waveOutGetNumDevs",
+        tests: &["winmm::wave_counts_report_no_devices"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveInGetNumDevs",
+        parameters: &[],
+        result: "u32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "never: no waveform-audio input device class is modelled",
+        reference: "mmeapi.h waveInGetNumDevs",
+        tests: &["winmm::wave_counts_report_no_devices"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "midiOutGetNumDevs",
+        parameters: &[],
+        result: "u32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "never: no MIDI output device class is modelled",
+        reference: "mmeapi.h midiOutGetNumDevs",
+        tests: &["winmm::wave_counts_report_no_devices"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "midiInGetNumDevs",
+        parameters: &[],
+        result: "u32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "never: no MIDI input device class is modelled",
+        reference: "mmeapi.h midiInGetNumDevs",
+        tests: &["winmm::wave_counts_report_no_devices"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "auxGetNumDevs",
+        parameters: &[],
+        result: "u32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "never: no auxiliary audio device class is modelled",
+        reference: "mmeapi.h auxGetNumDevs",
+        tests: &["winmm::wave_counts_report_no_devices"],
+    },
 ];
 
 /// Register every generated service and its API-set aliases.
@@ -24320,6 +24507,139 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a0 = call.u64(0)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: bool = handlers::disconnect_named_pipe(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "timeGetTime", ServiceStatus::Implemented, move |_args, teb, memory, scratch| {
+        handlers::time_get_time(&s, memory, teb, scratch)
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "timeGetSystemTime", ServiceStatus::Implemented, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::time_get_system_time(&s, memory, teb, scratch, a0, a1)
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "timeGetDevCaps", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::time_get_dev_caps(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "timeBeginPeriod", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::time_begin_period(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "timeEndPeriod", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::time_end_period(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "timeSetEvent", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::time_set_event(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "timeKillEvent", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::time_kill_event(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "joyGetNumDevs", ServiceStatus::Partial, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::joy_get_num_devs(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "joyGetPos", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::joy_get_pos(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "joyGetPosEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::joy_get_pos_ex(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "joyGetThreshold", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::joy_get_threshold(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "joySetThreshold", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::joy_set_threshold(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveOutGetNumDevs", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_out_get_num_devs(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveInGetNumDevs", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_in_get_num_devs(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "midiOutGetNumDevs", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::midi_out_get_num_devs(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "midiInGetNumDevs", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::midi_in_get_num_devs(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "auxGetNumDevs", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::aux_get_num_devs(&mut context)?;
         Ok(result.place(cpu))
     });
     for service in &SERVICES {
