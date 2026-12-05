@@ -13289,6 +13289,16 @@
       "kind": "name",
       "library": "bcrypt.dll",
       "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "BCryptDeriveKeyPBKDF2"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "bcrypt.dll",
+      "source": "typed",
       "status": "implemented",
       "status_explicit": true,
       "symbol": "BCryptDestroyHash"
@@ -37347,7 +37357,7 @@
   "summary": {
     "aliases": 1252,
     "api_set_aliases": 1027,
-    "canonical_services": 2463,
+    "canonical_services": 2464,
     "data_import_services": 24,
     "duplicate_registrations": 0,
     "implemented": 461,
@@ -37355,11 +37365,11 @@
     "libraries": 74,
     "manual_services": 1258,
     "ordinal_aliases": 36,
-    "partial": 1922,
+    "partial": 1923,
     "structural_consistency_findings": 6,
     "stub": 80,
-    "typed_registry_entries": 1205,
-    "typed_services": 1205,
+    "typed_registry_entries": 1206,
+    "typed_services": 1206,
     "wanted_imports": null,
     "wanted_missing": null
   },

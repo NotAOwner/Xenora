@@ -12,12 +12,12 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 2463 |
-| Typed registry services | 1205 |
+| Canonical services | 2464 |
+| Typed registry services | 1206 |
 | Manual code registrations | 1258 |
 | Canonical libraries | 74 |
 | Implemented | 461 |
-| Partial | 1922 |
+| Partial | 1923 |
 | Stub | 80 |
 | Data-import services | 24 |
 | Aliases of every kind | 1252 |
@@ -37,7 +37,7 @@ independent acceptance or compatibility claims.
 | <code>api-ms-win-core-psm-appnotify-l1-1-0.dll</code> | <code>windows-system</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>api-ms-win-core-psm-appnotify-l1-1-1.dll</code> | <code>windows-system</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>api-ms-win-crt-private-l1-1-0.dll</code> | <code>c-runtime</code> | 2 | 0 | 2 | 0 | 2 | 0 | 0 | 0 |
-| <code>bcrypt.dll</code> | <code>other</code> | 15 | 15 | 0 | 0 | 5 | 10 | 0 | 0 |
+| <code>bcrypt.dll</code> | <code>other</code> | 16 | 16 | 0 | 0 | 5 | 11 | 0 | 0 |
 | <code>bink2scarlett.dll</code> | <code>other</code> | 27 | 0 | 27 | 0 | 0 | 27 | 0 | 0 |
 | <code>chad.dll</code> | <code>other</code> | 5 | 0 | 5 | 0 | 0 | 5 | 0 | 0 |
 | <code>combase.dll</code> | <code>other</code> | 57 | 57 | 0 | 0 | 24 | 33 | 0 | 0 |

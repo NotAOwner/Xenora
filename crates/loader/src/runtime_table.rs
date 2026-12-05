@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1205] = [
+pub static SERVICES: [ServiceMetadata; 1206] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -10297,9 +10297,9 @@ pub static SERVICES: [ServiceMetadata; 1205] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "STATUS_INVALID_PARAMETER for nonzero flags, a null or unreadable value, or an unknown chaining-mode string; STATUS_INVALID_HANDLE for a foreign object; STATUS_NOT_SUPPORTED for a non-AES provider or for CBC, ECB and CFB values, which Xenora does not implement",
+        failure: "STATUS_INVALID_PARAMETER for nonzero flags, a null or unreadable value, a MessageBlockLength value that is not 4 bytes or an unknown chaining-mode string; STATUS_INVALID_HANDLE for a foreign object; STATUS_NOT_SUPPORTED for a chaining mode on a non-AES object, for MessageBlockLength outside a CFB key or other than 1 or 16 and for any other property",
         reference: "bcrypt.h BCryptSetProperty",
-        tests: &["runtime_bcrypt_gcm::bcrypt_aes_gcm_rejects_bad_modes_tags_and_buffers"],
+        tests: &["runtime_bcrypt_gcm::bcrypt_aes_gcm_rejects_bad_modes_tags_and_buffers", "runtime_bcrypt_aes::aes_key_properties_follow_the_chaining_mode"],
     },
     ServiceMetadata {
         library: "bcrypt.dll",
@@ -10308,9 +10308,9 @@ pub static SERVICES: [ServiceMetadata; 1205] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "STATUS_INVALID_PARAMETER for nonzero flags, a null output, inconsistent object arguments or a secret length other than 16, 24 or 32 bytes; STATUS_INVALID_HANDLE for a non-AES provider; STATUS_NOT_SUPPORTED until BCRYPT_CHAIN_MODE_GCM was set; STATUS_BUFFER_TOO_SMALL below the published key-object length; STATUS_NO_MEMORY at the process key table",
+        failure: "STATUS_INVALID_PARAMETER for nonzero flags, a null output, inconsistent object arguments or a secret length other than 16, 24 or 32 bytes; STATUS_INVALID_HANDLE for a non-AES provider; STATUS_BUFFER_TOO_SMALL below the published key-object length; STATUS_NO_MEMORY at the process key table",
         reference: "bcrypt.h BCryptGenerateSymmetricKey",
-        tests: &["runtime_bcrypt_gcm::bcrypt_aes_gcm_lifecycle_and_size_queries"],
+        tests: &["runtime_bcrypt_gcm::bcrypt_aes_gcm_lifecycle_and_size_queries", "runtime_bcrypt_aes::aes_key_properties_follow_the_chaining_mode"],
     },
     ServiceMetadata {
         library: "bcrypt.dll",
@@ -10319,9 +10319,9 @@ pub static SERVICES: [ServiceMetadata; 1205] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "STATUS_INVALID_PARAMETER for nonzero flags, a nonzero pbIV, malformed authenticated cipher info, missing result storage or an unwritable tag; STATUS_INVALID_HANDLE for a foreign key; STATUS_NOT_SUPPORTED without authenticated cipher info or outside the AES-GCM path; STATUS_BUFFER_TOO_SMALL for a short output; a null output answers the required ciphertext size",
+        failure: "STATUS_INVALID_PARAMETER for unknown flags, missing result storage, null input and output together, a pbIV that is not 16 bytes, is passed to ECB or is missing from a CBC or CFB operation, padding info outside GCM or, under GCM, nonzero flags, any pbIV, malformed authenticated cipher info or an unwritable tag; STATUS_INVALID_BUFFER_SIZE for an unpadded length that is not a multiple of the cipher block or CFB segment; STATUS_INVALID_HANDLE for a foreign key; STATUS_NOT_SUPPORTED for block padding under CFB or GCM without authenticated cipher info; STATUS_BUFFER_TOO_SMALL for a short ECB, CBC, CFB or GCM output; a null output answers the required ciphertext size",
         reference: "bcrypt.h BCryptEncrypt",
-        tests: &["runtime_bcrypt_gcm::bcrypt_aes_gcm_matches_published_nist_vectors"],
+        tests: &["runtime_bcrypt_gcm::bcrypt_aes_gcm_matches_published_nist_vectors", "runtime_bcrypt_aes::aes_modes_match_sp800_38a_vectors", "runtime_bcrypt_aes::block_padding_round_trips_and_rejects_corruption"],
     },
     ServiceMetadata {
         library: "bcrypt.dll",
@@ -10330,9 +10330,9 @@ pub static SERVICES: [ServiceMetadata; 1205] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "STATUS_AUTH_TAG_MISMATCH when the supplied tag does not verify, with no plaintext written; STATUS_INVALID_PARAMETER for nonzero flags, a nonzero pbIV, malformed authenticated cipher info, missing result storage or an unreadable tag; STATUS_INVALID_HANDLE for a foreign key; STATUS_NOT_SUPPORTED without authenticated cipher info or outside the AES-GCM path; STATUS_BUFFER_TOO_SMALL for a short output; a null output answers the required plaintext size",
+        failure: "STATUS_AUTH_TAG_MISMATCH when a GCM tag does not verify and STATUS_DATA_ERROR for malformed PKCS#7 padding, both with no plaintext written; STATUS_INVALID_PARAMETER for unknown flags, missing result storage, null input and output together, a pbIV that is not 16 bytes, is passed to ECB or is missing when the answer depends on it, padding info outside GCM or, under GCM, nonzero flags, any pbIV, malformed authenticated cipher info or an unreadable tag; STATUS_INVALID_BUFFER_SIZE for a length that is not a multiple of the cipher block or CFB segment; STATUS_INVALID_HANDLE for a foreign key; STATUS_NOT_SUPPORTED for block padding under CFB or GCM without authenticated cipher info; STATUS_BUFFER_TOO_SMALL for a short output; a null output answers the required plaintext size",
         reference: "bcrypt.h BCryptDecrypt",
-        tests: &["runtime_bcrypt_gcm::bcrypt_aes_gcm_rejects_bad_modes_tags_and_buffers"],
+        tests: &["runtime_bcrypt_gcm::bcrypt_aes_gcm_rejects_bad_modes_tags_and_buffers", "runtime_bcrypt_aes::aes_modes_match_sp800_38a_vectors", "runtime_bcrypt_aes::block_padding_round_trips_and_rejects_corruption"],
     },
     ServiceMetadata {
         library: "bcrypt.dll",
@@ -10344,6 +10344,17 @@ pub static SERVICES: [ServiceMetadata; 1205] = [
         failure: "STATUS_INVALID_HANDLE for a foreign or already destroyed key",
         reference: "bcrypt.h BCryptDestroyKey",
         tests: &["runtime_bcrypt_gcm::bcrypt_aes_gcm_lifecycle_and_size_queries"],
+    },
+    ServiceMetadata {
+        library: "bcrypt.dll",
+        symbol: "BCryptDeriveKeyPBKDF2",
+        parameters: &[Parameter { name: "prf", kind: "handle" }, Parameter { name: "password", kind: "ptr" }, Parameter { name: "password_length", kind: "u32" }, Parameter { name: "salt", kind: "ptr" }, Parameter { name: "salt_length", kind: "u32" }, Parameter { name: "iterations", kind: "u64" }, Parameter { name: "derived", kind: "ptr" }, Parameter { name: "derived_length", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_HANDLE for a foreign provider or one opened without BCRYPT_ALG_HANDLE_HMAC_FLAG; STATUS_NOT_SUPPORTED for an HMAC provider other than SHA1, SHA256, SHA384 or SHA512; STATUS_INVALID_PARAMETER for nonzero flags, zero iterations, a null, unwritable, empty or over-65536-byte derived key, iterations times output blocks above 16777216 or a null non-empty, unreadable or over-65536-byte password or salt; STATUS_NO_MEMORY when a host buffer cannot be allocated",
+        reference: "bcrypt.h BCryptDeriveKeyPBKDF2",
+        tests: &["runtime_bcrypt_pbkdf2::pbkdf2_matches_rfc_known_answers", "runtime_bcrypt_pbkdf2::pbkdf2_rejects_bad_handles_and_bounds"],
     },
     ServiceMetadata {
         library: "bcrypt.dll",
@@ -11730,7 +11741,7 @@ pub static SERVICES: [ServiceMetadata; 1205] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "STATUS_INVALID_HANDLE for a foreign object, STATUS_INVALID_PARAMETER for malformed strings or outputs, STATUS_BUFFER_TOO_SMALL for a short output, and STATUS_NOT_SUPPORTED for properties outside AlgorithmName, HashDigestLength, HashBlockLength and ObjectLength",
+        failure: "STATUS_INVALID_HANDLE for a foreign object, STATUS_INVALID_PARAMETER for malformed strings or outputs, STATUS_BUFFER_TOO_SMALL for a short output, and STATUS_NOT_SUPPORTED for properties outside AlgorithmName, HashDigestLength, HashBlockLength, ObjectLength, the AES BlockLength, ChainingMode and AuthTagLength, the key KeyLength and KeyStrength and the CFB key MessageBlockLength",
         reference: "bcrypt.h BCryptGetProperty",
         tests: &["runtime_bcrypt_hash::bcrypt_sha256_incremental_hash_matches_known_answer_and_lifetime_rules", "runtime_bcrypt_hash::bcrypt_hash_validates_arguments_and_scrubs_caller_object_memory"],
     },
@@ -21596,6 +21607,22 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a0 = call.u64(0)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: u64 = handlers::bcrypt_destroy_key(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("bcrypt.dll", "BCryptDeriveKeyPBKDF2", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u32(7)?;
+        let a8 = call.u32(8)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::bcrypt_derive_key_pbkdf2(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
