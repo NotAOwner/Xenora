@@ -199,6 +199,14 @@ independently derived analytic values. Depth is per-draw persistent inside
 the scene; multiple translated draws in one command list, stencil and arbitrary
 render-pass composition remain unsupported.
 
+The host reference and native Metal renderer also provide extended translated
+attachment APIs for multiple color targets, blending, scissor, stencil and
+separate stage constant buffers. These host-level APIs are documented in
+[Graphics draw and blend contracts](../interfaces.md#graphics-draw-and-blend-contracts).
+The guest service surface described here still has the bounded single-target
+contract above until the translated attachment ABI is connected and its PE
+fixture passes through both CPU execution engines.
+
 ## The execution path
 
 A guest draw now travels the whole way:

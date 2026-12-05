@@ -258,6 +258,118 @@ fn links_two_independent_parameter_exports_and_interpolation_slots() {
 }
 
 #[test]
+fn exposes_stage_specific_bindings_and_four_color_depth_exports() {
+    let vertex = include_bytes!("../../../fixtures/rdna2/x9-mrt-cbv-vs.bin");
+    let pixel = include_bytes!("../../../fixtures/rdna2/x9-mrt4-depth-ps.bin");
+    let compiled = compile_graphics(Gfx1030, vertex, pixel).expect("compile MRT4/depth fixture");
+    assert_eq!(compiled.graphics_color_count, 4);
+    assert!(compiled.graphics_writes_depth);
+    assert!(!compiled.graphics_uses_texture);
+    assert_eq!(
+        compiled.graphics_vertex_constant_buffer_bytes,
+        [32, 48, 64, 80]
+    );
+    assert_eq!(
+        compiled.graphics_fragment_constant_buffer_bytes,
+        [16, 32, 48, 64]
+    );
+    assert_eq!(compiled.graphics_constant_buffer_bytes, [32, 48, 64, 80]);
+    let (vertex_msl, pixel_msl) = compiled.msl.split_once("struct PixelOutput").unwrap();
+    for slot in 0..4 {
+        assert!(vertex_msl.contains(&format!(
+            "constant uint* xenora_cbv{slot} [[buffer({})]]",
+            slot + 2
+        )));
+        assert!(pixel_msl.contains(&format!(
+            "constant uint* xenora_cbv{slot} [[buffer({slot})]]"
+        )));
+        assert!(pixel_msl.contains(&format!("float4 color{slot} [[color({slot})]]")));
+        assert!(compiled.ir.contains(&format!("export.f32x4 mrt{slot},")));
+    }
+    assert!(pixel_msl.contains("float depth [[depth(any)]]"));
+    assert!(compiled.ir.contains("export.f32 mrtz"));
+
+    // Remove the second export, leaving MRT0, MRT2, MRT3 and MRTZ.
+    let mut sparse = pixel.to_vec();
+    sparse.drain(0x78..0x80);
+    assert!(matches!(
+        compile_graphics(Gfx1030, vertex, &sparse),
+        Err(CompileError::GraphicsLink {
+            reason: "pixel MRT exports must be contiguous from MRT0"
+        })
+    ));
+
+    // Retarget the second export to MRT0, creating a duplicate color export.
+    let mut duplicate = pixel.to_vec();
+    duplicate[0x78] = 0x0f;
+    let error = compile_graphics(Gfx1030, vertex, &duplicate).unwrap_err();
+    assert_eq!(
+        graphics_verify_reason(&error),
+        "export target is written more than once"
+    );
+
+    // MRT3 must not terminate the shader if a subsequent MRTZ exists.
+    let mut early_done = pixel.to_vec();
+    early_done[0x89] |= 0x08;
+    assert!(matches!(
+        compile_graphics(Gfx1030, vertex, &early_done),
+        Err(CompileError::GraphicsLink {
+            reason: "pixel DONE must be set only on the final MRT or MRTZ export"
+        })
+    ));
+}
+
+#[test]
+fn preserves_sampling_and_independent_stage_constant_buffer_extents_for_mrt() {
+    let vertex = include_bytes!("../../../fixtures/rdna2/x9-mvp-vs.bin");
+    let pixel = include_bytes!("../../../fixtures/rdna2/x9-mrt-sample-ps.bin");
+    let compiled = compile_graphics(Gfx1030, vertex, pixel).expect("compile sampled MRT fixture");
+    assert_eq!(compiled.graphics_color_count, 2);
+    assert!(compiled.graphics_uses_texture);
+    assert!(!compiled.graphics_writes_depth);
+    assert_eq!(
+        compiled.graphics_vertex_constant_buffer_bytes,
+        [64, 0, 0, 0]
+    );
+    assert_eq!(
+        compiled.graphics_fragment_constant_buffer_bytes,
+        [0, 32, 0, 0]
+    );
+    assert_eq!(compiled.graphics_constant_buffer_bytes, [64, 32, 0, 0]);
+    assert!(compiled.ir.contains("sample_lz.2d.f32 tex0, samp0"));
+    assert!(compiled.disassembly.contains("s_waitcnt vmcnt(0)"));
+    assert!(compiled.ir.contains("load.cbv1.u32 byte 0x1c"));
+    assert!(compiled.msl.contains("tex0.sample(samp0, float2("));
+    assert!(compiled.msl.contains("float4 color0 [[color(0)]]"));
+    assert!(compiled.msl.contains("float4 color1 [[color(1)]]"));
+    assert!(!compiled.msl.contains("float4 color2 [[color(2)]]"));
+
+    // A vector wait without a preceding image sample is outside the
+    // supported graphics contract.
+    let mut early_wait = pixel.to_vec();
+    let wait = early_wait.drain(36..40).collect::<Vec<_>>();
+    early_wait.splice(0..0, wait);
+    let error = compile_graphics(Gfx1030, vertex, &early_wait).unwrap_err();
+    assert_eq!(
+        graphics_verify_reason(&error),
+        "instruction is unsupported at this point in the graphics stage"
+    );
+}
+
+#[test]
+fn compute_has_no_graphics_metadata() {
+    let code = include_bytes!("../../../fixtures/rdna2/add.bin");
+    let compiled = compile(Gfx1030, code).unwrap();
+    assert!(compiled.compute_output.is_some());
+    assert_eq!(compiled.graphics_color_count, 0);
+    assert!(!compiled.graphics_uses_texture);
+    assert!(!compiled.graphics_writes_depth);
+    assert_eq!(compiled.graphics_vertex_constant_buffer_bytes, [0; 4]);
+    assert_eq!(compiled.graphics_fragment_constant_buffer_bytes, [0; 4]);
+    assert_eq!(compiled.graphics_constant_buffer_bytes, [0; 4]);
+}
+
+#[test]
 fn links_contiguous_mrt0_to_mrt2_exports_and_requires_final_done() {
     let pixel = include_bytes!("../../../fixtures/rdna2/x9-mrt-ps.bin");
     let compiled = compile_graphics(Gfx1030, CONSTANT_VS, pixel).expect("compile MRT fixture");

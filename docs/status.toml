@@ -42,6 +42,19 @@ limitations = "One instance per textured or indexed draw (a flat non-indexed dra
 test = "cargo test --locked -p xenora-loader --features gpu-tests --test guest_graphics_path --test guest_textured_path --test translated_guest_path"
 
 [[feature]]
+id = "translated-graphics-attachments"
+implementation = "implemented"
+correctness = "host-attachment-readback-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-TRANSLATED-ATTACHMENT-METAL"]
+architecture = "arm64 macOS and synthetic gfx1030"
+semantics = "One translated indexed draw with up to four RGBA8 color targets, blend/write masks, D32_FLOAT and optional S8, scissor and separate b0-b3 stage buffers"
+metal_mapping = "Metal render pipelines and load/store attachments with native depth/stencil and color readback"
+limitations = "Bounded indexed triangle lists and translated synthetic shaders; exact results for the recorded fixtures. Callers preserve attachments by loading previous readbacks. Guest service integration and independent project acceptance are pending. No Xbox or game execution."
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-metal --features gpu-tests --test native_compute translated_indexed -- --test-threads=1"
+
+[[feature]]
 id = "guest-frame-pipeline"
 implementation = "implemented"
 correctness = "guest-scene-readback-passed"

@@ -2893,6 +2893,15 @@ more than eight varyings, MRT4-7, compressed exports, stencil/sample-mask export
 other export targets and non-centered/non-perspective interpolation remain
 unsupported.
 
+The linked compiler result reports the contiguous color attachment count,
+whether the pixel stage exports depth or samples a texture, and the exact
+required byte end for each of the four logical constant-buffer slots in each
+stage. Vertex constant slots b0–b3 map to Metal buffers 2–5 and fragment
+slots map to buffers 0–3. The merged four-slot byte extent remains available
+for callers with a common stage binding. A sampled pixel fixture explicitly
+waits for its image load before exporting. Both translated execution models
+handle that operation synchronously under the bounded fixture ABI.
+
 ## Graphics draw and blend contracts
 
 `NativeCompute::render_indexed` issues one real `drawIndexedPrimitives` call
@@ -2937,6 +2946,32 @@ depth is read back with a grid-stride compute dispatch, so depth readback is
 not limited to the older 4096-word fixture dispatch. This is a trusted-MSL
 primitive only: constant-buffer descriptors, guest command ordering and upload
 or readback rings are not yet exposed to guest code.
+
+`NativeCompute::render_translated_indexed_pass` executes one indexed draw
+through the linked shaders into one to four RGBA8 targets. Each target takes a
+clear value or an exact previous image, a color write mask, and its own RGB
+and alpha blend equations. An optional depth attachment uses `Depth32Float`.
+With stencil enabled the backend requires `Depth32Float_Stencil8` and reads
+both planes back from Metal. Stencil comparisons use the masked reference and
+stored byte, with independently selected front and back operations for stencil
+failure, depth failure and success. The eight operations are keep, zero,
+replace, saturating increment/decrement, invert and wrapping
+increment/decrement. Scissor coordinates are half-open and bounded by the
+target; an empty rectangle applies attachment loads and clears with no draw.
+The extended interface requires separate stage constant bindings with exactly
+the compiler's byte extents rounded up to 256-byte boundaries. It supports
+one indexed triangle-list draw per call, and callers may feed the exact
+returned attachment images into the next call.
+
+`xenora_ref::graphics::render_translated_draw` implements the independent CPU
+reference with the same attachment and scissor contract. Pixel depth exports
+are tested against the loaded depth before writes. The reference preserves
+its bounded geometry rules, including clip W equal to one and rejection of
+covered pixel centers exactly on a triangle edge. The native adapter uses the
+shared typed draw inputs and reads its outputs directly from Metal. Both
+renderers have exact known-answer tests for the four color targets, combined
+depth and stencil, and independent stage bindings. This evidence is local to
+Apple M1 Max (class A, `CLAIM-TRANSLATED-ATTACHMENT-METAL`).
 
 These passes are checked on the GPU with Metal validation against expectations
 derived independently from the public semantics; synthetic fixtures only.

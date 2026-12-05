@@ -847,3 +847,575 @@ fn translated_indexed_mvp_texture_depth_scene() {
         gpu.device_name()
     );
 }
+
+#[test]
+fn translated_indexed_mrt_depth_stencil_load_blend_scissor() {
+    use xenora_metal::{
+        BlendFactor, BlendOperation, BlendState, ColorWriteMask, DepthCompare, IndexBuffer,
+        TranslatedColorAttachment, TranslatedConstantBuffer, TranslatedDepthAttachment,
+        TranslatedIndexedPass, TranslatedIndexedScene, TranslatedLoad, TranslatedStencilAttachment,
+        TranslatedStencilFace, TranslatedStencilOperation,
+    };
+    let compiled = compile_graphics(
+        Architecture::Gfx1030,
+        include_bytes!("../../../../fixtures/rdna2/x9-mrt-cbv-vs.bin"),
+        include_bytes!("../../../../fixtures/rdna2/x9-mrt4-depth-ps.bin"),
+    )
+    .expect("compile four MRT and depth exports");
+    let gpu = context();
+    let mut vertex = [[0u8; 256]; 4];
+    let mut fragment = [[0u8; 256]; 4];
+    let float_colors = [
+        [1.0, 0.0, 0.0, 1.0],
+        [0.0, 1.0, 0.0, 1.0],
+        [0.0, 0.0, 1.0, 1.0],
+        [1.0, 1.0, 1.0, 0.0],
+    ];
+    let put_float4 = |bytes: &mut [u8], offset: usize, values: [f32; 4]| {
+        for (component, value) in values.into_iter().enumerate() {
+            bytes[offset + component * 4..offset + component * 4 + 4]
+                .copy_from_slice(&value.to_le_bytes());
+        }
+    };
+    // The four vertex buffers together translate the oversized triangle by
+    // four clip-space units. Losing any binding displaces its right edge.
+    for slot in 0..4 {
+        put_float4(&mut vertex[slot], (slot + 1) * 16, [1.0, 0.0, 0.0, 0.0]);
+        put_float4(&mut fragment[slot], slot * 16, float_colors[slot]);
+    }
+    let vertex_constants = std::array::from_fn::<_, 4, _>(|slot| TranslatedConstantBuffer {
+        slot: slot as u8,
+        bytes: &vertex[slot],
+    });
+    let fragment_constants = std::array::from_fn::<_, 4, _>(|slot| TranslatedConstantBuffer {
+        slot: slot as u8,
+        bytes: &fragment[slot],
+    });
+    let positions = POSITIONS.map(|[x, y, _, w]| [x - 4.0, y, 0.75, w]);
+    let scene = TranslatedIndexedScene {
+        source: &compiled.msl,
+        entries: ENTRIES,
+        extent: [4, 3],
+        clear_color: CLEAR,
+        positions: &positions,
+        attributes: &[[0.0; 4]; 3],
+        indices: IndexBuffer::U16(&[0, 1, 2]),
+        start_index: 0,
+        index_count: 3,
+        base_vertex: 0,
+        texture: None,
+        vertex_constants: &vertex_constants,
+        fragment_constants: &fragment_constants,
+        depth: None,
+    };
+    let keep = TranslatedStencilOperation::Keep;
+    let face = TranslatedStencilFace {
+        compare: DepthCompare::Always,
+        fail: keep,
+        depth_fail: TranslatedStencilOperation::IncrementClamp,
+        pass: TranslatedStencilOperation::Replace,
+    };
+    let clears = [
+        [3, 5, 7, 9],
+        [11, 13, 17, 19],
+        [23, 29, 31, 37],
+        [41, 43, 47, 53],
+    ];
+    let colors = clears.map(|clear| TranslatedColorAttachment {
+        load: TranslatedLoad::Clear(clear),
+        blend: None,
+        write_mask: ColorWriteMask::ALL,
+    });
+    let first = TranslatedIndexedPass {
+        scene: &scene,
+        colors: &colors,
+        depth: Some(TranslatedDepthAttachment {
+            load: TranslatedLoad::Clear(1.0),
+            compare: DepthCompare::Less,
+            write: true,
+        }),
+        stencil: Some(TranslatedStencilAttachment {
+            load: TranslatedLoad::Clear(2),
+            front: face,
+            back: face,
+            reference: 9,
+            read_mask: 255,
+            write_mask: 255,
+        }),
+        scissor: Some([1, 0, 4, 2]),
+        front_counter_clockwise: false,
+        vertex_constant_buffer_bytes: compiled.graphics_vertex_constant_buffer_bytes,
+        fragment_constant_buffer_bytes: compiled.graphics_fragment_constant_buffer_bytes,
+        writes_depth: compiled.graphics_writes_depth,
+    };
+    let actual_first = gpu
+        .render_translated_indexed_pass(&first)
+        .expect("first MRT draw");
+    let source = [
+        [255, 0, 0, 255],
+        [0, 255, 0, 255],
+        [0, 0, 255, 255],
+        [255, 255, 255, 0],
+    ];
+    let covered = |i: usize| i % 4 >= 1 && i / 4 < 2;
+    for (target, image) in actual_first.colors.iter().enumerate() {
+        let expected = (0..12)
+            .flat_map(|i| {
+                if covered(i) {
+                    source[target]
+                } else {
+                    clears[target]
+                }
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(*image, expected, "first target {target}");
+    }
+    assert_eq!(
+        actual_first.depth.as_ref().unwrap(),
+        &(0..12)
+            .map(|i| if covered(i) { 0.5 } else { 1.0 })
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        actual_first.stencil.as_ref().unwrap(),
+        &(0..12)
+            .map(|i| if covered(i) { 9 } else { 2 })
+            .collect::<Vec<_>>()
+    );
+
+    // The four distinct vertex CBV values shift both triangle boundaries
+    // across pixel centers. Zeroing any one of those values changes coverage
+    // even though MRTZ replaces the interpolated vertex depth.
+    let small_triangle = [
+        [-1.0, -1.0, 0.25, 1.0],
+        [1.0, -1.0, 0.25, 1.0],
+        [-1.0, 1.0, 0.25, 1.0],
+    ];
+    let shifts = [0.0625, 0.0703125, 0.078125, 0.0859375];
+    for omitted in 0..=4 {
+        let mut shift_data = [[0_u8; 256]; 4];
+        for slot in 0..4 {
+            let x = if slot == omitted { 0.0 } else { shifts[slot] };
+            put_float4(&mut shift_data[slot], (slot + 1) * 16, [x, 0.0, 0.0, 0.0]);
+        }
+        let bindings = std::array::from_fn::<_, 4, _>(|slot| TranslatedConstantBuffer {
+            slot: slot as u8,
+            bytes: &shift_data[slot],
+        });
+        let shifted = TranslatedIndexedScene {
+            extent: [4, 2],
+            positions: &small_triangle,
+            vertex_constants: &bindings,
+            ..scene
+        };
+        let shifted_output = gpu
+            .render_translated_indexed_pass(&TranslatedIndexedPass {
+                scene: &shifted,
+                scissor: None,
+                stencil: None,
+                ..first
+            })
+            .expect("vertex CBV coverage draw");
+        // Full shift is 0.296875. Omitting any slot makes the shift at most
+        // 0.234375. The triangle covers x >= -1 + shift and x+y <= shift;
+        // the 4x2 pixel centers have x=-.75,-.25,.25,.75 and y=.5,-.5.
+        let coverage = if omitted == 4 {
+            [false, true, false, false, false, true, true, true]
+        } else {
+            [true, false, false, false, true, true, true, false]
+        };
+        for (target, image) in shifted_output.colors.iter().enumerate() {
+            let expected = coverage
+                .into_iter()
+                .flat_map(|covered| {
+                    if covered {
+                        source[target]
+                    } else {
+                        clears[target]
+                    }
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                *image, expected,
+                "vertex slot omitted {omitted}, target {target}"
+            );
+        }
+        assert_eq!(
+            shifted_output.depth.unwrap(),
+            coverage.map(|covered| if covered { 0.5 } else { 1.0 })
+        );
+    }
+
+    // Reload all six images and use new stencil/depth tests; equal depth
+    // fails on the previous region and increments stencil. The untouched
+    // area passes, using distinct blend/mask state per color attachment.
+    let blend = BlendState {
+        source_rgb: BlendFactor::One,
+        destination_rgb: BlendFactor::One,
+        rgb_operation: BlendOperation::Add,
+        source_alpha: BlendFactor::Zero,
+        destination_alpha: BlendFactor::One,
+        alpha_operation: BlendOperation::Add,
+    };
+    let blend_mask = ColorWriteMask {
+        red: true,
+        green: false,
+        blue: true,
+        alpha: false,
+    };
+    let loaded = std::array::from_fn::<_, 4, _>(|slot| TranslatedColorAttachment {
+        load: TranslatedLoad::Load(&actual_first.colors[slot]),
+        blend: (slot == 0).then_some(blend),
+        write_mask: if slot == 1 {
+            blend_mask
+        } else {
+            ColorWriteMask::ALL
+        },
+    });
+    let second = TranslatedIndexedPass {
+        colors: &loaded,
+        depth: Some(TranslatedDepthAttachment {
+            load: TranslatedLoad::Load(actual_first.depth.as_ref().unwrap()),
+            compare: DepthCompare::Less,
+            write: true,
+        }),
+        stencil: Some(TranslatedStencilAttachment {
+            load: TranslatedLoad::Load(actual_first.stencil.as_ref().unwrap()),
+            ..first.stencil.unwrap()
+        }),
+        scissor: None,
+        ..first
+    };
+    let actual_second = gpu
+        .render_translated_indexed_pass(&second)
+        .expect("second MRT draw with loads");
+    for (target, image) in actual_second.colors.iter().enumerate() {
+        let expected = (0..12)
+            .flat_map(|i| {
+                if covered(i) {
+                    source[target]
+                } else {
+                    match target {
+                        0 => [255, clears[0][1], clears[0][2], clears[0][3]],
+                        1 => [0, clears[1][1], 0, clears[1][3]],
+                        _ => source[target],
+                    }
+                }
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(*image, expected, "second target {target}");
+    }
+    assert_eq!(actual_second.depth.as_ref().unwrap(), &[0.5; 12]);
+    assert_eq!(
+        actual_second.stencil.as_ref().unwrap(),
+        &(0..12)
+            .map(|i| if covered(i) { 10 } else { 9 })
+            .collect::<Vec<_>>()
+    );
+    let empty = gpu
+        .render_translated_indexed_pass(&TranslatedIndexedPass {
+            scissor: Some([1, 1, 1, 2]),
+            ..second
+        })
+        .expect("empty scissor preserves each loaded attachment");
+    assert_eq!(empty, actual_first);
+    let depth_only = gpu
+        .render_translated_indexed_pass(&TranslatedIndexedPass {
+            stencil: None,
+            ..second
+        })
+        .expect("reload and read back standalone D32Float");
+    assert_eq!(depth_only.colors, actual_second.colors);
+    assert_eq!(depth_only.depth, actual_second.depth);
+    assert_eq!(depth_only.stencil, None);
+    let mut malformed = loaded;
+    malformed[2].load = TranslatedLoad::Load(&[0; 4]);
+    assert!(
+        gpu.render_translated_indexed_pass(&TranslatedIndexedPass {
+            colors: &malformed,
+            ..second
+        })
+        .is_err()
+    );
+    assert!(
+        gpu.render_translated_indexed_pass(&TranslatedIndexedPass {
+            depth: None,
+            ..second
+        })
+        .is_err()
+    );
+    assert!(
+        gpu.render_translated_indexed_pass(&TranslatedIndexedPass {
+            stencil: Some(TranslatedStencilAttachment {
+                load: TranslatedLoad::Load(&[0; 4]),
+                ..second.stencil.unwrap()
+            }),
+            ..second
+        })
+        .is_err()
+    );
+    assert!(
+        gpu.render_translated_indexed_pass(&TranslatedIndexedPass {
+            colors: &[],
+            ..second
+        })
+        .is_err()
+    );
+    assert!(
+        gpu.render_translated_indexed_pass(&TranslatedIndexedPass {
+            vertex_constant_buffer_bytes: [0; 4],
+            ..second
+        })
+        .is_err()
+    );
+    assert!(
+        gpu.render_translated_indexed_pass(&TranslatedIndexedPass {
+            scissor: Some([0, 0, 5, 3]),
+            ..second
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn translated_indexed_mrt_sample_and_stencil_faces() {
+    use xenora_metal::{
+        ColorWriteMask, DepthCompare, IndexBuffer, MetalRgba8Texture, MetalRgba8TextureDesc,
+        MetalSampler, Rgba8MipLevel, TranslatedColorAttachment, TranslatedConstantBuffer,
+        TranslatedIndexedPass, TranslatedIndexedScene, TranslatedLoad, TranslatedStencilAttachment,
+        TranslatedStencilFace, TranslatedStencilOperation,
+    };
+    let compiled = compile_graphics(
+        Architecture::Gfx1030,
+        include_bytes!("../../../../fixtures/rdna2/x9-varying-vs.bin"),
+        include_bytes!("../../../../fixtures/rdna2/x9-mrt-sample-ps.bin"),
+    )
+    .expect("compile sampled MRT pixel fixture");
+    let gpu = context();
+    let texels = [173, 41, 251, 79];
+    let texture = MetalRgba8Texture::upload(
+        gpu.device(),
+        MetalRgba8TextureDesc::new(1, 1, 1).unwrap(),
+        &[Rgba8MipLevel::new_packed(0, 1, 1, &texels)],
+    )
+    .unwrap();
+    let sampler =
+        MetalSampler::new(gpu.device(), xenora_texture::SamplerDesc::nearest_clamp()).unwrap();
+    let mut cbv = [0_u8; 256];
+    for (component, value) in [0.0_f32, 1.0, 0.0, 1.0].into_iter().enumerate() {
+        cbv[16 + component * 4..20 + component * 4].copy_from_slice(&value.to_le_bytes());
+    }
+    let bindings = [TranslatedConstantBuffer {
+        slot: 1,
+        bytes: &cbv,
+    }];
+    let scene = TranslatedIndexedScene {
+        source: &compiled.msl,
+        entries: ENTRIES,
+        extent: [4, 3],
+        clear_color: CLEAR,
+        positions: &POSITIONS,
+        attributes: &[[0.5, 0.5, 0.0, 1.0]; 3],
+        indices: IndexBuffer::U32(&[0, 1, 2]),
+        start_index: 0,
+        index_count: 3,
+        base_vertex: 0,
+        texture: Some((&texture, &sampler)),
+        vertex_constants: &[],
+        fragment_constants: &bindings,
+        depth: None,
+    };
+    let colors = [TranslatedColorAttachment {
+        load: TranslatedLoad::Clear(CLEAR),
+        blend: None,
+        write_mask: ColorWriteMask::ALL,
+    }; 2];
+    let keep = TranslatedStencilOperation::Keep;
+    for front_counter_clockwise in [false, true] {
+        let pass = TranslatedIndexedPass {
+            scene: &scene,
+            colors: &colors,
+            depth: None,
+            stencil: Some(TranslatedStencilAttachment {
+                load: TranslatedLoad::Clear(0xa3),
+                front: TranslatedStencilFace {
+                    compare: DepthCompare::Equal,
+                    fail: keep,
+                    depth_fail: keep,
+                    pass: TranslatedStencilOperation::Replace,
+                },
+                back: TranslatedStencilFace {
+                    compare: DepthCompare::Never,
+                    fail: TranslatedStencilOperation::Invert,
+                    depth_fail: keep,
+                    pass: keep,
+                },
+                reference: 0x63,
+                read_mask: 0x0f,
+                write_mask: 0xf0,
+            }),
+            scissor: None,
+            front_counter_clockwise,
+            vertex_constant_buffer_bytes: compiled.graphics_vertex_constant_buffer_bytes,
+            fragment_constant_buffer_bytes: compiled.graphics_fragment_constant_buffer_bytes,
+            writes_depth: compiled.graphics_writes_depth,
+        };
+        let wrong_stage = TranslatedIndexedScene {
+            vertex_constants: &bindings,
+            fragment_constants: &[],
+            ..scene
+        };
+        assert!(
+            gpu.render_translated_indexed_pass(&TranslatedIndexedPass {
+                scene: &wrong_stage,
+                vertex_constant_buffer_bytes: compiled.graphics_fragment_constant_buffer_bytes,
+                fragment_constant_buffer_bytes: [0; 4],
+                ..pass
+            })
+            .is_err(),
+            "reflection rejects stage-swapped CBVs even with matching sizes"
+        );
+        let actual = gpu
+            .render_translated_indexed_pass(&pass)
+            .expect("sampled draw with stencil face state");
+        // The reference compares the same low nibble (3). The front pass
+        // writes high nibble 6; back stencil failure inverts just high nibble A.
+        // The triangle is counterclockwise when viewed on the render target.
+        if !front_counter_clockwise {
+            assert_eq!(actual.colors, vec![CLEAR.repeat(12); 2]);
+        } else {
+            assert_eq!(
+                actual.colors,
+                vec![texels.repeat(12), [0, 255, 0, 255].repeat(12)]
+            );
+        }
+        assert_eq!(
+            actual.stencil.unwrap(),
+            vec![if front_counter_clockwise { 0x63 } else { 0x53 }; 12]
+        );
+    }
+}
+
+#[test]
+fn translated_draw_adapter_preserves_loaded_colors_and_fractional_blend() {
+    use xenora_ref::blend::{RefBlend, RefBlendFactor, RefBlendOperation};
+    use xenora_ref::depth::CompareFunction;
+    use xenora_ref::graphics::{
+        RefAttachment, RefColorTarget, RefConstantBuffer, RefDepthTarget, RefScissor,
+        RefStencilFace, RefStencilOperation, RefStencilTarget, RefTranslatedDraw,
+    };
+    use xenora_ref::indexed::RefIndices;
+
+    let vs = include_bytes!("../../../../fixtures/rdna2/x9-varying-vs.bin");
+    let ps = include_bytes!("../../../../fixtures/rdna2/x9-mrt-sample-ps.bin");
+    let compiled =
+        compile_graphics(Architecture::Gfx1030, vs, ps).expect("compile sampled MRT pair");
+    let gpu = context();
+    let mut cbv = [0; 256];
+    for (component, value) in [0.25_f32, 0.5, 0.75, 0.25].into_iter().enumerate() {
+        cbv[16 + component * 4..20 + component * 4].copy_from_slice(&value.to_le_bytes());
+    }
+    let destination = [[32, 64, 96, 160]; 12];
+    let texels = [83, 17, 131, 199];
+    let face = RefStencilFace {
+        compare: CompareFunction::Equal,
+        fail: RefStencilOperation::Keep,
+        depth_fail: RefStencilOperation::Keep,
+        pass: RefStencilOperation::IncrementWrap,
+    };
+    let draw = RefTranslatedDraw {
+        vertex_shader: vs,
+        pixel_shader: ps,
+        extent: [4, 3],
+        positions: &POSITIONS,
+        attributes: &[[0.5, 0.5, 0.0, 1.0]; 3],
+        indices: RefIndices::U16(&[0, 1, 2]),
+        start_index: 0,
+        index_count: 3,
+        base_vertex: 0,
+        texture: Some((&texels, 1, 1)),
+        vertex_constant_buffers: &[],
+        pixel_constant_buffers: &[RefConstantBuffer {
+            slot: 1,
+            bytes: &cbv,
+        }],
+        colors: &[
+            RefColorTarget {
+                initial: RefAttachment::Clear(CLEAR),
+                blend: None,
+                mask: [true, false, true, true],
+            },
+            RefColorTarget {
+                initial: RefAttachment::Load(&destination),
+                blend: Some(RefBlend {
+                    source_rgb: RefBlendFactor::SourceAlpha,
+                    destination_rgb: RefBlendFactor::OneMinusSourceAlpha,
+                    rgb_operation: RefBlendOperation::Add,
+                    source_alpha: RefBlendFactor::One,
+                    destination_alpha: RefBlendFactor::Zero,
+                    alpha_operation: RefBlendOperation::Add,
+                }),
+                mask: [true; 4],
+            },
+        ],
+        depth: Some(RefDepthTarget {
+            initial: RefAttachment::Load(&[1.0; 12]),
+            compare: CompareFunction::Less,
+            write: true,
+        }),
+        stencil: Some(RefStencilTarget {
+            initial: RefAttachment::Load(&[255; 12]),
+            reference: 255,
+            read_mask: 255,
+            write_mask: 255,
+            front: face,
+            back: face,
+        }),
+        scissor: Some(RefScissor {
+            left: 0,
+            top: 1,
+            right: 2,
+            bottom: 3,
+        }),
+        front_counter_clockwise: true,
+    };
+    let actual = gpu
+        .render_translated_draw(
+            &compiled.msl,
+            ENTRIES,
+            &draw,
+            compiled.graphics_vertex_constant_buffer_bytes,
+            compiled.graphics_fragment_constant_buffer_bytes,
+            compiled.graphics_writes_depth,
+        )
+        .expect("native draw adapter");
+    let covered = |pixel: usize| pixel % 4 < 2 && pixel / 4 >= 1;
+    // Alpha blends the RGB in floating point. The resulting byte-space
+    // values (39.9375, 79.875, 119.8125, 63.75) round to (40,80,120,64).
+    let sampled = [texels[0], CLEAR[1], texels[2], texels[3]];
+    let color0 = (0..12)
+        .map(|pixel| if covered(pixel) { sampled } else { CLEAR })
+        .collect::<Vec<_>>();
+    let color1 = (0..12)
+        .map(|pixel| {
+            if covered(pixel) {
+                [40, 80, 120, 64]
+            } else {
+                destination[pixel]
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(actual.colors, vec![color0, color1]);
+    assert_eq!(
+        actual.depth.unwrap(),
+        (0..12)
+            .map(|pixel| if covered(pixel) { 0.5 } else { 1.0 })
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        actual.stencil.unwrap(),
+        (0..12)
+            .map(|pixel| if covered(pixel) { 0 } else { 255 })
+            .collect::<Vec<_>>()
+    );
+}

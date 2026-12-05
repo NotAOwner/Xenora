@@ -463,20 +463,24 @@ pub fn compile_graphics(
         let _ = writeln!(msl, "    output.depth = {depth_value};");
     }
     msl.push_str("    return output;\n}\n");
-    let mut graphics_constant_buffer_bytes = [0; 4];
-    for slot in 0..4 {
-        graphics_constant_buffer_bytes[slot] = vertex.constant_buffers[slot]
-            .into_iter()
-            .chain(pixel.constant_buffers[slot])
-            .max()
-            .unwrap_or(0);
-    }
+    let graphics_vertex_constant_buffer_bytes = vertex.constant_buffers.map(|end| end.unwrap_or(0));
+    let graphics_fragment_constant_buffer_bytes =
+        pixel.constant_buffers.map(|end| end.unwrap_or(0));
+    let graphics_constant_buffer_bytes = std::array::from_fn(|slot| {
+        graphics_vertex_constant_buffer_bytes[slot]
+            .max(graphics_fragment_constant_buffer_bytes[slot])
+    });
     Ok(CompiledShader {
         disassembly,
         ir,
         msl,
         compute_output: None,
         graphics_constant_buffer_bytes,
+        graphics_vertex_constant_buffer_bytes,
+        graphics_fragment_constant_buffer_bytes,
+        graphics_color_count: color_count,
+        graphics_writes_depth: pixel.depth.is_some(),
+        graphics_uses_texture: has_sampling,
     })
 }
 
@@ -874,6 +878,7 @@ fn lift(
     let mut pc = 0;
     let mut fuel = 65_536usize;
     let mut exporting = false;
+    let mut sampled_since_wait = false;
     while pc < decoded.len() {
         let index = pc;
         let DecodedInstruction {
@@ -1480,6 +1485,11 @@ fn lift(
                     }
                 }
             }
+            Instruction::WaitLoad if stage == Stage::Pixel && !exporting && sampled_since_wait => {
+                // MSL samples synchronously. Accept the explicit RDNA vector
+                // memory wait after a sample without adding an IR operation.
+                sampled_since_wait = false;
+            }
             Instruction::Interpolate {
                 phase: InterpolationPhase::First,
                 dst,
@@ -1550,6 +1560,7 @@ fn lift(
                 } else {
                     None
                 };
+                sampled_since_wait = true;
                 let sample = ir.push(
                     Some(offset),
                     Op::Sample2d {
