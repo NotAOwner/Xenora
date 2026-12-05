@@ -93,6 +93,18 @@ limitations = "The hosted program uses the Itanium C++ ABI guard services for th
 test = "cargo test --locked -p xenora-loader --test guest_cpp_path"
 
 [[feature]]
+id = "guest-dbghelp"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-DBGHELP"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "Per-instance DbgHelp symbol sessions, mapped PE module metadata and named exports, bounded AMD64 stack walking, MSVC demangling and atomic MiniDumpNormal in the guest VFS"
+metal_mapping = "Not applicable; CPU and guest runtime diagnostics"
+limitations = "Current synthetic process and calling thread only; export tables, no PDB/DWARF or external symbol sources; flat AMD64 stack addresses, no custom unwind callbacks; up to 256 KiB captured stack and 1 MiB dump, only a writable synthetic C: file handle. Windows/Xbox comparison and commercial game execution unsupported; independent maintainer acceptance pending."
+test = "cargo test --locked -p xenora-loader --test guest_dbghelp; cargo test --locked -p xenora-loader --lib dbghelp; cargo test --locked -p xenora-loader --lib synthetic_dump"
+
+[[feature]]
 id = "guest-audio-path"
 implementation = "implemented"
 correctness = "native-guest-audio-suite-passed"

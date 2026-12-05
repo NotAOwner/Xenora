@@ -696,6 +696,16 @@ struct RuntimeTlsSlot {
     storage: Option<u64>,
 }
 
+/// PE metadata retained for explicitly mapped package images. Their lifetime
+/// belongs to the package startup path, independently of runtime DLL handles.
+#[derive(Clone)]
+pub(crate) struct DebugImage {
+    pub(crate) name: String,
+    pub(crate) base: u64,
+    pub(crate) size: u32,
+    pub(crate) exports: Option<Arc<crate::export_table::ExportTable>>,
+}
+
 /// Guest virtual memory address space.
 #[derive(Default, Clone)]
 pub struct GuestMemory {
@@ -726,6 +736,8 @@ pub struct GuestMemory {
         std::collections::BTreeMap<(u64, u64), crate::imports::CallbackFrame>,
     /// The program's image, for module services.
     pub(crate) main_image: Option<MainImage>,
+    /// Original explicit-package images for guest diagnostic services.
+    pub(crate) package_debug_images: Vec<DebugImage>,
     /// Function tables of the mapped images, for exception dispatch.
     pub(crate) function_tables: Vec<crate::exceptions::FunctionTable>,
     /// Exception dispatches waiting for a guest handler, by TEB and stack slot.

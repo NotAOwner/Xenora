@@ -25,7 +25,7 @@ use crate::cpu::ExitReason;
 use crate::export_table::{ExportTable, ExportTarget};
 use crate::import_table::ImportName;
 use crate::imports::{DynamicTrampolines, ImportRegistry, ServiceStatus};
-use crate::memory::{GuestMemory, MainImage, MemoryError};
+use crate::memory::{DebugImage, GuestMemory, MainImage, MemoryError};
 use crate::module_graph::{
     ExportKey, FileNameError, normalize_module_reference, parse_forwarder, validate_file_name,
 };
@@ -276,7 +276,7 @@ struct DynamicModule {
     name: String,
     base: u64,
     size: u32,
-    exports: Option<ExportTable>,
+    exports: Option<Arc<ExportTable>>,
     detach: Option<DetachInit>,
     batch_members: Vec<u64>,
 }
@@ -346,6 +346,24 @@ fn read_name(
 }
 
 impl Modules {
+    /// Snapshot resident guest DLL metadata without holding the catalog lock
+    /// across guest callbacks. Initializing and unloading images remain mapped
+    /// until the loader removes them.
+    pub(super) fn debug_images(&self) -> Vec<DebugImage> {
+        self.dynamic
+            .lock()
+            .expect("dynamic module catalog")
+            .modules
+            .iter()
+            .map(|module| DebugImage {
+                name: module.name.clone(),
+                base: module.base,
+                size: module.size,
+                exports: module.exports.clone(),
+            })
+            .collect()
+    }
+
     /// Declared `SizeOfImage` of a mapped image this catalog owns. Built-in
     /// service identities are not images.
     fn image_size(&self, memory: &GuestMemory, base: u64) -> Option<u32> {
@@ -573,7 +591,7 @@ impl Modules {
             name: registration.name,
             base,
             size,
-            exports: registration.exports,
+            exports: registration.exports.map(Arc::new),
             detach: registration.detach,
             batch_members: registration.batch_members,
         });
