@@ -4787,3 +4787,20 @@ when it collects it. The Metal backend orders its submissions on a
 `MetalTimeline` and keeps a detached `MetalTimelineTicket` per submission. The guest ABI is described in
 [Guest frame pipeline](runtime/guest-frame.md). The programs are authored for
 Xenora; this interface makes no console compatibility claim.
+
+
+## Local DXBC shader bytecode and D3DCompiler
+
+The original `xenora-dxbc` crate parses checksummed DirectX Bytecode (DXBC)
+containers, reflection records, signatures and SM4/SM5 instructions. It
+interprets and translates a bounded Shader Model 5.0 compute and raster
+profile to native Metal Shading Language. Existing native Metal trusted-source
+compute and raster primitives provide integration-test readback.
+
+The public `d3dcompiler_47.dll` subset creates guest-owned ID3DBlob objects,
+reflects admitted shaders through ID3D11ShaderReflection and
+ID3D12ShaderReflection, emits deterministic disassembly, selects public blob
+parts and rebuilds stripped shader containers with fresh checksums. HLSL
+source compilation returns E_NOTIMPL with an optional diagnostic blob. See
+[DXBC shader bytecode and D3DCompiler](runtime/dxbc-sm5.md) for the
+supported binding layouts, execution limits, evidence and remaining research.

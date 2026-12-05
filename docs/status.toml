@@ -268,6 +268,19 @@ limitations = "No CFB block padding, other CFB segment sizes, CCM, chained GCM, 
 test = "cargo test --locked -p xenora-loader --test runtime_bcrypt_aes --test runtime_bcrypt_pbkdf2 --test guest_cng_cipher"
 
 [[feature]]
+id = "dxbc-sm5-and-guest-reflection"
+implementation = "implemented"
+correctness = "local-cpu-metal-and-guest-witness-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-DXBC-SM5-LOCAL"]
+architecture = "ARM64 macOS, SM5.0 DXBC and original PE32+ x86-64 guest"
+semantics = "Checked DXBC container and SM4/SM5 token decoding, bounded CPU and MSL execution, public D3DCompiler blob and shader-reflection services"
+metal_mapping = "Native trusted MSL compute using one-dimensional group memory and atomics, and one-triangle sampled raster with vertex constants, interpolation and discard"
+limitations = "Original synthetic profile and one Apple M1 Max GPU. Bounded one-dimensional compute and one-triangle raster, limited resources and operators, CPU preflight of concrete inputs, partial legacy metadata and public COM operations. Compiler-specific test parts and HLSL compilation unsupported. No independent Windows, Xbox or game execution evidence. Maintainer acceptance pending."
+test = "cargo test --locked -p xenora-dxbc; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-dxbc --features gpu-tests -- --test-threads=1; cargo test --locked -p xenora-loader --test guest_d3dcompiler_dxbc"
+
+[[feature]]
 id = "xbox-execution"
 implementation = "unsupported"
 correctness = "untested"

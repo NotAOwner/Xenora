@@ -12,13 +12,13 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 2741 |
-| Typed registry services | 1217 |
-| Manual code registrations | 1524 |
-| Canonical libraries | 77 |
+| Canonical services | 2793 |
+| Typed registry services | 1224 |
+| Manual code registrations | 1569 |
+| Canonical libraries | 79 |
 | Implemented | 467 |
-| Partial | 2193 |
-| Stub | 81 |
+| Partial | 2243 |
+| Stub | 83 |
 | Data-import services | 24 |
 | Aliases of every kind | 1252 |
 | API-set aliases | 1027 |
@@ -44,6 +44,7 @@ independent acceptance or compatibility claims.
 | <code>crypt32.dll</code> | <code>other</code> | 15 | 15 | 0 | 0 | 0 | 15 | 0 | 0 |
 | <code>d3d12.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>d3d12_xs.dll</code> | <code>other</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
+| <code>d3dcompiler_47.dll</code> | <code>other</code> | 7 | 7 | 0 | 0 | 0 | 5 | 2 | 0 |
 | <code>dbghelp.dll</code> | <code>other</code> | 18 | 0 | 18 | 0 | 0 | 18 | 0 | 0 |
 | <code>dstorage.dll</code> | <code>other</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>dxgi.dll</code> | <code>other</code> | 3 | 0 | 3 | 0 | 0 | 3 | 0 | 0 |
@@ -83,6 +84,7 @@ independent acceptance or compatibility claims.
 | <code>xenora_com_objects.dll</code> | <code>xenora-fixture</code> | 23 | 0 | 23 | 0 | 0 | 23 | 0 | 0 |
 | <code>xenora_d3d12_xs_fixture.dll</code> | <code>xenora-fixture</code> | 10 | 0 | 10 | 0 | 0 | 10 | 0 | 0 |
 | <code>xenora_d3d_blob.dll</code> | <code>xenora-fixture</code> | 5 | 0 | 5 | 0 | 0 | 5 | 0 | 0 |
+| <code>xenora_d3dcompiler_internal.dll</code> | <code>xenora-fixture</code> | 45 | 0 | 45 | 0 | 0 | 45 | 0 | 0 |
 | <code>xenora_dstorage_internal.dll</code> | <code>xenora-fixture</code> | 31 | 0 | 31 | 0 | 0 | 31 | 0 | 0 |
 | <code>xenora_dxgi_internal.dll</code> | <code>xenora-fixture</code> | 81 | 0 | 81 | 0 | 0 | 81 | 0 | 0 |
 | <code>xenora_fixture.dll</code> | <code>xenora-fixture</code> | 22 | 20 | 2 | 0 | 22 | 0 | 0 | 0 |

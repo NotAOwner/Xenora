@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1217] = [
+pub static SERVICES: [ServiceMetadata; 1224] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -13421,6 +13421,83 @@ pub static SERVICES: [ServiceMetadata; 1217] = [
         reference: "mfreadwrite.h MFCreateSourceReaderFromByteStream",
         tests: &["guest_media_foundation::original_media_guest_on_both_cpu_engines"],
     },
+    ServiceMetadata {
+        library: "d3dcompiler_47.dll",
+        symbol: "D3DCreateBlob",
+        parameters: &[Parameter { name: "size", kind: "u64" }, Parameter { name: "out", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_POINTER or E_OUTOFMEMORY for invalid result or oversized allocation",
+        reference: "d3dcompiler.h D3DCreateBlob",
+        tests: &["guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "d3dcompiler_47.dll",
+        symbol: "D3DReflect",
+        parameters: &[Parameter { name: "src", kind: "ptr" }, Parameter { name: "size", kind: "u64" }, Parameter { name: "iid", kind: "ptr" }, Parameter { name: "out", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HRESULT for malformed bytecode, unsupported interface or invalid pointers",
+        reference: "d3dcompiler.h D3DReflect",
+        tests: &["guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "d3dcompiler_47.dll",
+        symbol: "D3DGetBlobPart",
+        parameters: &[Parameter { name: "src", kind: "ptr" }, Parameter { name: "size", kind: "u64" }, Parameter { name: "part", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "out", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for unavailable or unsupported public parts, E_POINTER for invalid pointers",
+        reference: "d3dcompiler.h D3DGetBlobPart",
+        tests: &["guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "d3dcompiler_47.dll",
+        symbol: "D3DStripShader",
+        parameters: &[Parameter { name: "src", kind: "ptr" }, Parameter { name: "size", kind: "u64" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "out", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for malformed bytecode or unknown flags, E_NOTIMPL for test-blob classification of unknown parts, E_POINTER for invalid pointers",
+        reference: "d3dcompiler.h D3DStripShader",
+        tests: &["guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "d3dcompiler_47.dll",
+        symbol: "D3DDisassemble",
+        parameters: &[Parameter { name: "src", kind: "ptr" }, Parameter { name: "size", kind: "u64" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "comments", kind: "ptr" }, Parameter { name: "out", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HRESULT for malformed bytecode, unsupported flags or invalid pointers",
+        reference: "d3dcompiler.h D3DDisassemble",
+        tests: &["guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "d3dcompiler_47.dll",
+        symbol: "D3DCompile",
+        parameters: &[Parameter { name: "src", kind: "ptr" }, Parameter { name: "size", kind: "u64" }, Parameter { name: "source_name", kind: "ptr" }, Parameter { name: "defines", kind: "ptr" }, Parameter { name: "include", kind: "ptr" }, Parameter { name: "entry", kind: "ptr" }, Parameter { name: "target", kind: "ptr" }, Parameter { name: "flags1", kind: "u32" }, Parameter { name: "flags2", kind: "u32" }, Parameter { name: "code", kind: "ptr" }, Parameter { name: "errors", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Stub,
+        aliases: &[],
+        failure: "E_NOTIMPL with an optional error blob for unsupported HLSL compilation",
+        reference: "d3dcompiler.h D3DCompile",
+        tests: &["guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "d3dcompiler_47.dll",
+        symbol: "D3DCompile2",
+        parameters: &[Parameter { name: "src", kind: "ptr" }, Parameter { name: "size", kind: "u64" }, Parameter { name: "source_name", kind: "ptr" }, Parameter { name: "defines", kind: "ptr" }, Parameter { name: "include", kind: "ptr" }, Parameter { name: "entry", kind: "ptr" }, Parameter { name: "target", kind: "ptr" }, Parameter { name: "flags1", kind: "u32" }, Parameter { name: "flags2", kind: "u32" }, Parameter { name: "secondary_flags", kind: "u32" }, Parameter { name: "secondary", kind: "ptr" }, Parameter { name: "secondary_size", kind: "u64" }, Parameter { name: "code", kind: "ptr" }, Parameter { name: "errors", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Stub,
+        aliases: &[],
+        failure: "E_NOTIMPL with an optional error blob for unsupported HLSL compilation",
+        reference: "d3dcompiler.h D3DCompile2",
+        tests: &["guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines"],
+    },
 ];
 
 /// Register every generated service and its API-set aliases.
@@ -24542,6 +24619,100 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a2 = call.u64(2)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: u32 = handlers::mf_create_source_reader_from_byte_stream(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3dcompiler_47.dll", "D3DCreateBlob", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::d3d_create_blob(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3dcompiler_47.dll", "D3DReflect", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::d3d_reflect(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3dcompiler_47.dll", "D3DGetBlobPart", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::d3d_get_blob_part(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3dcompiler_47.dll", "D3DStripShader", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::d3d_strip_shader(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3dcompiler_47.dll", "D3DDisassemble", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::d3d_disassemble(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3dcompiler_47.dll", "D3DCompile", ServiceStatus::Stub, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u32(7)?;
+        let a8 = call.u32(8)?;
+        let a9 = call.u64(9)?;
+        let a10 = call.u64(10)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::d3d_compile(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3dcompiler_47.dll", "D3DCompile2", ServiceStatus::Stub, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u32(7)?;
+        let a8 = call.u32(8)?;
+        let a9 = call.u32(9)?;
+        let a10 = call.u64(10)?;
+        let a11 = call.u64(11)?;
+        let a12 = call.u64(12)?;
+        let a13 = call.u64(13)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::d3d_compile2(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13)?;
         Ok(result.place(cpu))
     });
     for service in &SERVICES {

@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1217 |
+| Services with a declared ABI | 1224 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1202 |
-| Unique handler implementations | 1126 |
+| Generated adapters | 1209 |
+| Unique handler implementations | 1133 |
 | Implemented | 299 |
-| Partial | 912 |
-| Stub | 6 |
-| Conformance-tested through guest dispatch | 1217 |
+| Partial | 917 |
+| Stub | 8 |
+| Conformance-tested through guest dispatch | 1224 |
 | API-set aliases (not services) | 979 |
 | Independently accepted | 0 |
 
@@ -1236,3 +1236,10 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `mfplat.dll!MFCreateFile` | `(access: u32, open_mode: u32, flags: u32, path: ptr, stream: ptr) -> u32` | partial | E_NOTIMPL for unsupported modes or HRESULT for unavailable guest path |
 | `mfreadwrite.dll!MFCreateSourceReaderFromURL` | `(url: ptr, attributes: ptr, reader: ptr) -> u32` | partial | E_POINTER for missing arguments or HRESULT for unsupported media or guest path |
 | `mfreadwrite.dll!MFCreateSourceReaderFromByteStream` | `(stream: ptr, attributes: ptr, reader: ptr) -> u32` | partial | E_INVALIDARG for foreign or closed byte streams or HRESULT for unsupported media |
+| `d3dcompiler_47.dll!D3DCreateBlob` | `(size: u64, out: ptr) -> u32` | partial | E_POINTER or E_OUTOFMEMORY for invalid result or oversized allocation |
+| `d3dcompiler_47.dll!D3DReflect` | `(src: ptr, size: u64, iid: ptr, out: ptr) -> u32` | partial | HRESULT for malformed bytecode, unsupported interface or invalid pointers |
+| `d3dcompiler_47.dll!D3DGetBlobPart` | `(src: ptr, size: u64, part: u32, flags: u32, out: ptr) -> u32` | partial | E_INVALIDARG for unavailable or unsupported public parts, E_POINTER for invalid pointers |
+| `d3dcompiler_47.dll!D3DStripShader` | `(src: ptr, size: u64, flags: u32, out: ptr) -> u32` | partial | E_INVALIDARG for malformed bytecode or unknown flags, E_NOTIMPL for test-blob classification of unknown parts, E_POINTER for invalid pointers |
+| `d3dcompiler_47.dll!D3DDisassemble` | `(src: ptr, size: u64, flags: u32, comments: ptr, out: ptr) -> u32` | partial | HRESULT for malformed bytecode, unsupported flags or invalid pointers |
+| `d3dcompiler_47.dll!D3DCompile` | `(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, code: ptr, errors: ptr) -> u32` | stub | E_NOTIMPL with an optional error blob for unsupported HLSL compilation |
+| `d3dcompiler_47.dll!D3DCompile2` | `(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, secondary_flags: u32, secondary: ptr, secondary_size: u64, code: ptr, errors: ptr) -> u32` | stub | E_NOTIMPL with an optional error blob for unsupported HLSL compilation |
