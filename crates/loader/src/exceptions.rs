@@ -76,6 +76,12 @@ const CONTEXT_SIZE: u64 = 0x4D0;
 const CONTEXT_FULL: u32 = 0x0010_000B;
 const DISPATCHER_SIZE: u64 = 0x50;
 const RECORD_SIZE: u64 = 0x98;
+/// `raise_record_with_payload` stores its payload in the parameter slots after
+/// the first, so those fourteen slots must stay inside the record.
+const _: () = assert!(
+    0x28 + (EXCEPTION_MAXIMUM_PARAMETERS - 1) * 8 <= RECORD_SIZE,
+    "the exception payload must fit in the record's spare parameter slots"
+);
 /// Guest stack the dispatcher uses below its caller: the CONTEXT of the frame
 /// being looked at, a DISPATCHER_CONTEXT, the EXCEPTION_RECORD and, 16-byte
 /// aligned, the CONTEXT of the raise or fault itself.
@@ -998,6 +1004,20 @@ fn walk(
             }
             continue;
         }
+        if frame.rip == CALLBACK_RETURN {
+            // The raise unwound through the host service that called this
+            // guest callback. The callback's own frames are gone, but the
+            // service's guest caller is not: continue at the call's return
+            // address with the stack and nonvolatile registers it preserves.
+            // The frame stays until a handler is installed below it, which
+            // prunes it, and until then a later unwind pass sees the same
+            // boundary the search did.
+            if let Some(callback) = memory.callback_frames.get(&(teb, frame.get(Register::Rsp))) {
+                dispatch.next = callback.resume_context(teb);
+                dispatch.leaf = false;
+                continue;
+            }
+        }
         if end_of_stack(frame.rip) {
             if dispatch.unwind.is_some() {
                 return Err(ExitReason::InvalidUnwind);
@@ -1381,6 +1401,56 @@ pub(crate) fn raise_record(
         return Err(ExitReason::InvalidUnwind);
     }
     let (origin, scratch) = caller(cpu, memory)?;
+    raise_prepared(code, flags, parameters, None, origin, scratch, cpu, memory)
+}
+
+/// Raise an exception whose only parameter points at `payload`, which is
+/// copied into the fourteen parameter slots the record itself leaves unused.
+///
+/// The payload therefore lives exactly as long as the exception and needs no
+/// guest allocation. A handler that reads `ExceptionInformation[0]` sees it as
+/// Microsoft documents for the delay-load exception: a pointer to the
+/// `DelayLoadInfo` structure. The unused slots are not reachable through the
+/// record's declared parameter count of one, and nothing in the dispatcher
+/// writes them while the exception is being handled.
+pub(crate) fn raise_record_with_payload(
+    code: u32,
+    flags: u32,
+    payload: &[u8],
+    cpu: &mut CpuState,
+    memory: &mut GuestMemory,
+) -> Result<(), ExitReason> {
+    let available = (EXCEPTION_MAXIMUM_PARAMETERS - 1) * 8;
+    if payload.is_empty() || payload.len() as u64 > available {
+        return Err(ExitReason::InvalidUnwind);
+    }
+    let (origin, scratch) = caller(cpu, memory)?;
+    let pointer = scratch + RECORD_AT + 0x28;
+    raise_prepared(
+        code,
+        flags,
+        &[pointer],
+        Some(payload),
+        origin,
+        scratch,
+        cpu,
+        memory,
+    )
+}
+
+/// Write the record and start the search. `payload`, when present, occupies
+/// the parameter slots after the ones `parameters` fills.
+#[allow(clippy::too_many_arguments)]
+fn raise_prepared(
+    code: u32,
+    flags: u32,
+    parameters: &[u64],
+    payload: Option<&[u8]>,
+    origin: CpuState,
+    scratch: u64,
+    cpu: &mut CpuState,
+    memory: &mut GuestMemory,
+) -> Result<(), ExitReason> {
     let record = scratch + RECORD_AT;
     memory
         .write_bytes(record, &[0; RECORD_SIZE as usize])
@@ -1400,6 +1470,9 @@ pub(crate) fn raise_record(
         memory
             .write_u64(record + 0x20 + index as u64 * 8, value)
             .map_err(fault)?;
+    }
+    if let Some(payload) = payload {
+        memory.write_bytes(record + 0x28, payload).map_err(fault)?;
     }
     write_context(memory, scratch + EXCEPTION_CONTEXT_AT, &origin)?;
     let mut dispatch = Dispatch::search(origin, scratch, false);
