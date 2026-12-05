@@ -10,7 +10,9 @@ use xenora_loader::cpu::ExitReason;
 use xenora_loader::imports::ImportRegistry;
 use xenora_loader::probe::{ProbeConfig, probe_pe_bytes};
 use xenora_loader::services::{MockClock, ServicesState, register_standard_services};
-use xenora_loader::startup::{StartupLayout, run_synthetic_startup_scheduled};
+use xenora_loader::startup::{
+    StartupLayout, run_synthetic_startup_scheduled, run_synthetic_startup_scheduled_parallel,
+};
 
 const LAYOUT: StartupLayout = StartupLayout {
     image_base: 0x1_4000_0000,
@@ -59,20 +61,37 @@ fn assert_locked_position_cas_encodings(bytes: &[u8]) {
     );
 }
 
-fn run(bytes: &[u8], quantum: usize) -> (ExitReason, usize, usize) {
+fn run(
+    bytes: &[u8],
+    quantum: usize,
+    parallel_workers: Option<usize>,
+) -> (ExitReason, usize, usize) {
     let clock = Arc::new(MockClock::new(0));
     let state = Arc::new(ServicesState::new(clock));
     let mut imports = ImportRegistry::new();
     register_standard_services(&mut imports, Arc::clone(&state));
-    let result = run_synthetic_startup_scheduled(
-        bytes,
-        LAYOUT,
-        imports,
-        Arc::clone(&state),
-        30_000_000,
-        quantum,
-        |_| {},
-    )
+    let result = if let Some(workers) = parallel_workers {
+        run_synthetic_startup_scheduled_parallel(
+            bytes,
+            LAYOUT,
+            imports,
+            Arc::clone(&state),
+            30000000,
+            quantum,
+            workers,
+            |_| {},
+        )
+    } else {
+        run_synthetic_startup_scheduled(
+            bytes,
+            LAYOUT,
+            imports,
+            Arc::clone(&state),
+            30000000,
+            quantum,
+            |_| {},
+        )
+    }
     .expect("start the MPMC ring guest");
     (
         result.execution.exit_reason,
@@ -88,7 +107,7 @@ fn compiled_mpmc_ring_guest_completes_at_scheduler_quantum_boundaries() {
     assert_eq!(report.import_error, None);
     assert_locked_position_cas_encodings(&bytes);
     for quantum in [1, 64, 1024] {
-        let (exit, instructions, handles) = run(&bytes, quantum);
+        let (exit, instructions, handles) = run(&bytes, quantum, None);
         assert_eq!(
             (exit, handles),
             (ExitReason::ProcessExit(0), 0),
@@ -96,5 +115,19 @@ fn compiled_mpmc_ring_guest_completes_at_scheduler_quantum_boundaries() {
         );
         assert!(instructions < 30_000_000, "quantum {quantum}");
         println!("quantum {quantum}: {instructions} guest instructions");
+    }
+}
+
+#[test]
+fn parallel_workers_complete_the_same_mpmc_ring_witness() {
+    let bytes = fixture();
+    for workers in [2, 4] {
+        let (exit, instructions, handles) = run(&bytes, 64, Some(workers));
+        assert_eq!(
+            (exit, handles),
+            (ExitReason::ProcessExit(0), 0),
+            "parallel workers {workers}; {instructions} guest instructions"
+        );
+        assert!(instructions < 30000000, "parallel workers {workers}");
     }
 }

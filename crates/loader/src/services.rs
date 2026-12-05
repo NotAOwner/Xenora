@@ -195,6 +195,14 @@ pub trait Clock: Send + Sync {
             intervals.saturating_mul(100),
         ));
     }
+
+    /// Advance deterministic time by host-elapsed intervals in opt-in parallel
+    /// execution. Clocks whose performance count already tracks host time
+    /// override this as a no-op; deterministic test clocks normally advance by
+    /// the same amount through their `sleep` implementation.
+    fn advance_parallel(&self, intervals: u64) {
+        self.sleep(intervals);
+    }
 }
 
 /// Deterministic test clock.
@@ -246,6 +254,10 @@ impl Clock for MockClock {
 pub struct SystemClock;
 
 impl Clock for SystemClock {
+    fn advance_parallel(&self, _intervals: u64) {
+        // SystemClock::performance_count already tracks host elapsed time.
+    }
+
     fn now_filetime(&self) -> u64 {
         // Windows FILETIME epoch is 1601-01-01 00:00:00 UTC.
         // Unix epoch is 1970-01-01 00:00:00 UTC (difference = 11,644,473,600 seconds).

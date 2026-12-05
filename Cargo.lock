@@ -627,6 +627,7 @@ dependencies = [
  "xenora-audio",
  "xenora-frame",
  "xenora-metal",
+ "xenora-ref",
  "xenora-shader",
  "xenora-texture",
  "xenora-xaudio2",

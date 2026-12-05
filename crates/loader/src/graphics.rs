@@ -132,6 +132,9 @@ pub enum GraphicsError {
     InvalidScissorRect,
     Memory(MemoryError),
     DeviceCreationFailure(String),
+    /// A translated RDNA2 shader pair failed validation or compilation while
+    /// creating a graphics pipeline state.
+    ShaderCompilation(String),
     BackendError(String),
     NativeMetalRequired,
     /// An index buffer format other than DXGI `R16_UINT` (57) or `R32_UINT` (42).
@@ -178,6 +181,12 @@ impl std::fmt::Display for GraphicsError {
             Self::InvalidScissorRect => write!(f, "invalid scissor rectangle bounds"),
             Self::Memory(e) => write!(f, "guest memory error: {e}"),
             Self::DeviceCreationFailure(msg) => write!(f, "device creation failure: {msg}"),
+            Self::ShaderCompilation(msg) => {
+                write!(
+                    f,
+                    "translated shader validation or compilation failed: {msg}"
+                )
+            }
             Self::BackendError(msg) => write!(f, "metal backend error: {msg}"),
             Self::NativeMetalRequired => write!(
                 f,
@@ -232,6 +241,8 @@ pub struct GraphicsResource {
     /// The texel format of a `Texture2D` that a shader resource view may
     /// read; `None` for buffers and textures without a supported format.
     pub texture_format: Option<TextureFormat>,
+    /// Whether this is a bounded `D32_FLOAT` depth/stencil resource.
+    pub depth_stencil: bool,
 }
 
 /// Index size of an index buffer view, as `D3D12_INDEX_BUFFER_VIEW::Format`.
@@ -263,7 +274,7 @@ impl IndexFormat {
 /// Descriptors one shader-visible heap may hold.
 pub const MAX_DESCRIPTORS_PER_HEAP: u32 = 64;
 /// Largest width and height of a texture that a shader resource view reads.
-pub const MAX_TEXTURE_DIMENSION: u32 = 64;
+pub const MAX_TEXTURE_DIMENSION: u32 = 512;
 /// Most mip levels a committed 2D texture may have.
 pub const MAX_TEXTURE_MIP_LEVELS: u32 = 8;
 /// `GetDescriptorHandleIncrementSize` for both supported heap types. Guests
@@ -297,7 +308,7 @@ pub const D3D12_TEXTURE_ADDRESS_MODE_BORDER: u32 = 4;
 pub const D3D12_TEXTURE_ADDRESS_MODE_MIRROR_ONCE: u32 = 5;
 
 /// Largest image the software reference draws for a textured draw.
-pub const MAX_SOFTWARE_TEXTURED_PIXELS: usize = 4096;
+pub const MAX_SOFTWARE_TEXTURED_PIXELS: usize = 512 * 512;
 
 /// Largest magnitude a scaled texture coordinate may reach before the
 /// software reference converts it to an integer texel index. It is the
@@ -599,6 +610,8 @@ struct RootSignature {
     model: Rts0RootSignature,
     srv: RequiredTableBinding,
     sampler: RequiredTableBinding,
+    /// Root parameter index of the optional direct CBV binding for b0.
+    cbv_parameter: Option<usize>,
 }
 
 impl RootSignature {
@@ -657,8 +670,9 @@ impl RootSignature {
 
     /// Admit a validated RTS0 layout to the current bounded runtime. Tables
     /// may contain multiple SRV or sampler descriptors and additional unused
-    /// tables, but CBV/UAV ranges, root constants and root descriptors remain
-    /// explicit errors because no executable shader binding consumes them yet.
+    /// tables and one direct root CBV descriptor for b0, but CBV/UAV ranges, root
+    /// constants and other root descriptors remain explicit errors because no
+    /// executable shader binding consumes them yet.
     fn from_model(device: GraphicsHandle, model: Rts0RootSignature) -> Result<Self, GraphicsError> {
         model
             .validate()
@@ -668,10 +682,24 @@ impl RootSignature {
         }
         let mut srv = None;
         let mut sampler = None;
+        let mut cbv_parameter = None;
         for (parameter, parameter_desc) in model.parameters.iter().enumerate() {
+            if let Binding::Descriptor {
+                kind: 2,
+                register: 0,
+                space: 0,
+                flags: 0,
+            } = parameter_desc.binding
+                && matches!(parameter_desc.visibility, 0 | 1)
+            {
+                if cbv_parameter.replace(parameter).is_some() {
+                    return Err(GraphicsError::Unsupported("ambiguous root b0 CBV binding"));
+                }
+                continue;
+            }
             let Binding::Table(ranges) = &parameter_desc.binding else {
                 return Err(GraphicsError::Unsupported(
-                    "root constants or root descriptors",
+                    "root constants or unsupported root descriptors",
                 ));
             };
             let offsets = Self::table_offsets(ranges)?;
@@ -708,6 +736,7 @@ impl RootSignature {
                 model,
                 srv,
                 sampler,
+                cbv_parameter,
             }),
             _ => Err(GraphicsError::Unsupported(
                 "root signature without both an SRV and a sampler table",
@@ -721,9 +750,24 @@ impl RootSignature {
         }
         let mut parameters = Vec::with_capacity(desc.parameters.len());
         for parameter in &desc.parameters {
+            if matches!(parameter, RootParameter::Cbv { .. }) {
+                parameters.push(Rts0Parameter {
+                    visibility: RootSignature::visibility_code(match parameter {
+                        RootParameter::Cbv { visibility } => *visibility,
+                        _ => unreachable!(),
+                    }),
+                    binding: Binding::Descriptor {
+                        kind: 2,
+                        register: 0,
+                        space: 0,
+                        flags: 0,
+                    },
+                });
+                continue;
+            }
             let RootParameter::DescriptorTable { ranges, visibility } = parameter else {
                 return Err(GraphicsError::Unsupported(
-                    "root constants or root descriptors",
+                    "root constants or unsupported root descriptors",
                 ));
             };
             let ranges = ranges
@@ -780,6 +824,7 @@ struct TableBindings {
     srv_heap: Option<u32>,
     sampler_heap: Option<u32>,
     tables: [Option<GpuDescriptorHandle>; 64],
+    root_cbvs: [Option<u64>; 64],
 }
 
 impl Default for TableBindings {
@@ -789,6 +834,7 @@ impl Default for TableBindings {
             srv_heap: None,
             sampler_heap: None,
             tables: [None; 64],
+            root_cbvs: [None; 64],
         }
     }
 }
@@ -796,6 +842,7 @@ impl Default for TableBindings {
 impl TableBindings {
     fn clear_tables(&mut self) {
         self.tables = [None; 64];
+        self.root_cbvs = [None; 64];
     }
 }
 
@@ -842,6 +889,43 @@ pub type TexturedBackendRenderer<'a> =
 /// Shared thread-safe textured backend renderer instance.
 pub type SharedTexturedBackendRenderer =
     Arc<dyn Fn(&TexturedDraw<'_>) -> Result<Vec<u8>, GraphicsError> + Send + Sync>;
+
+/// A compiled translated graphics pipeline state object.
+pub struct GraphicsPipelineState {
+    /// The device that created this pipeline.
+    device: GraphicsHandle,
+    root_signature: GraphicsHandle,
+    vertex_shader: Vec<u8>,
+    pixel_shader: Vec<u8>,
+    compiled: xenora_shader::CompiledShader,
+}
+
+/// Backend input for one complete translated indexed draw.
+pub struct TranslatedDraw<'a> {
+    pub msl: &'a str,
+    pub extent: [usize; 2],
+    pub clear_color: [u8; 4],
+    pub positions: &'a [[f32; 4]],
+    pub attributes: &'a [[f32; 4]],
+    pub indices16: Option<&'a [u16]>,
+    pub indices32: Option<&'a [u32]>,
+    pub start_index: usize,
+    pub index_count: usize,
+    pub base_vertex: i32,
+    pub texture: Option<TextureView<'a>>,
+    pub constant_buffer: Option<&'a [u8]>,
+    pub depth: Option<(f32, bool, bool)>,
+}
+
+/// Exact output of one translated indexed backend draw.
+pub struct TranslatedDrawOutput {
+    pub color: Vec<u8>,
+    pub depth: Option<Vec<f32>>,
+}
+
+/// Shared backend for a complete translated indexed draw.
+pub type SharedTranslatedBackend =
+    Arc<dyn Fn(&TranslatedDraw<'_>) -> Result<TranslatedDrawOutput, GraphicsError> + Send + Sync>;
 
 /// Primitive Draw Command recorded in a Command List.
 #[derive(Clone, Debug)]
@@ -907,6 +991,28 @@ pub enum GraphicsCommand {
         start_index_location: u32,
         base_vertex_location: i32,
         start_instance_location: u32,
+    },
+    SetPipelineState {
+        pipeline: GraphicsHandle,
+    },
+    /// `SetGraphicsRootConstantBufferView` for a direct root CBV.
+    SetGraphicsRootConstantBufferView {
+        root_parameter_index: u32,
+        address: u64,
+    },
+    /// Bind a depth/stencil resource; `None` unbinds it.
+    SetDepthStencilTarget {
+        target: Option<GraphicsHandle>,
+    },
+    /// `ClearDepthStencilView` for the bounded D32 depth subset.
+    ClearDepthStencil {
+        target: GraphicsHandle,
+        depth: f32,
+    },
+    /// Depth compare enabled flag and write enable in the translated subset.
+    SetDepthStencilState {
+        test: bool,
+        write: bool,
     },
     /// `SetDescriptorHeaps`: at most one heap of each type.
     SetDescriptorHeaps {
@@ -1019,11 +1125,13 @@ pub struct GraphicsContext {
     /// Descriptor heaps by handle ID, which descriptor handles encode.
     descriptor_heaps: HashMap<u32, DescriptorHeap>,
     root_signatures: HashMap<GraphicsHandle, RootSignature>,
+    pipelines: HashMap<GraphicsHandle, GraphicsPipelineState>,
     pub last_presentation: Arc<Mutex<FramePresentation>>,
     /// Optional active backend renderer (e.g. Native Metal).
     backend: Option<SharedBackendRenderer>,
     /// Optional backend renderer for textured draws.
     textured_backend: Option<SharedTexturedBackendRenderer>,
+    translated_backend: Option<SharedTranslatedBackend>,
     backend_id: GraphicsBackendId,
     /// The objects of the frame pipeline, which share devices and queues.
     frame: frame::FrameState,
@@ -1048,9 +1156,11 @@ impl GraphicsContext {
             resources: HashMap::new(),
             descriptor_heaps: HashMap::new(),
             root_signatures: HashMap::new(),
+            pipelines: HashMap::new(),
             last_presentation: Arc::new(Mutex::new(FramePresentation::default())),
             backend: None,
             textured_backend: None,
+            translated_backend: None,
             backend_id: GraphicsBackendId::SoftwareReference,
             frame: frame::FrameState::default(),
         }
@@ -1093,6 +1203,18 @@ impl GraphicsContext {
         F: Fn(&TexturedDraw<'_>) -> Result<Vec<u8>, GraphicsError> + Send + Sync + 'static,
     {
         self.textured_backend = Some(Arc::new(renderer));
+        self.backend_id = GraphicsBackendId::MetalNative;
+    }
+
+    /// Install a native adapter for complete translated indexed draws.
+    pub fn set_metal_translated_backend<F>(&mut self, renderer: F)
+    where
+        F: Fn(&TranslatedDraw<'_>) -> Result<TranslatedDrawOutput, GraphicsError>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.translated_backend = Some(Arc::new(renderer));
         self.backend_id = GraphicsBackendId::MetalNative;
     }
 
@@ -1461,9 +1583,219 @@ impl GraphicsContext {
                 guest_backing_addr: guest_addr,
                 data: vec![0u8; size],
                 texture_format,
+                depth_stencil: false,
             },
         );
         Ok(handle)
+    }
+
+    /// Create a bounded `D32_FLOAT` depth/stencil resource.
+    pub fn create_depth_stencil(
+        &mut self,
+        device: GraphicsHandle,
+        width: u32,
+        height: u32,
+    ) -> Result<GraphicsHandle, GraphicsError> {
+        if !(1..=MAX_TEXTURE_DIMENSION).contains(&width)
+            || !(1..=MAX_TEXTURE_DIMENSION).contains(&height)
+        {
+            return Err(GraphicsError::InvalidDescriptor);
+        }
+        let desc = ResourceDesc {
+            dimension: ResourceDimension::Texture2D,
+            width: u64::from(width),
+            height,
+            depth_or_array_size: 1,
+            mip_levels: 1,
+            format_rgba8: false,
+        };
+        let handle =
+            self.create_committed_resource(device, desc, ResourceStates::DEPTH_WRITE, None)?;
+        let resource = self
+            .resources
+            .get_mut(&handle)
+            .ok_or(GraphicsError::InvalidResourceHandle)?;
+        resource.depth_stencil = true;
+        for word in resource.data.as_chunks_mut::<4>().0 {
+            word.copy_from_slice(&1.0f32.to_le_bytes());
+        }
+        Ok(handle)
+    }
+
+    /// Create a graphics pipeline state from RDNA2 vertex and pixel shader
+    /// binaries. Compilation and verification happen here, never lazily at
+    /// draw time, so a rejected shader produces the creation error.
+    pub fn create_graphics_pipeline_state(
+        &mut self,
+        device: GraphicsHandle,
+        root_signature: GraphicsHandle,
+        vertex_shader: &[u8],
+        pixel_shader: &[u8],
+    ) -> Result<GraphicsHandle, GraphicsError> {
+        if !self.devices.contains_key(&device) {
+            return Err(GraphicsError::InvalidDeviceHandle);
+        }
+        let signature = self
+            .root_signatures
+            .get(&root_signature)
+            .ok_or(GraphicsError::InvalidDescriptor)?;
+        if signature.device != device {
+            return Err(GraphicsError::Unsupported(
+                "pipeline root signature belongs to another device",
+            ));
+        }
+        let compiled = xenora_shader::compile_graphics(
+            xenora_shader::Architecture::Gfx1030,
+            vertex_shader,
+            pixel_shader,
+        )
+        .map_err(|error| GraphicsError::ShaderCompilation(error.to_string()))?;
+        let handle = self.allocate_handle();
+        self.pipelines.insert(
+            handle,
+            GraphicsPipelineState {
+                device,
+                root_signature,
+                vertex_shader: vertex_shader.to_vec(),
+                pixel_shader: pixel_shader.to_vec(),
+                compiled,
+            },
+        );
+        Ok(handle)
+    }
+
+    /// Record a translated graphics pipeline binding.
+    pub fn cmd_set_pipeline_state(
+        &mut self,
+        list: GraphicsHandle,
+        pipeline: GraphicsHandle,
+    ) -> Result<(), GraphicsError> {
+        let cmd_list = self
+            .command_lists
+            .get_mut(&list)
+            .ok_or(GraphicsError::InvalidCommandListHandle)?;
+        if !cmd_list.is_recording {
+            return Err(GraphicsError::CommandListNotRecording);
+        }
+        let state = self
+            .pipelines
+            .get(&pipeline)
+            .ok_or(GraphicsError::InvalidDescriptor)?;
+        if state.device != cmd_list.device {
+            return Err(GraphicsError::Unsupported(
+                "pipeline state belongs to another device",
+            ));
+        }
+        cmd_list
+            .commands
+            .push(GraphicsCommand::SetPipelineState { pipeline });
+        Ok(())
+    }
+
+    /// Record a direct root constant-buffer-view binding. The address must
+    /// be 256-byte aligned; draw execution reads only the byte extent proven
+    /// by shader compilation, rounded to the required 256-byte binding size.
+    pub fn cmd_set_graphics_root_constant_buffer_view(
+        &mut self,
+        list: GraphicsHandle,
+        root_parameter_index: u32,
+        address: u64,
+    ) -> Result<(), GraphicsError> {
+        let cmd_list = self
+            .command_lists
+            .get_mut(&list)
+            .ok_or(GraphicsError::InvalidCommandListHandle)?;
+        if !cmd_list.is_recording {
+            return Err(GraphicsError::CommandListNotRecording);
+        }
+        if root_parameter_index >= 64 || address == 0 || !address.is_multiple_of(256) {
+            return Err(GraphicsError::InvalidDescriptor);
+        }
+        cmd_list
+            .commands
+            .push(GraphicsCommand::SetGraphicsRootConstantBufferView {
+                root_parameter_index,
+                address,
+            });
+        Ok(())
+    }
+
+    /// Record a depth/stencil target binding in the translated path.
+    pub fn cmd_set_depth_stencil_target(
+        &mut self,
+        list: GraphicsHandle,
+        target: Option<GraphicsHandle>,
+    ) -> Result<(), GraphicsError> {
+        let cmd_list = self
+            .command_lists
+            .get_mut(&list)
+            .ok_or(GraphicsError::InvalidCommandListHandle)?;
+        if !cmd_list.is_recording {
+            return Err(GraphicsError::CommandListNotRecording);
+        }
+        if let Some(handle) = target {
+            let resource = self
+                .resources
+                .get(&handle)
+                .ok_or(GraphicsError::InvalidResourceHandle)?;
+            if !resource.depth_stencil || resource.device != cmd_list.device {
+                return Err(GraphicsError::InvalidDescriptor);
+            }
+        }
+        cmd_list
+            .commands
+            .push(GraphicsCommand::SetDepthStencilTarget { target });
+        Ok(())
+    }
+
+    /// Record a `D32_FLOAT` depth clear.
+    pub fn cmd_clear_depth_stencil(
+        &mut self,
+        list: GraphicsHandle,
+        target: GraphicsHandle,
+        depth: f32,
+    ) -> Result<(), GraphicsError> {
+        let cmd_list = self
+            .command_lists
+            .get_mut(&list)
+            .ok_or(GraphicsError::InvalidCommandListHandle)?;
+        if !cmd_list.is_recording {
+            return Err(GraphicsError::CommandListNotRecording);
+        }
+        let resource = self
+            .resources
+            .get(&target)
+            .ok_or(GraphicsError::InvalidResourceHandle)?;
+        if !resource.depth_stencil
+            || resource.device != cmd_list.device
+            || !(0.0..=1.0).contains(&depth)
+        {
+            return Err(GraphicsError::InvalidDescriptor);
+        }
+        cmd_list
+            .commands
+            .push(GraphicsCommand::ClearDepthStencil { target, depth });
+        Ok(())
+    }
+
+    /// Record the bounded depth test/write state used by translated draws.
+    pub fn cmd_set_depth_stencil_state(
+        &mut self,
+        list: GraphicsHandle,
+        test: bool,
+        write: bool,
+    ) -> Result<(), GraphicsError> {
+        let cmd_list = self
+            .command_lists
+            .get_mut(&list)
+            .ok_or(GraphicsError::InvalidCommandListHandle)?;
+        if !cmd_list.is_recording {
+            return Err(GraphicsError::CommandListNotRecording);
+        }
+        cmd_list
+            .commands
+            .push(GraphicsCommand::SetDepthStencilState { test, write });
+        Ok(())
     }
 
     /// Record resource barrier in command list.
@@ -2004,6 +2336,7 @@ impl GraphicsContext {
                 guest_backing_addr: guest_addr,
                 data: vec![0; format.level_offset(width, height, mip_levels)],
                 texture_format: Some(format),
+                depth_stencil: false,
             },
         );
         Ok(handle)
@@ -2224,8 +2557,9 @@ impl GraphicsContext {
     /// The current executable shader ABI still requires pixel-visible `t0`
     /// and `s0`, but descriptor tables may contain bounded multi-descriptor
     /// SRV or sampler ranges and additional unused tables. Unsupported root
-    /// constants, root descriptors, CBV/UAV ranges, static samplers and root
-    /// flags fail rather than being ignored.
+    /// constants, root descriptors other than one direct vertex-or-all-visible b0
+    /// CBV, CBV/UAV ranges, static samplers and root flags fail rather than
+    /// being ignored.
     pub fn create_root_signature_rts0(
         &mut self,
         device: GraphicsHandle,
@@ -2603,6 +2937,12 @@ impl GraphicsContext {
         let mut pending_clear = false;
         let mut draw_count = 0usize;
         let mut bindings = TableBindings::default();
+        let mut pipeline_state: Option<GraphicsHandle> = None;
+        let mut depth_target: Option<GraphicsHandle> = None;
+        let mut depth_clear = 1.0f32;
+        let mut depth_test = true;
+        let mut depth_write = true;
+        let mut translated_draws = 0usize;
 
         // A draw renders one triangle into a fresh backend image. Compose only
         // its covered pixels into the bound target so earlier draws survive;
@@ -2827,6 +3167,62 @@ impl GraphicsContext {
                     offset,
                     format,
                 } => index_buffer = Some((*resource, *offset, *format)),
+                GraphicsCommand::SetPipelineState { pipeline } => {
+                    let state = self
+                        .pipelines
+                        .get(pipeline)
+                        .ok_or(GraphicsError::InvalidDescriptor)?;
+                    if state.device != cmd_list.device {
+                        return Err(GraphicsError::Unsupported(
+                            "pipeline state belongs to another device",
+                        ));
+                    }
+                    pipeline_state = Some(*pipeline);
+                }
+                GraphicsCommand::SetGraphicsRootConstantBufferView {
+                    root_parameter_index,
+                    address,
+                } => {
+                    let (_, layout) = bindings
+                        .root_signature
+                        .as_ref()
+                        .ok_or(GraphicsError::InvalidDescriptor)?;
+                    if layout.cbv_parameter != Some(*root_parameter_index as usize)
+                        || !address.is_multiple_of(256)
+                    {
+                        return Err(GraphicsError::InvalidDescriptor);
+                    }
+                    bindings.root_cbvs[*root_parameter_index as usize] = Some(*address);
+                }
+                GraphicsCommand::SetDepthStencilTarget { target } => {
+                    if let Some(handle) = target {
+                        let resource = self
+                            .resources
+                            .get(handle)
+                            .ok_or(GraphicsError::InvalidResourceHandle)?;
+                        if !resource.depth_stencil || resource.device != cmd_list.device {
+                            return Err(GraphicsError::InvalidDescriptor);
+                        }
+                    }
+                    depth_target = *target;
+                }
+                GraphicsCommand::ClearDepthStencil { target, depth } => {
+                    let resource = self
+                        .resources
+                        .get_mut(target)
+                        .ok_or(GraphicsError::InvalidResourceHandle)?;
+                    if !resource.depth_stencil || !(0.0..=1.0).contains(depth) {
+                        return Err(GraphicsError::InvalidDescriptor);
+                    }
+                    for word in resource.data.as_chunks_mut::<4>().0 {
+                        word.copy_from_slice(&depth.to_le_bytes());
+                    }
+                    depth_clear = *depth;
+                }
+                GraphicsCommand::SetDepthStencilState { test, write } => {
+                    depth_test = *test;
+                    depth_write = *write;
+                }
                 GraphicsCommand::SetDescriptorHeaps { heaps } => {
                     let (mut srv_heap, mut sampler_heap) = (None, None);
                     for &heap in heaps {
@@ -2921,6 +3317,99 @@ impl GraphicsContext {
                     // and a trailing partial triangle is discarded. Fewer
                     // than three indices, or no instance, draws nothing.
                     if *index_count_per_instance < 3 || *instance_count == 0 {
+                        continue;
+                    }
+                    if let Some(pipeline_handle) = pipeline_state {
+                        if scissor.is_some() {
+                            return Err(GraphicsError::Unsupported(
+                                "scissor rectangles in the translated indexed path",
+                            ));
+                        }
+                        if *instance_count != 1 || *start_instance_location != 0 {
+                            return Err(GraphicsError::Unsupported(
+                                "translated indexed draw other than one instance",
+                            ));
+                        }
+                        let target = target_handle.ok_or(GraphicsError::InvalidDescriptor)?;
+                        let index_count = (*index_count_per_instance as usize) / 3 * 3;
+                        if translated_draws != 0 {
+                            return Err(GraphicsError::Unsupported(
+                                "more than one translated draw in a command list",
+                            ));
+                        }
+                        let output = self.execute_translated_indexed_draw(
+                            memory,
+                            &bindings,
+                            pipeline_handle,
+                            (
+                                vertex_resource.ok_or(GraphicsError::InvalidResourceHandle)?,
+                                vertex_offset,
+                                vertex_stride,
+                            ),
+                            (
+                                index_buffer.ok_or(GraphicsError::InvalidResourceHandle)?.0,
+                                index_buffer.ok_or(GraphicsError::InvalidResourceHandle)?.1,
+                                index_buffer.ok_or(GraphicsError::InvalidResourceHandle)?.2,
+                            ),
+                            *start_index_location as usize,
+                            index_count,
+                            *base_vertex_location,
+                            viewport,
+                            clear_color,
+                            depth_target
+                                .map(|handle| (handle, depth_clear, depth_test, depth_write)),
+                            backend_id,
+                        )?;
+                        let expected_len = viewport
+                            .0
+                            .checked_mul(viewport.1)
+                            .and_then(|pixels| pixels.checked_mul(4))
+                            .ok_or(GraphicsError::InvalidViewport)?;
+                        if output.color.len() != expected_len {
+                            return Err(GraphicsError::BackendError(
+                                "translated backend returned a frame with the wrong extent".into(),
+                            ));
+                        }
+                        let target_resource = self
+                            .resources
+                            .get_mut(&target)
+                            .ok_or(GraphicsError::InvalidResourceHandle)?;
+                        if target_resource.texture_format != Some(TextureFormat::Rgba8Unorm)
+                            || target_resource.desc.width != viewport.0 as u64
+                            || target_resource.desc.height != viewport.1 as u32
+                        {
+                            return Err(GraphicsError::InvalidDescriptor);
+                        }
+                        target_resource.data[..expected_len].copy_from_slice(&output.color);
+                        if let (Some((depth_handle, _, _, _)), Some(depth)) = (
+                            depth_target
+                                .map(|handle| (handle, depth_clear, depth_test, depth_write)),
+                            output.depth,
+                        ) {
+                            let depth_resource = self
+                                .resources
+                                .get_mut(&depth_handle)
+                                .ok_or(GraphicsError::InvalidResourceHandle)?;
+                            if depth.len() != viewport.0 * viewport.1 {
+                                return Err(GraphicsError::BackendError(
+                                    "translated backend returned depth with the wrong extent"
+                                        .into(),
+                                ));
+                            }
+                            for (bytes, value) in depth_resource
+                                .data
+                                .as_chunks_mut::<4>()
+                                .0
+                                .iter_mut()
+                                .zip(depth)
+                            {
+                                bytes.copy_from_slice(&value.to_le_bytes());
+                            }
+                        }
+                        translated_draws += 1;
+                        rendered_output = Some((viewport, output.color));
+                        pending_clear = false;
+                        draw_count += 1;
                         continue;
                     }
                     let (index_handle, index_offset, format) =
@@ -3409,6 +3898,310 @@ impl GraphicsContext {
         }
 
         Ok((positions, texcoords))
+    }
+
+    /// Execute one complete indexed draw through a compiled translated
+    /// pipeline. Unlike the legacy flat/textured path, all triangles are
+    /// rendered by one backend call so depth is persistent across the draw.
+    #[allow(clippy::too_many_arguments)]
+    fn execute_translated_indexed_draw(
+        &self,
+        memory: &GuestMemory,
+        bindings: &TableBindings,
+        pipeline_handle: GraphicsHandle,
+        vertex_view: (GraphicsHandle, usize, usize),
+        index_view: (GraphicsHandle, usize, IndexFormat),
+        start_index: usize,
+        index_count: usize,
+        base_vertex: i32,
+        viewport: (usize, usize),
+        clear_color: [u8; 4],
+        depth: Option<(GraphicsHandle, f32, bool, bool)>,
+        backend_id: GraphicsBackendId,
+    ) -> Result<TranslatedDrawOutput, GraphicsError> {
+        let pipeline = self
+            .pipelines
+            .get(&pipeline_handle)
+            .ok_or(GraphicsError::InvalidDescriptor)?;
+        let (bound_signature_handle, signature) = bindings
+            .root_signature
+            .as_ref()
+            .ok_or(GraphicsError::InvalidDescriptor)?;
+        if *bound_signature_handle != pipeline.root_signature {
+            return Err(GraphicsError::InvalidDescriptor);
+        }
+        if signature.cbv_parameter.is_none()
+            && pipeline.compiled.graphics_constant_buffer_bytes[0] != 0
+        {
+            return Err(GraphicsError::Unsupported(
+                "translated shader requires a root b0 CBV binding",
+            ));
+        }
+        if pipeline.compiled.graphics_constant_buffer_bytes[1..]
+            .iter()
+            .any(|required| *required != 0)
+        {
+            return Err(GraphicsError::Unsupported(
+                "translated constant-buffer slots b1-b3 in the guest path",
+            ));
+        }
+
+        let srv = self.resolve_table(bindings, signature.srv, bindings.srv_heap)?;
+        let sampler = self.resolve_table(bindings, signature.sampler, bindings.sampler_heap)?;
+        let (
+            Descriptor::Srv {
+                resource: texture_handle,
+                format,
+                level,
+            },
+            Descriptor::Sampler(sampler_desc),
+        ) = (srv, sampler)
+        else {
+            return Err(GraphicsError::InvalidDescriptor);
+        };
+        if format != TextureFormat::Rgba8Unorm
+            || level != 0
+            || sampler_desc != SamplerDesc::point_clamp()
+        {
+            return Err(GraphicsError::Unsupported(
+                "translated texture binding other than level-zero RGBA8 with point/clamp",
+            ));
+        }
+        let texture_resource = self
+            .resources
+            .get(&texture_handle)
+            .ok_or(GraphicsError::InvalidResourceHandle)?;
+        let texture_width = texture_resource.desc.width as usize;
+        let texture_height = texture_resource.desc.height as usize;
+        let mut texture_bytes = vec![0; texture_width * texture_height * 4];
+        Self::read_resource(texture_resource, memory, 0, &mut texture_bytes)?;
+
+        let (vertex_handle, vertex_offset, vertex_stride) = vertex_view;
+        let (index_handle, index_offset, index_format) = index_view;
+        let vertex_resource = self
+            .resources
+            .get(&vertex_handle)
+            .ok_or(GraphicsError::InvalidResourceHandle)?;
+        let index_resource = self
+            .resources
+            .get(&index_handle)
+            .ok_or(GraphicsError::InvalidResourceHandle)?;
+        if vertex_stride < 32 || index_count == 0 || !index_count.is_multiple_of(3) {
+            return Err(GraphicsError::InvalidDescriptor);
+        }
+        let index_end = start_index
+            .checked_add(index_count)
+            .ok_or(GraphicsError::IndexOutOfRange)?;
+        if index_end > 4096 {
+            return Err(GraphicsError::IndexOutOfRange);
+        }
+        let index_size = index_format.size();
+        let mut raw_indices = vec![0; index_end * index_size];
+        for position in start_index..index_end {
+            let at = index_offset
+                .checked_add(position * index_size)
+                .ok_or(GraphicsError::IndexOutOfRange)?;
+            Self::read_resource(
+                index_resource,
+                memory,
+                at,
+                &mut raw_indices[position * index_size..(position + 1) * index_size],
+            )?;
+        }
+        let decode_index = |position: usize| -> Result<u32, GraphicsError> {
+            let bytes = &raw_indices[position * index_size..(position + 1) * index_size];
+            Ok(match index_format {
+                IndexFormat::R16Uint => u32::from(u16::from_le_bytes(bytes.try_into().unwrap())),
+                IndexFormat::R32Uint => u32::from_le_bytes(bytes.try_into().unwrap()),
+            })
+        };
+        let mut max_vertex = 0usize;
+        for position in start_index..index_end {
+            let index = decode_index(position)?;
+            if index
+                == match index_format {
+                    IndexFormat::R16Uint => u32::from(u16::MAX),
+                    IndexFormat::R32Uint => u32::MAX,
+                }
+            {
+                return Err(GraphicsError::IndexOutOfRange);
+            }
+            let vertex = i64::from(index) + i64::from(base_vertex);
+            if vertex < 0 {
+                return Err(GraphicsError::IndexOutOfRange);
+            }
+            max_vertex = max_vertex.max(vertex as usize);
+        }
+        if max_vertex >= 1024 {
+            return Err(GraphicsError::IndexOutOfRange);
+        }
+        let mut positions = Vec::with_capacity(max_vertex + 1);
+        let mut attributes = Vec::with_capacity(max_vertex + 1);
+        for vertex in 0..=max_vertex {
+            let at = vertex_offset
+                .checked_add(
+                    vertex
+                        .checked_mul(vertex_stride)
+                        .ok_or(GraphicsError::IndexOutOfRange)?,
+                )
+                .ok_or(GraphicsError::IndexOutOfRange)?;
+            let mut raw = [0u8; 32];
+            Self::read_resource(vertex_resource, memory, at, &mut raw)?;
+            let mut record = [[0.0f32; 4]; 2];
+            for (value, bytes) in record
+                .as_flattened_mut()
+                .iter_mut()
+                .zip(raw.as_chunks::<4>().0)
+            {
+                *value = f32::from_le_bytes(*bytes);
+                if !value.is_finite() {
+                    return Err(GraphicsError::InvalidDescriptor);
+                }
+            }
+            positions.push(record[0]);
+            attributes.push(record[1]);
+        }
+
+        let required_cbv = pipeline.compiled.graphics_constant_buffer_bytes[0];
+        let cbv_bytes = if required_cbv == 0 {
+            None
+        } else {
+            let parameter = signature
+                .cbv_parameter
+                .ok_or(GraphicsError::InvalidDescriptor)?;
+            let address = bindings.root_cbvs[parameter].ok_or(GraphicsError::InvalidDescriptor)?;
+            if !address.is_multiple_of(256) {
+                return Err(GraphicsError::InvalidDescriptor);
+            }
+            let len = required_cbv.max(256).div_ceil(256) * 256;
+            if len > 4096 {
+                return Err(GraphicsError::InvalidDescriptor);
+            }
+            let mut bytes = vec![0; len];
+            memory.read_bytes(address, &mut bytes)?;
+            Some(bytes)
+        };
+
+        let indices16;
+        let indices32;
+        let (indices16, indices32) = match index_format {
+            IndexFormat::R16Uint => {
+                indices16 = (0..index_end)
+                    .map(|position| {
+                        if position < start_index {
+                            Ok(0)
+                        } else {
+                            u16::try_from(decode_index(position)?)
+                                .map_err(|_| GraphicsError::IndexOutOfRange)
+                        }
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                (Some(indices16), None)
+            }
+            IndexFormat::R32Uint => {
+                indices32 = (0..index_end)
+                    .map(|position| {
+                        if position < start_index {
+                            Ok(0)
+                        } else {
+                            decode_index(position)
+                        }
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                (None, Some(indices32))
+            }
+        };
+        let indices16 = indices16.as_deref();
+        let indices32 = indices32.as_deref();
+
+        let depth_output = if let Some((depth_handle, clear, test, write)) = depth {
+            let depth_resource = self
+                .resources
+                .get(&depth_handle)
+                .ok_or(GraphicsError::InvalidResourceHandle)?;
+            if !depth_resource.depth_stencil
+                || depth_resource.desc.width != viewport.0 as u64
+                || depth_resource.desc.height != viewport.1 as u32
+            {
+                return Err(GraphicsError::InvalidDescriptor);
+            }
+            Some((clear, test, write))
+        } else {
+            None
+        };
+
+        let texture = TextureView {
+            format,
+            width: texture_width as u32,
+            height: texture_height as u32,
+            bytes: &texture_bytes,
+        };
+        let draw = TranslatedDraw {
+            msl: &pipeline.compiled.msl,
+            extent: [viewport.0, viewport.1],
+            clear_color,
+            positions: &positions,
+            attributes: &attributes,
+            indices16,
+            indices32,
+            start_index,
+            index_count,
+            base_vertex,
+            texture: Some(texture),
+            constant_buffer: cbv_bytes.as_deref(),
+            depth: depth_output,
+        };
+        if backend_id == GraphicsBackendId::MetalNative {
+            let backend = self
+                .translated_backend
+                .as_ref()
+                .ok_or(GraphicsError::NativeMetalRequired)?;
+            return backend(&draw);
+        }
+
+        let indices = match (indices16, indices32) {
+            (Some(indices), None) => xenora_ref::indexed::RefIndices::U16(indices),
+            (None, Some(indices)) => xenora_ref::indexed::RefIndices::U32(indices),
+            _ => return Err(GraphicsError::InvalidDescriptor),
+        };
+        let constant_buffers;
+        let constant_slice = if let Some(bytes) = &cbv_bytes {
+            constant_buffers = [xenora_ref::graphics::RefConstantBuffer { slot: 0, bytes }];
+            &constant_buffers[..]
+        } else {
+            &[]
+        };
+        let output =
+            xenora_ref::graphics::render_translated(&xenora_ref::graphics::RefTranslatedScene {
+                vertex_shader: &pipeline.vertex_shader,
+                pixel_shader: &pipeline.pixel_shader,
+                extent: [viewport.0, viewport.1],
+                clear_color,
+                positions: &positions,
+                attributes: &attributes,
+                indices,
+                start_index,
+                index_count,
+                base_vertex,
+                texture: Some((&texture_bytes, texture_width, texture_height)),
+                constant_buffers: constant_slice,
+                depth: depth_output.map(|(clear, test, write)| {
+                    xenora_ref::graphics::RefTranslatedDepth {
+                        clear,
+                        compare: if test {
+                            xenora_ref::depth::CompareFunction::Less
+                        } else {
+                            xenora_ref::depth::CompareFunction::Always
+                        },
+                        write,
+                    }
+                }),
+            })
+            .map_err(|error| GraphicsError::BackendError(error.to_string()))?;
+        Ok(TranslatedDrawOutput {
+            color: output.color.into_iter().flatten().collect(),
+            depth: output.depth,
+        })
     }
 
     /// Resolve the SRV and sampler tables, fetch one textured triangle and
