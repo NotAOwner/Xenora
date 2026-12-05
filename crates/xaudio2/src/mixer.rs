@@ -8,10 +8,13 @@ use std::collections::HashMap;
 use crate::buffer::Event;
 use crate::clock::ProcessingEvent;
 use crate::consts::{XAUDIO2_END_OF_STREAM, XAUDIO2_LOOP_INFINITE};
+use crate::effects::process_chain;
+use crate::filter::Filter;
 use crate::hresult::Error;
 use crate::runtime::Runtime;
 use crate::voice::{
-    MAX_PLAYBACK_EVENTS, QueuedBuffer, SourceState, Voice, VoiceId, VoiceKind, advance_bounded,
+    MAX_PLAYBACK_EVENTS, Processing, QueuedBuffer, Send, SourceState, Voice, VoiceId, VoiceKind,
+    advance_bounded,
 };
 use crate::{EngineId, WaveFormat};
 
@@ -485,13 +488,28 @@ impl BusBuffer {
     }
 
     fn apply_volume(&mut self, gain: f32) -> Result<(), Error> {
-        for sample in &mut self.pcm {
-            *sample *= f64::from(gain);
-            if !sample.is_finite() {
-                return Err(Error::InvalidArg(
-                    "the audio mix exceeds finite accumulation",
-                ));
-            }
+        scale(&mut self.pcm, gain)
+    }
+
+    /// Runs a bus voice up to its output channels: filter, volume, effects.
+    fn process(
+        &mut self,
+        gain: f32,
+        processing: Option<&mut Processing>,
+        output_channels: u32,
+        pass: Option<u64>,
+    ) -> Result<(), Error> {
+        let Some(processing) = processing else {
+            return self.apply_volume(gain);
+        };
+        if let Some(filter) = &mut processing.filter {
+            filter.process(&mut self.pcm, self.channels)?;
+        }
+        self.apply_volume(gain)?;
+        if !processing.effects.is_empty() {
+            let signal = std::mem::take(&mut self.pcm);
+            self.pcm = process_chain(&mut processing.effects, signal, self.rate, pass)?;
+            self.channels = output_channels as usize;
         }
         Ok(())
     }
@@ -516,6 +534,45 @@ impl BusBuffer {
         }
         Cow::Owned(output)
     }
+}
+
+fn scale(samples: &mut [f64], gain: f32) -> Result<(), Error> {
+    for sample in samples {
+        *sample *= f64::from(gain);
+        if !sample.is_finite() {
+            return Err(Error::InvalidArg(
+                "the audio mix exceeds finite accumulation",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Mixes one voice into the destination of a send, through the filter of the
+/// send when it has one.
+fn route_send<T: Copy + Into<f64>>(
+    pcm: &[T],
+    gain: f32,
+    channels: &[f32],
+    send: &Send,
+    filter: Option<&mut Filter>,
+    output: &mut [f64],
+) -> Result<(), Error> {
+    let Some(filter) = filter else {
+        return route(pcm, gain, channels, &send.matrix, output);
+    };
+    let mut mixed = vec![0.0; output.len()];
+    route(pcm, gain, channels, &send.matrix, &mut mixed)?;
+    filter.process(&mut mixed, send.matrix.len() / channels.len())?;
+    for (output, sample) in output.iter_mut().zip(mixed) {
+        *output += sample;
+        if !output.is_finite() {
+            return Err(Error::InvalidArg(
+                "the audio mix exceeds finite accumulation",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn route<T: Copy + Into<f64>>(
@@ -570,19 +627,31 @@ impl Runtime {
             .collect()
     }
 
-    /// Whether there is a running engine with at least one started source.
+    /// Whether a running engine has audio work left: pending operations, a
+    /// started source, or filters and effects that silence would still change.
     pub fn has_started_voices(&self) -> bool {
         self.engines
             .values()
             .any(|engine| engine.clock_running && !engine.next_pass.is_empty())
             || self.voices.values().any(|voice| {
-                matches!(&voice.kind, VoiceKind::Source(source)
-                if source.started && (!source.queue.is_empty() || source.callbacks_enabled))
+                (matches!(&voice.kind, VoiceKind::Source(source)
+                    if source.started && (!source.queue.is_empty() || source.callbacks_enabled))
+                    || voice.has_tail())
                     && self.engine_clock_running(voice.engine).unwrap_or(false)
             })
     }
 
-    fn output_rate(&self, state: &Voice) -> Result<u32, Error> {
+    /// Whether rendering silence would still change an output or a level of
+    /// the filters and effects of a running engine.
+    pub fn has_effect_tail(&self, engine: EngineId) -> bool {
+        self.engine_clock_running(engine).unwrap_or(false)
+            && self
+                .voices
+                .values()
+                .any(|voice| voice.engine == engine && voice.has_tail())
+    }
+
+    pub(crate) fn output_rate(&self, state: &Voice) -> Result<u32, Error> {
         state.sends.first().map_or(Ok(OUTPUT_RATE), |send| {
             self.voice_format(send.destination).map(|(_, rate)| rate)
         })
@@ -879,11 +948,14 @@ impl Runtime {
         let mastering = self.mastering_voice(engine)?;
         let submixes = self.submix_voices(engine)?;
         let sources = self.source_voices(engine)?.to_vec();
-        let start = self
+        let engine_state = self
             .engines
             .get(engine.slot(), engine.generation())
-            .expect("live engine")
-            .rendered_frames;
+            .expect("live engine");
+        let start = engine_state.rendered_frames;
+        let pass = engine_state
+            .processing_pass
+            .then_some(engine_state.pass_serial);
         let end = start
             .checked_add(frames as u64)
             .ok_or(Error::InvalidCall("the audio timeline overflows"))?;
@@ -894,21 +966,26 @@ impl Runtime {
         }
         let mut pending_sources = Vec::new();
         let mut pending_histories = Vec::new();
+        let mut pending_processing = Vec::new();
         let mut events = Vec::new();
         for voice in sources {
             let state = self.voice(voice)?;
             let VoiceKind::Source(source) = &state.kind else {
                 return Err(Error::InvalidCall("not a source voice").into());
             };
-            if !source.started {
+            // A source stopped with tails reads no buffers and sends no
+            // callbacks, but its filters and effects keep processing.
+            let started = source.started;
+            if !started && !source.tails {
                 continue;
             }
-            if pass_end && source.callbacks_enabled {
+            if pass_end && started && source.callbacks_enabled {
                 return Err(Error::InvalidCall(
                     "callback-enabled sources require segmented rendering",
                 )
                 .into());
             }
+            let context = source.queue.front().map_or(0, |buffer| buffer.desc.context);
             let mut next_state = source.clone();
             let rate = self.output_rate(state)?;
             let span = FrameSpan::at_rate(start, end, rate);
@@ -924,17 +1001,52 @@ impl Runtime {
                 self.interpolation,
                 &mut read,
             )?;
-            for send in &state.sends {
-                route(
-                    &pcm,
-                    state.volume,
-                    &state.channel_volumes,
-                    &send.matrix,
-                    &mut accumulators
-                        .get_mut(&send.destination)
-                        .expect("validated route")
-                        .pcm,
-                )?;
+            if let Some(mut processing) = state.processing() {
+                let mut signal: Vec<f64> = pcm.iter().copied().map(f64::from).collect();
+                let mut gain = state.volume;
+                let attributed = |error| RenderFailure::source(error, voice, context);
+                if let Some(filter) = &mut processing.filter {
+                    filter
+                        .process(&mut signal, source.format.channels as usize)
+                        .map_err(attributed)?;
+                }
+                if !processing.effects.is_empty() {
+                    scale(&mut signal, gain).map_err(attributed)?;
+                    gain = 1.0;
+                    signal = process_chain(&mut processing.effects, signal, rate, pass)
+                        .map_err(attributed)?;
+                }
+                for (send, filter) in state.sends.iter().zip(&mut processing.sends) {
+                    route_send(
+                        &signal,
+                        gain,
+                        &state.channel_volumes,
+                        send,
+                        filter.as_mut(),
+                        &mut accumulators
+                            .get_mut(&send.destination)
+                            .expect("validated route")
+                            .pcm,
+                    )
+                    .map_err(attributed)?;
+                }
+                pending_processing.push((voice, processing));
+            } else {
+                for send in &state.sends {
+                    route(
+                        &pcm,
+                        state.volume,
+                        &state.channel_volumes,
+                        &send.matrix,
+                        &mut accumulators
+                            .get_mut(&send.destination)
+                            .expect("validated route")
+                            .pcm,
+                    )?;
+                }
+            }
+            if !started {
+                continue;
             }
             events.extend(
                 playback
@@ -949,17 +1061,27 @@ impl Runtime {
         for voice in submixes {
             let mut bus = accumulators.remove(&voice).expect("submix accumulator");
             let state = self.voice(voice)?;
-            bus.apply_volume(state.volume)?;
+            let mut processing = state.processing();
+            bus.process(
+                state.volume,
+                processing.as_mut(),
+                state.output_channels,
+                pass,
+            )?;
             let output_rate = self.output_rate(state)?;
             let span = FrameSpan::at_rate(start, end, output_rate);
             if !state.sends.is_empty() {
                 let pcm = bus.resample(output_rate, span, &state.mix_history);
-                for send in &state.sends {
-                    route(
+                for (index, send) in state.sends.iter().enumerate() {
+                    let filter = processing
+                        .as_mut()
+                        .and_then(|processing| processing.sends[index].as_mut());
+                    route_send(
                         &pcm,
                         1.0,
                         &state.channel_volumes,
-                        &send.matrix,
+                        send,
+                        filter,
                         &mut accumulators
                             .get_mut(&send.destination)
                             .expect("validated route")
@@ -970,12 +1092,20 @@ impl Runtime {
             let mut history = state.mix_history.clone();
             history.record(bus.span, &bus.pcm, bus.channels);
             pending_histories.push((voice, history));
+            pending_processing.extend(processing.map(|processing| (voice, processing)));
         }
         let mut bus = accumulators
             .remove(&mastering)
             .expect("mastering accumulator");
         let state = self.voice(mastering)?;
-        bus.apply_volume(state.volume)?;
+        let mut processing = state.processing();
+        bus.process(
+            state.volume,
+            processing.as_mut(),
+            state.output_channels,
+            pass,
+        )?;
+        pending_processing.extend(processing.map(|processing| (mastering, processing)));
         let pcm = bus.resample(
             OUTPUT_RATE,
             FrameSpan::at_rate(start, end, OUTPUT_RATE),
@@ -1011,6 +1141,9 @@ impl Runtime {
         }
         for (voice, history) in pending_histories {
             self.voice_mut(voice)?.mix_history = history;
+        }
+        for (voice, processing) in pending_processing {
+            self.voice_mut(voice)?.commit_processing(processing);
         }
         self.engines
             .get_mut(engine.slot(), engine.generation())

@@ -18,8 +18,9 @@ use crate::memory::{GuestMemory, MemoryError};
 use crate::services::ServicesState;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use xenora_xaudio2::consts::XAUDIO2_SEND_USEFILTER;
 use xenora_xaudio2::hresult::{E_POINTER, S_OK};
-use xenora_xaudio2::{EngineId, Runtime, VoiceId};
+use xenora_xaudio2::{EffectId, EngineId, Runtime, SendDescriptor, VoiceId};
 
 #[path = "xaudio2_audio.rs"]
 mod output;
@@ -96,6 +97,10 @@ pub(crate) struct XAudio2 {
     pub source_vtable: [u64; 29],
     /// The guest addresses of the IXAudio2MasteringVoice methods.
     pub mastering_vtable: [u64; 20],
+    /// The guest addresses of the IUnknown methods of an effect object.
+    pub effect_vtable: [u64; 3],
+    /// The built-in effect objects, by guest address.
+    pub effects: BTreeMap<u64, EffectId>,
     /// The counters of the calls the loader refused.
     pub diagnostics: Diagnostics,
     pub(crate) callback_tasks: usize,
@@ -122,6 +127,8 @@ impl Default for XAudio2 {
             voice_vtable: [0; 19],
             source_vtable: [0; 29],
             mastering_vtable: [0; 20],
+            effect_vtable: [0; 3],
+            effects: BTreeMap::new(),
             diagnostics: Diagnostics::default(),
             callback_tasks: 0,
             callback_threads: BTreeMap::new(),
@@ -218,7 +225,7 @@ impl XAudio2 {
         &self,
         memory: &GuestMemory,
         address: u64,
-    ) -> Result<Option<Vec<VoiceId>>, xenora_xaudio2::Error> {
+    ) -> Result<Option<Vec<SendDescriptor>>, xenora_xaudio2::Error> {
         use xenora_xaudio2::Error;
         if address == 0 {
             return Ok(None);
@@ -239,21 +246,23 @@ impl XAudio2 {
         memory
             .read_bytes(descriptors, &mut bytes)
             .map_err(|_| Error::Pointer("invalid send descriptors"))?;
-        let mut destinations = Vec::with_capacity(count);
+        let mut sends = Vec::with_capacity(count);
         for descriptor in bytes.as_chunks::<12>().0 {
             let flags = u32::from_le_bytes(descriptor[..4].try_into().expect("four bytes"));
-            if flags != 0 {
+            if flags & !XAUDIO2_SEND_USEFILTER != 0 {
                 return Err(Error::NotImplemented(
-                    "send filters or flags are not implemented",
+                    "send flags other than XAUDIO2_SEND_USEFILTER are not implemented",
                 ));
             }
             let destination = u64::from_le_bytes(descriptor[4..].try_into().expect("eight bytes"));
-            destinations.push(
-                self.any_voice_of(destination)
+            sends.push(SendDescriptor {
+                destination: self
+                    .any_voice_of(destination)
                     .ok_or(Error::InvalidCall("invalid send destination"))?,
-            );
+                use_filter: flags & XAUDIO2_SEND_USEFILTER != 0,
+            });
         }
-        Ok(Some(destinations))
+        Ok(Some(sends))
     }
 
     /// Allocates a guest object with its vtable.
@@ -347,6 +356,11 @@ pub(crate) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
         state,
         &crate::services::xaudio2_voice::VOICE_METHODS,
     );
+    let effect = expose(
+        registry,
+        state,
+        &crate::services::xaudio2_effects::EFFECT_METHODS,
+    );
     let source = crate::services::xaudio2_source::register_source(registry, state);
     let mastering = expose(
         registry,
@@ -354,6 +368,7 @@ pub(crate) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
         &crate::services::xaudio2_source::MASTERING_METHODS,
     );
     let mut xaudio2 = state.xaudio2();
+    xaudio2.effect_vtable = effect.try_into().expect("the effect vtable");
     xaudio2.engine_vtable = engine.try_into().expect("the IXAudio2 vtable");
     xaudio2.voice_vtable = voice.clone().try_into().expect("the voice vtable");
     let mut source_vtable = voice.clone();
