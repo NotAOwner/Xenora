@@ -5,7 +5,9 @@
 //! fuzzing contract. Expectations are derived from the public semantics
 //! and the known geometry of the synthetic test font.
 
-use xenora_render2d::canvas::{Bitmap, BitmapFormat, Brush, Canvas2D, Color, GradientStop, Interpolation};
+use xenora_render2d::canvas::{
+    Bitmap, BitmapFormat, Brush, Canvas2D, Color, GradientStop, Interpolation,
+};
 use xenora_render2d::geom::{Matrix3x2, Point, Rect};
 use xenora_render2d::raster::FillRule;
 use xenora_render2d::stroke::{LineCap, LineJoin, StrokeStyle, stroke_polyline};
@@ -89,7 +91,11 @@ fn vertical_centering_moves_baseline() {
     layout.v_align = ParagraphAlignment::Center;
     let glyphs = layout.placed_glyphs();
     // Line height 12 in a 100 box: top 44, baseline = 44 + ascent 8 = 52.
-    assert!((glyphs[0].baseline - 52.0).abs() < 1e-9, "baseline {}", glyphs[0].baseline);
+    assert!(
+        (glyphs[0].baseline - 52.0).abs() < 1e-9,
+        "baseline {}",
+        glyphs[0].baseline
+    );
 }
 
 #[test]
@@ -116,7 +122,10 @@ fn solid_fill_exact_interior_pixels() {
     canvas.clear(Color::TRANSPARENT);
     // Axis-aligned rectangle on integer boundaries: interior pixels are
     // exactly the brush color, exterior exactly transparent.
-    canvas.fill_rectangle(Rect::new(2.0, 2.0, 14.0, 14.0), &Brush::Solid(Color::new(1.0, 0.0, 0.0, 1.0)));
+    canvas.fill_rectangle(
+        Rect::new(2.0, 2.0, 14.0, 14.0),
+        &Brush::Solid(Color::new(1.0, 0.0, 0.0, 1.0)),
+    );
     assert_eq!(pixel(&canvas, 8, 8), [255, 0, 0, 255]);
     assert_eq!(pixel(&canvas, 0, 0), [0, 0, 0, 0]);
     assert_eq!(pixel(&canvas, 15, 15), [0, 0, 0, 0]);
@@ -130,7 +139,10 @@ fn source_over_composites_opaque_over_translucent() {
     let mut canvas = Canvas2D::new(8, 8).unwrap();
     canvas.clear(Color::new(0.0, 0.0, 1.0, 1.0));
     // Half-alpha red over opaque blue: out alpha 1, red channel 0.5.
-    canvas.fill_rectangle(Rect::new(0.0, 0.0, 8.0, 8.0), &Brush::Solid(Color::new(1.0, 0.0, 0.0, 0.5)));
+    canvas.fill_rectangle(
+        Rect::new(0.0, 0.0, 8.0, 8.0),
+        &Brush::Solid(Color::new(1.0, 0.0, 0.0, 0.5)),
+    );
     let px = pixel(&canvas, 4, 4);
     assert_eq!(px[3], 255);
     assert!((px[0] as i32 - 128).abs() <= 1, "red {}", px[0]);
@@ -145,8 +157,14 @@ fn linear_gradient_direction() {
         start: Point::new(0.0, 0.0),
         end: Point::new(16.0, 0.0),
         stops: vec![
-            GradientStop { position: 0.0, color: Color::new(0.0, 0.0, 0.0, 1.0) },
-            GradientStop { position: 1.0, color: Color::new(1.0, 1.0, 1.0, 1.0) },
+            GradientStop {
+                position: 0.0,
+                color: Color::new(0.0, 0.0, 0.0, 1.0),
+            },
+            GradientStop {
+                position: 1.0,
+                color: Color::new(1.0, 1.0, 1.0, 1.0),
+            },
         ],
     };
     canvas.fill_rectangle(Rect::new(0.0, 0.0, 16.0, 4.0), &brush);
@@ -163,7 +181,9 @@ fn linear_gradient_direction() {
 fn axis_aligned_clip_restricts_drawing() {
     let mut canvas = Canvas2D::new(16, 16).unwrap();
     canvas.clear(Color::TRANSPARENT);
-    canvas.push_axis_aligned_clip(Rect::new(4.0, 4.0, 12.0, 12.0)).unwrap();
+    canvas
+        .push_axis_aligned_clip(Rect::new(4.0, 4.0, 12.0, 12.0))
+        .unwrap();
     canvas.fill_rectangle(Rect::new(0.0, 0.0, 16.0, 16.0), &Brush::Solid(Color::WHITE));
     canvas.pop_axis_aligned_clip().unwrap();
     assert_eq!(pixel(&canvas, 8, 8), [255, 255, 255, 255]);
@@ -180,9 +200,7 @@ fn transform_rotation_moves_geometry() {
     canvas.clear(Color::TRANSPARENT);
     // Rotate a horizontal bar 90 degrees about the origin, then translate
     // into view: the bar becomes vertical.
-    canvas.set_transform(
-        Matrix3x2::translation(16.0, 16.0).multiply(Matrix3x2::rotation(90.0)),
-    );
+    canvas.set_transform(Matrix3x2::translation(16.0, 16.0).multiply(Matrix3x2::rotation(90.0)));
     canvas.fill_rectangle(Rect::new(-8.0, -2.0, 8.0, 2.0), &Brush::Solid(Color::WHITE));
     // The rotated bar is vertical: x in [14, 18], y in [8, 24].
     assert_eq!(pixel(&canvas, 16, 12)[3], 255, "vertical extent near");
@@ -219,15 +237,35 @@ fn stroke_rectangle_outline() {
 
 #[test]
 fn stroke_caps_and_joins_exist() {
-    for cap in [LineCap::Flat, LineCap::Square, LineCap::Round, LineCap::Triangle] {
-        let style = StrokeStyle { cap, ..StrokeStyle::default() };
-        let pieces = stroke_polyline(&[Point::new(0.0, 0.0), Point::new(10.0, 0.0)], 2.0, false, &style);
+    for cap in [
+        LineCap::Flat,
+        LineCap::Square,
+        LineCap::Round,
+        LineCap::Triangle,
+    ] {
+        let style = StrokeStyle {
+            cap,
+            ..StrokeStyle::default()
+        };
+        let pieces = stroke_polyline(
+            &[Point::new(0.0, 0.0), Point::new(10.0, 0.0)],
+            2.0,
+            false,
+            &style,
+        );
         assert!(!pieces.is_empty(), "cap {cap:?} yields geometry");
     }
     for join in [LineJoin::Miter, LineJoin::Bevel, LineJoin::Round] {
-        let style = StrokeStyle { join, ..StrokeStyle::default() };
+        let style = StrokeStyle {
+            join,
+            ..StrokeStyle::default()
+        };
         let pieces = stroke_polyline(
-            &[Point::new(0.0, 0.0), Point::new(10.0, 0.0), Point::new(10.0, 10.0)],
+            &[
+                Point::new(0.0, 0.0),
+                Point::new(10.0, 0.0),
+                Point::new(10.0, 10.0),
+            ],
             2.0,
             false,
             &style,
@@ -246,7 +284,12 @@ fn bitmap_blit_nearest() {
         0, 0, 255, 255, 255, 255, 255, 255,
     ];
     let bitmap = Bitmap::new(2, 2, BitmapFormat::Rgba8, pixels).unwrap();
-    canvas.draw_bitmap(&bitmap, Rect::new(0.0, 0.0, 8.0, 8.0), 1.0, Interpolation::Nearest);
+    canvas.draw_bitmap(
+        &bitmap,
+        Rect::new(0.0, 0.0, 8.0, 8.0),
+        1.0,
+        Interpolation::Nearest,
+    );
     assert_eq!(pixel(&canvas, 1, 1), [255, 0, 0, 255]);
     assert_eq!(pixel(&canvas, 6, 1), [0, 255, 0, 255]);
     assert_eq!(pixel(&canvas, 1, 6), [0, 0, 255, 255]);
@@ -329,7 +372,9 @@ fn corrupt_fonts_never_panic() {
     }
     let mut seed = 0x243f6a8885a308d3u64;
     let mut next = || {
-        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         (seed >> 33) as usize
     };
     for round in 0..256 {
@@ -358,7 +403,11 @@ fn degenerate_geometries_never_panic() {
     let mut canvas = Canvas2D::new(16, 16).unwrap();
     // Empty, single-point and self-intersecting degenerate contours.
     canvas.fill_contours(&[], FillRule::Winding, &Brush::Solid(Color::WHITE));
-    canvas.fill_contours(&[vec![Point::new(5.0, 5.0)]], FillRule::Winding, &Brush::Solid(Color::WHITE));
+    canvas.fill_contours(
+        &[vec![Point::new(5.0, 5.0)]],
+        FillRule::Winding,
+        &Brush::Solid(Color::WHITE),
+    );
     canvas.fill_contours(
         &[vec![
             Point::new(0.0, 0.0),
@@ -370,7 +419,14 @@ fn degenerate_geometries_never_panic() {
         &Brush::Solid(Color::WHITE),
     );
     // Singular transform: nothing drawn, no panic.
-    canvas.set_transform(Matrix3x2 { m11: 0.0, m12: 0.0, m21: 0.0, m22: 0.0, dx: 0.0, dy: 0.0 });
+    canvas.set_transform(Matrix3x2 {
+        m11: 0.0,
+        m12: 0.0,
+        m21: 0.0,
+        m22: 0.0,
+        dx: 0.0,
+        dy: 0.0,
+    });
     canvas.fill_rectangle(Rect::new(0.0, 0.0, 8.0, 8.0), &Brush::Solid(Color::WHITE));
     // Clip underflow is an error, not a panic.
     assert!(canvas.pop_axis_aligned_clip().is_err());

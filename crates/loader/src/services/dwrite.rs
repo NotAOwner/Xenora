@@ -12,24 +12,22 @@
 //! no GDI interop and no text analyzer; those methods are explicit
 //! `E_NOTIMPL` stubs in their correct vtable positions.
 
-use super::files::{self, GuestFileError};
 use super::ServicesState;
+use super::files::{self, GuestFileError};
 use crate::cpu::ExitReason;
 use crate::imports::{ImportRegistry, ServiceStatus, Win64Args};
 use crate::memory::GuestMemory;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use xenora_render2d::text::{ParagraphAlignment, TextAlignment, TextLayout};
 use xenora_render2d::ttf::Font;
 
-const PUBLIC: &str = "dwrite.dll";
 const INTERNAL: &str = "xenora_dwrite_internal.dll";
 const MAX_OBJECTS: usize = 1024;
 const MAX_TEXT_CHARS: usize = 16384;
 const MAX_FAMILY_NAME: usize = 260;
 
 const S_OK: u64 = 0;
-const S_FALSE: u64 = 1;
 const E_NOTIMPL: u64 = 0x8000_4001;
 const E_NOINTERFACE: u64 = 0x8000_4002;
 const E_POINTER: u64 = 0x8000_4003;
@@ -145,22 +143,12 @@ struct Vtables {
     layout: Vec<u64>,
 }
 
+#[derive(Default)]
 pub struct DWrite {
     objects: BTreeMap<u64, Object>,
     vtables: Vtables,
     fonts: Vec<SessionFont>,
     heap: Option<u64>,
-}
-
-impl Default for DWrite {
-    fn default() -> Self {
-        Self {
-            objects: BTreeMap::new(),
-            vtables: Vtables::default(),
-            fonts: Vec::new(),
-            heap: None,
-        }
-    }
 }
 
 /// Host-side registration of a session font exposed through the system
@@ -247,7 +235,13 @@ fn write_output(memory: &mut GuestMemory, address: u64, value: u64) -> bool {
     address != 0 && memory.write_bytes(address, &value.to_le_bytes()).is_ok()
 }
 
-type Method = fn(&mut DWrite, &Arc<ServicesState>, &Win64Args, &mut crate::cpu::CpuState, &mut GuestMemory) -> u64;
+type Method = fn(
+    &mut DWrite,
+    &Arc<ServicesState>,
+    &Win64Args,
+    &mut crate::cpu::CpuState,
+    &mut GuestMemory,
+) -> u64;
 
 fn expose(
     registry: &mut ImportRegistry,
@@ -271,11 +265,23 @@ fn expose(
     registry.dynamic_trampolines().expose(index)
 }
 
-fn unsupported(_: &mut DWrite, _: &Arc<ServicesState>, _: &Win64Args, _: &mut crate::cpu::CpuState, _: &mut GuestMemory) -> u64 {
+fn unsupported(
+    _: &mut DWrite,
+    _: &Arc<ServicesState>,
+    _: &Win64Args,
+    _: &mut crate::cpu::CpuState,
+    _: &mut GuestMemory,
+) -> u64 {
     E_NOTIMPL
 }
 
-fn query_interface(d: &mut DWrite, _: &Arc<ServicesState>, args: &Win64Args, _: &mut crate::cpu::CpuState, memory: &mut GuestMemory) -> u64 {
+fn query_interface(
+    d: &mut DWrite,
+    _: &Arc<ServicesState>,
+    args: &Win64Args,
+    _: &mut crate::cpu::CpuState,
+    memory: &mut GuestMemory,
+) -> u64 {
     let Some(iid) = read_guid(memory, args.rdx) else {
         return E_POINTER;
     };
@@ -308,7 +314,13 @@ fn query_interface(d: &mut DWrite, _: &Arc<ServicesState>, args: &Win64Args, _: 
     S_OK
 }
 
-fn add_ref(d: &mut DWrite, _: &Arc<ServicesState>, args: &Win64Args, _: &mut crate::cpu::CpuState, _: &mut GuestMemory) -> u64 {
+fn add_ref(
+    d: &mut DWrite,
+    _: &Arc<ServicesState>,
+    args: &Win64Args,
+    _: &mut crate::cpu::CpuState,
+    _: &mut GuestMemory,
+) -> u64 {
     match d.live_mut(args.rcx) {
         Some(object) => {
             object.refs = object.refs.saturating_add(1);
@@ -318,7 +330,13 @@ fn add_ref(d: &mut DWrite, _: &Arc<ServicesState>, args: &Win64Args, _: &mut cra
     }
 }
 
-fn release(d: &mut DWrite, _: &Arc<ServicesState>, args: &Win64Args, _: &mut crate::cpu::CpuState, memory: &mut GuestMemory) -> u64 {
+fn release(
+    d: &mut DWrite,
+    _: &Arc<ServicesState>,
+    args: &Win64Args,
+    _: &mut crate::cpu::CpuState,
+    memory: &mut GuestMemory,
+) -> u64 {
     let Some(object) = d.live_mut(args.rcx) else {
         return 0;
     };
@@ -339,7 +357,10 @@ fn read_utf16(memory: &GuestMemory, address: u64, max_chars: usize) -> Option<Ve
     let mut out = Vec::new();
     for i in 0..max_chars {
         let mut bytes = [0u8; 2];
-        if memory.read_bytes(address + i as u64 * 2, &mut bytes).is_err() {
+        if memory
+            .read_bytes(address + i as u64 * 2, &mut bytes)
+            .is_err()
+        {
             return None;
         }
         let unit = u16::from_le_bytes(bytes);
@@ -361,11 +382,7 @@ fn stack_arg(args: &Win64Args, memory: &GuestMemory, index: u64) -> Option<u64> 
 
 // ---------------------------------------------------------------- factory
 
-fn create_factory_export(
-    d: &mut DWrite,
-    args: &Win64Args,
-    memory: &mut GuestMemory,
-) -> u64 {
+fn create_factory_export(d: &mut DWrite, args: &Win64Args, memory: &mut GuestMemory) -> u64 {
     let factory_type = args.rcx as u32;
     if factory_type > 1 {
         return E_INVALIDARG;
@@ -489,12 +506,11 @@ fn create_font_face(
         return E_POINTER;
     }
     let files_ptr = args.r9;
-    let mut first_file = 0u64;
     let mut bytes = [0u8; 8];
     if files_ptr == 0 || memory.read_bytes(files_ptr, &mut bytes).is_err() {
         return E_POINTER;
     }
-    first_file = u64::from_le_bytes(bytes);
+    let first_file = u64::from_le_bytes(bytes);
     let face_index = match d.live(first_file).map(|o| &o.kind) {
         Some(ObjectKind::FontFace { face_index }) => *face_index,
         _ => return E_INVALIDARG,
@@ -521,7 +537,8 @@ fn create_text_format(
     if !matches!(d.live(args.rcx).map(|o| &o.kind), Some(ObjectKind::Factory)) {
         return E_INVALIDARG;
     }
-    let Some(family) = read_utf16(memory, args.rdx, MAX_FAMILY_NAME).map(|u| utf16_string(&u)) else {
+    let Some(family) = read_utf16(memory, args.rdx, MAX_FAMILY_NAME).map(|u| utf16_string(&u))
+    else {
         return E_POINTER;
     };
     let size = f32::from_bits(stack_arg(args, memory, 6).unwrap_or(0) as u32);
@@ -581,7 +598,10 @@ fn create_text_layout(
         let mut units = Vec::with_capacity(length);
         for i in 0..length {
             let mut bytes = [0u8; 2];
-            if memory.read_bytes(args.rdx + i as u64 * 2, &mut bytes).is_err() {
+            if memory
+                .read_bytes(args.rdx + i as u64 * 2, &mut bytes)
+                .is_err()
+            {
                 return None;
             }
             units.push(u16::from_le_bytes(bytes));
@@ -649,7 +669,10 @@ fn family_count(
     _: &mut crate::cpu::CpuState,
     _: &mut GuestMemory,
 ) -> u64 {
-    if !matches!(d.live(args.rcx).map(|o| &o.kind), Some(ObjectKind::FontCollection)) {
+    if !matches!(
+        d.live(args.rcx).map(|o| &o.kind),
+        Some(ObjectKind::FontCollection)
+    ) {
         return 0;
     }
     // One family per distinct session family name.
@@ -684,7 +707,12 @@ fn get_font_family(
     if index >= families.len() {
         return E_INVALIDARG;
     }
-    match d.create(memory, ObjectKind::FontFamily { family_index: index }) {
+    match d.create(
+        memory,
+        ObjectKind::FontFamily {
+            family_index: index,
+        },
+    ) {
         Ok(address) => {
             if write_output(memory, args.r8, address) {
                 S_OK
@@ -703,7 +731,10 @@ fn find_family_name(
     _: &mut crate::cpu::CpuState,
     memory: &mut GuestMemory,
 ) -> u64 {
-    if !matches!(d.live(args.rcx).map(|o| &o.kind), Some(ObjectKind::FontCollection)) {
+    if !matches!(
+        d.live(args.rcx).map(|o| &o.kind),
+        Some(ObjectKind::FontCollection)
+    ) {
         return E_INVALIDARG;
     }
     let Some(name) = read_utf16(memory, args.rdx, MAX_FAMILY_NAME).map(|u| utf16_string(&u)) else {
@@ -734,10 +765,7 @@ fn find_family_name(
     let Some(found_out) = stack_arg(args, memory, 4) else {
         return E_POINTER;
     };
-    if memory
-        .write_bytes(found_out, &found.to_le_bytes())
-        .is_err()
-    {
+    if memory.write_bytes(found_out, &found.to_le_bytes()).is_err() {
         return E_POINTER;
     }
     S_OK
@@ -762,7 +790,12 @@ fn create_font_face_method(
     if !write_output(memory, args.rdx, 0) {
         return E_POINTER;
     }
-    match d.create(memory, ObjectKind::FontFace { face_index: family_index }) {
+    match d.create(
+        memory,
+        ObjectKind::FontFace {
+            face_index: family_index,
+        },
+    ) {
         Ok(address) => {
             if write_output(memory, args.rdx, address) {
                 S_OK
@@ -892,7 +925,10 @@ fn face_glyph_indices(
     };
     for i in 0..count {
         let mut cp_bytes = [0u8; 4];
-        if memory.read_bytes(args.rdx + i as u64 * 4, &mut cp_bytes).is_err() {
+        if memory
+            .read_bytes(args.rdx + i as u64 * 4, &mut cp_bytes)
+            .is_err()
+        {
             return E_POINTER;
         }
         let cp = u32::from_le_bytes(cp_bytes);
@@ -928,7 +964,10 @@ fn face_design_glyph_metrics(
     };
     for i in 0..count {
         let mut id_bytes = [0u8; 2];
-        if memory.read_bytes(args.rdx + i as u64 * 2, &mut id_bytes).is_err() {
+        if memory
+            .read_bytes(args.rdx + i as u64 * 2, &mut id_bytes)
+            .is_err()
+        {
             return E_POINTER;
         }
         let glyph = u16::from_le_bytes(id_bytes);
@@ -980,36 +1019,44 @@ fn format_field_u32(
     }
 }
 
-fn format_text_alignment(d: &mut DWrite, s: &Arc<ServicesState>, a: &Win64Args, c: &mut crate::cpu::CpuState, m: &mut GuestMemory) -> u64 {
+fn format_text_alignment(
+    d: &mut DWrite,
+    s: &Arc<ServicesState>,
+    a: &Win64Args,
+    c: &mut crate::cpu::CpuState,
+    m: &mut GuestMemory,
+) -> u64 {
     format_field_u32(d, s, a, c, m, |f| f.text_alignment)
 }
 
-fn format_paragraph_alignment(d: &mut DWrite, s: &Arc<ServicesState>, a: &Win64Args, c: &mut crate::cpu::CpuState, m: &mut GuestMemory) -> u64 {
+fn format_paragraph_alignment(
+    d: &mut DWrite,
+    s: &Arc<ServicesState>,
+    a: &Win64Args,
+    c: &mut crate::cpu::CpuState,
+    m: &mut GuestMemory,
+) -> u64 {
     format_field_u32(d, s, a, c, m, |f| f.paragraph_alignment)
 }
 
-fn format_word_wrapping(d: &mut DWrite, s: &Arc<ServicesState>, a: &Win64Args, c: &mut crate::cpu::CpuState, m: &mut GuestMemory) -> u64 {
+fn format_word_wrapping(
+    d: &mut DWrite,
+    s: &Arc<ServicesState>,
+    a: &Win64Args,
+    c: &mut crate::cpu::CpuState,
+    m: &mut GuestMemory,
+) -> u64 {
     format_field_u32(d, s, a, c, m, |f| f.word_wrapping)
 }
 
-fn format_font_size_bits(d: &mut DWrite, s: &Arc<ServicesState>, a: &Win64Args, c: &mut crate::cpu::CpuState, m: &mut GuestMemory) -> u64 {
+fn format_font_size_bits(
+    d: &mut DWrite,
+    s: &Arc<ServicesState>,
+    a: &Win64Args,
+    c: &mut crate::cpu::CpuState,
+    m: &mut GuestMemory,
+) -> u64 {
     format_field_u32(d, s, a, c, m, |f| f.size.to_bits())
-}
-
-fn format_set_enum(validate_max: u32) -> impl Fn(&mut DWrite, &Arc<ServicesState>, &Win64Args, &mut crate::cpu::CpuState, &mut GuestMemory) -> u64 {
-    move |d, _, args, _, _| {
-        let value = args.rdx as u32;
-        if value > validate_max {
-            return E_INVALIDARG;
-        }
-        let limit = validate_max;
-        let _ = limit;
-        let kind = args.rcx;
-        let slot = args.r8; // not used; selector chosen statically below
-        let _ = slot;
-        let _ = kind;
-        E_NOTIMPL
-    }
 }
 
 fn set_text_alignment(
@@ -1130,7 +1177,19 @@ fn layout_metrics_method(
             format,
             max_width,
             max_height,
-        }) => (text.clone(), FormatData { family: format.family.clone(), size: format.size, text_alignment: format.text_alignment, paragraph_alignment: format.paragraph_alignment, word_wrapping: format.word_wrapping, face_index: format.face_index }, *max_width, *max_height),
+        }) => (
+            text.clone(),
+            FormatData {
+                family: format.family.clone(),
+                size: format.size,
+                text_alignment: format.text_alignment,
+                paragraph_alignment: format.paragraph_alignment,
+                word_wrapping: format.word_wrapping,
+                face_index: format.face_index,
+            },
+            *max_width,
+            *max_height,
+        ),
         _ => return E_INVALIDARG,
     };
     let Some(entry) = d.fonts.get(format.face_index) else {
@@ -1141,7 +1200,8 @@ fn layout_metrics_method(
     };
     let m = engine.metrics();
     let mut out = [0u8; 36];
-    let put = |at: usize, v: f32, out: &mut [u8; 36]| out[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    let put =
+        |at: usize, v: f32, out: &mut [u8; 36]| out[at..at + 4].copy_from_slice(&v.to_le_bytes());
     put(0, 0.0, &mut out); // left
     put(4, m.top as f32, &mut out);
     put(8, m.width as f32, &mut out);
@@ -1170,7 +1230,19 @@ fn layout_hit_test_point(
             format,
             max_width,
             max_height,
-        }) => (text.clone(), FormatData { family: format.family.clone(), size: format.size, text_alignment: format.text_alignment, paragraph_alignment: format.paragraph_alignment, word_wrapping: format.word_wrapping, face_index: format.face_index }, *max_width, *max_height),
+        }) => (
+            text.clone(),
+            FormatData {
+                family: format.family.clone(),
+                size: format.size,
+                text_alignment: format.text_alignment,
+                paragraph_alignment: format.paragraph_alignment,
+                word_wrapping: format.word_wrapping,
+                face_index: format.face_index,
+            },
+            *max_width,
+            *max_height,
+        ),
         _ => return E_INVALIDARG,
     };
     let x = f32::from_bits(args.rdx as u32);
@@ -1208,13 +1280,19 @@ fn layout_hit_test_point(
     }
     if trailing_out != 0 {
         let trailing = u32::from(hit.is_trailing);
-        if memory.write_bytes(trailing_out, &trailing.to_le_bytes()).is_err() {
+        if memory
+            .write_bytes(trailing_out, &trailing.to_le_bytes())
+            .is_err()
+        {
             return E_POINTER;
         }
     }
     if inside_out != 0 {
         let inside = u32::from(hit.inside);
-        if memory.write_bytes(inside_out, &inside.to_le_bytes()).is_err() {
+        if memory
+            .write_bytes(inside_out, &inside.to_le_bytes())
+            .is_err()
+        {
             return E_POINTER;
         }
     }
@@ -1234,7 +1312,19 @@ fn layout_hit_test_text_position(
             format,
             max_width,
             max_height,
-        }) => (text.clone(), FormatData { family: format.family.clone(), size: format.size, text_alignment: format.text_alignment, paragraph_alignment: format.paragraph_alignment, word_wrapping: format.word_wrapping, face_index: format.face_index }, *max_width, *max_height),
+        }) => (
+            text.clone(),
+            FormatData {
+                family: format.family.clone(),
+                size: format.size,
+                text_alignment: format.text_alignment,
+                paragraph_alignment: format.paragraph_alignment,
+                word_wrapping: format.word_wrapping,
+                face_index: format.face_index,
+            },
+            *max_width,
+            *max_height,
+        ),
         _ => return E_INVALIDARG,
     };
     let position = args.rdx as u32;
@@ -1252,10 +1342,16 @@ fn layout_hit_test_text_position(
         return E_FAIL;
     };
     let (x, y) = engine.hit_test_text_position(position, trailing);
-    if memory.write_bytes(x_out, &(x as f32).to_le_bytes()).is_err() {
+    if memory
+        .write_bytes(x_out, &(x as f32).to_le_bytes())
+        .is_err()
+    {
         return E_POINTER;
     }
-    if memory.write_bytes(y_out, &(y as f32).to_le_bytes()).is_err() {
+    if memory
+        .write_bytes(y_out, &(y as f32).to_le_bytes())
+        .is_err()
+    {
         return E_POINTER;
     }
     if metrics_out != 0 {
@@ -1286,7 +1382,19 @@ fn layout_line_metrics(
             format,
             max_width,
             max_height,
-        }) => (text.clone(), FormatData { family: format.family.clone(), size: format.size, text_alignment: format.text_alignment, paragraph_alignment: format.paragraph_alignment, word_wrapping: format.word_wrapping, face_index: format.face_index }, *max_width, *max_height),
+        }) => (
+            text.clone(),
+            FormatData {
+                family: format.family.clone(),
+                size: format.size,
+                text_alignment: format.text_alignment,
+                paragraph_alignment: format.paragraph_alignment,
+                word_wrapping: format.word_wrapping,
+                face_index: format.face_index,
+            },
+            *max_width,
+            *max_height,
+        ),
         _ => return E_INVALIDARG,
     };
     let out_ptr = args.rdx;
@@ -1316,7 +1424,10 @@ fn layout_line_metrics(
             let baseline = engine.line_height() * 0.8;
             bytes[16..20].copy_from_slice(&(baseline as f32).to_le_bytes());
             bytes[20..24].copy_from_slice(&0u32.to_le_bytes());
-            if memory.write_bytes(out_ptr + line as u64 * 24, &bytes).is_err() {
+            if memory
+                .write_bytes(out_ptr + line as u64 * 24, &bytes)
+                .is_err()
+            {
                 return E_POINTER;
             }
         }
@@ -1327,18 +1438,30 @@ fn layout_line_metrics(
     {
         return E_POINTER;
     }
-    Ok_val()
+    ok_val()
 }
 
-fn Ok_val() -> u64 {
+fn ok_val() -> u64 {
     S_OK
 }
 
-fn layout_max_width(d: &mut DWrite, s: &Arc<ServicesState>, a: &Win64Args, c: &mut crate::cpu::CpuState, m: &mut GuestMemory) -> u64 {
+fn layout_max_width(
+    d: &mut DWrite,
+    s: &Arc<ServicesState>,
+    a: &Win64Args,
+    c: &mut crate::cpu::CpuState,
+    m: &mut GuestMemory,
+) -> u64 {
     layout_extent(d, s, a, c, m, true)
 }
 
-fn layout_max_height(d: &mut DWrite, s: &Arc<ServicesState>, a: &Win64Args, c: &mut crate::cpu::CpuState, m: &mut GuestMemory) -> u64 {
+fn layout_max_height(
+    d: &mut DWrite,
+    s: &Arc<ServicesState>,
+    a: &Win64Args,
+    c: &mut crate::cpu::CpuState,
+    m: &mut GuestMemory,
+) -> u64 {
     layout_extent(d, s, a, c, m, false)
 }
 
@@ -1455,17 +1578,35 @@ fn format_family_name_length(
     }
 }
 
-fn format_weight(d: &mut DWrite, s: &Arc<ServicesState>, a: &Win64Args, c: &mut crate::cpu::CpuState, m: &mut GuestMemory) -> u64 {
+fn format_weight(
+    d: &mut DWrite,
+    s: &Arc<ServicesState>,
+    a: &Win64Args,
+    c: &mut crate::cpu::CpuState,
+    m: &mut GuestMemory,
+) -> u64 {
     let _ = (d, s, a, c, m);
     400 // DWRITE_FONT_WEIGHT_NORMAL
 }
 
-fn format_style(d: &mut DWrite, s: &Arc<ServicesState>, a: &Win64Args, c: &mut crate::cpu::CpuState, m: &mut GuestMemory) -> u64 {
+fn format_style(
+    d: &mut DWrite,
+    s: &Arc<ServicesState>,
+    a: &Win64Args,
+    c: &mut crate::cpu::CpuState,
+    m: &mut GuestMemory,
+) -> u64 {
     let _ = (d, s, a, c, m);
     0 // DWRITE_FONT_STYLE_NORMAL
 }
 
-fn format_stretch(d: &mut DWrite, s: &Arc<ServicesState>, a: &Win64Args, c: &mut crate::cpu::CpuState, m: &mut GuestMemory) -> u64 {
+fn format_stretch(
+    d: &mut DWrite,
+    s: &Arc<ServicesState>,
+    a: &Win64Args,
+    c: &mut crate::cpu::CpuState,
+    m: &mut GuestMemory,
+) -> u64 {
     let _ = (d, s, a, c, m);
     5 // DWRITE_FONT_STRETCH_NORMAL
 }
@@ -1483,16 +1624,6 @@ fn zero_u32(
 // ------------------------------------------------------------ registration
 
 pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
-    let shared = Arc::clone(state);
-    registry.register_with_status(
-        PUBLIC,
-        "DWriteCreateFactory",
-        ServiceStatus::Partial,
-        move |args: &Win64Args, _: &mut crate::cpu::CpuState, memory: &mut GuestMemory| {
-            let mut d = shared.dwrite.lock().expect("DirectWrite state");
-            Ok::<u64, ExitReason>(create_factory_export(&mut d, args, memory))
-        },
-    );
     let common = [
         expose(registry, "DWrite_QueryInterface", state, query_interface),
         expose(registry, "DWrite_AddRef", state, add_ref),
@@ -1501,11 +1632,17 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
     // IDWriteFactory: IUnknown + 21 methods in public order.
     let mut factory = common.to_vec();
     for (name, method) in [
-        ("Factory_GetSystemFontCollection", get_system_font_collection as Method),
+        (
+            "Factory_GetSystemFontCollection",
+            get_system_font_collection as Method,
+        ),
         ("Factory_CreateCustomFontCollection", unsupported),
         ("Factory_RegisterFontCollectionLoader", unsupported),
         ("Factory_UnregisterFontCollectionLoader", unsupported),
-        ("Factory_CreateFontFileReference", create_font_file_reference),
+        (
+            "Factory_CreateFontFileReference",
+            create_font_file_reference,
+        ),
         ("Factory_CreateCustomFontFileReference", unsupported),
         ("Factory_CreateFontFace", create_font_face),
         ("Factory_CreateRenderingParams", unsupported),
@@ -1620,44 +1757,44 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
     let mut layout = format.clone();
     for (name, method) in [
         ("Layout_SetMaxWidth", set_max_width as Method), // slot 20
-        ("Layout_SetMaxHeight", set_max_height), // 21
-        ("Layout_SetFontCollection", unsupported), // 22
-        ("Layout_SetFontFamilyName", unsupported), // 23
-        ("Layout_SetFontWeight", unsupported),     // 24
-        ("Layout_SetFontStyle", unsupported),      // 25
-        ("Layout_SetFontStretch", unsupported),    // 26
-        ("Layout_SetFontSize", unsupported),       // 27
-        ("Layout_SetUnderline", unsupported),      // 28
-        ("Layout_SetStrikethrough", unsupported),  // 29
-        ("Layout_SetDrawingEffect", unsupported),  // 30
-        ("Layout_SetInlineObject", unsupported),   // 31
-        ("Layout_SetTypography", unsupported),     // 32
-        ("Layout_SetLocaleName", unsupported),     // 33
-        ("Layout_GetMaxWidth", layout_max_width),  // 34
-        ("Layout_GetMaxHeight", layout_max_height), // 35
-        ("Layout_GetFontCollection", unsupported), // 36
-        ("Layout_GetFontFamilyNameLength", zero_u32), // 37
-        ("Layout_GetFontFamilyName", unsupported), // 38
-        ("Layout_GetFontWeight", format_weight),   // 39
-        ("Layout_GetFontStyle", format_style),     // 40
-        ("Layout_GetFontStretch", format_stretch), // 41
-        ("Layout_GetFontSize", format_font_size_bits), // 42
-        ("Layout_GetUnderline", unsupported),      // 43
-        ("Layout_GetStrikethrough", unsupported),  // 44
-        ("Layout_GetDrawingEffect", unsupported),  // 45
-        ("Layout_GetInlineObject", unsupported),   // 46
-        ("Layout_GetTypography", unsupported),     // 47
-        ("Layout_GetLocaleNameLength", zero_u32),  // 48
-        ("Layout_GetLocaleName", unsupported),     // 49
-        ("Layout_Draw", unsupported),              // 50
-        ("Layout_GetLineMetrics", layout_line_metrics), // 51
-        ("Layout_GetMetrics", layout_metrics_method),   // 52
-        ("Layout_GetOverhangMetrics", unsupported),     // 53
-        ("Layout_GetClusterMetrics", unsupported),      // 54
-        ("Layout_DetermineMinWidth", unsupported),      // 55
-        ("Layout_HitTestPoint", layout_hit_test_point), // 56
+        ("Layout_SetMaxHeight", set_max_height),         // 21
+        ("Layout_SetFontCollection", unsupported),       // 22
+        ("Layout_SetFontFamilyName", unsupported),       // 23
+        ("Layout_SetFontWeight", unsupported),           // 24
+        ("Layout_SetFontStyle", unsupported),            // 25
+        ("Layout_SetFontStretch", unsupported),          // 26
+        ("Layout_SetFontSize", unsupported),             // 27
+        ("Layout_SetUnderline", unsupported),            // 28
+        ("Layout_SetStrikethrough", unsupported),        // 29
+        ("Layout_SetDrawingEffect", unsupported),        // 30
+        ("Layout_SetInlineObject", unsupported),         // 31
+        ("Layout_SetTypography", unsupported),           // 32
+        ("Layout_SetLocaleName", unsupported),           // 33
+        ("Layout_GetMaxWidth", layout_max_width),        // 34
+        ("Layout_GetMaxHeight", layout_max_height),      // 35
+        ("Layout_GetFontCollection", unsupported),       // 36
+        ("Layout_GetFontFamilyNameLength", zero_u32),    // 37
+        ("Layout_GetFontFamilyName", unsupported),       // 38
+        ("Layout_GetFontWeight", format_weight),         // 39
+        ("Layout_GetFontStyle", format_style),           // 40
+        ("Layout_GetFontStretch", format_stretch),       // 41
+        ("Layout_GetFontSize", format_font_size_bits),   // 42
+        ("Layout_GetUnderline", unsupported),            // 43
+        ("Layout_GetStrikethrough", unsupported),        // 44
+        ("Layout_GetDrawingEffect", unsupported),        // 45
+        ("Layout_GetInlineObject", unsupported),         // 46
+        ("Layout_GetTypography", unsupported),           // 47
+        ("Layout_GetLocaleNameLength", zero_u32),        // 48
+        ("Layout_GetLocaleName", unsupported),           // 49
+        ("Layout_Draw", unsupported),                    // 50
+        ("Layout_GetLineMetrics", layout_line_metrics),  // 51
+        ("Layout_GetMetrics", layout_metrics_method),    // 52
+        ("Layout_GetOverhangMetrics", unsupported),      // 53
+        ("Layout_GetClusterMetrics", unsupported),       // 54
+        ("Layout_DetermineMinWidth", unsupported),       // 55
+        ("Layout_HitTestPoint", layout_hit_test_point),  // 56
         ("Layout_HitTestTextPosition", layout_hit_test_text_position), // 57
-        ("Layout_HitTestTextRange", unsupported),       // 58
+        ("Layout_HitTestTextRange", unsupported),        // 58
     ] {
         layout.push(expose(registry, name, state, method));
     }
@@ -1715,4 +1852,23 @@ impl DWrite {
             max_height: *max_height,
         })
     }
+}
+
+/// Typed services.txt adapter: forward the public factory export into the
+/// registered COM object model.
+pub(crate) fn dwrite_create_factory_typed(
+    context: &mut crate::runtime::ServiceContext<'_>,
+    factory_type: u32,
+    iid: u64,
+    factory: u64,
+) -> Result<i32, ExitReason> {
+    let args = crate::imports::Win64Args {
+        rcx: u64::from(factory_type),
+        rdx: iid,
+        r8: factory,
+        r9: 0,
+        rsp: 0,
+    };
+    let mut d = context.state.dwrite.lock().expect("DirectWrite state");
+    Ok(create_factory_export(&mut d, &args, context.memory) as i32)
 }

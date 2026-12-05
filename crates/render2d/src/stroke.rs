@@ -10,6 +10,7 @@
 //! antialiasing contract.
 
 use crate::geom::{FLATTEN_TOLERANCE, Point};
+use std::ops::Sub;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineCap {
@@ -91,12 +92,7 @@ fn clean(points: &[Point]) -> Vec<Point> {
 /// piece of a stroke shares the same winding direction.
 fn segment_rectangle(a: Point, b: Point, direction: Point, half: f64) -> Vec<Point> {
     let n = normal(direction);
-    vec![
-        a + n * half,
-        b + n * half,
-        b - n * half,
-        a - n * half,
-    ]
+    vec![a + n * half, b + n * half, b - n * half, a - n * half]
 }
 
 /// Arc fan centered at `center` sweeping the shorter rotation from
@@ -128,7 +124,12 @@ fn pie_fan(center: Point, from: Point, to: Point, radius: f64) -> Vec<Point> {
 }
 
 fn disc(center: Point, radius: f64) -> Vec<Point> {
-    pie_fan(center, Point::new(1.0, 0.0), Point::new(1.0, -1e-12), radius)
+    pie_fan(
+        center,
+        Point::new(1.0, 0.0),
+        Point::new(1.0, -1e-12),
+        radius,
+    )
 }
 
 /// Split an open polyline into dash sub-paths. Dash units are multiples of
@@ -161,7 +162,11 @@ fn dash_split(points: &[Point], width: f64, style: DashStyle, offset: f64) -> Ve
             index += 1;
             continue;
         }
-        let budget = if in_dash { on - position } else { period - position };
+        let budget = if in_dash {
+            on - position
+        } else {
+            period - position
+        };
         let remaining = (1.0 - seg_t) * seg_len;
         if budget >= remaining - 1e-12 {
             if in_dash {
@@ -198,6 +203,8 @@ fn dash_split(points: &[Point], width: f64, style: DashStyle, offset: f64) -> Ve
 /// Expand one polyline into closed fill contours. `closed` treats the
 /// polyline as a ring (no caps, joins at every vertex including the
 /// wraparound).
+type Emit = dyn Fn(&mut Vec<Vec<Point>>, Vec<Point>);
+
 pub fn stroke_polyline(
     points: &[Point],
     width: f64,
@@ -246,7 +253,7 @@ fn stroke_ring(
     half: f64,
     style: &StrokeStyle,
     out: &mut Vec<Vec<Point>>,
-    emit: &dyn Fn(&mut Vec<Vec<Point>>, Vec<Point>),
+    emit: &Emit,
 ) {
     let n = points.len();
     if n < 3 {
@@ -275,7 +282,7 @@ fn stroke_open_path(
     half: f64,
     style: &StrokeStyle,
     out: &mut Vec<Vec<Point>>,
-    emit: &dyn Fn(&mut Vec<Vec<Point>>, Vec<Point>),
+    emit: &Emit,
 ) {
     let n = points.len();
     if n < 2 {
@@ -287,8 +294,10 @@ fn stroke_open_path(
         }
     }
     for i in 1..n - 1 {
-        let (Some(d0), Some(d1)) = (unit(points[i - 1], points[i]), unit(points[i], points[i + 1]))
-        else {
+        let (Some(d0), Some(d1)) = (
+            unit(points[i - 1], points[i]),
+            unit(points[i], points[i + 1]),
+        ) else {
             continue;
         };
         join_pieces(points[i], d0, d1, half, style, out, emit);
@@ -313,7 +322,7 @@ fn join_pieces(
     half: f64,
     style: &StrokeStyle,
     out: &mut Vec<Vec<Point>>,
-    emit: &dyn Fn(&mut Vec<Vec<Point>>, Vec<Point>),
+    emit: &Emit,
 ) {
     let n0 = normal(d0);
     let n1 = normal(d1);
@@ -363,7 +372,7 @@ fn cap_piece(
     cap: LineCap,
     forward: bool,
     out: &mut Vec<Vec<Point>>,
-    emit: &dyn Fn(&mut Vec<Vec<Point>>, Vec<Point>),
+    emit: &Emit,
 ) {
     // `direction` always points along the path; at the start cap the
     // outward direction is reversed.
@@ -384,10 +393,7 @@ fn cap_piece(
         }
         LineCap::Round => {
             // Semicircle fan on the outward side.
-            emit(
-                out,
-                pie_fan(endpoint, n, Point::new(-n.x, -n.y), half),
-            );
+            emit(out, pie_fan(endpoint, n, Point::new(-n.x, -n.y), half));
         }
         LineCap::Triangle => {
             let apex = endpoint + outward * half;

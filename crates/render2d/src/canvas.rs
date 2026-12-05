@@ -17,6 +17,7 @@ use crate::geom::{Matrix3x2, Point, Rect};
 use crate::raster::{self, CoverageMask, FillRule};
 use crate::stroke::{self, StrokeStyle};
 use crate::text::TextLayout;
+use std::ops::Sub;
 
 pub const MAX_CANVAS_DIMENSION: u32 = 512;
 const MAX_CLIP_DEPTH: usize = 32;
@@ -149,7 +150,10 @@ pub struct Canvas2D {
 
 impl Canvas2D {
     pub fn new(width: u32, height: u32) -> Result<Self, CanvasError> {
-        if width == 0 || height == 0 || width > MAX_CANVAS_DIMENSION || height > MAX_CANVAS_DIMENSION
+        if width == 0
+            || height == 0
+            || width > MAX_CANVAS_DIMENSION
+            || height > MAX_CANVAS_DIMENSION
         {
             return Err(CanvasError::InvalidSize);
         }
@@ -220,12 +224,10 @@ impl Canvas2D {
     }
 
     fn effective_clip(&self) -> [i32; 4] {
-        self.clips.last().copied().unwrap_or([
-            0,
-            0,
-            self.width as i32,
-            self.height as i32,
-        ])
+        self.clips
+            .last()
+            .copied()
+            .unwrap_or([0, 0, self.width as i32, self.height as i32])
     }
 
     /// Fill the whole canvas with `color` ignoring transform and clips,
@@ -281,7 +283,12 @@ impl Canvas2D {
         };
         // Premultiplied channels with coverage opacity applied.
         let a = color.a * opacity;
-        (color.r * color.a * opacity, color.g * color.a * opacity, color.b * color.a * opacity, a)
+        (
+            color.r * color.a * opacity,
+            color.g * color.a * opacity,
+            color.b * color.a * opacity,
+            a,
+        )
     }
 
     /// Composite one coverage mask with a brush. `local_to_device` maps
@@ -309,10 +316,8 @@ impl Canvas2D {
                 if dx < clip[0] || dx >= clip[2] || dx < 0 || dx >= self.width as i32 {
                     continue;
                 }
-                let local = device_to_local.transform_point(Point::new(
-                    f64::from(dx) + 0.5,
-                    f64::from(dy) + 0.5,
-                ));
+                let local = device_to_local
+                    .transform_point(Point::new(f64::from(dx) + 0.5, f64::from(dy) + 0.5));
                 let (sr, sg, sb, sa) = Self::eval_brush(brush, local, f64::from(coverage) / 255.0);
                 if sa <= 0.0 {
                     continue;
@@ -356,7 +361,11 @@ impl Canvas2D {
         }
         let transformed: Vec<Vec<Point>> = contours
             .iter()
-            .map(|c| c.iter().map(|&p| self.transform.transform_point(p)).collect())
+            .map(|c| {
+                c.iter()
+                    .map(|&p| self.transform.transform_point(p))
+                    .collect()
+            })
             .collect();
         let inverse = match self.transform.invert() {
             Some(inv) => inv,
@@ -457,10 +466,8 @@ impl Canvas2D {
             for dx in x0..x1 {
                 // Inverse-map the device pixel center into local space,
                 // then into bitmap texel coordinates.
-                let local = inverse.transform_point(Point::new(
-                    f64::from(dx) + 0.5,
-                    f64::from(dy) + 0.5,
-                ));
+                let local =
+                    inverse.transform_point(Point::new(f64::from(dx) + 0.5, f64::from(dy) + 0.5));
                 if !dest.contains(local) {
                     continue;
                 }
@@ -468,10 +475,8 @@ impl Canvas2D {
                 let v = (local.y - dest.top) / dest.height();
                 let color = match interpolation {
                     Interpolation::Nearest => {
-                        let tx = ((u * bitmap.width as f64).floor() as u32)
-                            .min(bitmap.width - 1);
-                        let ty = ((v * bitmap.height as f64).floor() as u32)
-                            .min(bitmap.height - 1);
+                        let tx = ((u * bitmap.width as f64).floor() as u32).min(bitmap.width - 1);
+                        let ty = ((v * bitmap.height as f64).floor() as u32).min(bitmap.height - 1);
                         bitmap.texel(tx, ty)
                     }
                     Interpolation::Bilinear => {
@@ -533,9 +538,7 @@ impl Canvas2D {
                 .map(|contour| {
                     contour
                         .iter()
-                        .map(|p| {
-                            Point::new(pen_x + p.x * scale, baseline - p.y * scale)
-                        })
+                        .map(|p| Point::new(pen_x + p.x * scale, baseline - p.y * scale))
                         .collect()
                 })
                 .collect();

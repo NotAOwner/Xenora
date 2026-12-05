@@ -136,10 +136,10 @@ impl<'a> TextLayout<'a> {
         let mut current: Vec<PlacedGlyph> = Vec::new();
         let mut pen = 0.0f64;
         let finish_line = |lines: &mut Vec<Vec<PlacedGlyph>>,
-                               widths: &mut Vec<f64>,
-                               baselines: &mut Vec<f64>,
-                               current: &mut Vec<PlacedGlyph>,
-                               pen: f64| {
+                           widths: &mut Vec<f64>,
+                           baselines: &mut Vec<f64>,
+                           current: &mut Vec<PlacedGlyph>,
+                           pen: f64| {
             if lines.len() >= MAX_LINES {
                 return false;
             };
@@ -241,9 +241,9 @@ impl<'a> TextLayout<'a> {
         };
         let top = match self.v_align {
             ParagraphAlignment::Near => 0.0,
-            ParagraphAlignment::Center => {
-                ((self.max_height - height) / 2.0).max(0.0).min(self.max_height)
-            }
+            ParagraphAlignment::Center => ((self.max_height - height) / 2.0)
+                .max(0.0)
+                .min(self.max_height),
             ParagraphAlignment::Far => (self.max_height - height).max(0.0).min(self.max_height),
         };
         LayoutMetrics {
@@ -251,7 +251,11 @@ impl<'a> TextLayout<'a> {
             height,
             line_count: baselines.len() as u32,
             left: 0.0,
-            top: if self.max_height.is_finite() { top } else { 0.0 },
+            top: if self.max_height.is_finite() {
+                top
+            } else {
+                0.0
+            },
         }
     }
 
@@ -328,7 +332,11 @@ impl<'a> TextLayout<'a> {
             for glyph in line.iter() {
                 let mid = glyph.x + glyph.advance / 2.0;
                 let (position, trailing, distance) = if x < mid {
-                    (glyph.cluster, false, vertical_distance + (x - glyph.x).abs())
+                    (
+                        glyph.cluster,
+                        false,
+                        vertical_distance + (x - glyph.x).abs(),
+                    )
                 } else {
                     (
                         glyph.cluster,

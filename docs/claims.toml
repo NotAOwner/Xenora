@@ -587,6 +587,16 @@ test = "cargo test --locked -p xenora-media"
 uncertainty = "Original synthetic local media on one host only. The test verifies hardware selection, decode success, dimensions, IOSurface backing and timestamps, but not independent decoded pixel values. No Media Foundation ABI, IMFSourceReader, IMFAttributes, compressed audio, AAC, embedded MOV audio, seeking, real-time guarantee, protected content, Windows behavior, Xbox hardware behavior, commercial-title compatibility or independent acceptance is claimed."
 
 [[claim]]
+id = "CLAIM-GUEST-D2D-DWRITE"
+class = "A"
+claim = "One original PE32+ x86-64 guest created a real DXGI swapchain, loaded an original synthetic TrueType font through the virtual file system, verified wrapped-text metrics and hit testing through the public DirectWrite subset, rasterized a cubic-bezier path with a linear gradient brush plus a stroke plus TrueType text through the public Direct2D subset, and presented exactly one frame. The harness matched the presented logical RGBA8 framebuffer region by region (clear color, gradient direction, rasterized glyph pixels) on the x86-64 interpreter, the ARM64 dynamic binary translator, and native Metal with API and shader validation active. The xenora-render2d engine is original clean-room Rust with an independent Python oracle parity suite and deterministic corruption fuzzing."
+sources = ["crates/loader/tests/guest_d2d_dwrite.rs", "fixtures/pe/guest-d2d-dwrite.c", "fixtures/fonts/generate_synthetic_ttf.py", "crates/render2d/src", "docs/runtime/d2d-dwrite.md"]
+retrieved = "2026-12-08"
+architecture = "Apple M1 Max, macOS 27.2.1, ARM64 native host and x86-64 guest"
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d2d_dwrite -- --nocapture --test-threads=1"
+uncertainty = "One synthetic guest, one synthetic font and one Apple GPU. The render target rasterizes on the CPU through xenora-render2d and flushes canonical RGBA8 frames into the swapchain back buffer; it is not a GPU tessellator. Single-script left-to-right layout only; no shaping, fallback, ClearType, CFF, arcs, radial or bitmap brushes, WIC or GDI interop. Variadic float promotion in the guest ABI requires exact bit-pattern arguments, which the witness pins. Independent static review covered claims and semantics, but independent runtime reruns and maintainer acceptance are pending. Windows and Xbox compatibility and commercial software remain unverified."
+
+[[claim]]
 id = "CLAIM-GUEST-DXGI-PRESENT"
 class = "A"
 claim = "One original PE32+ x86-64 guest rendered and explicitly presented six images through the public DXGI subset and Xenora graphics services. The interpreter and ARM64 DBT software reference and ARM64 DBT native Metal witness matched analytically derived logical RGBA8 pixels for five 128 by 96 frames and one 160 by 120 frame after a window resize and BGRA8 descriptor change. The native path uploaded, blitted into a MetalPresenter headless ring, waited for checked completion, and read back the native texture."

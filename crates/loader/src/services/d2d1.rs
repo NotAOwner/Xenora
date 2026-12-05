@@ -18,15 +18,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use xenora_render2d::{
-    geom, Brush, Canvas2D, Color, GradientStop, Matrix3x2, Point, Rect, TextLayout,
+    Brush, Canvas2D, Color, GradientStop, Matrix3x2, Point, Rect, TextLayout, geom,
 };
 
 use super::ServicesState;
 use crate::cpu::ExitReason;
 use crate::imports::{ImportRegistry, ServiceStatus, Win64Args};
 use crate::memory::GuestMemory;
-
-use super::dwrite;
 
 const INTERNAL: &str = "xenora_d2d1_internal.dll";
 
@@ -83,12 +81,9 @@ enum ObjectKind {
         style: xenora_render2d::stroke::StrokeStyle,
     },
     RenderTarget {
-        width: u32,
-        height: u32,
         surface: Option<u64>,
         canvas: Canvas2D,
         drawing: bool,
-        clip_depth: usize,
     },
 }
 
@@ -114,7 +109,6 @@ pub struct D2D1 {
 #[derive(Default)]
 struct Vtables {
     factory: Vec<u64>,
-    resource: Vec<u64>,
     render_target: Vec<u64>,
     geometry: Vec<u64>,
     path_geometry: Vec<u64>,
@@ -178,15 +172,6 @@ impl D2D1 {
 
 fn write_output(memory: &mut GuestMemory, address: u64, value: u64) -> bool {
     address != 0 && memory.write_bytes(address, &value.to_le_bytes()).is_ok()
-}
-
-fn read_f32x2(memory: &GuestMemory, address: u64) -> Option<(f32, f32)> {
-    let mut bytes = [0u8; 8];
-    memory.read_bytes(address, &mut bytes).ok()?;
-    Some((
-        f32::from_le_bytes(bytes[0..4].try_into().ok()?),
-        f32::from_le_bytes(bytes[4..8].try_into().ok()?),
-    ))
 }
 
 fn read_rect(memory: &GuestMemory, address: u64) -> Option<Rect> {
@@ -256,13 +241,13 @@ fn query_interface(
     if d.live(args.rcx).is_none() {
         return E_POINTER;
     }
-    if write_output_null(memory, args.r8) {
-        if memory.write_bytes(args.r8, &args.rcx.to_le_bytes()).is_ok() {
-            if let Some(object) = d.live_mut(args.rcx) {
-                object.refs = object.refs.saturating_add(1);
-            }
-            return S_OK;
+    if write_output_null(memory, args.r8)
+        && memory.write_bytes(args.r8, &args.rcx.to_le_bytes()).is_ok()
+    {
+        if let Some(object) = d.live_mut(args.rcx) {
+            object.refs = object.refs.saturating_add(1);
         }
+        return S_OK;
     }
     E_POINTER
 }
@@ -343,7 +328,11 @@ fn create_rect_geometry(
     }
     match d.create(memory, ObjectKind::RectGeometry(rect)) {
         Ok(address) => {
-            if write_output(memory, args.r8, address) { S_OK } else { E_POINTER }
+            if write_output(memory, args.r8, address) {
+                S_OK
+            } else {
+                E_POINTER
+            }
         }
         Err(error) => error,
     }
@@ -372,7 +361,11 @@ fn create_ellipse_geometry(
     }
     match d.create(memory, ObjectKind::EllipseGeometry { center, rx, ry }) {
         Ok(address) => {
-            if write_output(memory, args.r8, address) { S_OK } else { E_POINTER }
+            if write_output(memory, args.r8, address) {
+                S_OK
+            } else {
+                E_POINTER
+            }
         }
         Err(error) => error,
     }
@@ -390,14 +383,23 @@ fn create_rounded_rect_geometry(
         return E_POINTER;
     }
     let f = |at: usize| f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as f64;
-    let rect = Rect { left: f(0), top: f(4), right: f(8), bottom: f(12) };
+    let rect = Rect {
+        left: f(0),
+        top: f(4),
+        right: f(8),
+        bottom: f(12),
+    };
     let (rx, ry) = (f(16), f(20));
     if !write_output_null(memory, args.r8) {
         return E_POINTER;
     }
     match d.create(memory, ObjectKind::RoundedRectGeometry { rect, rx, ry }) {
         Ok(address) => {
-            if write_output(memory, args.r8, address) { S_OK } else { E_POINTER }
+            if write_output(memory, args.r8, address) {
+                S_OK
+            } else {
+                E_POINTER
+            }
         }
         Err(error) => error,
     }
@@ -421,7 +423,11 @@ fn create_path_geometry(
     };
     match d.create(memory, kind) {
         Ok(address) => {
-            if write_output(memory, args.rdx, address) { S_OK } else { E_POINTER }
+            if write_output(memory, args.rdx, address) {
+                S_OK
+            } else {
+                E_POINTER
+            }
         }
         Err(error) => error,
     }
@@ -470,7 +476,11 @@ fn create_stroke_style(
     }
     match d.create(memory, ObjectKind::StrokeStyle { style }) {
         Ok(address) => {
-            if write_output(memory, out_ptr, address) { S_OK } else { E_POINTER }
+            if write_output(memory, out_ptr, address) {
+                S_OK
+            } else {
+                E_POINTER
+            }
         }
         Err(error) => error,
     }
@@ -507,16 +517,17 @@ fn create_dxgi_surface_rt(
         return E_OUTOFMEMORY;
     };
     let kind = ObjectKind::RenderTarget {
-        width,
-        height,
         surface: Some(surface),
         canvas,
         drawing: false,
-        clip_depth: 0,
     };
     match d.create(memory, kind) {
         Ok(address) => {
-            if write_output(memory, out, address) { S_OK } else { E_POINTER }
+            if write_output(memory, out, address) {
+                S_OK
+            } else {
+                E_POINTER
+            }
         }
         Err(error) => error,
     }
@@ -545,7 +556,11 @@ fn path_open(
     }
     match d.create(memory, ObjectKind::GeometrySink { path }) {
         Ok(address) => {
-            if write_output(memory, args.rdx, address) { S_OK } else { E_POINTER }
+            if write_output(memory, args.rdx, address) {
+                S_OK
+            } else {
+                E_POINTER
+            }
         }
         Err(error) => error,
     }
@@ -592,7 +607,8 @@ fn sink_set_fill_mode(
         Some(ObjectKind::GeometrySink { path }) => *path,
         _ => return 0,
     };
-    if let Some(ObjectKind::PathGeometry { fill_rule, .. }) = d.live_mut(path_addr).map(|o| &mut o.kind)
+    if let Some(ObjectKind::PathGeometry { fill_rule, .. }) =
+        d.live_mut(path_addr).map(|o| &mut o.kind)
     {
         *fill_rule = mode;
     }
@@ -650,12 +666,11 @@ fn sink_add_line(
     let x = f32::from_bits(packed as u32) as f64;
     let y = f32::from_bits((packed >> 32) as u32) as f64;
     let _ = with_sink_path(d, args.rcx, |contours, flags| {
-        if contours.len() > flags.len() {
-            if let Some(figure) = contours.last_mut() {
-                if figure.len() < MAX_FIGURE_POINTS {
-                    figure.push(Point::new(x, y));
-                }
-            }
+        if contours.len() > flags.len()
+            && let Some(figure) = contours.last_mut()
+            && figure.len() < MAX_FIGURE_POINTS
+        {
+            figure.push(Point::new(x, y));
         }
     });
     0
@@ -680,16 +695,15 @@ fn sink_add_bezier(
         Point::new(f(16), f(20)),
     );
     let _ = with_sink_path(d, args.rcx, |contours, flags| {
-        if contours.len() > flags.len() {
-            if let Some(figure) = contours.last_mut() {
-                if let Some(&p0) = figure.last() {
-                    for point in geom::flatten_cubic(p0, p1, p2, p3).into_iter().skip(1) {
-                        if figure.len() >= MAX_FIGURE_POINTS {
-                            break;
-                        }
-                        figure.push(point);
-                    }
+        if contours.len() > flags.len()
+            && let Some(figure) = contours.last_mut()
+            && let Some(&p0) = figure.last()
+        {
+            for point in geom::flatten_cubic(p0, p1, p2, p3).into_iter().skip(1) {
+                if figure.len() >= MAX_FIGURE_POINTS {
+                    break;
                 }
+                figure.push(point);
             }
         }
     });
@@ -737,11 +751,13 @@ fn rt_brush(d: &D2D1, brush_addr: u64) -> Option<Brush> {
             color.b,
             color.a * opacity,
         ))),
-        Some(ObjectKind::LinearGradientBrush { start, end, stops }) => Some(Brush::LinearGradient {
-            start: *start,
-            end: *end,
-            stops: stops.clone(),
-        }),
+        Some(ObjectKind::LinearGradientBrush { start, end, stops }) => {
+            Some(Brush::LinearGradient {
+                start: *start,
+                end: *end,
+                stops: stops.clone(),
+            })
+        }
         _ => None,
     }
 }
@@ -749,13 +765,11 @@ fn rt_brush(d: &D2D1, brush_addr: u64) -> Option<Brush> {
 /// Runs `draw` against a drawing-state-validated render target. Drawing
 /// outside BeginDraw/EndDraw records the deferred wrong-state error the
 /// public Direct2D contract reports at EndDraw.
-fn with_rt(
-    d: &mut D2D1,
-    address: u64,
-    f: impl FnOnce(&mut Canvas2D) -> (),
-) -> bool {
+fn with_rt(d: &mut D2D1, address: u64, f: impl FnOnce(&mut Canvas2D)) -> bool {
     match d.live_mut(address).map(|o| &mut o.kind) {
-        Some(ObjectKind::RenderTarget { canvas, drawing, .. }) => {
+        Some(ObjectKind::RenderTarget {
+            canvas, drawing, ..
+        }) => {
             if !*drawing {
                 return false;
             }
@@ -831,7 +845,8 @@ fn rt_begin_draw(
 ) -> u64 {
     // BeginDraw returns void in the public ABI; double-begin records the
     // deferred error EndDraw reports.
-    if let Some(ObjectKind::RenderTarget { drawing, .. }) = d.live_mut(args.rcx).map(|o| &mut o.kind)
+    if let Some(ObjectKind::RenderTarget { drawing, .. }) =
+        d.live_mut(args.rcx).map(|o| &mut o.kind)
     {
         *drawing = true;
     }
@@ -1032,8 +1047,9 @@ fn rt_fill_geometry(
     _: &mut GuestMemory,
 ) -> u64 {
     let geometry_addr = args.rdx;
-    let Some((contours, _closed, fill_rule)) =
-        d.live(geometry_addr).and_then(|o| rt_geometry_contours(&o.kind))
+    let Some((contours, _closed, fill_rule)) = d
+        .live(geometry_addr)
+        .and_then(|o| rt_geometry_contours(&o.kind))
     else {
         return 0;
     };
@@ -1045,7 +1061,9 @@ fn rt_fill_geometry(
     } else {
         xenora_render2d::raster::FillRule::Alternate
     };
-    with_rt(d, args.rcx, |canvas| canvas.fill_contours(&contours, rule, &brush));
+    with_rt(d, args.rcx, |canvas| {
+        canvas.fill_contours(&contours, rule, &brush)
+    });
     0
 }
 
@@ -1060,7 +1078,9 @@ fn rt_draw_geometry(
     let brush_addr = args.r8;
     let width = f32::from_bits(args.r9 as u32) as f64;
     let style_addr = stack_arg(args, memory, 4).unwrap_or(0);
-    let Some((contours, closed, _)) = d.live(geometry_addr).and_then(|o| rt_geometry_contours(&o.kind))
+    let Some((contours, closed, _)) = d
+        .live(geometry_addr)
+        .and_then(|o| rt_geometry_contours(&o.kind))
     else {
         return 0;
     };
@@ -1068,7 +1088,7 @@ fn rt_draw_geometry(
         return 0;
     };
     let style = match d.live(style_addr).map(|o| &o.kind) {
-        Some(ObjectKind::StrokeStyle { style }) => style.clone(),
+        Some(ObjectKind::StrokeStyle { style }) => *style,
         _ => xenora_render2d::stroke::StrokeStyle::default(),
     };
     with_rt(d, args.rcx, |canvas| {
@@ -1086,7 +1106,11 @@ fn rt_draw_bitmap(
 ) -> u64 {
     // (rt, bitmap, destRect, opacity, interpolationMode, srcRect)
     let Some((width, height, pixels)) = (match d.live(args.rdx).map(|o| &o.kind) {
-        Some(ObjectKind::Bitmap { width, height, pixels }) => Some((*width, *height, pixels.clone())),
+        Some(ObjectKind::Bitmap {
+            width,
+            height,
+            pixels,
+        }) => Some((*width, *height, pixels.clone())),
         _ => None,
     }) else {
         return 0;
@@ -1095,13 +1119,21 @@ fn rt_draw_bitmap(
         return 0;
     };
     let opacity = f32::from_bits(args.r9 as u32) as f64;
-    let Some(bitmap) =
-        xenora_render2d::Bitmap::new(width, height, xenora_render2d::canvas::BitmapFormat::Rgba8, pixels)
-    else {
+    let Some(bitmap) = xenora_render2d::Bitmap::new(
+        width,
+        height,
+        xenora_render2d::canvas::BitmapFormat::Rgba8,
+        pixels,
+    ) else {
         return 0;
     };
     with_rt(d, args.rcx, |canvas| {
-        canvas.draw_bitmap(&bitmap, rect, opacity, xenora_render2d::canvas::Interpolation::Nearest);
+        canvas.draw_bitmap(
+            &bitmap,
+            rect,
+            opacity,
+            xenora_render2d::canvas::Interpolation::Nearest,
+        );
     });
     0
 }
@@ -1132,7 +1164,11 @@ fn rt_create_solid_brush(
     };
     match d.create(memory, ObjectKind::SolidBrush { color, opacity }) {
         Ok(address) => {
-            if write_output(memory, out, address) { S_OK } else { E_POINTER }
+            if write_output(memory, out, address) {
+                S_OK
+            } else {
+                E_POINTER
+            }
         }
         Err(error) => error,
     }
@@ -1153,7 +1189,10 @@ fn rt_create_stop_collection(
     let mut stops = Vec::with_capacity(count);
     for i in 0..count {
         let mut bytes = [0u8; 20];
-        if memory.read_bytes(args.rdx + i as u64 * 20, &mut bytes).is_err() {
+        if memory
+            .read_bytes(args.rdx + i as u64 * 20, &mut bytes)
+            .is_err()
+        {
             return E_POINTER;
         }
         let f = |at: usize| f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as f64;
@@ -1168,7 +1207,11 @@ fn rt_create_stop_collection(
     }
     match d.create(memory, ObjectKind::StopCollection { stops }) {
         Ok(address) => {
-            if write_output(memory, out, address) { S_OK } else { E_POINTER }
+            if write_output(memory, out, address) {
+                S_OK
+            } else {
+                E_POINTER
+            }
         }
         Err(error) => error,
     }
@@ -1197,9 +1240,16 @@ fn rt_create_linear_gradient(
     if out == 0 || !write_output_null(memory, out) {
         return E_POINTER;
     }
-    match d.create(memory, ObjectKind::LinearGradientBrush { start, end, stops }) {
+    match d.create(
+        memory,
+        ObjectKind::LinearGradientBrush { start, end, stops },
+    ) {
         Ok(address) => {
-            if write_output(memory, out, address) { S_OK } else { E_POINTER }
+            if write_output(memory, out, address) {
+                S_OK
+            } else {
+                E_POINTER
+            }
         }
         Err(error) => error,
     }
@@ -1238,9 +1288,20 @@ fn rt_create_bitmap(
     if out == 0 || !write_output_null(memory, out) {
         return E_POINTER;
     }
-    match d.create(memory, ObjectKind::Bitmap { width, height, pixels }) {
+    match d.create(
+        memory,
+        ObjectKind::Bitmap {
+            width,
+            height,
+            pixels,
+        },
+    ) {
         Ok(address) => {
-            if write_output(memory, out, address) { S_OK } else { E_POINTER }
+            if write_output(memory, out, address) {
+                S_OK
+            } else {
+                E_POINTER
+            }
         }
         Err(error) => error,
     }
@@ -1314,7 +1375,11 @@ fn rt_fill_ellipse(
         return 0;
     };
     with_rt(d, args.rcx, |canvas| {
-        canvas.fill_contours(&contours, xenora_render2d::raster::FillRule::Alternate, &brush);
+        canvas.fill_contours(
+            &contours,
+            xenora_render2d::raster::FillRule::Alternate,
+            &brush,
+        );
     });
     0
 }
@@ -1369,16 +1434,6 @@ fn expose(
 }
 
 pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
-    let shared = Arc::clone(state);
-    registry.register_with_status(
-        PUBLIC,
-        "D2D1CreateFactory",
-        ServiceStatus::Partial,
-        move |args: &Win64Args, _: &mut crate::cpu::CpuState, memory: &mut GuestMemory| {
-            let mut d = shared.d2d1.lock().expect("Direct2D state");
-            Ok::<u64, ExitReason>(create_factory_export(&mut d, args, memory))
-        },
-    );
     let common = [
         expose(registry, "D2D1_QueryInterface", state, query_interface),
         expose(registry, "D2D1_AddRef", state, add_ref),
@@ -1390,7 +1445,10 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         ("Factory_ReloadSystemMetrics", zero as Method),
         ("Factory_GetDesktopDpi", zero),
         ("Factory_CreateRectangleGeometry", create_rect_geometry),
-        ("Factory_CreateRoundedRectangleGeometry", create_rounded_rect_geometry),
+        (
+            "Factory_CreateRoundedRectangleGeometry",
+            create_rounded_rect_geometry,
+        ),
         ("Factory_CreateEllipseGeometry", create_ellipse_geometry),
         ("Factory_CreateGeometryGroup", unsupported),
         ("Factory_CreateTransformedGeometry", unsupported),
@@ -1399,7 +1457,10 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         ("Factory_CreateDrawingStateBlock", unsupported),
         ("Factory_CreateWicBitmapRenderTarget", unsupported),
         ("Factory_CreateHwndRenderTarget", unsupported),
-        ("Factory_CreateDxgiSurfaceRenderTarget", create_dxgi_surface_rt),
+        (
+            "Factory_CreateDxgiSurfaceRenderTarget",
+            create_dxgi_surface_rt,
+        ),
         ("Factory_CreateDCRenderTarget", unsupported),
     ] {
         factory.push(expose(registry, name, state, method));
@@ -1470,7 +1531,12 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
     let mut geometry = common.to_vec();
     geometry.push(expose(registry, "Geometry_GetFactory", state, unsupported));
     for i in 0..13 {
-        geometry.push(expose(registry, Box::leak(alloc_name(i).into_boxed_str()), state, unsupported));
+        geometry.push(expose(
+            registry,
+            Box::leak(alloc_name(i).into_boxed_str()),
+            state,
+            unsupported,
+        ));
     }
     let mut path_geometry = geometry.clone();
     for (name, method) in [
@@ -1481,7 +1547,12 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
     ] {
         path_geometry.push(expose(registry, name, state, method));
     }
-    geometry.push(expose(registry, "Geometry_GetKindSpecific", state, unsupported));
+    geometry.push(expose(
+        registry,
+        "Geometry_GetKindSpecific",
+        state,
+        unsupported,
+    ));
     // Sink: IUnknown + 7 simplified + 5 full.
     let mut sink = common.to_vec();
     for (name, method) in [
@@ -1503,7 +1574,12 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
     // Brushes and small object vtables.
     let mut solid_brush = common.to_vec();
     for i in 0..7 {
-        solid_brush.push(expose(registry, Box::leak(alloc_brush_name(i).into_boxed_str()), state, zero));
+        solid_brush.push(expose(
+            registry,
+            Box::leak(alloc_brush_name(i).into_boxed_str()),
+            state,
+            zero,
+        ));
     }
     let gradient_brush = solid_brush.clone();
     let stop_collection = common.to_vec();
@@ -1511,7 +1587,6 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
     let stroke_style = common.to_vec();
     state.d2d1.lock().expect("Direct2D state").vtables = Vtables {
         factory,
-        resource: common.to_vec(),
         render_target: rt,
         geometry,
         path_geometry,
@@ -1555,4 +1630,24 @@ fn alloc_brush_name(index: usize) -> String {
         "Brush_GetColor",
     ];
     NAMES[index.min(6)].to_owned()
+}
+
+/// Typed services.txt adapter: forward the public factory export into the
+/// registered COM object model.
+pub(crate) fn d2d1_create_factory_typed(
+    context: &mut crate::runtime::ServiceContext<'_>,
+    factory_type: u32,
+    riid: u64,
+    options: u64,
+    factory: u64,
+) -> Result<i32, ExitReason> {
+    let args = crate::imports::Win64Args {
+        rcx: u64::from(factory_type),
+        rdx: riid,
+        r8: options,
+        r9: factory,
+        rsp: 0,
+    };
+    let mut d = context.state.d2d1.lock().expect("Direct2D state");
+    Ok(create_factory_export(&mut d, &args, context.memory) as i32)
 }

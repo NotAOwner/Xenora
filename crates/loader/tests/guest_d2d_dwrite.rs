@@ -7,9 +7,8 @@
 //! frame pixels region by region on the interpreter and the ARM64 DBT.
 
 use std::sync::Arc;
-use xenora_loader::graphics::GraphicsBackendId;
-use xenora_loader::services::{MockClock, ServicesState, register_standard_services};
 use xenora_loader::services::dwrite::register_session_font;
+use xenora_loader::services::{MockClock, ServicesState, register_standard_services};
 use xenora_loader::startup::{
     StartupLayout, run_synthetic_startup_interpreted_scheduled, run_synthetic_startup_scheduled,
 };
@@ -99,7 +98,10 @@ fn verify(state: Arc<ServicesState>, engine: Engine) {
             }
         }
     }
-    assert!(red_pixels > 20, "rasterized TrueType text pixels present, got {red_pixels}");
+    assert!(
+        red_pixels > 20,
+        "rasterized TrueType text pixels present, got {red_pixels}"
+    );
 }
 
 #[test]
@@ -115,8 +117,37 @@ fn guest_d2d_dwrite_arm64_dbt() {
 #[test]
 #[cfg(feature = "gpu-tests")]
 fn guest_d2d_dwrite_arm64_dbt_metal() {
-    verify(services(), Engine::Dbt);
+    use xenora_loader::graphics::GraphicsError;
+    use xenora_loader::graphics::dxgi::DxgiPresentRequest;
+    use xenora_metal::NativeCompute;
+    use xenora_metal::presentation::MetalGuestPresenter;
+    use xenora_shader::{PIXEL_ENTRY_POINT, VERTEX_ENTRY_POINT};
+
     let state = services();
-    let _ = GraphicsBackendId::Metal;
-    let _ = state;
+    let gpu = Arc::new(NativeCompute::new().expect("native Metal device"));
+    let presenter = MetalGuestPresenter::new(Arc::clone(&gpu)).expect("native guest presenter");
+    {
+        let mut graphics = state.graphics.lock().unwrap();
+        graphics.set_metal_translated_pass_backend(move |pass| {
+            gpu.render_translated_draw(
+                pass.msl,
+                [VERTEX_ENTRY_POINT, PIXEL_ENTRY_POINT],
+                &pass.draw,
+                pass.vertex_constant_buffer_bytes,
+                pass.fragment_constant_buffer_bytes,
+                pass.writes_depth,
+            )
+            .map_err(|error| GraphicsError::BackendError(error.to_string()))
+        });
+        graphics.set_dxgi_present_backend(move |request| {
+            match request {
+                DxgiPresentRequest::Present(frame) => presenter
+                    .present(frame.swapchain, frame.width, frame.height, &frame.pixels)
+                    .map(Some),
+                DxgiPresentRequest::Release(chain) => presenter.release(chain).map(|()| None),
+            }
+            .map_err(|error| GraphicsError::BackendError(error.to_string()))
+        });
+    }
+    verify(state, Engine::Dbt);
 }

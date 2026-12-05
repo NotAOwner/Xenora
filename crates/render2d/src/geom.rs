@@ -13,6 +13,7 @@ pub const FLATTEN_MAX_DEPTH: u32 = 16;
 /// arc, guarding against degenerate inputs.
 pub const MAX_FLATTENED_POINTS: usize = 4096;
 
+use std::ops::Sub;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
     pub x: f64,
@@ -37,20 +38,8 @@ impl Point {
         (dx * dx + dy * dy).sqrt()
     }
 
-    pub fn sub(self, other: Self) -> Self {
-        Self::new(self.x - other.x, self.y - other.y)
-    }
-
-    pub fn add(self, other: Self) -> Self {
-        Self::new(self.x + other.x, self.y + other.y)
-    }
-
     pub fn scale(self, factor: f64) -> Self {
         Self::new(self.x * factor, self.y * factor)
-    }
-
-    pub fn neg(self) -> Self {
-        Self::new(-self.x, -self.y)
     }
 }
 
@@ -211,13 +200,7 @@ fn flat_enough_quad(p0: Point, c: Point, p1: Point, tolerance: f64) -> bool {
     area2.abs() / len2.sqrt() <= tolerance
 }
 
-fn flatten_quad_into(
-    out: &mut Vec<Point>,
-    p0: Point,
-    c: Point,
-    p1: Point,
-    depth: u32,
-) -> bool {
+fn flatten_quad_into(out: &mut Vec<Point>, p0: Point, c: Point, p1: Point, depth: u32) -> bool {
     if out.len() >= MAX_FLATTENED_POINTS {
         return false;
     }
@@ -311,7 +294,12 @@ pub fn flatten_arc(
     let factor = if den < 1e-12 {
         0.0
     } else {
-        (num.max(0.0) / den).sqrt() * if large_arc == sweep_clockwise { -1.0 } else { 1.0 }
+        (num.max(0.0) / den).sqrt()
+            * if large_arc == sweep_clockwise {
+                -1.0
+            } else {
+                1.0
+            }
     };
     let cxp = factor * rx * y1p / ry;
     let cyp = factor * -ry * x1p / rx;
@@ -342,7 +330,9 @@ pub fn flatten_arc(
     let step = if max_radius <= FLATTEN_TOLERANCE {
         std::f64::consts::TAU
     } else {
-        2.0 * (1.0 - FLATTEN_TOLERANCE / max_radius).clamp(-1.0, 1.0).acos()
+        2.0 * (1.0 - FLATTEN_TOLERANCE / max_radius)
+            .clamp(-1.0, 1.0)
+            .acos()
     };
     let steps = (delta.abs() / step.max(1e-6)).ceil().max(1.0) as usize;
     let steps = steps.min(MAX_FLATTENED_POINTS);
@@ -359,4 +349,11 @@ pub fn flatten_arc(
         *last = end;
     }
     out
+}
+
+impl std::ops::Neg for Point {
+    type Output = Point;
+    fn neg(self) -> Point {
+        Point::new(-self.x, -self.y)
+    }
 }

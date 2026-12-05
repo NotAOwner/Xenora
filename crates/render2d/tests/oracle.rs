@@ -32,9 +32,21 @@ fn rows(value: &str) -> Vec<Vec<u8>> {
 fn quadratic_flattening_matches_oracle() {
     let v = vectors();
     let cases = [
-        (Point::new(0.0, 0.0), Point::new(50.0, 100.0), Point::new(100.0, 0.0)),
-        (Point::new(0.0, 0.0), Point::new(0.0, 0.0), Point::new(0.0, 0.0)),
-        (Point::new(10.0, 10.0), Point::new(20.0, 10.0), Point::new(30.0, 10.0)),
+        (
+            Point::new(0.0, 0.0),
+            Point::new(50.0, 100.0),
+            Point::new(100.0, 0.0),
+        ),
+        (
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 0.0),
+            Point::new(0.0, 0.0),
+        ),
+        (
+            Point::new(10.0, 10.0),
+            Point::new(20.0, 10.0),
+            Point::new(30.0, 10.0),
+        ),
     ];
     for (index, (p0, c, p1)) in cases.into_iter().enumerate() {
         let flat = flatten_quadratic(p0, c, p1);
@@ -65,11 +77,7 @@ fn triangle_coverage_matches_oracle() {
     let mask = fill_coverage(&tri, FillRule::Alternate, 8, 8);
     for (y, row) in expected.iter().enumerate() {
         for (x, &alpha) in row.iter().enumerate() {
-            assert_eq!(
-                mask.at(x as u32, y as u32),
-                alpha,
-                "pixel {x},{y}"
-            );
+            assert_eq!(mask.at(x as u32, y as u32), alpha, "pixel {x},{y}");
         }
     }
 }
@@ -98,8 +106,16 @@ fn pentagram_fill_rules_match_oracle() {
     let expected_wind = rows(&v["star.winding"]);
     for y in 0..16u32 {
         for x in 0..16u32 {
-            assert_eq!(alternate.at(x, y), expected_alt[y as usize][x as usize], "alternate {x},{y}");
-            assert_eq!(winding.at(x, y), expected_wind[y as usize][x as usize], "winding {x},{y}");
+            assert_eq!(
+                alternate.at(x, y),
+                expected_alt[y as usize][x as usize],
+                "alternate {x},{y}"
+            );
+            assert_eq!(
+                winding.at(x, y),
+                expected_wind[y as usize][x as usize],
+                "winding {x},{y}"
+            );
         }
     }
     // Semantic content of the rule difference: the center pentagon is

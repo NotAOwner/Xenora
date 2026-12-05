@@ -276,7 +276,11 @@ impl Font {
                     let coverage = be_u16(data, rec + 4)?;
                     let format = coverage >> 8;
                     let horizontal = coverage & 1 == 1;
-                    if format == 0 && horizontal && length >= 14 && rec + length <= base + kern_l as usize {
+                    if format == 0
+                        && horizontal
+                        && length >= 14
+                        && rec + length <= base + kern_l as usize
+                    {
                         kern0 = Some((rec as u32, length as u32));
                         break;
                     }
@@ -284,10 +288,10 @@ impl Font {
             }
         }
         let mut family_name = String::new();
-        if let Some((name_o, name_l)) = find(b"name") {
-            if let Some(name) = parse_name(data, name_o as usize, name_l as usize) {
-                family_name = name;
-            }
+        if let Some((name_o, name_l)) = find(b"name")
+            && let Some(name) = parse_name(data, name_o as usize, name_l as usize)
+        {
+            family_name = name;
         }
         Ok(Self {
             data: data.to_vec(),
@@ -523,13 +527,7 @@ impl Font {
 
     /// `matrix` is [a, b, c, d, tx, ty] with x' = a x + c y + tx,
     /// y' = b x + d y + ty, matching the composite glyph transform order.
-    fn outline_into(
-        &self,
-        glyph: u16,
-        matrix: [f64; 6],
-        depth: usize,
-        out: &mut Vec<Vec<Point>>,
-    ) {
+    fn outline_into(&self, glyph: u16, matrix: [f64; 6], depth: usize, out: &mut Vec<Vec<Point>>) {
         if depth > MAX_COMPOSITE_DEPTH || out.len() >= MAX_CONTOURS {
             return;
         }
@@ -620,7 +618,11 @@ impl Font {
                     return;
                 };
                 pos += 1;
-                x += if flag & 0x10 != 0 { b as i32 } else { -(b as i32) };
+                x += if flag & 0x10 != 0 {
+                    b as i32
+                } else {
+                    -(b as i32)
+                };
             } else if flag & 0x10 == 0 {
                 let Ok(v) = be_i16(data, pos) else {
                     return;
@@ -638,7 +640,11 @@ impl Font {
                     return;
                 };
                 pos += 1;
-                y += if flag & 0x20 != 0 { b as i32 } else { -(b as i32) };
+                y += if flag & 0x20 != 0 {
+                    b as i32
+                } else {
+                    -(b as i32)
+                };
             } else if flag & 0x20 == 0 {
                 let Ok(v) = be_i16(data, pos) else {
                     return;
@@ -831,7 +837,7 @@ fn compose(parent: [f64; 6], local: [f64; 6]) -> [f64; 6] {
 }
 
 fn parse_name(data: &[u8], at: usize, len: usize) -> Option<String> {
-    if len < 6 || len > MAX_NAME_BYTES {
+    if !(6..=MAX_NAME_BYTES).contains(&len) {
         return None;
     }
     let count = be_u16(data, at + 2).ok()? as usize;

@@ -2804,7 +2804,7 @@ impl super::ObjectState {
             .clone();
         let mut data = storage.lock().expect("synthetic file");
         let mut replacement = SparsePageStorage::default();
-                let _ = replacement.write_at(0, bytes);
+        let _ = replacement.write_at(0, bytes);
         *data = replacement;
     }
 

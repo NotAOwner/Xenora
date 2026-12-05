@@ -9977,3 +9977,19 @@ service kernel32.dll DisconnectNamedPipe(handle: handle) -> bool32
     fails 0 with ERROR_INVALID_HANDLE or ERROR_PIPE_NOT_CONNECTED
     ref namedpipeapi.h DisconnectNamedPipe
     test guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines
+
+service dwrite.dll DWriteCreateFactory(factory_type: u32, iid: ptr, factory: ptr) -> i32
+    handler dwrite_create_factory_typed
+    status partial
+    fails E_INVALIDARG for an unknown factory type, E_POINTER for a null IID or out pointer, E_NOINTERFACE for a foreign IID; the out pointer is nulled first; IDWriteFactory covers system font collection enumeration, VFS-bounded font file references, font faces, text formats and text layouts
+    ref dwrite.h DWriteCreateFactory
+    test guest_d2d_dwrite::guest_d2d_dwrite_interpreter
+    test guest_d2d_dwrite::guest_d2d_dwrite_arm64_dbt
+
+service d2d1.dll D2D1CreateFactory(factory_type: u32, riid: ptr, options: ptr, factory: ptr) -> i32
+    handler d2d1_create_factory_typed
+    status partial
+    fails E_INVALIDARG for an unknown factory type, E_POINTER for a null out pointer; the out pointer is nulled first; ID2D1Factory covers rectangle/rounded-rectangle/ellipse/path geometry construction, stroke styles and DXGI surface render targets
+    ref d2d1.h D2D1CreateFactory
+    test guest_d2d_dwrite::guest_d2d_dwrite_interpreter
+    test guest_d2d_dwrite::guest_d2d_dwrite_arm64_dbt

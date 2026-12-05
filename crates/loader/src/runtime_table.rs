@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1206] = [
+pub static SERVICES: [ServiceMetadata; 1208] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -13300,6 +13300,28 @@ pub static SERVICES: [ServiceMetadata; 1206] = [
         reference: "namedpipeapi.h DisconnectNamedPipe",
         tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
     },
+    ServiceMetadata {
+        library: "dwrite.dll",
+        symbol: "DWriteCreateFactory",
+        parameters: &[Parameter { name: "factory_type", kind: "u32" }, Parameter { name: "iid", kind: "ptr" }, Parameter { name: "factory", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for an unknown factory type, E_POINTER for a null IID or out pointer, E_NOINTERFACE for a foreign IID; the out pointer is nulled first; IDWriteFactory covers system font collection enumeration, VFS-bounded font file references, font faces, text formats and text layouts",
+        reference: "dwrite.h DWriteCreateFactory",
+        tests: &["guest_d2d_dwrite::guest_d2d_dwrite_interpreter", "guest_d2d_dwrite::guest_d2d_dwrite_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "d2d1.dll",
+        symbol: "D2D1CreateFactory",
+        parameters: &[Parameter { name: "factory_type", kind: "u32" }, Parameter { name: "riid", kind: "ptr" }, Parameter { name: "options", kind: "ptr" }, Parameter { name: "factory", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for an unknown factory type, E_POINTER for a null out pointer; the out pointer is nulled first; ID2D1Factory covers rectangle/rounded-rectangle/ellipse/path geometry construction, stroke styles and DXGI surface render targets",
+        reference: "d2d1.h D2D1CreateFactory",
+        tests: &["guest_d2d_dwrite::guest_d2d_dwrite_interpreter", "guest_d2d_dwrite::guest_d2d_dwrite_arm64_dbt"],
+    },
 ];
 
 /// Register every generated service and its API-set aliases.
@@ -24320,6 +24342,27 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a0 = call.u64(0)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: bool = handlers::disconnect_named_pipe(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("dwrite.dll", "DWriteCreateFactory", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::dwrite_create_factory_typed(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d2d1.dll", "D2D1CreateFactory", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::d2d1_create_factory_typed(&mut context, a0, a1, a2, a3)?;
         Ok(result.place(cpu))
     });
     for service in &SERVICES {

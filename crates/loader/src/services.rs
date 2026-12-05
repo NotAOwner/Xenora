@@ -46,13 +46,13 @@ mod crt_wide;
 pub(crate) mod crypt32;
 mod cxx;
 mod cxx_abi;
+pub mod d2d1;
 mod d3d12_xs_fixture;
 mod d3d_root_blob;
 mod datetime;
 mod dbghelp;
 mod delayload;
 mod dstorage;
-pub mod d2d1;
 pub mod dwrite;
 mod dxgi;
 mod environment;
@@ -847,7 +847,6 @@ impl ServicesState {
             .expect("guest object state")
             .install_drive_file(path, bytes);
     }
-
 
     /// Select the host root below which local XGameSave providers persist.
     ///
@@ -3161,6 +3160,8 @@ pub(crate) mod handlers {
         co_task_mem_realloc, co_uninitialize, iid_from_string, prop_variant_clear,
         string_from_guid2,
     };
+    pub(crate) use super::d2d1::d2d1_create_factory_typed;
+    pub(crate) use super::dwrite::dwrite_create_factory_typed;
 
     // Event tracing and UUID services.
     pub(crate) use super::eventing::{
