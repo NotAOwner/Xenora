@@ -633,6 +633,7 @@ dependencies = [
  "xenora-package-vfs",
  "xenora-profile",
  "xenora-ref",
+ "xenora-render2d",
  "xenora-save",
  "xenora-shader",
  "xenora-streaming",

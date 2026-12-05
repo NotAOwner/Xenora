@@ -885,3 +885,11 @@ fn parse_name(data: &[u8], at: usize, len: usize) -> Option<String> {
     }
     best.map(|(_, s)| s)
 }
+
+impl Font {
+    /// Owned copy: re-parses a clone of the source bytes, keeping the
+    /// zero-copy design of the original intact.
+    pub fn deep_copy(&self) -> Self {
+        Self::parse(&self.data.clone()).expect("re-parse of a validated font")
+    }
+}
