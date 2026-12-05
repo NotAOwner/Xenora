@@ -41,7 +41,13 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
         ServiceStatus::Partial,
         move |_, _, _| {
             let mut depth = count.lock().expect("MF startup count");
-            *depth = depth.checked_sub(1).ok_or(LIMIT)?;
+            // Unbalanced shutdown is a guest programming error reported as
+            // an HRESULT, never a halt: the platform reference count simply
+            // refuses to underflow.
+            if *depth == 0 {
+                return Ok(0x8000_4005);
+            }
+            *depth -= 1;
             Ok(0)
         },
     );

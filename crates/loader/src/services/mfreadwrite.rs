@@ -211,7 +211,6 @@ pub(crate) enum ObjectKind {
         flags: u32,
     },
     MediaType(MediaTypeStore),
-    Attributes(MediaTypeStore),
     ByteStream {
         bytes: Vec<u8>,
         position: u64,
@@ -297,7 +296,7 @@ fn drop_payload(s: &mut MfState, m: &mut GuestMemory, kind: ObjectKind) -> Resul
         ObjectKind::Reader(core) => {
             let _ = std::fs::remove_file(&core.scratch);
         }
-        ObjectKind::MediaType(_) | ObjectKind::Attributes(_) | ObjectKind::ByteStream { .. } => {}
+        ObjectKind::MediaType(_) | ObjectKind::ByteStream { .. } => {}
     }
     Ok(())
 }
@@ -332,7 +331,6 @@ pub(crate) fn query_interface(
         ObjectKind::Buffer { .. } => &[&IID_MEDIA_BUFFER],
         ObjectKind::Sample { .. } => &[&IID_SAMPLE, &IID_ATTRIBUTES],
         ObjectKind::MediaType(_) => &[&IID_MEDIA_TYPE, &IID_ATTRIBUTES],
-        ObjectKind::Attributes(_) => &[&IID_ATTRIBUTES],
         ObjectKind::ByteStream { .. } => &[&IID_BYTE_STREAM],
         ObjectKind::Reader(_) => &[&IID_SOURCE_READER],
     };
@@ -548,7 +546,7 @@ fn sample_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut GuestMe
 
 fn media_store_items(s: &mut MfState, p: u64) -> Option<&mut BTreeMap<[u8; 16], AttrValue>> {
     match &mut s.objects.get_mut(&p)?.kind {
-        ObjectKind::MediaType(store) | ObjectKind::Attributes(store) => Some(&mut store.items),
+        ObjectKind::MediaType(store) => Some(&mut store.items),
         _ => None,
     }
 }
@@ -1105,8 +1103,8 @@ fn read_sample(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut GuestMemo
             return Err(e);
         }
     };
-    // The sample holds the only reference it needs; drop the creation ref.
-    release(s, m, buffer)?;
+    // The creation reference transfers into the sample buffer list; the
+    // sample releases it when the buffer is removed or the sample drops.
     w32(m, out_stream, stream)?;
     w64(m, time_out, presentation)?;
     m.write_u64(sample_out, sample).map_err(fault)?;
@@ -1385,7 +1383,7 @@ fn register_factories(registry: &mut ImportRegistry, state: &Shared, service: &A
         let s = Arc::clone(state);
         let svc = Arc::clone(service);
         registry.register_with_status(MFPLAT, "MFCreateFile", ServiceStatus::Partial, move |a, _, m| {
-            let out = crate::imports::Win64Args::get(&a, 4, m).map_err(ExitReason::MemoryFault)?;
+            let out = crate::imports::Win64Args::get(a, 4, m).map_err(ExitReason::MemoryFault)?;
             if out == 0 {
                 return Ok(E_POINTER);
             }
@@ -1439,11 +1437,15 @@ fn register_factories(registry: &mut ImportRegistry, state: &Shared, service: &A
                     return Ok(E_POINTER);
                 };
                 match vfs_file_bytes(&svc, &units)? {
-                    Err(hresult) => Ok(hresult),
+                    Err(hresult) => {
+                        Ok(hresult)
+                    }
                     Ok(bytes) => {
                         let mut s = s.lock().expect("MF objects");
                         match open_reader_on_bytes(&mut s, m, &bytes)? {
-                            Err(hresult) => Ok(hresult),
+                            Err(hresult) => {
+                                Ok(hresult)
+                            }
                             Ok(p) => {
                                 m.write_u64(a.r8, p).map_err(fault)?;
                                 Ok(0)
