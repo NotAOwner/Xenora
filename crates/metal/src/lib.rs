@@ -40,6 +40,7 @@ pub use compute::{
     TranslatedDepthAttachment, TranslatedIndexedOutput, TranslatedIndexedPass,
     TranslatedIndexedPassOutput, TranslatedIndexedScene, TranslatedLoad, TranslatedSampledTexture,
     TranslatedStencilAttachment, TranslatedStencilFace, TranslatedStencilOperation,
+    TranslatedSurfaceBindings, TranslatedSurfaceCache, TranslatedSurfaceCacheStats,
     validate_msl_source,
 };
 

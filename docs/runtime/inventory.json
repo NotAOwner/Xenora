@@ -33761,6 +33761,16 @@
       "source": "manual",
       "status": "implemented",
       "status_explicit": true,
+      "symbol": "XenoraCreateTranslatedPipelineStateEx"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
       "symbol": "XenoraCreateUnorderedAccessViewFromDesc"
     },
     {
@@ -40847,13 +40857,13 @@
   "summary": {
     "aliases": 1306,
     "api_set_aliases": 1081,
-    "canonical_services": 2759,
+    "canonical_services": 2760,
     "data_import_services": 24,
     "duplicate_registrations": 0,
-    "implemented": 467,
+    "implemented": 468,
     "implicit_status_services": 19,
     "libraries": 77,
-    "manual_services": 1512,
+    "manual_services": 1513,
     "ordinal_aliases": 36,
     "partial": 2211,
     "structural_consistency_findings": 6,

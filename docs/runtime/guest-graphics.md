@@ -75,7 +75,7 @@ before creating the object.
 | `XenoraGetLastFrameInfo` | `ppInfo` | Writes four `u32`s: backend, width, height, draw count. |
 | `XenoraCreateDescriptorHeap` | `device`, `heapType`, `numDescriptors`, `ppHeap` | Creates a descriptor heap. `heapType` is `0` (`CBV_SRV_UAV`) or `1` (`SAMPLER`). |
 | `XenoraCreateShaderResourceView` | `device`, `heap`, `slot`, `resource`, `format` | Writes a shader resource view over `resource` into the heap slot. The format must equal the resource's. |
-| `XenoraCreateShaderResourceViewFromDesc` | `device`, `heap`, `slot`, `resource`, `guestViewDesc` | Writes a `Texture2D` view with an explicit mip range from an 8-byte aligned, 40-byte guest `D3D12_SHADER_RESOURCE_VIEW_DESC`. |
+| `XenoraCreateShaderResourceViewFromDesc` | `device`, `heap`, `slot`, `resource`, `guestViewDesc` | Writes a 2D, 2D-array or cube view with an explicit mip and layer range from an 8-byte aligned, 40-byte guest `D3D12_SHADER_RESOURCE_VIEW_DESC`. |
 | `XenoraCreateSampler` | `device`, `heap`, `slot`, `filter`, `addressU`, `addressV`, `addressW` | Writes a sampler into the heap slot. The filter must be `0` (point). U and V each accept clamp (`1` or `3`), mirror (`2`), or mirror-once (`5`); W must be clamp. |
 | `XenoraCreateSamplerFromDesc` | `device`, `heap`, `slot`, `guestDesc` | Reads one aligned 52-byte `D3D12_SAMPLER_DESC` from guest memory. Unlike the legacy call, U/V value `1` means wrap; border (`4`) uses the supplied colour. |
 | `XenoraCreateRootSignature` | `device`, `srvParameter`, `samplerParameter`, `ppRootSignature` | Creates a root signature with exactly two pixel-stage descriptor tables: one for the shader resource view at root parameter index `srvParameter` and one for the sampler at `samplerParameter`. The two indices must differ. |
@@ -91,7 +91,8 @@ before creating the object.
 | `XenoraSetDepthStencilState` | `list`, `test`, `write` | Selects depth testing (`Less` when enabled, otherwise `Always`) and depth writes for translated draws. |
 | `XenoraCreateTranslatedDepthStencil` | `device`, `width`, `height`, `ppResource` | Creates a combined D32_FLOAT/S8 resource with dimensions in `1..=512`. |
 | `XenoraCreateTranslatedPipelineState` | `device`, `rootSignature`, `vsAddress`, `vsBytes`, `psAddress`, `psBytes`, `configAddress`, `ppPipeline` | Compiles the shader pair as above with the [translated pipeline configuration](#translated-attachment-abi). |
-| `XenoraSetTranslatedRenderTargets` | `list`, `bindingsAddress`, `count` | Binds one to four contiguous color targets with per-target load or clear actions. |
+| `XenoraCreateTranslatedPipelineStateEx` | Same arguments as `XenoraCreateTranslatedPipelineState` | Reads the extended 208-byte rasterizer configuration. See [Multipass translated graphics](#multipass-translated-graphics). |
+| `XenoraSetTranslatedRenderTargets` | `list`, `bindingsAddress`, `count` | Binds zero to four contiguous color targets with per-target load or clear actions. |
 | `XenoraSetTranslatedDepthStencil` | `list`, `resource`, `clearFlags`, `depthBits`, `stencil` | Binds depth and stencil with independent clear flags: bit 0 clears depth and bit 1 clears stencil. Zero flags load the existing contents; zero resource unbinds the target. |
 | `XenoraSetTranslatedStencilReference` | `list`, `reference` | Sets the shared front/back stencil reference in `0..=255`. |
 | `XenoraSetTranslatedConstantBuffer` | `list`, `stage`, `slot`, `address`, `byteLength` | Binds a constant buffer at `b0`–`b3` for vertex stage (0) or pixel stage (1). |
@@ -170,18 +171,20 @@ sees a host pointer. A slot beyond the heap's descriptor count is refused.
 ## Mip chains
 
 `XenoraCreateTexture2DFromDesc` reads the public Win64 resource description.
-Xenora accepts dimension `TEXTURE2D`, alignment `0` or 65536, one array slice,
-one sample, unknown layout, no flags, format `R8G8B8A8_UNORM` (28) or
-`BC1_UNORM` (71), at most 512 by 512 texels, and `MipLevels` from 1 to the full
+Xenora accepts dimension `TEXTURE2D`, alignment `0` or 65536, 1–16 array slices,
+one sample, unknown layout, no flags, the formats in the multipass section,
+at most 512 by 512 texels, and `MipLevels` from 1 to the full
 chain of the size (never more than 8). `MipLevels` 0, which asks Direct3D 12 for
-the full chain, is refused. BC1 base dimensions must be multiples of four;
-smaller levels use rounded 4×4 blocks, including a single block for 2×2 and
-1×1. Each block occupies eight bytes. Levels are packed one after another
-without padding, in Xenora's guest resource layout.
+the full chain, is refused. Compressed base dimensions must be multiples of
+four; smaller levels use rounded 4×4 blocks, including a single block for 2×2
+and 1×1. BC1 and BC4 blocks occupy eight bytes; other supported BC blocks
+occupy sixteen. Levels are packed one after another without padding within
+each array layer.
 
 `XenoraCreateShaderResourceViewFromDesc` accepts the view dimension
-`TEXTURE2D`, the default four-component mapping (`0x1688`), plane slice 0, a
-`ResourceMinLODClamp` of 0, the resource's own format, and a range that starts at
+`TEXTURE2D`, `TEXTURE2DARRAY` or `TEXTURECUBE`, the default four-component
+mapping (`0x1688`), plane slice 0 where applicable, a `ResourceMinLODClamp`
+of 0, the resource's own format or the R32_FLOAT depth-plane view, and a range that starts at
 `MostDetailedMip` inside the resource and covers a positive number of levels, or
 `0xFFFFFFFF` for the rest. An authored textured draw samples the view's most
 detailed mip. A translated draw sees the entire selected mip range with the
@@ -392,7 +395,7 @@ mirror-once. W remains clamp in the guest descriptor. Bias is finite in
 `[-16, 15.99]`, and finite nonnegative minimum/maximum LOD must be ordered.
 Bias is applied to explicit level selection before the sampler's clamps.
 The three supported border colors are transparent black, opaque black and
-opaque white. Comparison and anisotropic filters remain outside the model.
+opaque white. Comparison filters are described below. Anisotropic filters remain outside the model.
 The authored legacy textured path continues to execute point samples from a
 single selected mip and refuses advanced sampler state at draw time.
 The native adapter uploads the selected RGBA8 or BC1 mip chain and binds
@@ -457,14 +460,114 @@ leak stack was attributed to the translated graphics or Metal path. These
 observations cover the tested processes and do not establish every GPU
 allocation's lifetime.
 
-Reference rasterization remains limited to clip W equal to one and excludes
+Reference triangle rasterization remains limited to clip W equal to one and excludes
 pixel centers exactly on triangle edges. Sampling evidence covers the
 original exact point/BC1 and filtered fixtures, with at most one UNORM8 LSB
 only for permitted filtered color channels. General boundary precision,
 implicit/quad-derived shader gradients, arbitrary D3D12/console shaders and
 commercial game execution remain unverified.
 
-The public contracts are described in [D3D12 indexed indirect arguments](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ns-d3d12-d3d12_draw_indexed_arguments),
+## Multipass translated graphics
+
+The extended synthetic ABI supports depth-only draws, comparison sampling,
+vertex-stage explicit-level texture reads, layered views, R32_FLOAT targets
+and configurable rasterization. RTS0 descriptor tables resolve up to four
+logical texture/sampler bindings per stage independently through visibility.
+
+`XenoraCreateTranslatedPipelineStateEx` reads a 208-byte configuration aligned
+to four bytes. Words 0–47 retain the [attachment configuration](#translated-attachment-abi),
+with zero color targets additionally permitted for a depth-only shader.
+
+| Word | Field and accepted public D3D12 values |
+| --- | --- |
+| 48 | Cull mode: 1 none, 2 front, 3 back |
+| 49 | Fill mode: 2 wireframe, 3 solid |
+| 50 | Topology: 2 line list, 4 triangle list, 5 triangle strip |
+| 51 | Primitive restart enable: 0 or 1 (triangle strips only) |
+
+Word 6 controls front counter-clockwise winding. Indexed strips alternate
+winding and restart with the index-width sentinel (`0xffff` or `0xffffffff`)
+when enabled. The reference implements bounded geometry and coverage rules.
+A terminal floating-point `V_CMPX` predicate before exports discards failed
+fragments without changing color, depth or stencil. A terminal `EXP NULL`
+with DONE and VM permits a fixed-function depth-only stage. General EXEC
+control flow remains unsupported.
+
+The texture descriptor accepts 1–16 array layers, up to eight mips and a
+64 MiB packed resource bound, with each layer storing a complete mip chain.
+The formats are RGBA8, BC1, BC2, BC3, BC4, BC5, BC7, R32_FLOAT and D32_FLOAT.
+Compressed base dimensions must be divisible by four. BC2/3/4/5/7 are
+decoded through the same block codecs exported by `xenora-texture` before
+native upload. The existing pure BC1/2/3/4/5/7 decode algorithms are now in the
+dependency-free `xenora-block-codec` crate. The texture crate retains its public
+decoding API, and the independent graphics reference depends only on this leaf
+codec instead of the texture layout/runtime crate. CPU and Metal share the BC
+expansion for the new formats, so compressed-block correctness is checked by
+separately authored known-answer vectors and the analytic PE report. R32_FLOAT attachment
+readback preserves raw binary32 bits; blending is unsupported on R32_FLOAT targets. The SRV descriptor accepts public D3D12
+view dimensions 4 (2D), 5 (2D array) and 9 (cube). Array views select consecutive
+layers; cube views require six square faces. Both select a consecutive mip
+range. D32_FLOAT can be exposed through an R32_FLOAT depth-plane view for
+comparison sampling.
+
+The gfx1030 image decoder uses DIM 1 for 2D, DIM 5 for 2D array and DIM 3 for
+cube (DIM 4 is 1D array). Cube fixtures use a synthetic three-component
+direction vector projected to a face by the reference and sampled by Metal.
+AMD's physical cube convention uses projected coordinates and a face ID.
+Array indices must be finite integral values within the selected view.
+Explicit-level `IMAGE_SAMPLE_LZ` and `IMAGE_SAMPLE_L` are available in the
+vertex stage. Pixel-stage `IMAGE_SAMPLE_C`, `IMAGE_SAMPLE_C_LZ` and
+`IMAGE_SAMPLE_C_L` consume the reference value before the coordinates and
+require `dmask:0x1`. The `C` form is bounded to one visible mip and matching
+minification/magnification filters. The other comparison forms specify a
+level. The sampler descriptor filter bit `0x80` enables comparison; the eight
+D3D12 comparison functions apply with point or linear filtering. Reflection
+and descriptor validation enforce matching dimensionality and comparison state.
+
+A resource barrier can move a completed D32 depth target, RGBA8 color target
+or R32_FLOAT color target into the read state required by the sampling stage
+(`PIXEL_SHADER_RESOURCE`, `0x80`, or `NON_PIXEL_SHADER_RESOURCE`, `0x40`).
+Sampling a write-state resource or aliasing a current writable target is an
+explicit error. Completed contents remain in guest resource storage. The
+native adapter retains bounded Metal surfaces for direct reuse across
+synchronous submissions, checking current resource bytes and format before
+reuse. Attachment load actions preserve previous contents. Failed draws do
+not publish staged attachment results. General asynchronous synchronization
+remains outside this contract.
+
+The original 8×8 PE witness
+[`guest-translated-shadow-multipass.c`](../../fixtures/pe/guest-translated-shadow-multipass.c)
+records a depth-only shadow pass with front culling and discard, an instanced
+triangle-strip scene with vertex height sampling, shadow comparison, BC7,
+BC3 cube and array sampling, RGBA8/R32_FLOAT MRT and depth/stencil outputs,
+and a line-list overlay that loads the previous color target. A final pass
+samples the previous color and R32_FLOAT targets through stage-specific
+barriers. The test checks the report against analytic expected bytes and
+native surface reuse counters. Negative cases cover invalid compressed
+extents, missing cube faces, array ranges, resource state, comparison sampler
+mismatch and disabled/invalid primitive restart. The 1,856-byte report matched
+exactly on both reference CPU engines and native Metal on Apple M1 Max with
+API and shader validation. Native counters recorded three sampled surface
+reuses and one attachment reuse. This local synthetic result is class A
+(`CLAIM-GUEST-TRANSLATED-SHADOW-MULTIPASS-METAL`). Separate native tests
+matched exact analytic RGBA8 values for depth-array slice and cube-face
+comparison and all eight comparison functions with centered 2×2 PCF on the
+same validated device.
+
+```sh
+fixtures/pe/build-guest-translated-shadow-multipass.sh --check
+cargo test --locked -p xenora-loader --test translated_guest_shadow_multipass
+MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test translated_guest_shadow_multipass -- --test-threads=1
+```
+
+The shaders, resource ABI and PE are authored synthetic fixtures. Game
+execution remains unsupported. Xbox hardware verification and independent
+acceptance remain unestablished.
+
+The public contracts are described in the [AMD RDNA 2 ISA guide](https://www.amd.com/content/dam/amd/en/documents/radeon-tech-docs/instruction-set-architectures/rdna2-shader-instruction-set-architecture.pdf),
+[D3D12 shader resource view description](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ns-d3d12-d3d12_shader_resource_view_desc),
+[D3D12 rasterizer description](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ns-d3d12-d3d12_rasterizer_desc),
+[D3D12 indexed indirect arguments](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ns-d3d12-d3d12_draw_indexed_arguments),
 [D3D12 sampler description](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ns-d3d12-d3d12_sampler_desc),
 [Direct3D 11.3 functional specification](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm),
 and [Metal shading language specification](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf).
@@ -492,15 +595,15 @@ reference rasteriser remains the default on hosts without a GPU.
 
 ## Limits
 
-- No primitive restart. Authored flat draws repeat the image of one instance
+- Primitive restart is available for the bounded translated triangle-strip path. Authored flat draws repeat the image of one instance
   for any positive count; authored textured and indexed draws accept one
   instance. Translated indexed draws support the bounded instance contract
   above. Trailing partial triangles are discarded.
 - Authored vertex records contain a `float4` position plus a `float4`
   texture coordinate for textured draws. Translated layouts remain limited
   to three float4 elements across two slots.
-- Render targets remain `R8G8B8A8_UNORM`. Sampled textures can also use `BC1_UNORM`, with both base dimensions divisible by four. Both targets and textures are limited to 512 by 512 texels.
-- The 2D point sampler supports clamp, mirror and mirror-once. Value `1` retains its legacy guest meaning of clamp, not wrap. The descriptor entry point additionally supports wrap and border on U/V; W remains clamp. The descriptor supports translated point/linear filtering and bounded LOD as described above, with anisotropy 1 and comparison NEVER. Border colours are transparent black, opaque black and opaque white.
+- Render targets and textures are limited to 512 by 512 texels. The authored path uses RGBA8 targets and RGBA8/BC1 textures; the translated formats and dimensions are described above.
+- The 2D point sampler supports clamp, mirror and mirror-once. Value `1` retains its legacy guest meaning of clamp, not wrap. The descriptor entry point additionally supports wrap and border on U/V; W remains clamp. The descriptor supports translated point/linear filtering and bounded LOD as described above, with anisotropy 1; translated comparison samplers use the comparison filter bit. Border colours are transparent black, opaque black and opaque white.
 - Descriptor heaps, shader resource views, samplers and root signatures are
   reachable. Root signatures can be built either through the legacy positional
   helper or a validated standalone RTS0 payload. The authored path samples
