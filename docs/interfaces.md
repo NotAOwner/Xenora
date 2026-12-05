@@ -2734,7 +2734,7 @@ through `ServicesState`. See the [guest audio contract](runtime/xaudio2.md)
 for supported formats, guest ABI, reproducible tests and limits. Commercial
 Xbox execution is unsupported.
 
-## Host media timestamp synchronization
+## Host media synchronization and guest source reader
 
 `xenora-media` provides a host-only synchronization primitive for decoded
 video frames. Media time uses 100-nanosecond integer units. The master clock
@@ -2758,15 +2758,25 @@ Seeking is bounded to the declared duration, clears queued frames and requires
 the caller to feed replacement frames. Finite and infinite looping restart the
 clock at zero after end of input; zero-duration streams cannot loop. The type is
 internally synchronized, cloneable, closeable and performs bounded work per
-call. The crate additionally exposes two bounded host media primitives: a
-canonical PCM16 WAV reader and a synchronous local H.264 decoder that uses
-AVFoundation sample reading plus explicit hardware-required VideoToolbox
-decode. These primitives validate original local fixtures and feed exact
-100-nanosecond timestamps into the synchronizer. They do not expose Media
-Foundation COM objects, `IMFSourceReader`, `IMFAttributes`, byte streams,
-guest codecs, compressed audio, seeking, DRM, protected content or renderer
-integration. They are original host middleware only, documented in
-[Host audio/video synchronization core](runtime/media-sync.md).
+call. The crate additionally exposes a
+canonical PCM16 WAV reader and native AVFoundation/VideoToolbox container
+input. `NativeAvDecoder` returns hardware-decoded BGRA video in presentation
+order and AAC/PCM audio as PCM16 on the edited container timeline; its bounded
+seek resets both reader outputs and trims straddling PCM chunks with rational
+arithmetic. File, index, reorder and sample bounds are documented below.
+
+Guest `mfplat.dll` and `mfreadwrite.dll` services expose bounded Win64 COM
+buffers, samples, media types, byte streams and source readers. The factories
+read only synthetic `C:` or mounted `P:` VFS data, then synchronously decode
+into a process-local bounded cache. Media-type negotiation supports RGB32,
+ARGB32, PCM16 and normalized FP32; unsupported major/subtype combinations
+fail explicitly. The reader exposes stream selection, timestamped samples,
+container duration, flush and seek. An original PE32+ witness renders the
+PCM through guest WASAPI and submits the video through DXGI, with local CPU
+and headless native Metal validation. See [Host media synchronization and
+guest Media Foundation](runtime/media-sync.md) for verification, limits and
+supported public interface methods. Windows, Xbox and commercial-title
+behavior remain unverified.
 
 ## Synthetic tiled textures
 
@@ -4176,6 +4186,86 @@ The transport remains strictly process-local loopback: there is no host socket, 
 
 Sources: Microsoft Learn documentation for [WSARecv](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsarecv), [WSASend](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsasend), [WSAGetOverlappedResult](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsagetoverlappedresult), [CreateIoCompletionPort](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-createiocompletionport), [GetQueuedCompletionStatus](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getqueuedcompletionstatus), [GetQueuedCompletionStatusEx](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getqueuedcompletionstatusex), [CancelIo](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-cancelio), [CancelIoEx](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-cancelioex), [AcceptEx](https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nf-mswsock-acceptex), [ConnectEx](https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nc-mswsock-lpfn_connectex), [GetAcceptExSockaddrs](https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nf-mswsock-getacceptexsockaddrs), and [Winsock IOCTLs](https://learn.microsoft.com/en-us/windows/win32/winsock/winsock-ioctls).
 
+## Guest WinHTTP asynchronous completions
+
+`WinHttpOpen` accepts `WINHTTP_FLAG_ASYNC` and refuses every other flag.
+Connection, request and WebSocket handles take the asynchronous mode, the status
+callback and its mask from the handle they derive from.
+`WinHttpCheckPlatform` returns `TRUE`. The transport underneath is the existing
+cleartext HTTP/1.1 and WebSocket transport to `127.0.0.1`, `[::1]` and
+`localhost`.
+
+`WinHttpSetStatusCallback` accepts
+`WINHTTP_CALLBACK_FLAG_ALL_NOTIFICATIONS`, or any combination of the handle
+notifications and completion flags. The progress notifications (resolving,
+connecting, sending, receiving, redirect and the others) are never raised.
+
+| Call on an asynchronous handle | Completion status | `lpvStatusInformation` |
+| --- | --- | --- |
+| `WinHttpSendRequest` | `SENDREQUEST_COMPLETE` | the `lpOptional` pointer; the length is `dwOptionalLength` |
+| `WinHttpWriteData` | `WRITE_COMPLETE` | a `DWORD` byte count |
+| `WinHttpReceiveResponse` | `HEADERS_AVAILABLE` | null |
+| `WinHttpQueryDataAvailable` | `DATA_AVAILABLE` | a `DWORD` byte count, zero at the end of the body |
+| `WinHttpReadData` | `READ_COMPLETE` | the caller's buffer; the length is the count read, zero at the end |
+| `WinHttpWebSocketSend` | `WRITE_COMPLETE` | `WINHTTP_WEB_SOCKET_STATUS` |
+| `WinHttpWebSocketReceive` | `READ_COMPLETE` | `WINHTTP_WEB_SOCKET_STATUS` |
+| `WinHttpWebSocketShutdown` | `SHUTDOWN_COMPLETE` | null |
+| `WinHttpWebSocketClose` | `CLOSE_COMPLETE` | null |
+
+An invalid handle, parameter or handle state is refused by the call itself, as
+is a secure request. A transport failure on an asynchronous handle leaves the
+call successful (`TRUE`, or `NO_ERROR` for a WebSocket) and raises
+`REQUEST_ERROR` with a `WINHTTP_ASYNC_RESULT`, or a
+`WINHTTP_WEB_SOCKET_ASYNC_RESULT` on a WebSocket. Microsoft documents the HTTP
+`dwResult` identifiers. The value for a WebSocket operation is not documented:
+Xenora reports `API_READ_DATA` for a receive and `API_WRITE_DATA` for a send,
+shutdown or close, and treats Windows behaviour there as unknown.
+
+Delivery differs from Windows. Xenora starts no worker thread: the transfer runs
+on the calling guest thread, and its completion callback runs on that thread
+before the call returns. A call made from inside a completion callback returns
+first, and its completion is delivered after that callback returns, so a
+callback-driven read loop does not recurse. The callback, mask and context are
+the ones in effect at delivery. A request holds one undelivered operation
+(`ERROR_WINHTTP_INCORRECT_HANDLE_STATE` for another), and a WebSocket one send,
+shutdown or close and one receive (`ERROR_INVALID_OPERATION`).
+
+`WinHttpCloseHandle` invalidates the handle first. Its undelivered completions
+become `REQUEST_ERROR` with `ERROR_WINHTTP_OPERATION_CANCELLED`, or keep the
+failure they already recorded. `HANDLE_CLOSING` follows when the handle has a
+context value, and nothing else is delivered for that handle.
+
+`WinHttpWriteData`, `WinHttpQueryDataAvailable` and `WinHttpReadData` accept a
+null count pointer on an asynchronous handle and refuse it with
+`ERROR_INVALID_PARAMETER` on a synchronous one. Xenora still writes a pointer an
+asynchronous caller passes. An asynchronous WebSocket receive reports its count
+and buffer type only through `READ_COMPLETE`.
+
+Because a transfer holds its guest thread, a call returns only after the
+loopback I/O finishes or times out. A WebSocket receive posted before the guest
+has sent what the peer is waiting for therefore times out, a callback that waits
+for a later completion of its own thread never receives it, and a transfer in
+progress cannot be cancelled. TLS, proxies, external hosts, fragmented
+WebSocket messages and the progress notifications remain unsupported. The
+original PE32+ witness `fixtures/pe/winhttp-async/async.c` runs under the ARM64
+DBT and the x86-64 interpreter against a scripted loopback server. Nothing here
+was compared with Windows or with an Xbox console.
+
+Sources: Microsoft Learn documentation for the
+[status callback](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nc-winhttp-winhttp_status_callback),
+[WinHttpSetStatusCallback](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpsetstatuscallback),
+[WINHTTP_ASYNC_RESULT](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/ns-winhttp-winhttp_async_result),
+[WINHTTP_WEB_SOCKET_ASYNC_RESULT](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/ns-winhttp-winhttp_web_socket_async_result),
+[WinHttpSendRequest](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpsendrequest),
+[WinHttpWriteData](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpwritedata),
+[WinHttpReceiveResponse](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpreceiveresponse),
+[WinHttpQueryDataAvailable](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpquerydataavailable),
+[WinHttpReadData](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpreaddata),
+[WinHttpCloseHandle](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpclosehandle),
+[WinHttpCheckPlatform](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpcheckplatform)
+and
+[WinHttpWebSocketReceive](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpwebsocketreceive).
+
 ## Local crypt32 string conversion, DPAPI and memory certificate store
 
 `crypt32.dll` exposes a bounded local subset. `CryptBinaryToStringA/W` and
@@ -4583,6 +4673,20 @@ or a performance claim.
 - Validation isolation: archives record whether `MTL_SHADER_VALIDATION=1` was active when opened or created, and `NativeCompute::attach_binary_archive` / `prepare_compute_pipeline` fail explicitly if the attached archive does not match the active validation state.
 - Scope: accelerates compute pipeline builds on `NativeCompute` (`create_binary_archive`, `open_binary_archive`, `attach_binary_archive`, `save_binary_archive`, `detach_binary_archive`, `binary_archive_stats`). Render pipelines, dynamic libraries, and unkeyed cross-validation archive sharing are outside this interface.
 
+
+### Guest Windows Imaging Component (WIC)
+
+The `xenora-imaging` crate returns bounded, tightly packed straight-alpha
+RGBA8 images from PNG, baseline JPEG, BMP/DIB and top-level 2D DDS. PNG
+reuses the exact-output zlib decoder in `xenora-streaming` backed by macOS
+system zlib, and DDS reuses the `xenora-texture` BC decoders. The loader
+registers `windowscodecs.dll` factories for both public WIC class identifiers,
+read-only guest-memory and synthetic-drive streams, single-frame source
+objects, pixel converters, scalers and bitmap locks. Source resolution is a
+fixed synthetic 96 DPI. Pixel-copy strides, rectangles, guest memory and
+reference lifetimes are checked. Fant is implemented as a bilinear alias.
+See the [guest WIC interface contract](runtime/wincodec.md) for supported
+formats, COM methods, arithmetic and explicit unsupported cases.
 
 ### Explicit guest DXGI presentation
 

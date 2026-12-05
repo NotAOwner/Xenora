@@ -12,13 +12,13 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 2485 |
-| Typed registry services | 1221 |
-| Manual code registrations | 1264 |
-| Canonical libraries | 75 |
+| Canonical services | 2756 |
+| Typed registry services | 1232 |
+| Manual code registrations | 1524 |
+| Canonical libraries | 78 |
 | Implemented | 475 |
-| Partial | 1930 |
-| Stub | 80 |
+| Partial | 2200 |
+| Stub | 81 |
 | Data-import services | 24 |
 | Aliases of every kind | 1252 |
 | API-set aliases | 1027 |
@@ -54,8 +54,8 @@ independent acceptance or compatibility claims.
 | <code>libhttpclient.gdk.dll</code> | <code>other</code> | 58 | 0 | 58 | 0 | 0 | 58 | 0 | 0 |
 | <code>libstdc++-6.dll</code> | <code>c++-support</code> | 18 | 3 | 15 | 0 | 15 | 3 | 0 | 0 |
 | <code>libwinpthread-1.dll</code> | <code>c++-support</code> | 8 | 7 | 1 | 0 | 4 | 4 | 0 | 0 |
-| <code>mfplat.dll</code> | <code>other</code> | 6 | 0 | 6 | 0 | 0 | 6 | 0 | 0 |
-| <code>mfreadwrite.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
+| <code>mfplat.dll</code> | <code>other</code> | 11 | 7 | 4 | 0 | 0 | 10 | 1 | 0 |
+| <code>mfreadwrite.dll</code> | <code>other</code> | 3 | 2 | 1 | 0 | 0 | 3 | 0 | 0 |
 | <code>msvcp140.dll</code> | <code>other</code> | 309 | 217 | 92 | 13 | 51 | 258 | 0 | 0 |
 | <code>msvcp140_2.dll</code> | <code>other</code> | 12 | 2 | 10 | 0 | 2 | 10 | 0 | 0 |
 | <code>msvcp140_atomic_wait.dll</code> | <code>other</code> | 12 | 12 | 0 | 0 | 3 | 9 | 0 | 0 |
@@ -69,7 +69,8 @@ independent acceptance or compatibility claims.
 | <code>user32.dll</code> | <code>other</code> | 48 | 0 | 48 | 0 | 0 | 48 | 0 | 0 |
 | <code>vcruntime140.dll</code> | <code>other</code> | 17 | 1 | 16 | 0 | 0 | 17 | 0 | 0 |
 | <code>vcruntime140_1.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
-| <code>winhttp.dll</code> | <code>other</code> | 25 | 0 | 25 | 0 | 0 | 25 | 0 | 0 |
+| <code>windowscodecs.dll</code> | <code>other</code> | 2 | 2 | 0 | 0 | 0 | 2 | 0 | 0 |
+| <code>winhttp.dll</code> | <code>other</code> | 26 | 0 | 26 | 0 | 0 | 26 | 0 | 0 |
 | <code>winmm.dll</code> | <code>other</code> | 15 | 15 | 0 | 0 | 8 | 7 | 0 | 0 |
 | <code>wintypes.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>ws2_32.dll</code> | <code>windows-networking</code> | 71 | 3 | 68 | 0 | 7 | 64 | 0 | 6 |
@@ -90,12 +91,14 @@ independent acceptance or compatibility claims.
 | <code>xenora_graphics.dll</code> | <code>xenora-fixture</code> | 120 | 0 | 120 | 0 | 120 | 0 | 0 | 0 |
 | <code>xenora_mf_attributes.dll</code> | <code>xenora-fixture</code> | 38 | 0 | 38 | 0 | 0 | 16 | 22 | 0 |
 | <code>xenora_mf_pcm.dll</code> | <code>xenora-fixture</code> | 91 | 0 | 91 | 0 | 0 | 40 | 51 | 0 |
+| <code>xenora_mfreadwrite.dll</code> | <code>xenora-fixture</code> | 124 | 0 | 124 | 0 | 0 | 124 | 0 | 0 |
 | <code>xenora_msvc_class_exception.dll</code> | <code>xenora-fixture</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>xenora_msvc_error_category.dll</code> | <code>xenora-fixture</code> | 6 | 0 | 6 | 0 | 0 | 6 | 0 | 0 |
 | <code>xenora_msvcp140_vtables.dll</code> | <code>xenora-fixture</code> | 10 | 0 | 10 | 0 | 0 | 10 | 0 | 0 |
 | <code>xenora_shape_fixture.dll</code> | <code>xenora-fixture</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>xenora_texture_layout_fixture.dll</code> | <code>xenora-fixture</code> | 4 | 0 | 4 | 0 | 4 | 0 | 0 | 0 |
 | <code>xenora_wasapi.dll</code> | <code>xenora-fixture</code> | 47 | 0 | 47 | 0 | 0 | 47 | 0 | 0 |
+| <code>xenora_wic_internal.dll</code> | <code>xenora-fixture</code> | 137 | 0 | 137 | 0 | 0 | 137 | 0 | 0 |
 | <code>xenora_winsock_extensions.dll</code> | <code>xenora-fixture</code> | 3 | 0 | 3 | 0 | 0 | 3 | 0 | 0 |
 | <code>xenora_xaudio2.dll</code> | <code>xenora-fixture</code> | 47 | 0 | 47 | 0 | 0 | 47 | 0 | 0 |
 | <code>xenora_xg_linear_computer.dll</code> | <code>xenora-fixture</code> | 12 | 0 | 12 | 0 | 0 | 12 | 0 | 0 |

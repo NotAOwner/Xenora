@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1221 |
+| Services with a declared ABI | 1232 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1206 |
-| Unique handler implementations | 1130 |
+| Generated adapters | 1217 |
+| Unique handler implementations | 1141 |
 | Implemented | 307 |
-| Partial | 908 |
+| Partial | 919 |
 | Stub | 6 |
-| Conformance-tested through guest dispatch | 1221 |
+| Conformance-tested through guest dispatch | 1232 |
 | API-set aliases (not services) | 979 |
 | Independently accepted | 0 |
 
@@ -1225,6 +1225,17 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!WaitNamedPipeA` | `(name: ptr, timeout: u32) -> bool32` | partial | 0 when a pipe is unavailable or a timeout expires |
 | `kernel32.dll!ConnectNamedPipe` | `(handle: handle, overlapped: ptr) -> bool32` | partial | 0 with a documented invalid handle, already connected, disconnected or unsupported overlapped error |
 | `kernel32.dll!DisconnectNamedPipe` | `(handle: handle) -> bool32` | partial | 0 with ERROR_INVALID_HANDLE or ERROR_PIPE_NOT_CONNECTED |
+| `windowscodecs.dll!WICCreateImagingFactory_Proxy` | `(sdk_version: u32, output: ptr) -> i32` | partial | HRESULT for invalid SDK version or output pointer |
+| `windowscodecs.dll!WICConvertBitmapSource` | `(format: ptr, input: ptr, output: ptr) -> i32` | partial | HRESULT for invalid object, unsupported format or output pointer |
+| `mfplat.dll!MFStartup` | `(version: u32, flags: u32) -> u32` | partial | MF_E_BAD_STARTUP_VERSION or E_INVALIDARG for unsupported version or flags |
+| `mfplat.dll!MFShutdown` | `() -> u32` | partial | MF_E_PLATFORM_NOT_INITIALIZED if the process startup count is zero |
+| `mfplat.dll!MFGetSystemTime` | `() -> u64` | partial | never |
+| `mfplat.dll!MFCreateMemoryBuffer` | `(max_length: u32, buffer: ptr) -> u32` | partial | E_POINTER for missing result or E_INVALIDARG for unsupported extent |
+| `mfplat.dll!MFCreateAlignedMemoryBuffer` | `(max_length: u32, alignment_mask: u32, buffer: ptr) -> u32` | partial | E_INVALIDARG for unsupported alignment or extent |
+| `mfplat.dll!MFCreateSample` | `(sample: ptr) -> u32` | partial | E_POINTER for missing result |
+| `mfplat.dll!MFCreateFile` | `(access: u32, open_mode: u32, flags: u32, path: ptr, stream: ptr) -> u32` | partial | E_NOTIMPL for unsupported modes or HRESULT for unavailable guest path |
+| `mfreadwrite.dll!MFCreateSourceReaderFromURL` | `(url: ptr, attributes: ptr, reader: ptr) -> u32` | partial | E_POINTER for missing arguments or HRESULT for unsupported media or guest path |
+| `mfreadwrite.dll!MFCreateSourceReaderFromByteStream` | `(stream: ptr, attributes: ptr, reader: ptr) -> u32` | partial | E_INVALIDARG for foreign or closed byte streams or HRESULT for unsupported media |
 | `winmm.dll!timeGetTime` | `() -> u32` | implemented | never: the injected clock always answers |
 | `winmm.dll!timeGetSystemTime` | `(time: ptr, size: u32) -> u32` | implemented | TIMERR_STRUCT (129) when size is smaller than sizeof(MMTIME) (deliberately stricter than Windows and Wine, which return 0 for any size); guest fault on a time it cannot write |
 | `winmm.dll!timeGetDevCaps` | `(caps: ptr, size: u32) -> u32` | partial | TIMERR_NOCANDO (97) for a null caps or a size smaller than sizeof(TIMECAPS); guest fault on a caps it cannot write |
