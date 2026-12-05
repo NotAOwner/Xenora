@@ -65,7 +65,7 @@ pub(super) struct Window {
 }
 
 #[derive(Default)]
-pub(super) struct WindowState {
+pub(crate) struct WindowState {
     classes: BTreeMap<u16, WindowClass>,
     windows: BTreeMap<u64, Window>,
     last_window: u64,
@@ -77,6 +77,10 @@ pub(super) struct WindowState {
 impl WindowState {
     pub(super) fn owner_of(&self, hwnd: u64) -> Option<u32> {
         self.windows.get(&hwnd).map(|window| window.owner)
+    }
+
+    pub(super) fn live_window(&self, hwnd: u64) -> Option<&Window> {
+        self.get(hwnd).filter(|window| !window.destroying)
     }
 
     pub(super) fn get(&self, hwnd: u64) -> Option<&Window> {
