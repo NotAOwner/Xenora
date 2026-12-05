@@ -284,6 +284,16 @@ test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-
 uncertainty = "Host-level bounded synthetic fixtures on one Apple GPU. Native and reference tests cover the recorded inputs; agreement with Xbox hardware, arbitrary shader semantics, guest execution and independent project acceptance are not established by this evidence."
 
 [[claim]]
+id = "CLAIM-GUEST-TRANSLATED-ATTACHMENTS"
+class = "A"
+claim = "An original freestanding x86-64 PE32+ program executed two translated indexed draws through xenora_graphics.dll, under both the ARM64 DBT and x86-64 interpreter on the software reference and native Metal on Apple M1 Max. Four 4 by 3 RGBA8 color readbacks (192 bytes), twelve D32 depth words (48 bytes), twelve stencil bytes and frame metadata matched analytically derived values, with the backend identifier checked separately. Rejected descriptors and draws preserved the previously completed frame and attachment contents."
+sources = ["crates/loader/tests/translated_guest_mrt.rs", "fixtures/pe/guest-translated-mrt.c", "docs/runtime/guest-graphics.md"]
+retrieved = "2026-12-05"
+architecture = "Apple M1 Max, macOS 27.2.1, macOS SDK 27.2, Rust 1.100.0"
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test translated_guest_mrt --test translated_guest_path -- --test-threads=1"
+uncertainty = "One original synthetic PE scene and one Apple GPU. The fixture exercises two draws, contiguous RGBA8 exports, a texture sample, eight stage constant-buffer slots, per-target masks and blending, scissor, depth export and stencil operations; it does not establish arbitrary shader semantics or compatibility with Windows, Xbox hardware or commercial games. Process heap leak measurements cover selected native tests; the full guest registry has pre-existing GameInput v0 service-name allocations in both reference and native runs. Independent project acceptance is pending."
+
+[[claim]]
 id = "CLAIM-GUEST-FRAME-METAL"
 class = "A"
 claim = "An original guest PE32+ program rendered three animated frames of a shadowed, instanced, mipmapped three-pass scene at 1280 by 720 through the synthetic frame pipeline, collected them with a timeline fence, and every pixel an independent ray caster could decide matched the native Metal readback within one step of 1/255."

@@ -3466,9 +3466,19 @@ that every backend performs every check in the same place.
   executable ABI still resolves pixel-stage `t0` and `s0`. A bounded
   translated-RDNA2 pipeline path additionally exposes one direct root `b0`
   constant-buffer view and one `D32_FLOAT` depth target for one complete
-  indexed draw per command list, executed in one pass; unordered-access views,
-  render-target views, stencil views, upload heaps and readback heaps are not
-  exposed.
+  indexed draw in the legacy single-target ABI, with successive indexed draws
+  preserving attachment contents on the reference and extended Metal backend.
+  The extended synthetic translated attachment ABI accepts a fixed 192-byte pipeline descriptor,
+  one through four distinct RGBA8 targets, optional D32_FLOAT/S8, per-target
+  blend and write masks, separate vertex and pixel b0–b3 buffers and scissor.
+  Indexed draws retain attachment contents in API order, with explicit
+  per-attachment clear or load actions consumed after each successful draw.
+  Stage-slot bindings survive pipeline changes and are invalidated on root
+  signature changes. Combined depth/stencil readback is
+  tightly packed depth words followed by stencil bytes. See the
+  [guest attachment ABI](runtime/guest-graphics.md#translated-attachment-abi)
+  for the wire layout. Arbitrary root descriptors, unordered-access views,
+  render-target views, upload heaps and readback heaps are outside this ABI.
 - At most 16 timeline fences are live in one graphics context and eight
   distinct fences may be pending on one queue. A host wait is bounded to one
   second and reports a timeout with the completed value when the target is not
