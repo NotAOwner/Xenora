@@ -14,6 +14,7 @@ workspace = true
 gpu-tests = []
 
 [dependencies]
+xenora-media = { path = "../media" }
 libc = "0.2"
 sha2 = "0.10"
 xenora-texture = { path = "../texture" }
@@ -28,6 +29,7 @@ xenora-package-vfs = { path = "../package-vfs" }
 xenora-profile = { path = "../profile" }
 xenora-save = { path = "../save" }
 xenora-streaming = { path = "../streaming" }
+xenora-imaging = { path = "../imaging" }
 sha1 = "0.10.6"
 md-5 = "0.10.6"
 digest = "0.10.7"
