@@ -10054,6 +10054,559 @@ service mfreadwrite.dll MFCreateSourceReaderFromByteStream(stream: ptr, attribut
     fails E_INVALIDARG for foreign or closed byte streams or HRESULT for unsupported media
     ref mfreadwrite.h MFCreateSourceReaderFromByteStream
     test guest_media_foundation::original_media_guest_on_both_cpu_engines
+#### Synthetic shell path services
+
+service shlwapi.dll PathCombineA(arg0: ptr, arg1: ptr, arg2: ptr) -> ptr
+    handler path_combine_a
+    status implemented
+    fails 0 with ERROR_INVALID_PARAMETER for a null output or when both inputs are null, and ERROR_FILENAME_EXCED_RANGE when the joined path would not fit MAX_PATH
+    ref shlwapi.h PathCombineA
+    test runtime_shell_paths::path_combine_append_and_canonicalize_follow_documented_examples
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll PathCombineW(arg0: ptr, arg1: ptr, arg2: ptr) -> ptr
+    handler path_combine_w
+    status implemented
+    fails 0 with ERROR_INVALID_PARAMETER for a null output or when both inputs are null, and ERROR_FILENAME_EXCED_RANGE when the joined path would not fit MAX_PATH
+    ref shlwapi.h PathCombineW
+    test runtime_shell_paths::path_combine_append_and_canonicalize_follow_documented_examples
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll PathAppendA(arg0: ptr, arg1: ptr) -> bool32
+    handler path_append_a
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for a null path or name, and ERROR_FILENAME_EXCED_RANGE when the result would not fit MAX_PATH; a base path with a drive and no root is trimmed to its drive before joining, as the API helper documents
+    ref shlwapi.h PathAppendA
+    test runtime_shell_paths::path_combine_append_and_canonicalize_follow_documented_examples
+
+service shlwapi.dll PathAppendW(arg0: ptr, arg1: ptr) -> bool32
+    handler path_append_w
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for a null path or name, and ERROR_FILENAME_EXCED_RANGE when the result would not fit MAX_PATH; a base path with a drive and no root is trimmed to its drive before joining, as the API helper documents
+    ref shlwapi.h PathAppendW
+    test runtime_shell_paths::path_combine_append_and_canonicalize_follow_documented_examples
+
+service shlwapi.dll PathCanonicalizeA(arg0: ptr, arg1: ptr) -> bool32
+    handler path_canonicalize_a
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for a null buffer or input and ERROR_FILENAME_EXCED_RANGE when the canonical path would not fit MAX_PATH; parent references above a root stop at the root, Xenora never escapes it
+    ref shlwapi.h PathCanonicalizeA
+    test runtime_shell_paths::path_combine_append_and_canonicalize_follow_documented_examples
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll PathCanonicalizeW(arg0: ptr, arg1: ptr) -> bool32
+    handler path_canonicalize_w
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for a null buffer or input and ERROR_FILENAME_EXCED_RANGE when the canonical path would not fit MAX_PATH; parent references above a root stop at the root, Xenora never escapes it
+    ref shlwapi.h PathCanonicalizeW
+    test runtime_shell_paths::path_combine_append_and_canonicalize_follow_documented_examples
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll PathAddBackslashA(arg0: ptr) -> ptr
+    handler path_add_backslash_a
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE when appending one separator would not fit MAX_PATH
+    ref shlwapi.h PathAddBackslashA
+    test runtime_shell_paths::path_trim_helpers_match_documented_examples
+
+service shlwapi.dll PathAddBackslashW(arg0: ptr) -> ptr
+    handler path_add_backslash_w
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE when appending one separator would not fit MAX_PATH
+    ref shlwapi.h PathAddBackslashW
+    test runtime_shell_paths::path_trim_helpers_match_documented_examples
+
+service shlwapi.dll PathRemoveBackslashA(arg0: ptr) -> ptr
+    handler path_remove_backslash_a
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path; a whole-volume root keeps its separator and the answer points at the terminating null
+    ref shlwapi.h PathRemoveBackslashA
+    test runtime_shell_paths::path_trim_helpers_match_documented_examples
+
+service shlwapi.dll PathRemoveBackslashW(arg0: ptr) -> ptr
+    handler path_remove_backslash_w
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path; a whole-volume root keeps its separator and the answer points at the terminating null
+    ref shlwapi.h PathRemoveBackslashW
+    test runtime_shell_paths::path_trim_helpers_match_documented_examples
+
+service shlwapi.dll PathRemoveFileSpecA(arg0: ptr) -> bool32
+    handler path_remove_file_spec_a
+    status implemented
+    fails FALSE with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path; a root is left unchanged and answers FALSE
+    ref shlwapi.h PathRemoveFileSpecA
+    test runtime_shell_paths::path_trim_helpers_match_documented_examples
+
+service shlwapi.dll PathRemoveFileSpecW(arg0: ptr) -> bool32
+    handler path_remove_file_spec_w
+    status implemented
+    fails FALSE with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path; a root is left unchanged and answers FALSE
+    ref shlwapi.h PathRemoveFileSpecW
+    test runtime_shell_paths::path_trim_helpers_match_documented_examples
+
+service shlwapi.dll PathStripPathA(arg0: ptr) -> void
+    handler path_strip_path_a
+    status implemented
+    fails never with a last error: a null or over-long path is left untouched rather than probed past its terminator
+    ref shlwapi.h PathStripPathA
+    test runtime_shell_paths::path_trim_helpers_match_documented_examples
+
+service shlwapi.dll PathStripPathW(arg0: ptr) -> void
+    handler path_strip_path_w
+    status implemented
+    fails never with a last error: a null or over-long path is left untouched rather than probed past its terminator
+    ref shlwapi.h PathStripPathW
+    test runtime_shell_paths::path_trim_helpers_match_documented_examples
+
+service shlwapi.dll PathRemoveExtensionA(arg0: ptr) -> void
+    handler path_remove_extension_a
+    status implemented
+    fails never with a last error: a null or over-long path is left untouched
+    ref shlwapi.h PathRemoveExtensionA
+    test runtime_shell_paths::path_trim_helpers_match_documented_examples
+
+service shlwapi.dll PathRemoveExtensionW(arg0: ptr) -> void
+    handler path_remove_extension_w
+    status implemented
+    fails never with a last error: a null or over-long path is left untouched
+    ref shlwapi.h PathRemoveExtensionW
+    test runtime_shell_paths::path_trim_helpers_match_documented_examples
+
+service shlwapi.dll PathFindFileNameA(arg0: ptr) -> ptr
+    handler path_find_file_name_a
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path
+    ref shlwapi.h PathFindFileNameA
+    test runtime_shell_paths::path_find_and_query_helpers_match_documented_examples
+
+service shlwapi.dll PathFindFileNameW(arg0: ptr) -> ptr
+    handler path_find_file_name_w
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path
+    ref shlwapi.h PathFindFileNameW
+    test runtime_shell_paths::path_find_and_query_helpers_match_documented_examples
+
+service shlwapi.dll PathFindExtensionA(arg0: ptr) -> ptr
+    handler path_find_extension_a
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path; an extension containing no space and following the last dot is the documented rule
+    ref shlwapi.h PathFindExtensionA
+    test runtime_shell_paths::path_find_and_query_helpers_match_documented_examples
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll PathFindExtensionW(arg0: ptr) -> ptr
+    handler path_find_extension_w
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path; an extension containing no space and following the last dot is the documented rule
+    ref shlwapi.h PathFindExtensionW
+    test runtime_shell_paths::path_find_and_query_helpers_match_documented_examples
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll PathRenameExtensionA(arg0: ptr, arg1: ptr) -> bool32
+    handler path_rename_extension_a
+    status implemented
+    fails FALSE with ERROR_INVALID_PARAMETER for a null path or extension and ERROR_FILENAME_EXCED_RANGE when the result would not fit MAX_PATH
+    ref shlwapi.h PathRenameExtensionA
+    test runtime_shell_paths::path_find_and_query_helpers_match_documented_examples
+
+service shlwapi.dll PathRenameExtensionW(arg0: ptr, arg1: ptr) -> bool32
+    handler path_rename_extension_w
+    status implemented
+    fails FALSE with ERROR_INVALID_PARAMETER for a null path or extension and ERROR_FILENAME_EXCED_RANGE when the result would not fit MAX_PATH
+    ref shlwapi.h PathRenameExtensionW
+    test runtime_shell_paths::path_find_and_query_helpers_match_documented_examples
+
+service shlwapi.dll PathIsRelativeA(arg0: ptr) -> bool32
+    handler path_is_relative_a
+    status implemented
+    fails FALSE with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path
+    ref shlwapi.h PathIsRelativeA
+    test runtime_shell_paths::path_find_and_query_helpers_match_documented_examples
+
+service shlwapi.dll PathIsRelativeW(arg0: ptr) -> bool32
+    handler path_is_relative_w
+    status implemented
+    fails FALSE with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path
+    ref shlwapi.h PathIsRelativeW
+    test runtime_shell_paths::path_find_and_query_helpers_match_documented_examples
+
+service shlwapi.dll PathIsRootA(arg0: ptr) -> bool32
+    handler path_is_root_a
+    status implemented
+    fails FALSE with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path
+    ref shlwapi.h PathIsRootA
+    test runtime_shell_paths::path_find_and_query_helpers_match_documented_examples
+
+service shlwapi.dll PathIsRootW(arg0: ptr) -> bool32
+    handler path_is_root_w
+    status implemented
+    fails FALSE with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path
+    ref shlwapi.h PathIsRootW
+    test runtime_shell_paths::path_find_and_query_helpers_match_documented_examples
+
+service shlwapi.dll PathFileExistsA(arg0: ptr) -> bool32
+    handler path_file_exists_a
+    status partial
+    fails FALSE with ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND or ERROR_INVALID_NAME; only the synthetic C: and P: drives are visible, never a host path
+    ref shlwapi.h PathFileExistsA
+    test runtime_shell_paths::path_existence_answers_from_the_synthetic_drives
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll PathFileExistsW(arg0: ptr) -> bool32
+    handler path_file_exists_w
+    status partial
+    fails FALSE with ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND or ERROR_INVALID_NAME; only the synthetic C: and P: drives are visible, never a host path
+    ref shlwapi.h PathFileExistsW
+    test runtime_shell_paths::path_existence_answers_from_the_synthetic_drives
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll PathIsDirectoryA(arg0: ptr) -> bool32
+    handler path_is_directory_a
+    status partial
+    fails FALSE with ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND or ERROR_INVALID_NAME for a missing path; an existing file answers FALSE without a last error
+    ref shlwapi.h PathIsDirectoryA
+    test runtime_shell_paths::path_existence_answers_from_the_synthetic_drives
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll PathIsDirectoryW(arg0: ptr) -> bool32
+    handler path_is_directory_w
+    status partial
+    fails FALSE with ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND or ERROR_INVALID_NAME for a missing path; an existing file answers FALSE without a last error
+    ref shlwapi.h PathIsDirectoryW
+    test runtime_shell_paths::path_existence_answers_from_the_synthetic_drives
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll StrCmpICA(arg0: ptr, arg1: ptr) -> i32
+    handler str_cmp_ica
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit; folding is ASCII-only, so a non-ASCII pair is compared by code unit instead of locale collation
+    ref shlwapi.h StrCmpICA
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrCmpICW(arg0: ptr, arg1: ptr) -> i32
+    handler str_cmp_icw
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit; folding is ASCII-only, so a non-ASCII pair is compared by code unit instead of locale collation
+    ref shlwapi.h StrCmpICW
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrCmpNICA(arg0: ptr, arg1: ptr, arg2: u32) -> i32
+    handler str_cmp_nica
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit; folding is ASCII-only
+    ref shlwapi.h StrCmpNICA
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrCmpNICW(arg0: ptr, arg1: ptr, arg2: u32) -> i32
+    handler str_cmp_nicw
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit; folding is ASCII-only
+    ref shlwapi.h StrCmpNICW
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrStrA(arg0: ptr, arg1: ptr) -> ptr
+    handler str_str_a
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit
+    ref shlwapi.h StrStrA
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrStrW(arg0: ptr, arg1: ptr) -> ptr
+    handler str_str_w
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit
+    ref shlwapi.h StrStrW
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrStrIA(arg0: ptr, arg1: ptr) -> ptr
+    handler str_str_ia
+    status partial
+    fails NULL with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit; folding is ASCII-only
+    ref shlwapi.h StrStrIA
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll StrStrIW(arg0: ptr, arg1: ptr) -> ptr
+    handler str_str_iw
+    status partial
+    fails NULL with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit; folding is ASCII-only
+    ref shlwapi.h StrStrIW
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll StrChrA(arg0: ptr, arg1: u32) -> ptr
+    handler str_chr_a
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER for a null string and ERROR_FILENAME_EXCED_RANGE for an over-long one
+    ref shlwapi.h StrChrA
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrChrW(arg0: ptr, arg1: u32) -> ptr
+    handler str_chr_w
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER for a null string and ERROR_FILENAME_EXCED_RANGE for an over-long one
+    ref shlwapi.h StrChrW
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrChrIA(arg0: ptr, arg1: u32) -> ptr
+    handler str_chr_ia
+    status partial
+    fails NULL with ERROR_INVALID_PARAMETER for a null string and ERROR_FILENAME_EXCED_RANGE for an over-long one; folding is ASCII-only
+    ref shlwapi.h StrChrIA
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrChrIW(arg0: ptr, arg1: u32) -> ptr
+    handler str_chr_iw
+    status partial
+    fails NULL with ERROR_INVALID_PARAMETER for a null string and ERROR_FILENAME_EXCED_RANGE for an over-long one; folding is ASCII-only
+    ref shlwapi.h StrChrIW
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrPBrkA(arg0: ptr, arg1: ptr) -> ptr
+    handler str_p_brk_a
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit
+    ref shlwapi.h StrPBrkA
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrPBrkW(arg0: ptr, arg1: ptr) -> ptr
+    handler str_p_brk_w
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit
+    ref shlwapi.h StrPBrkW
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrToIntA(arg0: ptr) -> i32
+    handler str_to_int_a
+    status implemented
+    fails 0 for a string without a leading decimal integer, as documented, with no last error
+    ref shlwapi.h StrToIntA
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrToIntW(arg0: ptr) -> i32
+    handler str_to_int_w
+    status implemented
+    fails 0 for a string without a leading decimal integer, as documented, with no last error
+    ref shlwapi.h StrToIntW
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrToIntExA(arg0: ptr, arg1: u32, arg2: ptr) -> bool32
+    handler str_to_int_ex_a
+    status implemented
+    fails FALSE with ERROR_INVALID_PARAMETER for a null result pointer, and FALSE for a string without a leading integer; STIF_SUPPORT_HEX enables the 0x form
+    ref shlwapi.h StrToIntExA
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll StrToIntExW(arg0: ptr, arg1: u32, arg2: ptr) -> bool32
+    handler str_to_int_ex_w
+    status implemented
+    fails FALSE with ERROR_INVALID_PARAMETER for a null result pointer, and FALSE for a string without a leading integer; STIF_SUPPORT_HEX enables the 0x form
+    ref shlwapi.h StrToIntExW
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll StrToInt64ExA(arg0: ptr, arg1: u32, arg2: ptr) -> bool32
+    handler str_to_int64_ex_a
+    status implemented
+    fails FALSE with ERROR_INVALID_PARAMETER for a null result pointer, and FALSE for a string without a leading integer; digits past 64 bits wrap
+    ref shlwapi.h StrToInt64ExA
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll StrToInt64ExW(arg0: ptr, arg1: u32, arg2: ptr) -> bool32
+    handler str_to_int64_ex_w
+    status implemented
+    fails FALSE with ERROR_INVALID_PARAMETER for a null result pointer, and FALSE for a string without a leading integer; digits past 64 bits wrap
+    ref shlwapi.h StrToInt64ExW
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service kernel32.dll PathCchCombine(arg0: ptr, arg1: u64, arg2: ptr, arg3: ptr) -> i32
+    handler path_cch_combine
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null output or an invalid capacity, and PATHCCH_E_FILENAME_TOO_LONG when the joined path exceeds MAX_PATH
+    ref pathcch.h PathCchCombine
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+    test runtime_shell_paths::pathcch_long_path_flag_controls_the_limit
+
+service kernel32.dll PathCchCombineEx(arg0: ptr, arg1: u64, arg2: ptr, arg3: ptr, arg4: u32) -> i32
+    handler path_cch_combine_ex
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null output or an invalid capacity, and PATHCCH_E_FILENAME_TOO_LONG when the joined path exceeds the limit; PATHCCH_ALLOW_LONG_PATHS raises the limit to PATHCCH_MAX_CCH
+    ref pathcch.h PathCchCombineEx
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+    test runtime_shell_paths::pathcch_long_path_flag_controls_the_limit
+
+service kernel32.dll PathCchAppend(arg0: ptr, arg1: u64, arg2: ptr) -> i32
+    handler path_cch_append
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null path or an invalid capacity, and PATHCCH_E_FILENAME_TOO_LONG when the appended path exceeds MAX_PATH
+    ref pathcch.h PathCchAppend
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+
+service kernel32.dll PathCchAppendEx(arg0: ptr, arg1: u64, arg2: ptr, arg3: u32) -> i32
+    handler path_cch_append_ex
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null path or an invalid capacity, and PATHCCH_E_FILENAME_TOO_LONG when the appended path exceeds the limit; PATHCCH_ALLOW_LONG_PATHS raises the limit
+    ref pathcch.h PathCchAppendEx
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+    test runtime_shell_paths::pathcch_long_path_flag_controls_the_limit
+
+service kernel32.dll PathCchCanonicalize(arg0: ptr, arg1: u64, arg2: ptr) -> i32
+    handler path_cch_canonicalize
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null output or an invalid capacity, and PATHCCH_E_FILENAME_TOO_LONG when the canonical path exceeds MAX_PATH
+    ref pathcch.h PathCchCanonicalize
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+
+service kernel32.dll PathCchCanonicalizeEx(arg0: ptr, arg1: u64, arg2: ptr, arg3: u32) -> i32
+    handler path_cch_canonicalize_ex
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null output or an invalid capacity, and PATHCCH_E_FILENAME_TOO_LONG when the canonical path exceeds the limit; flags other than ALLOW_LONG_PATHS, DO_NOT_NORMALIZE_SEGMENTS, ENSURE_IS_EXTENDED_LENGTH_PATH and ENSURE_TRAILING_SLASH are accepted and ignored rather than guessed at
+    ref pathcch.h PathCchCanonicalizeEx
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+
+service kernel32.dll PathCchRemoveFileSpec(arg0: ptr, arg1: u64) -> i32
+    handler path_cch_remove_file_spec
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null path or an invalid capacity; S_FALSE when the path was already a root
+    ref pathcch.h PathCchRemoveFileSpec
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+
+service kernel32.dll PathCchAddBackslash(arg0: ptr, arg1: u64) -> i32
+    handler path_cch_add_backslash
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null path or an invalid capacity; S_FALSE when the path already ends with a separator
+    ref pathcch.h PathCchAddBackslash
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+
+service kernel32.dll PathCchAddBackslashEx(arg0: ptr, arg1: u64, arg2: ptr, arg3: ptr) -> i32
+    handler path_cch_add_backslash_ex
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null path or an invalid capacity; S_FALSE when a separator was already present; the optional pointers are left alone when zero
+    ref pathcch.h PathCchAddBackslashEx
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+
+service kernel32.dll PathCchRemoveBackslash(arg0: ptr, arg1: u64) -> i32
+    handler path_cch_remove_backslash
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null path or an invalid capacity; S_FALSE when there was no trailing separator to remove
+    ref pathcch.h PathCchRemoveBackslash
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+
+service kernel32.dll PathCchRemoveBackslashEx(arg0: ptr, arg1: u64, arg2: ptr, arg3: ptr) -> i32
+    handler path_cch_remove_backslash_ex
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null path or an invalid capacity; S_FALSE when there was no trailing separator; the optional pointers are left alone when zero
+    ref pathcch.h PathCchRemoveBackslashEx
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+
+service kernel32.dll PathCchFindExtension(arg0: ptr, arg1: u64, arg2: ptr) -> i32
+    handler path_cch_find_extension
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null path, extension pointer or invalid capacity
+    ref pathcch.h PathCchFindExtension
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+
+service kernel32.dll PathCchRenameExtension(arg0: ptr, arg1: u64, arg2: ptr) -> i32
+    handler path_cch_rename_extension
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null path or extension, and PATHCCH_E_FILENAME_TOO_LONG when the renamed path would exceed MAX_PATH
+    ref pathcch.h PathCchRenameExtension
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+
+service kernel32.dll PathCchSkipRoot(arg0: ptr, arg1: ptr) -> i32
+    handler path_cch_skip_root
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null path or root pointer
+    ref pathcch.h PathCchSkipRoot
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+
+service kernel32.dll PathCchIsRoot(arg0: ptr) -> bool32
+    handler path_cch_is_root
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails FALSE for a null or over-long path, and for every string the documented root table does not list as a root
+    ref pathcch.h PathCchIsRoot
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+
+service shell32.dll SHGetKnownFolderPath(arg0: ptr, arg1: u32, arg2: ptr, arg3: ptr) -> i32
+    handler sh_get_known_folder_path
+    status partial
+    fails E_POINTER for a null output pointer, E_INVALIDARG for an unknown KNOWNFOLDERID or an unsupported impersonation token, and E_OUTOFMEMORY when the path cannot be allocated; only the synthetic profile folders are created, never a host directory
+    ref shlobj_core.h SHGetKnownFolderPath
+    test runtime_shell_paths::known_folders_are_allocated_and_created_in_the_synthetic_profile
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shell32.dll SHGetFolderPathA(arg0: ptr, arg1: i32, arg2: ptr, arg3: u32, arg4: ptr) -> i32
+    handler sh_get_folder_path_a
+    status partial
+    fails E_INVALIDARG for a CSIDL outside the documented map or a null buffer; CSIDL_FLAG_CREATE creates the folder in the synthetic drive first
+    ref shlobj_core.h SHGetFolderPathA
+    test runtime_shell_paths::sh_get_folder_path_maps_documented_csidls
+
+service shell32.dll SHGetFolderPathW(arg0: ptr, arg1: i32, arg2: ptr, arg3: u32, arg4: ptr) -> i32
+    handler sh_get_folder_path_w
+    status partial
+    fails E_INVALIDARG for a CSIDL outside the documented map or a null buffer; CSIDL_FLAG_CREATE creates the folder in the synthetic drive first
+    ref shlobj_core.h SHGetFolderPathW
+    test runtime_shell_paths::sh_get_folder_path_maps_documented_csidls
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shell32.dll SHCreateDirectoryExA(arg0: ptr, arg1: ptr, arg2: ptr) -> u32
+    handler sh_create_directory_ex_a
+    status partial
+    fails ERROR_BAD_PATHNAME for a null or over-long path, ERROR_FILE_EXISTS for an existing file at the name, ERROR_ALREADY_EXISTS when the directory was already there, and the drive error for a path outside the synthetic drives or a read-only package drive
+    ref shlobj_core.h SHCreateDirectoryExA
+    test runtime_shell_paths::sh_create_directory_ex_creates_the_tree_and_reports_collisions
+
+service shell32.dll SHCreateDirectoryExW(arg0: ptr, arg1: ptr, arg2: ptr) -> u32
+    handler sh_create_directory_ex_w
+    status partial
+    fails ERROR_BAD_PATHNAME for a null or over-long path, ERROR_FILE_EXISTS for an existing file at the name, ERROR_ALREADY_EXISTS when the directory was already there, and the drive error for a path outside the synthetic drives or a read-only package drive
+    ref shlobj_core.h SHCreateDirectoryExW
+    test runtime_shell_paths::sh_create_directory_ex_creates_the_tree_and_reports_collisions
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shell32.dll CommandLineToArgvW(arg0: ptr, arg1: ptr) -> ptr
+    handler command_line_to_argv_w
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER for a null command line or argument-count pointer, and ERROR_NOT_ENOUGH_MEMORY when the single process-heap block cannot be allocated; the block is freed with LocalFree
+    ref shellapi.h CommandLineToArgvW
+    test runtime_shell_paths::command_line_to_argv_w_follows_the_backslash_rules
+    test runtime_shell_paths::command_line_to_argv_w_rejects_null_arguments
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
 
 service d3dcompiler_47.dll D3DCreateBlob(size: u64, out: ptr) -> u32
     handler d3d_create_blob

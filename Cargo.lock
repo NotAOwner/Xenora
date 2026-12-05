@@ -570,6 +570,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "xenora-block-codec"
+version = "0.1.0"
+
+[[package]]
 name = "xenora-decoder"
 version = "0.1.0"
 dependencies = [
@@ -701,6 +705,9 @@ version = "0.1.0"
 [[package]]
 name = "xenora-ref"
 version = "0.1.0"
+dependencies = [
+ "xenora-block-codec",
+]
 
 [[package]]
 name = "xenora-save"
@@ -736,6 +743,9 @@ dependencies = [
 [[package]]
 name = "xenora-texture"
 version = "0.1.0"
+dependencies = [
+ "xenora-block-codec",
+]
 
 [[package]]
 name = "xenora-xaudio2"

@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1224] = [
+pub static SERVICES: [ServiceMetadata; 1295] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -13422,6 +13422,787 @@ pub static SERVICES: [ServiceMetadata; 1224] = [
         tests: &["guest_media_foundation::original_media_guest_on_both_cpu_engines"],
     },
     ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathCombineA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "ptr" }, Parameter { name: "arg2", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for a null output or when both inputs are null, and ERROR_FILENAME_EXCED_RANGE when the joined path would not fit MAX_PATH",
+        reference: "shlwapi.h PathCombineA",
+        tests: &["runtime_shell_paths::path_combine_append_and_canonicalize_follow_documented_examples", "guest_shell_paths::guest_program_exercises_the_shell_path_surface"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathCombineW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "ptr" }, Parameter { name: "arg2", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for a null output or when both inputs are null, and ERROR_FILENAME_EXCED_RANGE when the joined path would not fit MAX_PATH",
+        reference: "shlwapi.h PathCombineW",
+        tests: &["runtime_shell_paths::path_combine_append_and_canonicalize_follow_documented_examples", "guest_shell_paths::guest_program_exercises_the_shell_path_surface"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathAppendA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null path or name, and ERROR_FILENAME_EXCED_RANGE when the result would not fit MAX_PATH; a base path with a drive and no root is trimmed to its drive before joining, as the API helper documents",
+        reference: "shlwapi.h PathAppendA",
+        tests: &["runtime_shell_paths::path_combine_append_and_canonicalize_follow_documented_examples"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathAppendW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null path or name, and ERROR_FILENAME_EXCED_RANGE when the result would not fit MAX_PATH; a base path with a drive and no root is trimmed to its drive before joining, as the API helper documents",
+        reference: "shlwapi.h PathAppendW",
+        tests: &["runtime_shell_paths::path_combine_append_and_canonicalize_follow_documented_examples"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathCanonicalizeA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null buffer or input and ERROR_FILENAME_EXCED_RANGE when the canonical path would not fit MAX_PATH; parent references above a root stop at the root, Xenora never escapes it",
+        reference: "shlwapi.h PathCanonicalizeA",
+        tests: &["runtime_shell_paths::path_combine_append_and_canonicalize_follow_documented_examples", "guest_shell_paths::guest_program_exercises_the_shell_path_surface"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathCanonicalizeW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null buffer or input and ERROR_FILENAME_EXCED_RANGE when the canonical path would not fit MAX_PATH; parent references above a root stop at the root, Xenora never escapes it",
+        reference: "shlwapi.h PathCanonicalizeW",
+        tests: &["runtime_shell_paths::path_combine_append_and_canonicalize_follow_documented_examples", "guest_shell_paths::guest_program_exercises_the_shell_path_surface"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathAddBackslashA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE when appending one separator would not fit MAX_PATH",
+        reference: "shlwapi.h PathAddBackslashA",
+        tests: &["runtime_shell_paths::path_trim_helpers_match_documented_examples"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathAddBackslashW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE when appending one separator would not fit MAX_PATH",
+        reference: "shlwapi.h PathAddBackslashW",
+        tests: &["runtime_shell_paths::path_trim_helpers_match_documented_examples"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathRemoveBackslashA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path; a whole-volume root keeps its separator and the answer points at the terminating null",
+        reference: "shlwapi.h PathRemoveBackslashA",
+        tests: &["runtime_shell_paths::path_trim_helpers_match_documented_examples"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathRemoveBackslashW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path; a whole-volume root keeps its separator and the answer points at the terminating null",
+        reference: "shlwapi.h PathRemoveBackslashW",
+        tests: &["runtime_shell_paths::path_trim_helpers_match_documented_examples"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathRemoveFileSpecA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path; a root is left unchanged and answers FALSE",
+        reference: "shlwapi.h PathRemoveFileSpecA",
+        tests: &["runtime_shell_paths::path_trim_helpers_match_documented_examples"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathRemoveFileSpecW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path; a root is left unchanged and answers FALSE",
+        reference: "shlwapi.h PathRemoveFileSpecW",
+        tests: &["runtime_shell_paths::path_trim_helpers_match_documented_examples"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathStripPathA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "never with a last error: a null or over-long path is left untouched rather than probed past its terminator",
+        reference: "shlwapi.h PathStripPathA",
+        tests: &["runtime_shell_paths::path_trim_helpers_match_documented_examples"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathStripPathW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "never with a last error: a null or over-long path is left untouched rather than probed past its terminator",
+        reference: "shlwapi.h PathStripPathW",
+        tests: &["runtime_shell_paths::path_trim_helpers_match_documented_examples"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathRemoveExtensionA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "never with a last error: a null or over-long path is left untouched",
+        reference: "shlwapi.h PathRemoveExtensionA",
+        tests: &["runtime_shell_paths::path_trim_helpers_match_documented_examples"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathRemoveExtensionW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "never with a last error: a null or over-long path is left untouched",
+        reference: "shlwapi.h PathRemoveExtensionW",
+        tests: &["runtime_shell_paths::path_trim_helpers_match_documented_examples"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathFindFileNameA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path",
+        reference: "shlwapi.h PathFindFileNameA",
+        tests: &["runtime_shell_paths::path_find_and_query_helpers_match_documented_examples"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathFindFileNameW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path",
+        reference: "shlwapi.h PathFindFileNameW",
+        tests: &["runtime_shell_paths::path_find_and_query_helpers_match_documented_examples"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathFindExtensionA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path; an extension containing no space and following the last dot is the documented rule",
+        reference: "shlwapi.h PathFindExtensionA",
+        tests: &["runtime_shell_paths::path_find_and_query_helpers_match_documented_examples", "guest_shell_paths::guest_program_exercises_the_shell_path_surface"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathFindExtensionW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path; an extension containing no space and following the last dot is the documented rule",
+        reference: "shlwapi.h PathFindExtensionW",
+        tests: &["runtime_shell_paths::path_find_and_query_helpers_match_documented_examples", "guest_shell_paths::guest_program_exercises_the_shell_path_surface"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathRenameExtensionA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null path or extension and ERROR_FILENAME_EXCED_RANGE when the result would not fit MAX_PATH",
+        reference: "shlwapi.h PathRenameExtensionA",
+        tests: &["runtime_shell_paths::path_find_and_query_helpers_match_documented_examples"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathRenameExtensionW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null path or extension and ERROR_FILENAME_EXCED_RANGE when the result would not fit MAX_PATH",
+        reference: "shlwapi.h PathRenameExtensionW",
+        tests: &["runtime_shell_paths::path_find_and_query_helpers_match_documented_examples"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathIsRelativeA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path",
+        reference: "shlwapi.h PathIsRelativeA",
+        tests: &["runtime_shell_paths::path_find_and_query_helpers_match_documented_examples"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathIsRelativeW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path",
+        reference: "shlwapi.h PathIsRelativeW",
+        tests: &["runtime_shell_paths::path_find_and_query_helpers_match_documented_examples"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathIsRootA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path",
+        reference: "shlwapi.h PathIsRootA",
+        tests: &["runtime_shell_paths::path_find_and_query_helpers_match_documented_examples"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathIsRootW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path",
+        reference: "shlwapi.h PathIsRootW",
+        tests: &["runtime_shell_paths::path_find_and_query_helpers_match_documented_examples"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathFileExistsA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND or ERROR_INVALID_NAME; only the synthetic C: and P: drives are visible, never a host path",
+        reference: "shlwapi.h PathFileExistsA",
+        tests: &["runtime_shell_paths::path_existence_answers_from_the_synthetic_drives", "guest_shell_paths::guest_program_exercises_the_shell_path_surface"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathFileExistsW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND or ERROR_INVALID_NAME; only the synthetic C: and P: drives are visible, never a host path",
+        reference: "shlwapi.h PathFileExistsW",
+        tests: &["runtime_shell_paths::path_existence_answers_from_the_synthetic_drives", "guest_shell_paths::guest_program_exercises_the_shell_path_surface"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathIsDirectoryA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND or ERROR_INVALID_NAME for a missing path; an existing file answers FALSE without a last error",
+        reference: "shlwapi.h PathIsDirectoryA",
+        tests: &["runtime_shell_paths::path_existence_answers_from_the_synthetic_drives", "guest_shell_paths::guest_program_exercises_the_shell_path_surface"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "PathIsDirectoryW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND or ERROR_INVALID_NAME for a missing path; an existing file answers FALSE without a last error",
+        reference: "shlwapi.h PathIsDirectoryW",
+        tests: &["runtime_shell_paths::path_existence_answers_from_the_synthetic_drives", "guest_shell_paths::guest_program_exercises_the_shell_path_surface"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "StrCmpICA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit; folding is ASCII-only, so a non-ASCII pair is compared by code unit instead of locale collation",
+        reference: "shlwapi.h StrCmpICA",
+        tests: &["runtime_shell_paths::str_helpers_compare_search_and_parse"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "StrCmpICW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit; folding is ASCII-only, so a non-ASCII pair is compared by code unit instead of locale collation",
+        reference: "shlwapi.h StrCmpICW",
+        tests: &["runtime_shell_paths::str_helpers_compare_search_and_parse"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "StrCmpNICA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "ptr" }, Parameter { name: "arg2", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit; folding is ASCII-only",
+        reference: "shlwapi.h StrCmpNICA",
+        tests: &["runtime_shell_paths::str_helpers_compare_search_and_parse"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "StrCmpNICW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "ptr" }, Parameter { name: "arg2", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit; folding is ASCII-only",
+        reference: "shlwapi.h StrCmpNICW",
+        tests: &["runtime_shell_paths::str_helpers_compare_search_and_parse"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "StrStrA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "NULL with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit",
+        reference: "shlwapi.h StrStrA",
+        tests: &["runtime_shell_paths::str_helpers_compare_search_and_parse"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "StrStrW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "NULL with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit",
+        reference: "shlwapi.h StrStrW",
+        tests: &["runtime_shell_paths::str_helpers_compare_search_and_parse"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "StrStrIA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "NULL with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit; folding is ASCII-only",
+        reference: "shlwapi.h StrStrIA",
+        tests: &["runtime_shell_paths::str_helpers_compare_search_and_parse", "guest_shell_paths::guest_program_exercises_the_shell_path_surface"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "StrStrIW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "NULL with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit; folding is ASCII-only",
+        reference: "shlwapi.h StrStrIW",
+        tests: &["runtime_shell_paths::str_helpers_compare_search_and_parse", "guest_shell_paths::guest_program_exercises_the_shell_path_surface"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "StrChrA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "u32" }],
+        result: "ptr",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "NULL with ERROR_INVALID_PARAMETER for a null string and ERROR_FILENAME_EXCED_RANGE for an over-long one",
+        reference: "shlwapi.h StrChrA",
+        tests: &["runtime_shell_paths::str_helpers_compare_search_and_parse"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "StrChrW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "u32" }],
+        result: "ptr",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "NULL with ERROR_INVALID_PARAMETER for a null string and ERROR_FILENAME_EXCED_RANGE for an over-long one",
+        reference: "shlwapi.h StrChrW",
+        tests: &["runtime_shell_paths::str_helpers_compare_search_and_parse"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "StrChrIA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "u32" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "NULL with ERROR_INVALID_PARAMETER for a null string and ERROR_FILENAME_EXCED_RANGE for an over-long one; folding is ASCII-only",
+        reference: "shlwapi.h StrChrIA",
+        tests: &["runtime_shell_paths::str_helpers_compare_search_and_parse"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "StrChrIW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "u32" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "NULL with ERROR_INVALID_PARAMETER for a null string and ERROR_FILENAME_EXCED_RANGE for an over-long one; folding is ASCII-only",
+        reference: "shlwapi.h StrChrIW",
+        tests: &["runtime_shell_paths::str_helpers_compare_search_and_parse"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "StrPBrkA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "NULL with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit",
+        reference: "shlwapi.h StrPBrkA",
+        tests: &["runtime_shell_paths::str_helpers_compare_search_and_parse"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "StrPBrkW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "NULL with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit",
+        reference: "shlwapi.h StrPBrkW",
+        tests: &["runtime_shell_paths::str_helpers_compare_search_and_parse"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "StrToIntA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "0 for a string without a leading decimal integer, as documented, with no last error",
+        reference: "shlwapi.h StrToIntA",
+        tests: &["runtime_shell_paths::str_helpers_compare_search_and_parse"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "StrToIntW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "0 for a string without a leading decimal integer, as documented, with no last error",
+        reference: "shlwapi.h StrToIntW",
+        tests: &["runtime_shell_paths::str_helpers_compare_search_and_parse"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "StrToIntExA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "u32" }, Parameter { name: "arg2", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null result pointer, and FALSE for a string without a leading integer; STIF_SUPPORT_HEX enables the 0x form",
+        reference: "shlwapi.h StrToIntExA",
+        tests: &["runtime_shell_paths::str_helpers_compare_search_and_parse", "guest_shell_paths::guest_program_exercises_the_shell_path_surface"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "StrToIntExW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "u32" }, Parameter { name: "arg2", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null result pointer, and FALSE for a string without a leading integer; STIF_SUPPORT_HEX enables the 0x form",
+        reference: "shlwapi.h StrToIntExW",
+        tests: &["runtime_shell_paths::str_helpers_compare_search_and_parse", "guest_shell_paths::guest_program_exercises_the_shell_path_surface"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "StrToInt64ExA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "u32" }, Parameter { name: "arg2", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null result pointer, and FALSE for a string without a leading integer; digits past 64 bits wrap",
+        reference: "shlwapi.h StrToInt64ExA",
+        tests: &["runtime_shell_paths::str_helpers_compare_search_and_parse", "guest_shell_paths::guest_program_exercises_the_shell_path_surface"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "StrToInt64ExW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "u32" }, Parameter { name: "arg2", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null result pointer, and FALSE for a string without a leading integer; digits past 64 bits wrap",
+        reference: "shlwapi.h StrToInt64ExW",
+        tests: &["runtime_shell_paths::str_helpers_compare_search_and_parse", "guest_shell_paths::guest_program_exercises_the_shell_path_surface"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "PathCchCombine",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "u64" }, Parameter { name: "arg2", kind: "ptr" }, Parameter { name: "arg3", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &["kernelbase.dll", "api-ms-win-core-path-l1-1-0.dll"],
+        failure: "E_INVALIDARG for a null output or an invalid capacity, and PATHCCH_E_FILENAME_TOO_LONG when the joined path exceeds MAX_PATH",
+        reference: "pathcch.h PathCchCombine",
+        tests: &["runtime_shell_paths::pathcch_buffer_contracts_and_roots", "runtime_shell_paths::pathcch_long_path_flag_controls_the_limit"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "PathCchCombineEx",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "u64" }, Parameter { name: "arg2", kind: "ptr" }, Parameter { name: "arg3", kind: "ptr" }, Parameter { name: "arg4", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &["kernelbase.dll", "api-ms-win-core-path-l1-1-0.dll"],
+        failure: "E_INVALIDARG for a null output or an invalid capacity, and PATHCCH_E_FILENAME_TOO_LONG when the joined path exceeds the limit; PATHCCH_ALLOW_LONG_PATHS raises the limit to PATHCCH_MAX_CCH",
+        reference: "pathcch.h PathCchCombineEx",
+        tests: &["runtime_shell_paths::pathcch_buffer_contracts_and_roots", "runtime_shell_paths::pathcch_long_path_flag_controls_the_limit"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "PathCchAppend",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "u64" }, Parameter { name: "arg2", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &["kernelbase.dll", "api-ms-win-core-path-l1-1-0.dll"],
+        failure: "E_INVALIDARG for a null path or an invalid capacity, and PATHCCH_E_FILENAME_TOO_LONG when the appended path exceeds MAX_PATH",
+        reference: "pathcch.h PathCchAppend",
+        tests: &["runtime_shell_paths::pathcch_buffer_contracts_and_roots"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "PathCchAppendEx",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "u64" }, Parameter { name: "arg2", kind: "ptr" }, Parameter { name: "arg3", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &["kernelbase.dll", "api-ms-win-core-path-l1-1-0.dll"],
+        failure: "E_INVALIDARG for a null path or an invalid capacity, and PATHCCH_E_FILENAME_TOO_LONG when the appended path exceeds the limit; PATHCCH_ALLOW_LONG_PATHS raises the limit",
+        reference: "pathcch.h PathCchAppendEx",
+        tests: &["runtime_shell_paths::pathcch_buffer_contracts_and_roots", "runtime_shell_paths::pathcch_long_path_flag_controls_the_limit"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "PathCchCanonicalize",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "u64" }, Parameter { name: "arg2", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &["kernelbase.dll", "api-ms-win-core-path-l1-1-0.dll"],
+        failure: "E_INVALIDARG for a null output or an invalid capacity, and PATHCCH_E_FILENAME_TOO_LONG when the canonical path exceeds MAX_PATH",
+        reference: "pathcch.h PathCchCanonicalize",
+        tests: &["runtime_shell_paths::pathcch_buffer_contracts_and_roots"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "PathCchCanonicalizeEx",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "u64" }, Parameter { name: "arg2", kind: "ptr" }, Parameter { name: "arg3", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &["kernelbase.dll", "api-ms-win-core-path-l1-1-0.dll"],
+        failure: "E_INVALIDARG for a null output or an invalid capacity, and PATHCCH_E_FILENAME_TOO_LONG when the canonical path exceeds the limit; flags other than ALLOW_LONG_PATHS, DO_NOT_NORMALIZE_SEGMENTS, ENSURE_IS_EXTENDED_LENGTH_PATH and ENSURE_TRAILING_SLASH are accepted and ignored rather than guessed at",
+        reference: "pathcch.h PathCchCanonicalizeEx",
+        tests: &["runtime_shell_paths::pathcch_buffer_contracts_and_roots"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "PathCchRemoveFileSpec",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "u64" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &["kernelbase.dll", "api-ms-win-core-path-l1-1-0.dll"],
+        failure: "E_INVALIDARG for a null path or an invalid capacity; S_FALSE when the path was already a root",
+        reference: "pathcch.h PathCchRemoveFileSpec",
+        tests: &["runtime_shell_paths::pathcch_buffer_contracts_and_roots"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "PathCchAddBackslash",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "u64" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &["kernelbase.dll", "api-ms-win-core-path-l1-1-0.dll"],
+        failure: "E_INVALIDARG for a null path or an invalid capacity; S_FALSE when the path already ends with a separator",
+        reference: "pathcch.h PathCchAddBackslash",
+        tests: &["runtime_shell_paths::pathcch_buffer_contracts_and_roots"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "PathCchAddBackslashEx",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "u64" }, Parameter { name: "arg2", kind: "ptr" }, Parameter { name: "arg3", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &["kernelbase.dll", "api-ms-win-core-path-l1-1-0.dll"],
+        failure: "E_INVALIDARG for a null path or an invalid capacity; S_FALSE when a separator was already present; the optional pointers are left alone when zero",
+        reference: "pathcch.h PathCchAddBackslashEx",
+        tests: &["runtime_shell_paths::pathcch_buffer_contracts_and_roots"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "PathCchRemoveBackslash",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "u64" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &["kernelbase.dll", "api-ms-win-core-path-l1-1-0.dll"],
+        failure: "E_INVALIDARG for a null path or an invalid capacity; S_FALSE when there was no trailing separator to remove",
+        reference: "pathcch.h PathCchRemoveBackslash",
+        tests: &["runtime_shell_paths::pathcch_buffer_contracts_and_roots"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "PathCchRemoveBackslashEx",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "u64" }, Parameter { name: "arg2", kind: "ptr" }, Parameter { name: "arg3", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &["kernelbase.dll", "api-ms-win-core-path-l1-1-0.dll"],
+        failure: "E_INVALIDARG for a null path or an invalid capacity; S_FALSE when there was no trailing separator; the optional pointers are left alone when zero",
+        reference: "pathcch.h PathCchRemoveBackslashEx",
+        tests: &["runtime_shell_paths::pathcch_buffer_contracts_and_roots"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "PathCchFindExtension",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "u64" }, Parameter { name: "arg2", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &["kernelbase.dll", "api-ms-win-core-path-l1-1-0.dll"],
+        failure: "E_INVALIDARG for a null path, extension pointer or invalid capacity",
+        reference: "pathcch.h PathCchFindExtension",
+        tests: &["runtime_shell_paths::pathcch_buffer_contracts_and_roots"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "PathCchRenameExtension",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "u64" }, Parameter { name: "arg2", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &["kernelbase.dll", "api-ms-win-core-path-l1-1-0.dll"],
+        failure: "E_INVALIDARG for a null path or extension, and PATHCCH_E_FILENAME_TOO_LONG when the renamed path would exceed MAX_PATH",
+        reference: "pathcch.h PathCchRenameExtension",
+        tests: &["runtime_shell_paths::pathcch_buffer_contracts_and_roots"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "PathCchSkipRoot",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &["kernelbase.dll", "api-ms-win-core-path-l1-1-0.dll"],
+        failure: "E_INVALIDARG for a null path or root pointer",
+        reference: "pathcch.h PathCchSkipRoot",
+        tests: &["runtime_shell_paths::pathcch_buffer_contracts_and_roots"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "PathCchIsRoot",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Implemented,
+        aliases: &["kernelbase.dll", "api-ms-win-core-path-l1-1-0.dll"],
+        failure: "FALSE for a null or over-long path, and for every string the documented root table does not list as a root",
+        reference: "pathcch.h PathCchIsRoot",
+        tests: &["runtime_shell_paths::pathcch_buffer_contracts_and_roots"],
+    },
+    ServiceMetadata {
+        library: "shell32.dll",
+        symbol: "SHGetKnownFolderPath",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "u32" }, Parameter { name: "arg2", kind: "ptr" }, Parameter { name: "arg3", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_POINTER for a null output pointer, E_INVALIDARG for an unknown KNOWNFOLDERID or an unsupported impersonation token, and E_OUTOFMEMORY when the path cannot be allocated; only the synthetic profile folders are created, never a host directory",
+        reference: "shlobj_core.h SHGetKnownFolderPath",
+        tests: &["runtime_shell_paths::known_folders_are_allocated_and_created_in_the_synthetic_profile", "guest_shell_paths::guest_program_exercises_the_shell_path_surface"],
+    },
+    ServiceMetadata {
+        library: "shell32.dll",
+        symbol: "SHGetFolderPathA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "i32" }, Parameter { name: "arg2", kind: "ptr" }, Parameter { name: "arg3", kind: "u32" }, Parameter { name: "arg4", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for a CSIDL outside the documented map or a null buffer; CSIDL_FLAG_CREATE creates the folder in the synthetic drive first",
+        reference: "shlobj_core.h SHGetFolderPathA",
+        tests: &["runtime_shell_paths::sh_get_folder_path_maps_documented_csidls"],
+    },
+    ServiceMetadata {
+        library: "shell32.dll",
+        symbol: "SHGetFolderPathW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "i32" }, Parameter { name: "arg2", kind: "ptr" }, Parameter { name: "arg3", kind: "u32" }, Parameter { name: "arg4", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for a CSIDL outside the documented map or a null buffer; CSIDL_FLAG_CREATE creates the folder in the synthetic drive first",
+        reference: "shlobj_core.h SHGetFolderPathW",
+        tests: &["runtime_shell_paths::sh_get_folder_path_maps_documented_csidls", "guest_shell_paths::guest_program_exercises_the_shell_path_surface"],
+    },
+    ServiceMetadata {
+        library: "shell32.dll",
+        symbol: "SHCreateDirectoryExA",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "ptr" }, Parameter { name: "arg2", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_BAD_PATHNAME for a null or over-long path, ERROR_FILE_EXISTS for an existing file at the name, ERROR_ALREADY_EXISTS when the directory was already there, and the drive error for a path outside the synthetic drives or a read-only package drive",
+        reference: "shlobj_core.h SHCreateDirectoryExA",
+        tests: &["runtime_shell_paths::sh_create_directory_ex_creates_the_tree_and_reports_collisions"],
+    },
+    ServiceMetadata {
+        library: "shell32.dll",
+        symbol: "SHCreateDirectoryExW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "ptr" }, Parameter { name: "arg2", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_BAD_PATHNAME for a null or over-long path, ERROR_FILE_EXISTS for an existing file at the name, ERROR_ALREADY_EXISTS when the directory was already there, and the drive error for a path outside the synthetic drives or a read-only package drive",
+        reference: "shlobj_core.h SHCreateDirectoryExW",
+        tests: &["runtime_shell_paths::sh_create_directory_ex_creates_the_tree_and_reports_collisions", "guest_shell_paths::guest_program_exercises_the_shell_path_surface"],
+    },
+    ServiceMetadata {
+        library: "shell32.dll",
+        symbol: "CommandLineToArgvW",
+        parameters: &[Parameter { name: "arg0", kind: "ptr" }, Parameter { name: "arg1", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "NULL with ERROR_INVALID_PARAMETER for a null command line or argument-count pointer, and ERROR_NOT_ENOUGH_MEMORY when the single process-heap block cannot be allocated; the block is freed with LocalFree",
+        reference: "shellapi.h CommandLineToArgvW",
+        tests: &["runtime_shell_paths::command_line_to_argv_w_follows_the_backslash_rules", "runtime_shell_paths::command_line_to_argv_w_rejects_null_arguments", "guest_shell_paths::guest_program_exercises_the_shell_path_surface"],
+    },
+    ServiceMetadata {
         library: "d3dcompiler_47.dll",
         symbol: "D3DCreateBlob",
         parameters: &[Parameter { name: "size", kind: "u64" }, Parameter { name: "out", kind: "ptr" }],
@@ -24619,6 +25400,655 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a2 = call.u64(2)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: u32 = handlers::mf_create_source_reader_from_byte_stream(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathCombineA", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::path_combine_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathCombineW", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::path_combine_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathAppendA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::path_append_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathAppendW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::path_append_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathCanonicalizeA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::path_canonicalize_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathCanonicalizeW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::path_canonicalize_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathAddBackslashA", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::path_add_backslash_a(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathAddBackslashW", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::path_add_backslash_w(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathRemoveBackslashA", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::path_remove_backslash_a(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathRemoveBackslashW", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::path_remove_backslash_w(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathRemoveFileSpecA", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::path_remove_file_spec_a(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathRemoveFileSpecW", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::path_remove_file_spec_w(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathStripPathA", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::path_strip_path_a(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathStripPathW", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::path_strip_path_w(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathRemoveExtensionA", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::path_remove_extension_a(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathRemoveExtensionW", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::path_remove_extension_w(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathFindFileNameA", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::path_find_file_name_a(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathFindFileNameW", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::path_find_file_name_w(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathFindExtensionA", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::path_find_extension_a(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathFindExtensionW", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::path_find_extension_w(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathRenameExtensionA", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::path_rename_extension_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathRenameExtensionW", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::path_rename_extension_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathIsRelativeA", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::path_is_relative_a(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathIsRelativeW", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::path_is_relative_w(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathIsRootA", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::path_is_root_a(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathIsRootW", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::path_is_root_w(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathFileExistsA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::path_file_exists_a(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathFileExistsW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::path_file_exists_w(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathIsDirectoryA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::path_is_directory_a(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "PathIsDirectoryW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::path_is_directory_w(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "StrCmpICA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::str_cmp_ica(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "StrCmpICW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::str_cmp_icw(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "StrCmpNICA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::str_cmp_nica(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "StrCmpNICW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::str_cmp_nicw(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "StrStrA", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::str_str_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "StrStrW", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::str_str_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "StrStrIA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::str_str_ia(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "StrStrIW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::str_str_iw(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "StrChrA", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::str_chr_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "StrChrW", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::str_chr_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "StrChrIA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::str_chr_ia(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "StrChrIW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::str_chr_iw(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "StrPBrkA", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::str_p_brk_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "StrPBrkW", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::str_p_brk_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "StrToIntA", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::str_to_int_a(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "StrToIntW", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::str_to_int_w(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "StrToIntExA", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::str_to_int_ex_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "StrToIntExW", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::str_to_int_ex_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "StrToInt64ExA", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::str_to_int64_ex_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "StrToInt64ExW", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::str_to_int64_ex_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "PathCchCombine", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::path_cch_combine(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "PathCchCombineEx", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::path_cch_combine_ex(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "PathCchAppend", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::path_cch_append(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "PathCchAppendEx", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::path_cch_append_ex(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "PathCchCanonicalize", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::path_cch_canonicalize(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "PathCchCanonicalizeEx", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::path_cch_canonicalize_ex(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "PathCchRemoveFileSpec", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::path_cch_remove_file_spec(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "PathCchAddBackslash", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::path_cch_add_backslash(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "PathCchAddBackslashEx", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::path_cch_add_backslash_ex(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "PathCchRemoveBackslash", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::path_cch_remove_backslash(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "PathCchRemoveBackslashEx", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::path_cch_remove_backslash_ex(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "PathCchFindExtension", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::path_cch_find_extension(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "PathCchRenameExtension", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::path_cch_rename_extension(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "PathCchSkipRoot", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::path_cch_skip_root(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "PathCchIsRoot", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::path_cch_is_root(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shell32.dll", "SHGetKnownFolderPath", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::sh_get_known_folder_path(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shell32.dll", "SHGetFolderPathA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::sh_get_folder_path_a(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shell32.dll", "SHGetFolderPathW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::sh_get_folder_path_w(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shell32.dll", "SHCreateDirectoryExA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::sh_create_directory_ex_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shell32.dll", "SHCreateDirectoryExW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::sh_create_directory_ex_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shell32.dll", "CommandLineToArgvW", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::command_line_to_argv_w(&mut context, a0, a1)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();

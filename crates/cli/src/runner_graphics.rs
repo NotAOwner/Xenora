@@ -168,16 +168,27 @@ fn install_metal_backend(
             xenora_metal::raytracing::PersistentRaytracingBackend::new(&gpu)?,
         )?;
     }
+    let cache = std::sync::Mutex::new(xenora_metal::TranslatedSurfaceCache::new());
     graphics.set_metal_translated_pass_backend(move |pass| {
-        gpu.render_translated_draw(
-            pass.msl,
-            [VERTEX_ENTRY_POINT, PIXEL_ENTRY_POINT],
-            &pass.draw,
-            pass.vertex_constant_buffer_bytes,
-            pass.fragment_constant_buffer_bytes,
-            pass.writes_depth,
-        )
-        .map_err(backend_error)
+        cache
+            .lock()
+            .map_err(|_| GraphicsError::BackendError("translated surface cache poisoned".into()))?
+            .render(
+                &gpu,
+                pass.msl,
+                [VERTEX_ENTRY_POINT, PIXEL_ENTRY_POINT],
+                &pass.draw,
+                pass.vertex_constant_buffer_bytes,
+                pass.fragment_constant_buffer_bytes,
+                pass.writes_depth,
+                xenora_metal::TranslatedSurfaceBindings {
+                    colors: pass.color_resources,
+                    depth: pass.depth_resource,
+                    fragment_textures: pass.fragment_resources,
+                    vertex_textures: pass.vertex_resources,
+                },
+            )
+            .map_err(backend_error)
     });
     Ok(())
 }
@@ -269,6 +280,9 @@ fn render_sampled(
             )
             .map_err(backend_error)
         }
+        _ => Err(GraphicsError::Unsupported(
+            "texture format on legacy authored draw",
+        )),
     }
 }
 

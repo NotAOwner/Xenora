@@ -6,20 +6,24 @@ use std::time::{Duration, Instant};
 
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
-use objc2::sel;
+use objc2::{ProtocolType, sel};
 use objc2_metal::{
     MTLAutoreleasedRenderPipelineReflection, MTLBinding, MTLBindingAccess, MTLBindingType,
     MTLBlendFactor, MTLBlendOperation, MTLBlitCommandEncoder, MTLBlitOption, MTLBuffer,
     MTLClearColor, MTLColorWriteMask, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue,
-    MTLCompareFunction, MTLComputeCommandEncoder, MTLDepthStencilDescriptor, MTLDepthStencilState,
-    MTLDevice, MTLGPUFamily, MTLIndexType, MTLLoadAction, MTLOrigin, MTLPipelineOption,
-    MTLPixelFormat, MTLPrimitiveType, MTLRegion, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
-    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResidencySet, MTLResource,
-    MTLResourceOptions, MTLSamplerState, MTLScissorRect, MTLShaderValidation, MTLSharedEvent,
-    MTLSize, MTLStencilDescriptor, MTLStencilOperation, MTLStorageMode, MTLStoreAction, MTLTexture,
-    MTLTextureDescriptor, MTLTextureUsage, MTLViewport, MTLWinding,
+    MTLCompareFunction, MTLComputeCommandEncoder, MTLCullMode, MTLDataType,
+    MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice, MTLGPUFamily, MTLIndexType,
+    MTLLoadAction, MTLOrigin, MTLPipelineOption, MTLPixelFormat, MTLPrimitiveType, MTLRegion,
+    MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor,
+    MTLRenderPipelineState, MTLResidencySet, MTLResource, MTLResourceOptions, MTLSamplerState,
+    MTLScissorRect, MTLShaderValidation, MTLSharedEvent, MTLSize, MTLStencilDescriptor,
+    MTLStencilOperation, MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureBinding,
+    MTLTextureDescriptor, MTLTextureUsage, MTLTriangleFillMode, MTLViewport, MTLWinding,
 };
 
+use xenora_ref::graphics::{
+    RefColorFormat, RefCullMode, RefFillMode, RefPrimitiveTopology, RefRasterState,
+};
 use xenora_texture::{Bc1Subresource, Bc1Upload};
 
 use super::{
@@ -671,8 +675,12 @@ impl TranslatedSystemBindings {
         let lod_bias = source.contains("constant float* xenora_lod_bias [[buffer(4)]]");
         let sampling_fault =
             source.contains("device atomic_uint* xenora_sampling_fault [[buffer(5)]]");
-        if (source.contains("xenora_lod_bias") && !lod_bias)
-            || (source.contains("xenora_sampling_fault") && !sampling_fault)
+        if (source.contains("xenora_lod_bias")
+            && !lod_bias
+            && !source.contains("constant float* xenora_lod_bias [[buffer(7)]]"))
+            || (source.contains("xenora_sampling_fault")
+                && !sampling_fault
+                && !source.contains("device atomic_uint* xenora_sampling_fault [[buffer(8)]]"))
         {
             return Err(invalid());
         }
@@ -690,9 +698,17 @@ impl TranslatedSystemBindings {
             } else if source.contains(&gather_name) {
                 return Err(invalid());
             }
-            if source.contains(&format!(
-                "texture2d<float, access::sample> tex{slot} [[texture({slot})]]"
-            )) {
+            if [
+                "texture2d<float, access::sample>",
+                "texture2d_array<float, access::sample>",
+                "texturecube<float, access::sample>",
+                "depth2d<float>",
+                "depth2d_array<float>",
+                "depthcube<float>",
+            ]
+            .iter()
+            .any(|kind| source.contains(&format!("{kind} tex{slot} [[texture({slot})]]")))
+            {
                 declared.texture_mask |= 1 << slot;
             }
             if source.contains(&format!("sampler samp{slot} [[sampler({slot})]]")) {
@@ -1855,6 +1871,38 @@ pub struct TranslatedIndexedPassOutput {
     pub stencil: Option<Vec<u8>>,
 }
 
+pub(super) type NativeTexture = Retained<ProtocolObject<dyn MTLTexture>>;
+
+#[derive(Default)]
+pub(super) struct TranslatedNativeSurfaces {
+    pub colors: Vec<NativeTexture>,
+    pub depth: Option<NativeTexture>,
+}
+
+#[derive(Default)]
+pub(super) struct ExtendedTranslatedPass<'a> {
+    pub vertex_textures: &'a [TranslatedSampledTexture<'a>],
+    pub raster: RefRasterState,
+    pub color_formats: &'a [RefColorFormat],
+    pub color_surfaces: &'a [Option<NativeTexture>],
+    pub depth_surface: Option<&'a NativeTexture>,
+    pub strict_texture_types: bool,
+}
+
+impl ExtendedTranslatedPass<'_> {
+    fn format(&self, slot: usize) -> MTLPixelFormat {
+        match self
+            .color_formats
+            .get(slot)
+            .copied()
+            .unwrap_or(RefColorFormat::Rgba8Unorm)
+        {
+            RefColorFormat::Rgba8Unorm => PIXEL_FORMAT,
+            RefColorFormat::R32Float => MTLPixelFormat::R32Float,
+        }
+    }
+}
+
 impl NativeCompute {
     /// Execute one translated indexed scene and synchronously read back its
     /// color and depth attachments. The source remains trusted MSL at this
@@ -1892,7 +1940,9 @@ impl NativeCompute {
             fragment_constant_buffer_bytes: [0; 4],
             writes_depth: false,
         };
-        let output = self.render_translated_pass_inner(&pass, true)?;
+        let output = self
+            .render_translated_pass_inner(&pass, true, &ExtendedTranslatedPass::default())?
+            .0;
         Ok(TranslatedIndexedOutput {
             color: output.colors.into_iter().next().expect("one color target"),
             depth: output.depth,
@@ -1910,16 +1960,25 @@ impl NativeCompute {
         &self,
         pass: &TranslatedIndexedPass<'_>,
     ) -> Result<TranslatedIndexedPassOutput, MetalError> {
-        self.render_translated_pass_inner(pass, false)
+        if pass.colors.is_empty() {
+            return Err(MetalError::new(
+                "translated indexed pass",
+                "expected one to four color attachments",
+            ));
+        }
+        Ok(self
+            .render_translated_pass_inner(pass, false, &ExtendedTranslatedPass::default())?
+            .0)
     }
 
-    fn render_translated_pass_inner(
+    pub(super) fn render_translated_pass_inner(
         &self,
         draw: &TranslatedIndexedPass<'_>,
         legacy: bool,
-    ) -> Result<TranslatedIndexedPassOutput, MetalError> {
+        extended: &ExtendedTranslatedPass<'_>,
+    ) -> Result<(TranslatedIndexedPassOutput, TranslatedNativeSurfaces), MetalError> {
         let scene = draw.scene;
-        validate_translated_scene(scene, legacy)?;
+        validate_translated_scene(scene, legacy, extended)?;
         if !legacy {
             validate_translated_pass(draw)?;
         }
@@ -1941,6 +2000,12 @@ impl NativeCompute {
                     "sampled texture belongs to a different Metal device",
                 ));
             }
+            if sampler.comparison().is_some() {
+                return Err(MetalError::new(
+                    "translated sampler",
+                    "comparison sampler requires a depth texture",
+                ));
+            }
             if !std::ptr::eq(Retained::as_ptr(&sampler.raw().device()), self.device()) {
                 return Err(MetalError::new(
                     "device mismatch",
@@ -1949,7 +2014,19 @@ impl NativeCompute {
             }
         }
 
-        for binding in scene.sampled_textures {
+        for binding in scene
+            .sampled_textures
+            .iter()
+            .chain(extended.vertex_textures)
+        {
+            if binding.sampler.comparison().is_some()
+                && binding.texture.pixelFormat() != MTLPixelFormat::Depth32Float
+            {
+                return Err(MetalError::new(
+                    "translated sampler",
+                    "comparison sampler requires a depth texture",
+                ));
+            }
             if !std::ptr::eq(Retained::as_ptr(&binding.texture.device()), self.device())
                 || !std::ptr::eq(
                     Retained::as_ptr(&binding.sampler.raw().device()),
@@ -1964,7 +2041,33 @@ impl NativeCompute {
         }
 
         autoreleasepool(|_| {
-            let system_bindings = TranslatedSystemBindings::declared(scene.source)?;
+            let fragment_source = scene
+                .source
+                .split_once(&format!("{}(", scene.entries[1]))
+                .map_or(scene.source, |(_, body)| body);
+            let mut system_bindings = TranslatedSystemBindings::declared(fragment_source)?;
+            system_bindings.instances = scene
+                .source
+                .contains("device const float4* instances [[buffer(6)]]");
+            let vertex_source = scene
+                .source
+                .split_once(&format!("{}(", scene.entries[0]))
+                .map_or("", |(_, body)| {
+                    body.split("\nfragment ").next().unwrap_or(body)
+                });
+            let vertex_lod =
+                vertex_source.contains("constant float* xenora_lod_bias [[buffer(7)]]");
+            let vertex_fault =
+                vertex_source.contains("device atomic_uint* xenora_sampling_fault [[buffer(8)]]");
+            if vertex_source.contains("xenora_lod_bias") && !vertex_lod
+                || vertex_source.contains("xenora_sampling_fault") && !vertex_fault
+                || (vertex_lod || vertex_fault) && extended.vertex_textures.is_empty()
+            {
+                return Err(MetalError::new(
+                    "translated binding contract",
+                    "invalid vertex sampling system binding declaration",
+                ));
+            }
             let sampled_mask = scene
                 .sampled_textures
                 .iter()
@@ -1984,7 +2087,7 @@ impl NativeCompute {
                     // SAFETY: Pass validation bounds the color count to four.
                     let attachment =
                         unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(slot) };
-                    attachment.setPixelFormat(PIXEL_FORMAT);
+                    attachment.setPixelFormat(extended.format(slot));
                     attachment.setWriteMask(target.write_mask.metal());
                     attachment.setBlendingEnabled(target.blend.is_some());
                     if let Some(blend) = target.blend {
@@ -2027,7 +2130,14 @@ impl NativeCompute {
                         "pipeline reflection was unavailable",
                     )
                 })?;
-                validate_translated_reflection(scene, &reflection, system_bindings)?;
+                validate_translated_reflection(
+                    scene,
+                    &reflection,
+                    system_bindings,
+                    extended,
+                    vertex_lod,
+                    vertex_fault,
+                )?;
                 verify_render_validation(&pipeline)?;
                 Ok(pipeline)
             };
@@ -2048,13 +2158,18 @@ impl NativeCompute {
             let pass = MTLRenderPassDescriptor::renderPassDescriptor();
             let mut colors = Vec::with_capacity(draw.colors.len());
             for (slot, target) in draw.colors.iter().enumerate() {
-                let color = self.new_target(
-                    PIXEL_FORMAT,
-                    width,
-                    height,
-                    MTLStorageMode::Shared,
-                    MTLTextureUsage::RenderTarget,
-                )?;
+                let retained = extended.color_surfaces.get(slot).and_then(Option::as_ref);
+                let color = if let Some(surface) = retained {
+                    surface.clone()
+                } else {
+                    self.new_target(
+                        extended.format(slot),
+                        width,
+                        height,
+                        MTLStorageMode::Shared,
+                        MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead,
+                    )?
+                };
                 // SAFETY: Every slot is bounded to 0..4 and every Load image
                 // contains exactly width * height * 4 bytes.
                 let attachment = unsafe { pass.colorAttachments().objectAtIndexedSubscript(slot) };
@@ -2062,7 +2177,12 @@ impl NativeCompute {
                 match target.load {
                     TranslatedLoad::Clear(rgba) => {
                         attachment.setLoadAction(MTLLoadAction::Clear);
-                        let [red, green, blue, alpha] = rgba.map(|value| f64::from(value) / 255.0);
+                        let [red, green, blue, alpha] =
+                            if extended.format(slot) == MTLPixelFormat::R32Float {
+                                [f64::from(f32::from_le_bytes(rgba)), 0.0, 0.0, 1.0]
+                            } else {
+                                rgba.map(|value| f64::from(value) / 255.0)
+                            };
                         attachment.setClearColor(MTLClearColor {
                             red,
                             green,
@@ -2071,13 +2191,15 @@ impl NativeCompute {
                         });
                     }
                     TranslatedLoad::Load(bytes) => {
-                        unsafe {
-                            color.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
-                                whole(width, height),
-                                0,
-                                NonNull::from(bytes).cast(),
-                                width * 4,
-                            );
+                        if retained.is_none() {
+                            unsafe {
+                                color.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
+                                    whole(width, height),
+                                    0,
+                                    NonNull::from(bytes).cast(),
+                                    width * 4,
+                                );
+                            }
                         }
                         attachment.setLoadAction(MTLLoadAction::Load);
                     }
@@ -2087,17 +2209,17 @@ impl NativeCompute {
             }
             let depth_texture = (draw.depth.is_some() || draw.stencil.is_some())
                 .then(|| {
-                    self.new_target(
-                        depth_format,
-                        width,
-                        height,
-                        MTLStorageMode::Private,
-                        if legacy {
-                            MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead
-                        } else {
-                            MTLTextureUsage::RenderTarget
-                        },
-                    )
+                    if let Some(surface) = extended.depth_surface {
+                        Ok(surface.clone())
+                    } else {
+                        self.new_target(
+                            depth_format,
+                            width,
+                            height,
+                            MTLStorageMode::Private,
+                            MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead,
+                        )
+                    }
                 })
                 .transpose()?;
             if let Some(texture) = &depth_texture {
@@ -2112,21 +2234,23 @@ impl NativeCompute {
                         }
                         TranslatedLoad::Load(values) => {
                             attachment.setLoadAction(MTLLoadAction::Load);
-                            let bytes: Vec<u8> = values
-                                .iter()
-                                .flat_map(|value| value.to_le_bytes())
-                                .collect();
-                            self.transfer_translated_plane(
-                                texture,
-                                scene.extent,
-                                4,
-                                if draw.stencil.is_some() {
-                                    MTLBlitOption::DepthFromDepthStencil
-                                } else {
-                                    MTLBlitOption::None
-                                },
-                                Some(&bytes),
-                            )?;
+                            if extended.depth_surface.is_none() {
+                                let bytes: Vec<u8> = values
+                                    .iter()
+                                    .flat_map(|value| value.to_le_bytes())
+                                    .collect();
+                                self.transfer_translated_plane(
+                                    texture,
+                                    scene.extent,
+                                    4,
+                                    if draw.stencil.is_some() {
+                                        MTLBlitOption::DepthFromDepthStencil
+                                    } else {
+                                        MTLBlitOption::None
+                                    },
+                                    Some(&bytes),
+                                )?;
+                            }
                         }
                     }
                 }
@@ -2191,6 +2315,14 @@ impl NativeCompute {
                 .sampling_fault
                 .then(|| self.new_buffer(&[0]))
                 .transpose()?;
+            let mut vertex_bias = [0_u32; 4];
+            for binding in extended.vertex_textures {
+                vertex_bias[usize::from(binding.slot)] = binding.lod_bias.to_bits();
+            }
+            let vertex_bias = vertex_lod
+                .then(|| self.new_buffer(&vertex_bias))
+                .transpose()?;
+            let vertex_fault_buffer = vertex_fault.then(|| self.new_buffer(&[0])).transpose()?;
             let mut gather_samplers = Vec::new();
             for slot in 0..4 {
                 if system_bindings.gather_sampler_mask & (1 << slot) == 0 {
@@ -2306,6 +2438,15 @@ impl NativeCompute {
             } else {
                 MTLWinding::Clockwise
             });
+            encoder.setCullMode(match extended.raster.cull {
+                RefCullMode::None => MTLCullMode::None,
+                RefCullMode::Front => MTLCullMode::Front,
+                RefCullMode::Back => MTLCullMode::Back,
+            });
+            encoder.setTriangleFillMode(match extended.raster.fill {
+                RefFillMode::Solid => MTLTriangleFillMode::Fill,
+                RefFillMode::Wireframe => MTLTriangleFillMode::Lines,
+            });
             if let Some(stencil) = draw.stencil {
                 encoder.setStencilReferenceValue(u32::from(stencil.reference));
             }
@@ -2358,6 +2499,17 @@ impl NativeCompute {
                 for (slot, sampler) in &gather_samplers {
                     encoder.setFragmentSamplerState_atIndex(Some(sampler.raw()), *slot);
                 }
+                for binding in extended.vertex_textures {
+                    let slot = usize::from(binding.slot);
+                    encoder.setVertexTexture_atIndex(Some(binding.texture), slot);
+                    encoder.setVertexSamplerState_atIndex(Some(binding.sampler.raw()), slot);
+                }
+                if let Some(bias) = &vertex_bias {
+                    encoder.setVertexBuffer_offset_atIndex(Some(bias), 0, 7);
+                }
+                if let Some(fault) = &vertex_fault_buffer {
+                    encoder.setVertexBuffer_offset_atIndex(Some(fault), 0, 8);
+                }
                 if let Some(instances) = &instances {
                     encoder.setVertexBuffer_offset_atIndex(Some(instances), 0, 6);
                 }
@@ -2369,7 +2521,11 @@ impl NativeCompute {
                 }
                 if visible && scene.instance_count != 0 {
                     encoder.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset_instanceCount_baseVertex_baseInstance(
-                        MTLPrimitiveType::Triangle,
+                        match extended.raster.topology {
+                            RefPrimitiveTopology::TriangleList => MTLPrimitiveType::Triangle,
+                            RefPrimitiveTopology::TriangleStrip => MTLPrimitiveType::TriangleStrip,
+                            RefPrimitiveTopology::LineList => MTLPrimitiveType::Line,
+                        },
                         scene.index_count,
                         index_type,
                         &indices,
@@ -2383,7 +2539,12 @@ impl NativeCompute {
             encoder.endEncoding();
             complete_command(&command)?;
             check_sampling_fault(sampling_fault.as_deref())?;
+            check_sampling_fault(vertex_fault_buffer.as_deref())?;
 
+            let retained = TranslatedNativeSurfaces {
+                colors: colors.clone(),
+                depth: depth_texture.clone(),
+            };
             let colors = colors
                 .into_iter()
                 .map(|color| {
@@ -2437,11 +2598,14 @@ impl NativeCompute {
                     )?);
                 }
             }
-            Ok(TranslatedIndexedPassOutput {
-                colors,
-                depth,
-                stencil,
-            })
+            Ok((
+                TranslatedIndexedPassOutput {
+                    colors,
+                    depth,
+                    stencil,
+                },
+                retained,
+            ))
         })
     }
 
@@ -2454,6 +2618,25 @@ impl NativeCompute {
         texel_bytes: usize,
         option: MTLBlitOption,
         upload: Option<&[u8]>,
+    ) -> Result<Vec<u8>, MetalError> {
+        self.transfer_translated_subresource(
+            texture,
+            [width, height],
+            texel_bytes,
+            option,
+            upload,
+            [0, 0],
+        )
+    }
+
+    pub(super) fn transfer_translated_subresource(
+        &self,
+        texture: &ProtocolObject<dyn MTLTexture>,
+        [width, height]: [usize; 2],
+        texel_bytes: usize,
+        option: MTLBlitOption,
+        upload: Option<&[u8]>,
+        [slice, mip]: [usize; 2],
     ) -> Result<Vec<u8>, MetalError> {
         let row = width * texel_bytes;
         let stride = row.next_multiple_of(256);
@@ -2486,9 +2669,9 @@ impl NativeCompute {
                         row,
                     );
                 }
-                blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin_options(&staging, 0, stride, len, region.size, texture, 0, 0, region.origin, option);
+                blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin_options(&staging, 0, stride, len, region.size, texture, slice, mip, region.origin, option);
             } else {
-                blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage_options(texture, 0, 0, region.origin, region.size, &staging, 0, stride, len, option);
+                blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toBuffer_destinationOffset_destinationBytesPerRow_destinationBytesPerImage_options(texture, slice, mip, region.origin, region.size, &staging, 0, stride, len, option);
             }
         }
         blit.endEncoding();
@@ -2591,6 +2774,7 @@ impl NativeCompute {
 fn validate_translated_scene(
     scene: &TranslatedIndexedScene<'_>,
     legacy: bool,
+    extended: &ExtendedTranslatedPass<'_>,
 ) -> Result<(), MetalError> {
     let invalid = |reason: &str| Err(MetalError::new("translated indexed scene", reason));
     let [width, height] = scene.extent;
@@ -2618,8 +2802,20 @@ fn validate_translated_scene(
             "expected finite vertex data",
         ));
     }
-    if scene.index_count == 0 || !scene.index_count.is_multiple_of(3) {
-        return invalid("index count must be a nonzero multiple of 3");
+    let count_valid = match extended.raster.topology {
+        RefPrimitiveTopology::TriangleList => {
+            scene.index_count != 0 && scene.index_count.is_multiple_of(3)
+        }
+        RefPrimitiveTopology::TriangleStrip => scene.index_count >= 3,
+        RefPrimitiveTopology::LineList => {
+            scene.index_count != 0 && scene.index_count.is_multiple_of(2)
+        }
+    };
+    if !count_valid
+        || extended.raster.primitive_restart
+            && extended.raster.topology != RefPrimitiveTopology::TriangleStrip
+    {
+        return invalid("invalid topology, index count or restart state");
     }
     let end = scene
         .start_index
@@ -2631,7 +2827,10 @@ fn validate_translated_scene(
     for position in scene.start_index..end {
         let index = scene.indices.index(position);
         if index == scene.indices.restart() {
-            return invalid("primitive-restart indices are unsupported");
+            if extended.raster.primitive_restart {
+                continue;
+            }
+            return invalid("primitive-restart index without restart enabled");
         }
         let vertex = i64::from(index) + i64::from(scene.base_vertex);
         if !(0..scene.positions.len() as i64).contains(&vertex) {
@@ -2666,6 +2865,14 @@ fn validate_translated_scene(
         }
         sampled_slots[slot] = true;
     }
+    let mut vertex_slots = [false; 4];
+    for binding in extended.vertex_textures {
+        let slot = usize::from(binding.slot);
+        if slot >= vertex_slots.len() || vertex_slots[slot] || !binding.lod_bias.is_finite() {
+            return invalid("invalid or duplicate vertex sampled texture slot");
+        }
+        vertex_slots[slot] = true;
+    }
     validate_translated_constants(scene.vertex_constants)?;
     validate_translated_constants(scene.fragment_constants)?;
     if legacy
@@ -2682,8 +2889,12 @@ fn validate_translated_pass(draw: &TranslatedIndexedPass<'_>) -> Result<(), Meta
     let invalid = |reason| MetalError::new("translated indexed pass", reason);
     let [width, height] = draw.scene.extent;
     let pixels = width * height;
-    if !(1..=4).contains(&draw.colors.len()) {
-        return Err(invalid("expected one to four color attachments"));
+    if draw.colors.len() > 4
+        || draw.colors.is_empty() && draw.depth.is_none() && draw.stencil.is_none()
+    {
+        return Err(invalid(
+            "expected at least one attachment and at most four color attachments",
+        ));
     }
     for color in draw.colors {
         if let TranslatedLoad::Load(bytes) = color.load
@@ -2809,6 +3020,9 @@ fn validate_translated_reflection(
     scene: &TranslatedIndexedScene<'_>,
     reflection: &MTLAutoreleasedRenderPipelineReflection,
     system_bindings: TranslatedSystemBindings,
+    extended: &ExtendedTranslatedPass<'_>,
+    vertex_lod: bool,
+    vertex_fault: bool,
 ) -> Result<(), MetalError> {
     let mut vertex_constants = [false; 4];
     for binding in scene.vertex_constants {
@@ -2816,15 +3030,51 @@ fn validate_translated_reflection(
     }
     for index in 0..reflection.vertexBindings().count() {
         let binding = reflection.vertexBindings().objectAtIndex(index);
-        if !binding.isUsed() {
-            continue;
-        }
         let slot = binding.index();
-        let supported = binding.access() == MTLBindingAccess::ReadOnly
-            && binding.r#type() == MTLBindingType::Buffer
-            && (slot <= 1
-                || (2..6).contains(&slot) && vertex_constants[slot - 2]
-                || slot == 6 && scene.instances.is_some());
+        let name = binding.name().to_string();
+        let kind = binding.r#type();
+        let read_only = binding.access() == MTLBindingAccess::ReadOnly;
+        let supported =
+            if name == "xenora_sampling_fault" || kind == MTLBindingType::Buffer && slot == 8 {
+                vertex_fault
+                    && kind == MTLBindingType::Buffer
+                    && slot == 8
+                    && name == "xenora_sampling_fault"
+                    && binding.access() == MTLBindingAccess::ReadWrite
+            } else if name == "xenora_lod_bias" || kind == MTLBindingType::Buffer && slot == 7 {
+                vertex_lod
+                    && kind == MTLBindingType::Buffer
+                    && slot == 7
+                    && name == "xenora_lod_bias"
+                    && read_only
+            } else if !binding.isUsed() {
+                continue;
+            } else {
+                read_only
+                    && match kind {
+                        MTLBindingType::Buffer => {
+                            slot <= 1
+                                || (2..6).contains(&slot) && vertex_constants[slot - 2]
+                                || slot == 6 && scene.instances.is_some()
+                        }
+                        MTLBindingType::Texture => extended
+                            .vertex_textures
+                            .iter()
+                            .find(|resource| usize::from(resource.slot) == slot)
+                            .is_some_and(|resource| {
+                                reflected_texture_matches(
+                                    &binding,
+                                    resource.texture,
+                                    extended.strict_texture_types,
+                                )
+                            }),
+                        MTLBindingType::Sampler => extended
+                            .vertex_textures
+                            .iter()
+                            .any(|resource| usize::from(resource.slot) == slot),
+                        _ => false,
+                    }
+            };
         if !supported {
             return Err(MetalError::new(
                 "validate render reflection",
@@ -2854,7 +3104,26 @@ fn validate_translated_reflection(
             binding.access() == MTLBindingAccess::ReadOnly
                 && match binding.r#type() {
                     MTLBindingType::Buffer => slot < 4 && fragment_constants[slot],
-                    MTLBindingType::Texture | MTLBindingType::Sampler => has_sampled_slot(slot),
+                    MTLBindingType::Texture => scene
+                        .sampled_textures
+                        .iter()
+                        .find(|resource| usize::from(resource.slot) == slot)
+                        .map(|resource| resource.texture)
+                        .or_else(|| {
+                            if slot == 0 {
+                                scene.texture.map(|(texture, _)| texture.raw())
+                            } else {
+                                None
+                            }
+                        })
+                        .is_some_and(|texture| {
+                            reflected_texture_matches(
+                                &binding,
+                                texture,
+                                extended.strict_texture_types,
+                            )
+                        }),
+                    MTLBindingType::Sampler => has_sampled_slot(slot),
                     _ => false,
                 }
         };
@@ -2866,6 +3135,30 @@ fn validate_translated_reflection(
         }
     }
     Ok(())
+}
+
+fn reflected_texture_matches(
+    binding: &ProtocolObject<dyn MTLBinding>,
+    texture: &ProtocolObject<dyn MTLTexture>,
+    strict_float: bool,
+) -> bool {
+    let Some(protocol) = <dyn MTLTextureBinding>::protocol() else {
+        return false;
+    };
+    if !binding.conformsToProtocol(protocol) {
+        return false;
+    }
+    // SAFETY: The Objective-C runtime verified the binding conforms to the
+    // MTLTextureBinding protocol. ProtocolObject is a representation of the
+    // same underlying object regardless of its protocol parameter.
+    let binding = unsafe {
+        NonNull::from(binding)
+            .cast::<ProtocolObject<dyn MTLTextureBinding>>()
+            .as_ref()
+    };
+    binding.textureType() == texture.textureType()
+        && binding.isDepthTexture() == (texture.pixelFormat() == MTLPixelFormat::Depth32Float)
+        && (!strict_float || binding.textureDataType() == MTLDataType::Float)
 }
 
 fn whole(width: usize, height: usize) -> MTLRegion {
