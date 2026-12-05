@@ -43,6 +43,7 @@ reproducible tests, not by estimated game compatibility percentages.
 | guest-tls-x509-sspi | ARM64 macOS, synthetic PE32+ x86-64 guest | implemented | local-core-dbt-and-interpreter-witness-passed | not-applicable | A | Bounded DER, X.509, PKCS#7, PE and SSPI profiles. Original synthetic credentials and peers. Variable-time asymmetric arithmetic, no host trust or external sockets, network revocation, general-purpose TLS library, Windows or Xbox comparison, protected content or game execution. Independent acceptance pending. |
 | guest-shell-paths | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | MAX_PATH semantics only for the shlwapi subset; the PathCch flags other than PATHCCH_ALLOW_LONG_PATHS, PATHCCH_DO_NOT_NORMALIZE_SEGMENTS, PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH and PATHCCH_ENSURE_TRAILING_SLASH are accepted and ignored; known folders are a fixed public table for the synthetic profile and no host directory is created. Case folding is ASCII-only, PathIsDirectoryEmpty is deliberately absent, and no Windows or Xbox comparison, real package mount or commercial-title compatibility is claimed. Independent acceptance remains pending. |
 | dxbc-sm5-and-guest-reflection | ARM64 macOS, SM5.0 DXBC and original PE32+ x86-64 guest | implemented | local-cpu-metal-and-guest-witness-passed | verified on Apple M1 Max | A | Original synthetic profile and one Apple M1 Max GPU. Bounded one-dimensional compute and one-triangle raster, limited resources and operators, CPU preflight of concrete inputs, partial legacy metadata and public COM operations. Compiler-specific test parts and HLSL compilation unsupported. No independent Windows, Xbox or game execution evidence. Maintainer acceptance pending. |
+| guest-peb-ntdll-abi | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | Windows 10 22H2 selected public-symbol offsets, bounded closed-world guest modules and local VM operations, synthetic clock/process/system state, UTF-8 ANSI codepage and partial native status mapping. Original multi-image and child witnesses passed at scheduler quanta 1 and 64 on both CPU engines. No Windows comparison, Xbox execution or commercial-title compatibility; independent runtime rerun and maintainer acceptance pending. |
 | xbox-execution | Xbox Series X\|S | unsupported | untested | unverified | U | Game execution, proprietary guest containers and full guest execution-mask divergence are unsupported. The console launch ABI is unknown. |
 <!-- status:features:end -->
 
@@ -377,6 +378,20 @@ ARM64 DBT at quanta 1 and 64 and under the x86-64 interpreter (class A,
 `CLAIM-GUEST-WINHTTP-ASYNC`). Windows and Xbox comparison, commercial-title
 evidence and independent acceptance are pending.
 
+## Guest Win64 process environment and native runtime
+
+A bounded PEB, normalized process parameters and circular mapped-image loader
+lists expose selected Windows 10 22H2 x64 metadata to original PE32+ guests.
+Native process, thread, system and virtual-memory queries, counted strings,
+version/status helpers and native loader calls share the existing guest service
+models. An explicit EXE/DLL package dynamically loads a second DLL and checks
+refcounts, both thread creation paths and TLS/DllMain notices. An isolated
+parent/child witness also checks process enumeration and environment ownership.
+Both CPU engines passed the original tests at scheduler quanta 1 and 64 on
+Apple Silicon (class A, `CLAIM-GUEST-PEB-NTDLL-ABI`). See the [supported ABI and
+limits](runtime/peb-ntdll-abi.md). Independent acceptance, Windows comparison
+and Xbox launch behavior remain unestablished.
+
 ## Secure WinHTTP and Winsock loopback readiness
 
 The original HTTPS and Winsock witness passed locally on native ARM64 macOS
@@ -390,7 +405,6 @@ describes the admitted interfaces and limits. Certificate-ignore options are
 explicitly refused by the current immutable TLS engine. Independent static
 claims and semantic review found and prompted corrections. Maintainer
 acceptance and independent runtime reruns remain pending.
-
 
 ## Remaining work
 
