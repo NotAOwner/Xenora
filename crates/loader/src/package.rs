@@ -28,7 +28,7 @@ use crate::cpu::{CpuState, ExecutionResult, ExitReason, Register};
 use crate::dbt::{DbtEngine, DbtMetrics};
 use crate::import_table::ImportName;
 use crate::imports::{ImportRegistry, ServiceStatus};
-use crate::memory::{GuestMemory, MemoryError, MemoryPermissions};
+use crate::memory::{DebugImage, GuestMemory, MemoryError, MemoryPermissions};
 use crate::module_binding::{BindingOutcome, ModuleBindingPlan, UnresolvedBindingReason};
 use crate::module_exceptions::{
     ModuleExceptionError, ModuleExceptionReport, register_module_exception_directories,
@@ -630,6 +630,22 @@ pub fn run_package_startup_with_entry_observer(
         .map_err(PackageStartupError::Relocate)?;
     let exceptions = register_module_exception_directories(&images, &reservations, &mut memory)
         .map_err(PackageStartupError::Exceptions)?;
+
+    // Retain the actual explicit package's PE identities for diagnostics.
+    // Runtime DLL ownership and unload behavior remain with their own catalog.
+    memory.package_debug_images = reservations
+        .iter()
+        .map(|reservation| {
+            let index = reservation.image_index;
+            let node = &graph.modules()[index];
+            DebugImage {
+                name: node.file_name.clone(),
+                base: reservation.base,
+                size: parsed[index].size_of_image,
+                exports: node.exports.clone().map(Arc::new),
+            }
+        })
+        .collect();
 
     // Package slots and service slots share the image. The address space is
     // local to this call, so a failure drops every partial write.

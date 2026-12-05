@@ -193,6 +193,13 @@ impl GraphicsContext {
         if !(1..=4).contains(&bindings.len()) {
             return Err(GraphicsError::InvalidDescriptor);
         }
+        let bindings: Vec<_> = bindings
+            .iter()
+            .map(|binding| TranslatedColorBinding {
+                target: self.resolve_dxgi_buffer_handle(binding.target),
+                clear: binding.clear,
+            })
+            .collect();
         let device = self
             .command_lists
             .get(&list)
@@ -212,7 +219,7 @@ impl GraphicsContext {
                 return Err(GraphicsError::InvalidDescriptor);
             }
         }
-        self.record_translated_command(list, TranslatedCommand::RenderTargets(bindings.to_vec()))
+        self.record_translated_command(list, TranslatedCommand::RenderTargets(bindings))
     }
 
     pub fn cmd_set_translated_depth_stencil(

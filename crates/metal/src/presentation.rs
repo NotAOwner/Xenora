@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::ptr::NonNull;
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread::JoinHandle;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -10,14 +12,15 @@ use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::ProtocolObject;
 use objc2_core_foundation::CGSize;
 use objc2_metal::{
-    MTLClearColor, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue,
-    MTLDevice, MTLLoadAction, MTLPixelFormat, MTLRenderPassDescriptor, MTLResource, MTLSharedEvent,
-    MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureType,
-    MTLTextureUsage,
+    MTLBlitCommandEncoder, MTLClearColor, MTLCommandBuffer, MTLCommandBufferStatus,
+    MTLCommandEncoder, MTLCommandQueue, MTLDevice, MTLLoadAction, MTLOrigin, MTLPixelFormat,
+    MTLRenderPassDescriptor, MTLResource, MTLSharedEvent, MTLSize, MTLStorageMode, MTLStoreAction,
+    MTLTexture, MTLTextureDescriptor, MTLTextureType, MTLTextureUsage,
 };
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 
 use crate::compute::{MetalError, NativeCompute, check_command_status};
+use crate::texture_pipeline::{MetalRgba8Texture, Rgba8MipLevel, Rgba8TextureDesc};
 
 /// Maximum width or height accepted by the bounded presentation contract.
 pub const MAX_PRESENT_DIMENSION: usize = 4096;
@@ -27,6 +30,8 @@ pub const MAX_PRESENT_FRAMES_IN_FLIGHT: usize = 3;
 pub const PRESENT_PIXEL_FORMAT: MTLPixelFormat = MTLPixelFormat::RGBA8Unorm;
 /// CAMetalLayer supports BGRA8Unorm for ordinary 8-bit native display.
 const LAYER_PIXEL_FORMAT: MTLPixelFormat = MTLPixelFormat::BGRA8Unorm;
+/// Maximum live guest presentation rings per context.
+const MAX_GUEST_PRESENT_CHAINS: usize = 48;
 const PRESENT_WAIT_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// A bounded presentation surface backed either by a `CAMetalLayer` or by a
@@ -81,6 +86,186 @@ pub struct PresentFrame<'a> {
 pub struct PresentedFrame {
     pub sequence: u64,
     pub texture: Retained<ProtocolObject<dyn MTLTexture>>,
+}
+
+/// Thread-safe guest presentation adapter. One worker owns the headless rings,
+/// including creation, resize, readback and release. No layer-backed presenter
+/// crosses a thread boundary.
+pub struct MetalGuestPresenter {
+    requests: Option<Mutex<mpsc::SyncSender<GuestPresentRequest>>>,
+    worker: Option<JoinHandle<()>>,
+}
+
+enum GuestPresentRequest {
+    Present {
+        swapchain: u64,
+        width: usize,
+        height: usize,
+        pixels: Vec<u8>,
+        reply: mpsc::SyncSender<Result<Vec<u8>, MetalError>>,
+    },
+    Release {
+        swapchain: u64,
+        reply: mpsc::SyncSender<Result<(), MetalError>>,
+    },
+}
+
+impl MetalGuestPresenter {
+    pub fn new(gpu: Arc<NativeCompute>) -> Result<Self, MetalError> {
+        let (requests, incoming) = mpsc::sync_channel(0);
+        let worker = std::thread::Builder::new()
+            .name("xenora-guest-present".into())
+            .spawn(move || {
+                let mut rings = BTreeMap::new();
+                while let Ok(request) = incoming.recv() {
+                    autoreleasepool(|_| match request {
+                        GuestPresentRequest::Present {
+                            swapchain,
+                            width,
+                            height,
+                            pixels,
+                            reply,
+                        } => {
+                            let result = present_guest_pixels(
+                                &gpu, &mut rings, swapchain, width, height, &pixels,
+                            );
+                            let _ = reply.send(result);
+                        }
+                        GuestPresentRequest::Release { swapchain, reply } => {
+                            let result =
+                                rings.remove(&swapchain).map_or(Ok(()), |ring| ring.flush());
+                            let _ = reply.send(result);
+                        }
+                    });
+                }
+            })
+            .map_err(|error| MetalError::new("guest presentation worker", error.to_string()))?;
+        Ok(Self {
+            requests: Some(Mutex::new(requests)),
+            worker: Some(worker),
+        })
+    }
+
+    /// Upload the canonical tightly packed RGBA8 bytes, blit to the chain's
+    /// native headless ring and wait for ordered GPU completion before readback.
+    pub fn present(
+        &self,
+        swapchain: u64,
+        width: u32,
+        height: u32,
+        pixels: &[u8],
+    ) -> Result<Vec<u8>, MetalError> {
+        let (width, height) = (width as usize, height as usize);
+        validate_present_extent(width, height)?;
+        if pixels.len() != width * height * 4 {
+            return Err(MetalError::new(
+                "guest presentation upload",
+                "RGBA8 byte count mismatch",
+            ));
+        }
+        self.request(|reply| GuestPresentRequest::Present {
+            swapchain,
+            width,
+            height,
+            pixels: pixels.to_vec(),
+            reply,
+        })
+    }
+
+    /// Release a chain's native resources. A chain without a presented frame has
+    /// no ring, so releasing it succeeds without allocating anything.
+    pub fn release(&self, swapchain: u64) -> Result<(), MetalError> {
+        self.request(|reply| GuestPresentRequest::Release { swapchain, reply })
+    }
+
+    fn request<T>(
+        &self,
+        make_request: impl FnOnce(mpsc::SyncSender<Result<T, MetalError>>) -> GuestPresentRequest,
+    ) -> Result<T, MetalError> {
+        let disconnected = || MetalError::new("guest presentation worker", "worker disconnected");
+        let requests = self
+            .requests
+            .as_ref()
+            .ok_or_else(disconnected)?
+            .lock()
+            .map_err(|_| MetalError::new("guest presentation worker", "request lock poisoned"))?;
+        let (reply, response) = mpsc::sync_channel(1);
+        requests
+            .send(make_request(reply))
+            .map_err(|_| disconnected())?;
+        response.recv().map_err(|_| disconnected())?
+    }
+}
+
+impl Drop for MetalGuestPresenter {
+    fn drop(&mut self) {
+        // Disconnect the worker before joining it. This also drops every
+        // remaining ring when the guest session is torn down.
+        self.requests.take();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn present_guest_pixels(
+    gpu: &NativeCompute,
+    rings: &mut BTreeMap<u64, MetalPresenter>,
+    swapchain: u64,
+    width: usize,
+    height: usize,
+    pixels: &[u8],
+) -> Result<Vec<u8>, MetalError> {
+    use std::collections::btree_map::Entry;
+    if !rings.contains_key(&swapchain) && rings.len() >= MAX_GUEST_PRESENT_CHAINS {
+        return Err(MetalError::new(
+            "guest presentation bounds",
+            "too many swapchains",
+        ));
+    }
+    let presenter = match rings.entry(swapchain) {
+        Entry::Occupied(entry) => entry.into_mut(),
+        Entry::Vacant(entry) => entry.insert(gpu.new_headless_presenter(width, height)?),
+    };
+    if presenter.extent() != (width, height) {
+        presenter.resize(width, height)?;
+    }
+    let desc = Rgba8TextureDesc::new(width, height, 1)?;
+    let source = MetalRgba8Texture::upload(
+        gpu.device(),
+        desc,
+        &[Rgba8MipLevel::new_packed(0, width, height, pixels)],
+    )?;
+    let frame = presenter.acquire_frame()?;
+    let blit = frame.command.blitCommandEncoder().ok_or_else(|| {
+        MetalError::new(
+            "blitCommandEncoder",
+            "guest presentation blit encoder creation failed",
+        )
+    })?;
+    let origin = MTLOrigin { x: 0, y: 0, z: 0 };
+    // SAFETY: Both textures are single-sample RGBA8 2D textures of the
+    // validated extent. The upload is complete and the frame's ring slot has
+    // been retired before acquisition. The retained command buffer and local
+    // source keep the textures alive until execution finishes.
+    unsafe {
+        blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+            source.raw(),
+            0,
+            0,
+            origin,
+            MTLSize { width, height, depth: 1 },
+            frame.texture(),
+            0,
+            0,
+            origin,
+        );
+    }
+    blit.endEncoding();
+    let presented = frame.finish_and_wait()?;
+    // SAFETY: Successful finish establishes event and terminal command
+    // completion, and no other worker can acquire this ring during readback.
+    unsafe { MetalPresenter::read_texture_rgba8(&presented.texture, width, height) }
 }
 
 impl NativeCompute {

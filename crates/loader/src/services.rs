@@ -49,8 +49,10 @@ mod cxx_abi;
 mod d3d12_xs_fixture;
 mod d3d_root_blob;
 mod datetime;
+mod dbghelp;
 mod delayload;
 mod dstorage;
+mod dxgi;
 mod environment;
 mod errors;
 mod eventing;
@@ -542,12 +544,15 @@ pub struct ServicesState {
     com: Mutex<com::Com>,
     com_fixture: Mutex<com_fixture::Fixture>,
     pub(crate) com_ext: Mutex<com_ext::ComExt>,
+    dbghelp: Mutex<dbghelp::DebugHelpState>,
     pub(crate) oleauto: Mutex<oleauto::OleAuto>,
     pub(crate) network: Mutex<network::Network>,
     pub(crate) eventing: Mutex<eventing::Eventing>,
     /// The process-local DirectStorage COM objects and host queue factory.
     /// Nothing here is global or shared between two `ServicesState` values.
     pub(crate) dstorage: Mutex<dstorage::DStorage>,
+    pub(crate) dxgi: Mutex<dxgi::DxgiState>,
+    user32_windows: Arc<Mutex<user32::WindowState>>,
     pub(crate) winrt: Mutex<winrt::WinRt>,
     startup: Mutex<startup_info::StartupState>,
     synch: Mutex<synch::Synch>,
@@ -873,11 +878,14 @@ impl ServicesState {
             console: Mutex::default(),
             com: Mutex::default(),
             com_fixture: Mutex::default(),
+            dbghelp: Mutex::default(),
             com_ext: Mutex::default(),
             oleauto: Mutex::default(),
             network: Mutex::default(),
             eventing: Mutex::default(),
             dstorage: Mutex::default(),
+            dxgi: Mutex::default(),
+            user32_windows: Arc::default(),
             winrt: Mutex::default(),
             threads: Mutex::default(),
             hooks: Arc::default(),
@@ -928,10 +936,11 @@ impl ServicesState {
     }
 
     pub(crate) fn drain_wasapi_pcm_wide(&self, frames: usize) -> Vec<f64> {
-        self.wasapi.lock().expect("WASAPI state").drain(frames)
+        let now = self.clock.performance_count();
+        self.wasapi.lock().expect("WASAPI state").drain(frames, now)
     }
 
-    /// Whether a WASAPI render stream is currently started.
+    /// Whether a WASAPI render or capture stream is currently started.
     pub fn has_started_wasapi(&self) -> bool {
         self.wasapi.lock().expect("WASAPI state").has_started()
     }
@@ -1506,6 +1515,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     msvc_ostream_insert::register_wide(registry);
     msvc_streambuf::register(registry, locale_state);
     crate::exceptions::register(registry);
+    delayload::register(registry);
     crt_jump::register(registry);
 
     let s = state.clone();
@@ -1652,6 +1662,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     crt_callbacks::register(registry, &state);
     errors::register(registry, &state);
     user32::register(registry, &state);
+    dxgi::register(registry, &state);
     xinput::register(registry, &state);
     iocp::register(registry, &state);
     // The legacy CRT's printf family, which the variadic calling convention
@@ -1995,6 +2006,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     // Last: the module catalog lists every service registered before it.
     wave87_register_api_sets(registry);
     wave87b_crt::register(registry);
+    dbghelp::register(registry, &state);
     modules::register(registry, &state);
 }
 

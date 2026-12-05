@@ -289,7 +289,7 @@ pub fn run_v4() -> Vec<Record> {
     // service provides, so its package is refused while imports are bound.
     let unsupported_gaps = [
         "engine.dll!EngineLog",
-        "xgameruntime.dll!XGameGetXboxTitleId",
+        "xenora_graphics.dll!XenoraDefinitelyUnsupportedGraphicsCall",
         "xgameruntime.dll!XGameRuntimeInitialize",
         "xgameruntime.dll!XGameRuntimeUninitialize",
     ];

@@ -628,6 +628,7 @@ dependencies = [
  "xenora-audio",
  "xenora-frame",
  "xenora-gameinput",
+ "xenora-import-gen",
  "xenora-metal",
  "xenora-package-vfs",
  "xenora-profile",
