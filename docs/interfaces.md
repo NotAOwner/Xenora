@@ -4469,6 +4469,20 @@ or a performance claim.
 - Scope: accelerates compute pipeline builds on `NativeCompute` (`create_binary_archive`, `open_binary_archive`, `attach_binary_archive`, `save_binary_archive`, `detach_binary_archive`, `binary_archive_stats`). Render pipelines, dynamic libraries, and unkeyed cross-validation archive sharing are outside this interface.
 
 
+### Guest Windows Imaging Component (WIC)
+
+The `xenora-imaging` crate returns bounded, tightly packed straight-alpha
+RGBA8 images from PNG, baseline JPEG, BMP/DIB and top-level 2D DDS. PNG
+reuses the exact-output zlib decoder in `xenora-streaming` backed by macOS
+system zlib, and DDS reuses the `xenora-texture` BC decoders. The loader
+registers `windowscodecs.dll` factories for both public WIC class identifiers,
+read-only guest-memory and synthetic-drive streams, single-frame source
+objects, pixel converters, scalers and bitmap locks. Source resolution is a
+fixed synthetic 96 DPI. Pixel-copy strides, rectangles, guest memory and
+reference lifetimes are checked. Fant is implemented as a bilinear alias.
+See the [guest WIC interface contract](runtime/wincodec.md) for supported
+formats, COM methods, arithmetic and explicit unsupported cases.
+
 ### Explicit guest DXGI presentation
 
 The loader's [`dxgi.dll` subset](runtime/dxgi-swapchain.md) maps a live USER32

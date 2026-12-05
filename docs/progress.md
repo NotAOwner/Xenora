@@ -20,6 +20,7 @@ reproducible tests, not by estimated game compatibility percentages.
 | guest-compute-dispatch | gfx1030 Wave32, ARM64 macOS, synthetic PE32+ x86-64 guest | implemented | synthetic-guest-parity-passed | verified on Apple M1 Max | A | 32–256 threads in multiples of 32, 256 groups, 65,536 threads per dispatch, 256 KiB per buffer and one uniform CBV-driven countdown. Synthetic integer subset. Tested on one Apple M1 Max with Metal validation, maintainer acceptance pending. Game execution unsupported. Xbox ABI and other GPUs unverified. |
 | guest-graphics-path | arm64 macOS | implemented | guest-frame-readback-passed | verified on Apple M4 and Apple M1 Max | A | One instance per textured or indexed draw (a flat non-indexed draw of any positive instance count draws the image of one instance; zero instances draw nothing), a float4 position per vertex at the bound stride plus an optional float4 texture coordinate for a textured draw, R8G8B8A8 render targets and textures of at most 512 by 512 pixels, a point sampler with clamp addressing, and synchronous draw execution and readback. Flat, textured and indexed draws are triangle lists. The legacy translated-RDNA2 path supports one root b0 constant buffer and indexed multi-triangle draws with D32 depth test/write; the original 512 by 512 scene has exact reference and Metal validation on M1 Max. See translated-graphics-attachments for extended attachment, scissor and stencil support on M1 Max. Upload/readback heaps and render target views remain outside this ABI. |
 | translated-graphics-attachments | arm64 macOS and synthetic gfx1030 | implemented | guest-attachment-readback-passed | verified on Apple M1 Max | A | Bounded indexed triangle lists and translated synthetic shaders. The original 4 by 3 PE fixture has exact color, depth and stencil readback through both CPU execution engines on the software reference and native Metal on Apple M1 Max. One sampled RGBA8 texture with point-clamp sampler; synthetic guest pipeline and resource ABI. Independent acceptance, Xbox and game execution remain unverified. |
+| guest-wic | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | Single-frame decoded RGBA8; 128 MiB encoded, 64 MiB decoded, dimensions at most 8192 per axis. Fixed synthetic 96 DPI, bilinear alias for Fant, no encoding or arbitrary codec plug-ins, progressive JPEG, unsupported color transforms, Windows comparison, native GPU imaging, Xbox hardware or game execution. Independent runtime rerun and maintainer acceptance pending. |
 | guest-dxgi-swapchain | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | synthetic-six-image-witness-passed | verified on Apple M1 Max | A | Two or three buffers, at most 512 by 512 pixels, logical RGBA8 surface aliases for RGBA8 and BGRA8 declarations, synthetic display/timing and waitable credits, bounded explicit capture history. Exact six-frame CPU and native Metal readback passed locally, with Metal API and shader validation. Independent acceptance pending. Game execution, Windows and Xbox comparison remain unsupported. |
 | guest-frame-pipeline | arm64 macOS | implemented | guest-scene-readback-passed | verified on Apple M1 Max | A | A synthetic ABI, not Direct3D 12, with three authored programs instead of translated console shaders; triangle lists, one colour target, a bounded stencil subset, D24S8 depth kept as float, targets up to 1920 by 1080, textures up to 2048 by 2048, 128 MiB per context and eight pending submissions. No game or Xbox execution. |
 | guest-raytracing | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | synthetic-guest-parity-passed | verified on Apple M1 Max | A | 64 BLAS, 16 TLAS, 64 MiB live structure budget, 1,024 instances, 65,536 rays per batch, synchronous operations. Local unambiguous-scene evidence on one Apple M1 Max with Metal API/shader validation, maintainer acceptance pending. Game execution unsupported. DXR and Xbox compatibility unverified. |
@@ -64,6 +65,21 @@ painting, input, z-order or menu, and it has not been compared with Windows
 or Xbox. An original PE witness passes locally on Apple Silicon through both
 the ARM64 DBT and the x86-64 interpreter; independent acceptance is pending.
 See [USER32 windows, messages and timers](runtime/thread-messages.md).
+
+## Guest Windows Imaging Component (WIC)
+
+The bounded `xenora-imaging` CPU crate decodes PNG, baseline JPEG, BMP/DIB
+and simple 2D DDS into RGBA8. The guest `windowscodecs.dll` adapter exposes
+partial COM factories, single-frame decoders, read-only streams, pixel
+conversion, nearest-neighbor and bilinear scaling and bitmap locks. File
+reads are scoped to the synthetic `C:` and `P:` virtual file system. The
+original PE32+ witness passed locally on the interpreter and ARM64 DBT at
+scheduler quanta 1 and 64. It checks four image formats via both filename
+and memory streams and all pixels in four 8-by-8 frames presented through
+the existing software draw and DXGI path (Class A synthetic evidence).
+See the [guest WIC contract](runtime/wincodec.md) for the supported subset.
+Windows comparison, Xbox hardware, native GPU imaging and game execution
+remain unsupported. Independent acceptance remains pending.
 
 ## Guest DXGI swapchain presentation
 

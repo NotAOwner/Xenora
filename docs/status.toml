@@ -68,6 +68,18 @@ limitations = "Bounded indexed triangle lists and translated synthetic shaders. 
 test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test translated_guest_mrt --test translated_guest_path -- --test-threads=1"
 
 [[feature]]
+id = "guest-wic"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-WIC-SOFTWARE"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "Bounded public Windows Imaging Component factories, read-only synthetic-VFS and memory streams, decoding PNG, baseline JPEG, BMP and DDS, pixel conversion, scaling, rectangular copies and bitmap locks"
+metal_mapping = "CPU image decoding and existing software draw and DXGI presentation path"
+limitations = "Single-frame decoded RGBA8; 128 MiB encoded, 64 MiB decoded, dimensions at most 8192 per axis. Fixed synthetic 96 DPI, bilinear alias for Fant, no encoding or arbitrary codec plug-ins, progressive JPEG, unsupported color transforms, Windows comparison, native GPU imaging, Xbox hardware or game execution. Independent runtime rerun and maintainer acceptance pending."
+test = "cargo test --locked -p xenora-loader --test guest_wincodec --test dxgi_swapchain_present"
+
+[[feature]]
 id = "guest-dxgi-swapchain"
 implementation = "implemented"
 correctness = "synthetic-six-image-witness-passed"

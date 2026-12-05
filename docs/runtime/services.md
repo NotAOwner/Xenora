@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1186 |
+| Services with a declared ABI | 1188 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1171 |
-| Unique handler implementations | 1093 |
+| Generated adapters | 1173 |
+| Unique handler implementations | 1095 |
 | Implemented | 299 |
-| Partial | 881 |
+| Partial | 883 |
 | Stub | 6 |
-| Conformance-tested through guest dispatch | 1186 |
+| Conformance-tested through guest dispatch | 1188 |
 | API-set aliases (not services) | 969 |
 | Independently accepted | 0 |
 
@@ -1205,3 +1205,5 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `crypt32.dll!CertFindCertificateInStore` | `(store: handle, encoding: u32, find_flags: u32, find_type: u32, find_para: ptr, prev: ptr) -> ptr` | partial | with ERROR_NOT_SUPPORTED for find types other than CERT_FIND_ANY and CERT_FIND_SHA1_HASH and ERROR_INVALID_PARAMETER for malformed search criteria |
 | `crypt32.dll!CertDuplicateCertificateContext` | `(cert_context: ptr) -> ptr` | partial | with ERROR_INVALID_PARAMETER for a nonnull context the store never issued |
 | `crypt32.dll!CertFreeCertificateContext` | `(cert_context: ptr) -> bool32` | partial | never fails, exactly as documented |
+| `windowscodecs.dll!WICCreateImagingFactory_Proxy` | `(sdk_version: u32, output: ptr) -> i32` | partial | HRESULT for invalid SDK version or output pointer |
+| `windowscodecs.dll!WICConvertBitmapSource` | `(format: ptr, input: ptr, output: ptr) -> i32` | partial | HRESULT for invalid object, unsupported format or output pointer |

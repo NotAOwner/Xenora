@@ -9820,3 +9820,17 @@ service crypt32.dll CertFreeCertificateContext(cert_context: ptr) -> bool32
     ref wincrypt.h CertFreeCertificateContext
     test guest_crypt32::dbt_string_dpapi_memory_and_certstore_workflow
     test guest_crypt32::interpreter_string_dpapi_memory_and_certstore_workflow
+
+service windowscodecs.dll WICCreateImagingFactory_Proxy(sdk_version: u32, output: ptr) -> i32
+    handler wic_create_imaging_factory
+    status partial
+    fails HRESULT for invalid SDK version or output pointer
+    ref wincodec.h WICCreateImagingFactory_Proxy
+    test guest_wincodec::wic_guest_pipeline
+
+service windowscodecs.dll WICConvertBitmapSource(format: ptr, input: ptr, output: ptr) -> i32
+    handler wic_convert_bitmap_source
+    status partial
+    fails HRESULT for invalid object, unsupported format or output pointer
+    ref wincodec.h WICConvertBitmapSource
+    test guest_wincodec::wic_guest_pipeline
