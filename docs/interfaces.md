@@ -2396,6 +2396,26 @@ initialization use `api-ms-win-core-synch-l1-2-0`; SLists use
 `api-ms-win-core-processthreads-l1-1-8`; and FLS uses
 `api-ms-win-core-fibers-l1-1-0`.
 
+### Headless USER32 windows, messages and timers
+
+The synthetic USER32 surface creates process-local ANSI and Unicode windows
+with a bounded class table (`WNDCLASSEXA/W`), per-window private data
+(`GWLP_USERDATA`, `GWLP_WNDPROC`, the styles and up to 256 `cbWndExtra`
+bytes), window and client rectangles derived from fixed 96-DPI metrics, a
+1920x1080 primary monitor, synchronous same-thread `SendMessageA/W`, and a
+blocking `GetMessageA/W` loop fed by posted records, `PostQuitMessage` and
+clock-driven `SetTimer`/`KillTimer` records. `DispatchMessageA/W` invokes a
+validated `TIMERPROC` for timer records and the window procedure otherwise.
+Cross-thread blocking `SendMessage` is refused with `ERROR_NOT_SUPPORTED`
+rather than calling another thread's stack. There is no host surface,
+painting, activation, hardware input, z-order, menu or cross-thread
+callback return. The exact entry points, synthetic geometry constants,
+layouts and error codes are in
+[USER32 windows, messages and timers](runtime/thread-messages.md). An
+original PE witness runs through the ARM64 DBT and the x86-64 interpreter
+on Apple Silicon; Windows comparison and independent acceptance are
+pending.
+
 ### C runtime startup configuration
 
 A C program's startup code configures the C runtime before `main`. Ten
