@@ -210,6 +210,54 @@ pub fn run_synthetic_startup_scheduled_with_budget(
     )
 }
 
+/// Run scheduled startup with the entry point and guest threads interpreted
+/// rather than translated. TLS setup still uses the hosted engine because it
+/// runs before the cooperative thread scheduler exists; every scheduled guest
+/// instruction after entry uses the interpreter.
+pub fn run_synthetic_startup_scheduled_interpreter(
+    bytes: &[u8],
+    layout: StartupLayout,
+    imports: ImportRegistry,
+    state: std::sync::Arc<crate::services::ServicesState>,
+    entry_budget: usize,
+    quantum: usize,
+    observe: impl FnMut(StartupEvent),
+) -> Result<StartupResult, Box<dyn std::error::Error>> {
+    run_startup_with(
+        bytes,
+        layout,
+        imports,
+        entry_budget,
+        crate::pe::DEFAULT_MAPPED_IMAGE_BUDGET,
+        observe,
+        #[cfg(test)]
+        |_| {},
+        move |engine, entry_cpu, memory, budget| {
+            let Some(registry) = engine.import_registry.as_ref() else {
+                return ExecutionResult {
+                    instructions_executed: 0,
+                    final_state: entry_cpu.clone(),
+                    exit_reason: ExitReason::IllegalInstruction(0),
+                };
+            };
+            match crate::scheduler::Scheduler::new(std::sync::Arc::clone(&state), quantum)
+                .run_interpreter(registry, memory, entry_cpu, budget)
+            {
+                Ok(report) => ExecutionResult {
+                    instructions_executed: report.instructions,
+                    final_state: report.main,
+                    exit_reason: scheduled_exit_reason(report.outcome),
+                },
+                Err(reason) => ExecutionResult {
+                    instructions_executed: 0,
+                    final_state: entry_cpu.clone(),
+                    exit_reason: reason,
+                },
+            }
+        },
+    )
+}
+
 /// The guest's exit reason from the scheduler's report of how the run ended.
 fn scheduled_exit_reason(outcome: crate::scheduler::Outcome) -> ExitReason {
     use crate::scheduler::Outcome;

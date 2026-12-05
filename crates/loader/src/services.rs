@@ -7153,7 +7153,7 @@ pub(crate) mod handlers {
         }
         let state = Arc::clone(context.state);
         let mut net = context.state.winsock();
-        let _ = net.close_socket(&state, socket);
+        let _ = net.close_socket(&state, socket, Some(context.memory));
     }
 
     pub fn _close(context: &mut ServiceContext<'_>, fd: i32) -> Outcome<i32> {
@@ -7207,13 +7207,21 @@ pub(crate) mod handlers {
             // empty queue is reported as `EAGAIN`, not as end of file.
             let received = {
                 let mut net = context.state.winsock();
-                net.receive_bytes(
+                let received = net.receive_bytes(
                     &Arc::clone(context.state),
                     socket,
                     context.memory,
                     buffer,
                     count as usize,
-                )
+                );
+                if received.is_ok() {
+                    winsock::pump_pending_operations(
+                        &Arc::clone(context.state),
+                        &mut net,
+                        context.memory,
+                    );
+                }
+                received
             };
             let received = match received {
                 Ok(received) => received,
@@ -7283,7 +7291,15 @@ pub(crate) mod handlers {
                     .map_err(ExitReason::MemoryFault)?;
                 let sent = {
                     let mut net = context.state.winsock();
-                    net.send_bytes(&Arc::clone(context.state), socket, &chunk[..take])
+                    let sent = net.send_bytes(&Arc::clone(context.state), socket, &chunk[..take]);
+                    if sent.is_ok() {
+                        winsock::pump_pending_operations(
+                            &Arc::clone(context.state),
+                            &mut net,
+                            context.memory,
+                        );
+                    }
+                    sent
                 };
                 match sent {
                     Ok(0) => break,

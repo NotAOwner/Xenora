@@ -14258,6 +14258,26 @@
       "family": "windows-system",
       "kind": "name",
       "library": "kernel32.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CancelIo"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CancelIoEx"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
@@ -17282,6 +17302,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "SetFileAttributesW"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "SetFileCompletionNotificationModes"
     },
     {
       "data_import": false,
@@ -27431,6 +27461,16 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "WSAGetOverlappedResult"
+    },
+    {
+      "data_import": false,
+      "family": "windows-networking",
+      "kind": "name",
+      "library": "ws2_32.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "WSAHtonl"
     },
     {
@@ -32177,6 +32217,36 @@
       "data_import": false,
       "family": "xenora-fixture",
       "kind": "name",
+      "library": "xenora_winsock_extensions.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "XenoraAcceptEx"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_winsock_extensions.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "XenoraConnectEx"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_winsock_extensions.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "XenoraGetAcceptExSockaddrs"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
       "library": "xenora_xaudio2.dll",
       "source": "manual",
       "status": "partial",
@@ -33367,15 +33437,15 @@
   "summary": {
     "aliases": 1214,
     "api_set_aliases": 994,
-    "canonical_services": 2103,
+    "canonical_services": 2110,
     "data_import_services": 24,
     "duplicate_registrations": 0,
     "implemented": 428,
     "implicit_status_services": 19,
-    "libraries": 68,
-    "manual_services": 936,
+    "libraries": 69,
+    "manual_services": 943,
     "ordinal_aliases": 36,
-    "partial": 1596,
+    "partial": 1603,
     "structural_consistency_findings": 6,
     "stub": 79,
     "typed_registry_entries": 1167,
