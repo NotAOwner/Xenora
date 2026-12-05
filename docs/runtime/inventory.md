@@ -12,12 +12,12 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 2103 |
+| Canonical services | 2135 |
 | Typed registry services | 1167 |
-| Manual code registrations | 936 |
+| Manual code registrations | 968 |
 | Canonical libraries | 68 |
 | Implemented | 428 |
-| Partial | 1596 |
+| Partial | 1628 |
 | Stub | 79 |
 | Data-import services | 24 |
 | Aliases of every kind | 1214 |
@@ -62,7 +62,7 @@ independent acceptance or compatibility claims.
 | <code>psapi.dll</code> | <code>windows-system</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>rpcrt4.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
 | <code>ucrtbase.dll</code> | <code>c-runtime</code> | 359 | 331 | 28 | 0 | 117 | 242 | 0 | 2 |
-| <code>user32.dll</code> | <code>other</code> | 16 | 0 | 16 | 0 | 0 | 16 | 0 | 0 |
+| <code>user32.dll</code> | <code>other</code> | 48 | 0 | 48 | 0 | 0 | 48 | 0 | 0 |
 | <code>vcruntime140.dll</code> | <code>other</code> | 17 | 1 | 16 | 0 | 0 | 17 | 0 | 0 |
 | <code>vcruntime140_1.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>winhttp.dll</code> | <code>other</code> | 25 | 0 | 25 | 0 | 0 | 25 | 0 | 0 |

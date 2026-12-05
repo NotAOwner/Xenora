@@ -26,6 +26,19 @@ reproducible tests, not by estimated game compatibility percentages.
 | xbox-execution | Xbox Series X\|S | unsupported | untested | unverified | U | Game execution, proprietary guest containers and full guest execution-mask divergence are unsupported. The console launch ABI is unknown. |
 <!-- status:features:end -->
 
+## Guest USER32 windows and messages
+
+The deterministic USER32 model now covers Unicode classes and windows, the
+`WM_NCCREATE`/`WM_CREATE` `CREATESTRUCT` handoff, `GWLP_USERDATA` and
+`GWLP_WNDPROC`, bounded `cbWndExtra`, synthetic geometry and monitor queries,
+same-thread `SendMessage`, a blocking `GetMessage` loop with `PostQuitMessage`,
+and clock-driven `SetTimer`/`KillTimer` records including `TIMERPROC`
+dispatch. It remains a headless synthetic model with no host surface,
+painting, input, z-order or menu, and it has not been compared with Windows
+or Xbox. An original PE witness passes locally on Apple Silicon through both
+the ARM64 DBT and the x86-64 interpreter; independent acceptance is pending.
+See [USER32 windows, messages and timers](runtime/thread-messages.md).
+
 ## Reproduce
 
 Run on native Apple Silicon with Rust 1.100.0, Xcode 27.2, Python 3.11 or later and LLVM 23.1.6. The verified host was Apple M5 with macOS 27.3. Metal's safe and precise compile options must be available. Use up to four Cargo jobs total across at most two builds, one GPU workload and one fuzz or mutation campaign at a time. The final checkpoint used two Cargo jobs.
