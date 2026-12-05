@@ -2322,7 +2322,6 @@ fn wave5c_media_platform_lite_and_clock() {
         guest.call("MFStartup", &[0x0002_0070, 2]) as u32,
         0x8007_0057
     );
-    // FULL and NOSOCKET startup are both admitted with reference counting.
     assert_eq!(guest.call("MFStartup", &[0x0002_0070, 0]), 0);
     assert_eq!(guest.call("MFStartup", &[0x0002_0070, 1]), 0);
     assert_eq!(guest.call("MFStartup", &[0x0002_0070, 1]), 0);
@@ -2332,8 +2331,7 @@ fn wave5c_media_platform_lite_and_clock() {
     assert_eq!(guest.call("MFShutdown", &[]), 0);
     assert_eq!(guest.call("MFShutdown", &[]), 0);
     assert_eq!(guest.call("MFShutdown", &[]), 0);
-    // Unbalanced shutdown is an HRESULT failure, never a halt.
-    assert_eq!(guest.call("MFShutdown", &[]) as u32, 0x8000_4005);
+    assert_eq!(guest.call("MFShutdown", &[]) as u32, 0xc00d_36b0);
 }
 
 #[test]

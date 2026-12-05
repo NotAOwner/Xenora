@@ -47,7 +47,7 @@ pub use render::{
     IndexedPass, MAX_TRANSLATED_CONSTANT_BUFFER_BYTES, MAX_TRANSLATED_SCENE_HEIGHT,
     MAX_TRANSLATED_SCENE_WIDTH, TranslatedColorAttachment, TranslatedConstantBuffer,
     TranslatedDepth, TranslatedDepthAttachment, TranslatedIndexedOutput, TranslatedIndexedPass,
-    TranslatedIndexedPassOutput, TranslatedIndexedScene, TranslatedLoad,
+    TranslatedIndexedPassOutput, TranslatedIndexedScene, TranslatedLoad, TranslatedSampledTexture,
     TranslatedStencilAttachment, TranslatedStencilFace, TranslatedStencilOperation,
 };
 

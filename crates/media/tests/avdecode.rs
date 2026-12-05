@@ -267,6 +267,25 @@ fn embedded_pcm_mono_matches_original_signal_and_timeline() {
         assert_eq!(chunk.pcm.len() % 2, 0);
     }
     assert_eq!(frames, 9_600);
+    // The second decoded packet has a fractional 100ns origin. Seeking
+    // within it must round the absolute sample grid only once.
+    let mut decoder = NativeAvDecoder::open(Path::new(path)).unwrap();
+    let first = decoder.next_audio().unwrap().unwrap();
+    let second = decoder.next_audio().unwrap().unwrap();
+    let first_frames = first.pcm.len() / 2;
+    assert_eq!(
+        second.timing().time_at_frame(0),
+        Some(first_frames as u64 * SECOND / 48_000)
+    );
+    let target = 1_800_001;
+    assert_eq!(
+        second.timing().frame_at_or_after(target) + first_frames,
+        8641
+    );
+    assert_eq!(
+        second.timing().time_at_frame(8641 - first_frames),
+        Some(8641 * SECOND / 48_000)
+    );
     // Seek to an off-grid time and verify the exact next PCM sample as well
     // as the independent first eligible video timestamp.
     let target = 1_000_001;

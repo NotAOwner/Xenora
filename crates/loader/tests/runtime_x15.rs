@@ -2188,7 +2188,7 @@ fn test_guest_event_signaling_through_iat() {
     assert_eq!(wait(manual, 0), u32::MAX as u64);
     assert_eq!(error(), 6);
     assert_eq!(call(kernel, "CreateEventW", &[0, 0, 0, 1]), 0);
-    assert_eq!(error(), 50);
+    assert_eq!(error(), 998);
     let copy = call_service_fixture(
         &state,
         kernel,

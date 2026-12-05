@@ -86,8 +86,9 @@ use std::ptr::{self, NonNull};
 
 use objc2::rc::Retained;
 use objc2_av_foundation::{
-    AVAssetReader, AVAssetReaderStatus, AVAssetReaderTrackOutput, AVAssetTrack, AVMediaTypeAudio,
-    AVMediaTypeVideo, AVURLAsset,
+    AVAssetReader, AVAssetReaderStatus, AVAssetReaderTrackOutput, AVAssetReferenceRestrictions,
+    AVAssetTrack, AVMediaTypeAudio, AVMediaTypeVideo, AVURLAsset,
+    AVURLAssetPreferPreciseDurationAndTimingKey, AVURLAssetReferenceRestrictionsKey,
 };
 use objc2_core_foundation::{
     CFBoolean, CFDictionary, CFRetained, CFString, CFType, kCFBooleanTrue,
@@ -100,13 +101,43 @@ use objc2_core_video::{
     CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress, CVPixelBufferUnlockBaseAddress,
     kCVPixelBufferPixelFormatTypeKey, kCVPixelFormatType_32BGRA,
 };
-use objc2_foundation::{NSArray, NSString, NSURL};
+use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSURL};
 use objc2_video_toolbox::{
     VTDecodeFrameFlags, VTDecodeInfoFlags, VTDecompressionOutputCallbackRecord,
     VTDecompressionSession, VTSession, VTSessionCopyProperty,
     kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder,
     kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder,
 };
+
+/// Create a local asset with exact timeline metadata and forbid every external
+/// media reference, including a reference from one local container to another
+/// host file. The policy is installed before any track or duration inspection.
+fn local_asset(url: &NSURL) -> Result<Retained<AVURLAsset>, NativeMediaError> {
+    let restrictions = NSNumber::new_usize(AVAssetReferenceRestrictions::ForbidAll.0);
+    let precise = NSNumber::new_bool(true);
+    // SAFETY: these are the public AVURLAsset NSString option keys and NSNumber
+    // value types. The dictionary and its retained objects outlive the call.
+    let keys = unsafe {
+        [
+            AVURLAssetReferenceRestrictionsKey,
+            AVURLAssetPreferPreciseDurationAndTimingKey,
+        ]
+    };
+    let options = NSDictionary::<NSString, objc2::runtime::AnyObject>::from_slices(
+        &keys,
+        &[&restrictions, &precise],
+    );
+    let asset = unsafe { AVURLAsset::URLAssetWithURL_options(url, Some(&options)) };
+    if unsafe { asset.referenceRestrictions() } != AVAssetReferenceRestrictions::ForbidAll {
+        return Err(NativeMediaError::Unsupported(
+            "container reference restriction unavailable",
+        ));
+    }
+    if unsafe { asset.hasProtectedContent() } {
+        return Err(NativeMediaError::Unsupported("protected media"));
+    }
+    Ok(asset)
+}
 
 /// Maximum size of one original local media input accepted by this decoder.
 pub const MAX_NATIVE_MEDIA_INPUT_BYTES: u64 = 64 * 1024 * 1024;
@@ -316,7 +347,7 @@ impl NativeVideoDecoder {
         let url = NSURL::fileURLWithPath(&ns_path);
         // SAFETY: AVFoundation objects are used only on this thread, the URL is
         // a validated local file URL, and retained objects are stored in self.
-        let asset = unsafe { AVURLAsset::URLAssetWithURL_options(&url, None) };
+        let asset = local_asset(&url)?;
         let tracks: Retained<NSArray<AVAssetTrack>> = unsafe { asset.tracks() };
         let video_type = unsafe { AVMediaTypeVideo }.ok_or(NativeMediaError::Unsupported(
             "AVMediaTypeVideo is unavailable",
@@ -538,6 +569,39 @@ const MAX_PRESENTATION_INDEX_FRAMES: usize = 1_000_000;
 const MAX_PENDING_VIDEO_FRAMES: usize = 32;
 const MAX_PENDING_VIDEO_BYTES: usize = 256 * 1024 * 1024;
 
+/// Exact time-grid origin for a decoded PCM chunk. Keeping the source
+/// rational time avoids losing one 100ns unit when seeking within a chunk.
+#[derive(Clone, Copy)]
+pub struct NativeAudioTiming {
+    value: u64,
+    timescale: u32,
+    rate: u32,
+    skipped: usize,
+}
+
+impl NativeAudioTiming {
+    /// Presentation time of a frame offset on the chunk's exact sample grid.
+    pub fn time_at_frame(self, offset: usize) -> Option<u64> {
+        let frame = self.skipped.checked_add(offset)? as u128;
+        let scale = u128::from(self.timescale);
+        let rate = u128::from(self.rate);
+        let numerator = (u128::from(self.value) * rate + frame * scale)
+            .checked_mul(u128::from(MEDIA_UNITS_PER_SECOND))?;
+        u64::try_from(numerator / (scale * rate)).ok()
+    }
+
+    /// Index of the first frame at or after a position in 100ns units.
+    pub fn frame_at_or_after(self, target: u64) -> usize {
+        let units = u128::from(MEDIA_UNITS_PER_SECOND);
+        let scale = u128::from(self.timescale);
+        let delta = (u128::from(target) * scale).saturating_sub(u128::from(self.value) * units);
+        let frame = (delta * u128::from(self.rate)).div_ceil(scale * units);
+        usize::try_from(frame)
+            .unwrap_or(usize::MAX)
+            .saturating_sub(self.skipped)
+    }
+}
+
 /// One decoded audio chunk: interleaved signed 16-bit PCM at the track's
 /// native rate and channel count, with exact presentation metadata.
 pub struct NativeAudioChunk {
@@ -551,6 +615,14 @@ pub struct NativeAudioChunk {
     pub sample_rate: u32,
     /// Interleaved channel count.
     pub channels: u32,
+    timing: NativeAudioTiming,
+}
+
+impl NativeAudioChunk {
+    /// Exact rational source timing for subsequent sample-aligned seek.
+    pub fn timing(&self) -> NativeAudioTiming {
+        self.timing
+    }
 }
 
 fn cf_number_i32(
@@ -671,7 +743,7 @@ impl NativeAvDecoder {
         let ns_path = NSString::from_str(text);
         let url = NSURL::fileURLWithPath(&ns_path);
         // SAFETY: same invariants as NativeVideoDecoder::open.
-        let asset = unsafe { AVURLAsset::URLAssetWithURL_options(&url, None) };
+        let asset = local_asset(&url)?;
         let tracks: Retained<NSArray<AVAssetTrack>> = unsafe { asset.tracks() };
         let video_type = unsafe { AVMediaTypeVideo }.ok_or(NativeMediaError::Unsupported(
             "AVMediaTypeVideo is unavailable",
@@ -698,8 +770,13 @@ impl NativeAvDecoder {
         let video_track =
             video_track.ok_or(NativeMediaError::Unsupported("missing video track"))?;
         let duration_units = cm_time_units(unsafe { asset.duration() })?;
+        if duration_units == 0 || duration_units > crate::MAX_MEDIA_DURATION_UNITS {
+            return Err(NativeMediaError::Unsupported(
+                "media duration outside bounds",
+            ));
+        }
         let (presentation_index, video_frame_rate) =
-            video_presentation_index(&asset, &video_track)?;
+            video_presentation_index(&asset, &video_track, duration_units)?;
         let (reader, video_output, audio_output, audio_rate, audio_channels, audio_format) =
             Self::build_reader(&asset, &video_track, audio_track.as_deref())?;
         Ok(Self {
@@ -932,6 +1009,13 @@ impl NativeAvDecoder {
                 "video dimensions outside bounds",
             ));
         }
+        if self.session.is_some()
+            && (self.width != dimensions.width || self.height != dimensions.height)
+        {
+            return Err(NativeMediaError::Unsupported(
+                "video dimensions change within a track",
+            ));
+        }
         if self.session.is_none() {
             let (session, hardware) =
                 create_bgra_hardware_session(&format, &mut self.callback_state)?;
@@ -1007,6 +1091,7 @@ impl NativeAvDecoder {
         let Some(output) = self.audio_output.clone() else {
             return Ok(None);
         };
+        let mut markers = 0usize;
         loop {
             // SAFETY: the output belongs to the started reader owned by self.
             let Some(sample) = (unsafe { output.copyNextSampleBuffer() }) else {
@@ -1020,6 +1105,12 @@ impl NativeAvDecoder {
             let frames = usize::try_from(unsafe { sample.num_samples() })
                 .map_err(|_| NativeMediaError::Unsupported("negative audio sample count"))?;
             if frames == 0 {
+                markers += 1;
+                if markers > MAX_MARKER_SAMPLES {
+                    return Err(NativeMediaError::Unsupported(
+                        "too many marker-only audio samples",
+                    ));
+                }
                 continue;
             }
             if !unsafe { sample.data_is_ready() } {
@@ -1065,11 +1156,13 @@ impl NativeAvDecoder {
             {
                 return Err(NativeMediaError::InvalidTimestamp);
             }
-            self.audio_end_units = Some(
-                presentation_units
-                    .checked_add(duration_units)
-                    .ok_or(NativeMediaError::InvalidTimestamp)?,
-            );
+            let end = presentation_units
+                .checked_add(duration_units)
+                .ok_or(NativeMediaError::InvalidTimestamp)?;
+            if end > self.duration_units.saturating_add(1) {
+                return Err(NativeMediaError::InvalidTimestamp);
+            }
+            self.audio_end_units = Some(end);
             let (skip, presentation_units) = audio_seek_offset(
                 presentation,
                 frames,
@@ -1108,6 +1201,12 @@ impl NativeAvDecoder {
                 duration_units,
                 sample_rate: self.audio_rate,
                 channels: self.audio_channels,
+                timing: NativeAudioTiming {
+                    value: presentation.value as u64,
+                    timescale: presentation.timescale as u32,
+                    rate: self.audio_rate,
+                    skipped: skip,
+                },
             }));
         }
     }
@@ -1186,7 +1285,7 @@ fn add_reader_output(
     Ok(())
 }
 
-type PresentationIndex = (Vec<u64>, Option<(u32, u32)>);
+type VideoPresentationIndex = (Vec<u64>, Option<(u32, u32)>);
 
 /// Compressed AVAssetReader output is in decode order. Index the presentation
 /// timestamps first; this permits synchronous VideoToolbox decoding and a
@@ -1194,7 +1293,8 @@ type PresentationIndex = (Vec<u64>, Option<(u32, u32)>);
 fn video_presentation_index(
     asset: &AVURLAsset,
     track: &AVAssetTrack,
-) -> Result<PresentationIndex, NativeMediaError> {
+    stream_duration: u64,
+) -> Result<VideoPresentationIndex, NativeMediaError> {
     // SAFETY: the retained asset owns the retained track. All operations
     // finish before the reader and its output are released.
     let reader = unsafe { AVAssetReader::assetReaderWithAsset_error(asset) }
@@ -1233,9 +1333,17 @@ fn video_presentation_index(
                 } else if frame_rate != rate {
                     variable_rate = true;
                 }
-                index.push(cm_time_units(unsafe {
-                    sample.output_presentation_time_stamp()
-                })?);
+                let pts = cm_time_units(unsafe { sample.output_presentation_time_stamp() })?;
+                let duration_units = cm_time_units(duration)?;
+                if duration_units == 0
+                    || duration_units > crate::MAX_FRAME_DURATION_UNITS
+                    || pts
+                        .checked_add(duration_units)
+                        .is_none_or(|end| end > stream_duration.saturating_add(1))
+                {
+                    return Err(NativeMediaError::InvalidTimestamp);
+                }
+                index.push(pts);
             }
             _ => return Err(NativeMediaError::Unsupported("multi-frame video sample")),
         }
@@ -1246,6 +1354,9 @@ fn video_presentation_index(
         ));
     }
     index.sort_unstable();
+    if index.is_empty() || index.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(NativeMediaError::InvalidTimestamp);
+    }
     Ok((index, if variable_rate { None } else { frame_rate }))
 }
 
@@ -1274,23 +1385,24 @@ fn audio_seek_offset(
     target: u64,
 ) -> Result<(usize, u64), NativeMediaError> {
     let start = cm_time_units(presentation)?;
-    if start >= target {
-        return Ok((0, start));
+    if rate == 0 {
+        return Err(NativeMediaError::InvalidTimestamp);
     }
-    let scale =
-        u128::try_from(presentation.timescale).map_err(|_| NativeMediaError::InvalidTimestamp)?;
-    let units = u128::from(MEDIA_UNITS_PER_SECOND);
-    let rate = u128::from(rate);
-    let initial = presentation.value as u128 * units;
-    let delta = u128::from(target) * scale - initial;
-    let offset = (delta * rate).div_ceil(scale * units);
-    if offset >= frames as u128 {
+    let timing = NativeAudioTiming {
+        value: presentation.value as u64,
+        timescale: presentation.timescale as u32,
+        rate,
+        skipped: 0,
+    };
+    let offset = timing.frame_at_or_after(target).min(frames);
+    if offset >= frames {
         return Ok((frames, start));
     }
-    let pts = (initial * rate + offset * units * scale) / (scale * rate);
     Ok((
-        offset as usize,
-        u64::try_from(pts).map_err(|_| NativeMediaError::InvalidTimestamp)?,
+        offset,
+        timing
+            .time_at_frame(offset)
+            .ok_or(NativeMediaError::InvalidTimestamp)?,
     ))
 }
 
