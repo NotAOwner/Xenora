@@ -11250,3 +11250,40 @@ service winmm.dll auxGetNumDevs() -> u32
     fails never: no auxiliary audio device class is modelled
     ref mmeapi.h auxGetNumDevs
     test winmm::wave_counts_report_no_devices
+
+service ws2_32.dll ioctlsocket(socket: handle, command: i32, argument: ptr) -> i32
+    handler ioctl_socket
+    status partial
+    fails SOCKET_ERROR with a Winsock error; only the bounded loopback FIONBIO and FIONREAD commands are admitted
+    ref winsock2.h ioctlsocket, Winsock IOCTLs
+    test guest_winsock_loopback::tcp_and_udp_echo_quantum_1
+    test guest_winhttp_https_winsock::winsock_readiness_on_guest_engines
+
+service ws2_32.dll WSAPoll(fds: ptr, count: u32, timeout: i32) -> i32
+    handler wsa_poll
+    status partial
+    fails SOCKET_ERROR with a Winsock error for an invalid count, descriptor array, event mask or unsupported timeout
+    ref winsock2.h WSAPoll, WSAPOLLFD
+    test guest_udp_loopback_delivers_datagrams_through_bound_imports
+    test guest_winhttp_https_winsock::winsock_readiness_on_guest_engines
+
+service ws2_32.dll WSAEventSelect(socket: handle, event: handle, network_events: i32) -> i32
+    handler wsa_event_select
+    status partial
+    fails SOCKET_ERROR with a Winsock error for an invalid socket, event or unsupported network event mask
+    ref winsock2.h WSAEventSelect
+    test guest_winhttp_https_winsock::winsock_readiness_on_guest_engines
+
+service ws2_32.dll WSAEnumNetworkEvents(socket: handle, event: handle, network_events: ptr) -> i32
+    handler wsa_enum_network_events
+    status partial
+    fails SOCKET_ERROR with a Winsock error for an invalid socket, event or output structure
+    ref winsock2.h WSAEnumNetworkEvents, WSANETWORKEVENTS
+    test guest_winhttp_https_winsock::winsock_readiness_on_guest_engines
+
+service ws2_32.dll WSAWaitForMultipleEvents(count: u32, events: ptr, wait_all: u32, timeout: u32, alertable: u32) -> u32
+    handler wsa_wait_for_multiple_events
+    status partial
+    fails WSA_WAIT_FAILED with a Winsock error for an invalid count, event array or unsupported alertable wait
+    ref winsock2.h WSAWaitForMultipleEvents
+    test guest_winhttp_https_winsock::winsock_readiness_on_guest_engines

@@ -31,7 +31,8 @@ reproducible tests, not by estimated game compatibility percentages.
 | guest-exception-memory | arm64 macOS | implemented | guest-veh-pageguard-passed | not-applicable | A | Synthetic bounded vectored-handler chains and guard pages on one local host. No debugger, Windows Error Reporting, Windows comparison, Xbox execution or commercial-title compatibility; PAGE_EXECUTE_WRITECOPY remains unsupported. Independent acceptance remains pending. |
 | guest-dbghelp | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | Current synthetic process and calling thread only; export tables, no PDB/DWARF or external symbol sources; flat AMD64 stack addresses, no custom unwind callbacks; up to 256 KiB captured stack and 1 MiB dump, only a writable synthetic C: file handle. Windows/Xbox comparison and commercial game execution unsupported; independent maintainer acceptance pending. |
 | guest-audio-path | arm64 macOS | implemented | native-guest-audio-suite-passed | verified on Apple M1 Max | A | Bounded Windows audio interfaces and codecs. Voice and send filters, a built-in volume meter and reverb, and WASAPI event-driven buffering, stream clock, render loopback and synthetic capture are covered by local CPU tests only, outside the native claims of this row, and were not compared with Windows or Xbox audio. No XAPOs implemented by a guest, host microphone capture, exclusive mode, XMA decoding, physical waveform measurement or Xbox execution. Independent acceptance remains pending. |
-| guest-winhttp-async | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | Cleartext loopback peers only. Transfers run on the calling guest thread without worker threads, so a call returns after its I/O and a transfer in progress cannot be cancelled. No progress notifications, TLS, proxy, Windows or Xbox comparison or commercial game execution; independent maintainer acceptance pending. |
+| guest-winhttp-async | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | Original witness uses cleartext loopback peers. Transfers run on the calling guest thread without worker threads, so a call returns after its I/O and a transfer in progress cannot be cancelled. No progress notifications, proxy, Windows or Xbox comparison or commercial game execution; independent maintainer acceptance pending. |
+| guest-winhttp-tls-winsock | arm64 macOS, original PE32+ x86-64 guest | partial | local-dbt-and-interpreter-witness-passed | not-applicable | A | Synthetic localhost WinHTTP peers and process-local Winsock sockets. No certificate-ignore flags, online revocation, external routes, general network-provider behavior, or independent TLS interoperability. Async WinHTTP transfers run on the calling guest thread. Windows and Xbox comparison, game execution and independent maintainer acceptance remain pending. |
 | host-streaming | arm64 macOS | implemented | native-gpu-batch-suite-passed | verified on Apple M1 Max | A | Host middleware. The separate guest-dstorage-com row covers the memory-destination COM adapter; this row does not claim an authentic Xbox ABI, GPU-private or texture destination, LZ4-frame/GDeflate GPU decoding, recall of dispatched GPU work or commercial-title evidence. Independent acceptance remains pending. |
 | guest-dstorage-com | arm64 macOS | implemented | local-dbt-interpreter-and-metal-witness-passed | not-applicable |  | Public Windows DirectStorage layouts and identifiers only; memory and xenora_graphics.dll buffer/texture-region/multiple-subresources destinations through opaque graphics handles; source types memory and synthetic-VFS file; uncompressed, public GDeflate, zlib and raw LZ4 block plus LZ4 frame through Xenora custom-format slots; no TILES destination, Zstandard, GPU-private destinations, authentic Xbox IDStorage*X ABI, asynchronous worker scheduling, real title assets or commercial-title compatibility. xcrdapi.dll!DStorageGetFactory is an explicit E_NOTIMPL stub. Independent acceptance remains pending. |
 | host-media-av | arm64 macOS | implemented | native-hardware-av-sync-passed | verified on Apple M1 Max | A | Original synthetic fixtures; one H.264 video track with optional mono/stereo AAC or PCM at 8–384 kHz, bounded file/index/reorder/audio buffers, per-channel H.264 tolerance of 16, no AAC bit-exactness, network input, real-time guarantee, protected content, Windows or Xbox behavior. Local Apple M1 Max tests passed, with independent acceptance pending. |
@@ -367,12 +368,29 @@ pending.
 Sessions opened with `WINHTTP_FLAG_ASYNC` report HTTP and WebSocket operations
 through the guest's status callback, including `REQUEST_ERROR` results and
 cancellation on close. Delivery runs on the calling guest thread without worker
-threads, only to loopback peers, and without TLS. See the
-[contract and its limits](interfaces.md#guest-winhttp-asynchronous-completions).
+threads and only to loopback peers. The original witness uses cleartext; the
+[secure transport and readiness profile](runtime/winhttp-tls-winsock.md)
+records the additional TLS and Winsock behavior. See the
+[asynchronous contract](interfaces.md#guest-winhttp-asynchronous-completions).
 An original PE32+ witness passed locally on one Apple Silicon host under the
 ARM64 DBT at quanta 1 and 64 and under the x86-64 interpreter (class A,
 `CLAIM-GUEST-WINHTTP-ASYNC`). Windows and Xbox comparison, commercial-title
 evidence and independent acceptance are pending.
+
+## Secure WinHTTP and Winsock loopback readiness
+
+The original HTTPS and Winsock witness passed locally on native ARM64 macOS
+with the dynamic binary translator at scheduler quanta 1 and 64 and the
+x86-64 interpreter at quantum 64 (class A, `CLAIM-GUEST-WINHTTP-TLS-WINSOCK`).
+It covers session-root TLS validation against synthetic ECDSA and RSA peers,
+HTTP and secure WebSocket bytes, callbacks and certificate metadata, strict
+negative validation and redirect cases, cooperative polling, event waits,
+and socket mode transitions. The [runtime profile](runtime/winhttp-tls-winsock.md)
+describes the admitted interfaces and limits. Certificate-ignore options are
+explicitly refused by the current immutable TLS engine. Independent static
+claims and semantic review found and prompted corrections. Maintainer
+acceptance and independent runtime reruns remain pending.
+
 
 ## Remaining work
 

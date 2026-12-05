@@ -63,6 +63,7 @@ retired prototype's fixture and coverage record is in
 - [Package entry observation](runtime/package-entry-observer.md) — Root executable entry boundaries and the initial guest thread environment block.
 - [COM base services](runtime/com.md) — Partial apartment, GUID, task allocation and class lookup behavior, with explicit object-model limits.
 - [Local TLS, certificates and Schannel SSPI](runtime/tls-x509-sspi.md) — Explicit session trust, X.509 chains, signed messages, Authenticode and memory-loopback TLS 1.2.
+- [Secure WinHTTP and Winsock loopback readiness](runtime/winhttp-tls-winsock.md) — Session-validated HTTPS and WebSocket streams, socket readiness, network events and cooperative waits.
 - [Windows platform infrastructure](runtime/windows-platform-infrastructure.md) — HSTRING, bounded COM objects, WinRT activation/errors, CNG hashing, loopback networking, ETW registration and OLE Automation ownership limits.
 - [Guest threads](runtime/threads.md) — Deterministic scheduler, thread services, limits and tests.
 - [Guest process sessions and named IPC](runtime/session-ipc.md) — Session namespaces, shared sections, named waitable objects, job limits, pipe endpoint lifetime and deterministic child scheduling.

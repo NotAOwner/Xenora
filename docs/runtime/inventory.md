@@ -13,8 +13,8 @@ independent acceptance or compatibility claims.
 | Measure | Count |
 | --- | --- |
 | Canonical services | 3153 |
-| Typed registry services | 1362 |
-| Manual code registrations | 1791 |
+| Typed registry services | 1367 |
+| Manual code registrations | 1786 |
 | Canonical libraries | 88 |
 | Implemented | 526 |
 | Partial | 2544 |
@@ -80,7 +80,7 @@ independent acceptance or compatibility claims.
 | <code>winmm.dll</code> | <code>other</code> | 13 | 13 | 0 | 0 | 8 | 5 | 0 | 0 |
 | <code>wintrust.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>wintypes.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
-| <code>ws2_32.dll</code> | <code>windows-networking</code> | 71 | 3 | 68 | 0 | 7 | 64 | 0 | 6 |
+| <code>ws2_32.dll</code> | <code>windows-networking</code> | 71 | 8 | 63 | 0 | 7 | 64 | 0 | 6 |
 | <code>xapu.dll</code> | <code>other</code> | 5 | 0 | 5 | 0 | 0 | 5 | 0 | 0 |
 | <code>xaudio2_9.dll</code> | <code>other</code> | 4 | 4 | 0 | 0 | 0 | 4 | 0 | 0 |
 | <code>xboxbvhbuilder.dll</code> | <code>other</code> | 7 | 0 | 7 | 0 | 0 | 7 | 0 | 0 |

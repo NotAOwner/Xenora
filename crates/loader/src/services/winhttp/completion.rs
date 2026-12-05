@@ -43,6 +43,7 @@ const COMPLETION_FLAGS: u32 = HEADERS_AVAILABLE
     | GETPROXYFORURL_COMPLETE
     | CLOSE_COMPLETE
     | SHUTDOWN_COMPLETE;
+const SECURE_FAILURE: u32 = super::tls::SECURE_FAILURE_STATUS;
 const ALL_NOTIFICATIONS: u32 = u32::MAX;
 
 const ERROR_WINHTTP_OPERATION_CANCELLED: u32 = 12017;
@@ -51,7 +52,8 @@ const ERROR_WINHTTP_OPERATION_CANCELLED: u32 = 12017;
 /// notifications that Xenora never raises, such as name resolution or
 /// redirects, are accepted only as part of `ALL_NOTIFICATIONS`.
 pub(super) fn supported_mask(flags: u32) -> bool {
-    flags == ALL_NOTIFICATIONS || flags & !(HANDLE_NOTIFICATION_FLAGS | COMPLETION_FLAGS) == 0
+    flags == ALL_NOTIFICATIONS
+        || flags & !(HANDLE_NOTIFICATION_FLAGS | COMPLETION_FLAGS | SECURE_FAILURE) == 0
 }
 
 /// A call that completes through the status callback on asynchronous handles.
@@ -138,6 +140,7 @@ pub(super) struct Completion {
     pub(super) handle: u64,
     pub(super) operation: Operation,
     pub(super) result: Result<Success, u32>,
+    pub(super) secure_failure: Option<u32>,
 }
 
 #[derive(Clone, Copy)]
@@ -237,6 +240,14 @@ impl WinHttpHandle {
             status,
             information,
         })
+    }
+
+    fn secure_failure_notice(&self, completion: Completion) -> Option<Notice> {
+        self.notice(
+            completion.handle,
+            SECURE_FAILURE,
+            Information::Success(Success::Dword(completion.secure_failure?)),
+        )
     }
 
     pub(super) fn completion_notice(&self, completion: Completion) -> Option<Notice> {
@@ -363,14 +374,30 @@ impl Delivery {
 }
 
 impl WinHttpHandles {
+    fn resolve_completion(&mut self, teb: u64, completion: Completion) -> Option<Notice> {
+        let entry = self.handles.get(&completion.handle)?;
+        if let Some(notice) = entry.secure_failure_notice(completion) {
+            // The operation's ordinary REQUEST_ERROR follows SECURE_FAILURE.
+            // Resolve its callback again when it is delivered.
+            if entry.completion_notice(completion).is_some() {
+                self.pumps
+                    .active(teb)
+                    .expect("completion pump")
+                    .push_front(Completion {
+                        secure_failure: None,
+                        ..completion
+                    });
+            }
+            Some(notice)
+        } else {
+            entry.completion_notice(completion)
+        }
+    }
+
     fn next_completion(&mut self, teb: u64) -> Option<Notice> {
         while let Some(completion) = self.pumps.active(teb).and_then(VecDeque::pop_front) {
             // The mask, callback and context in force at delivery apply.
-            if let Some(notice) = self
-                .handles
-                .get(&completion.handle)
-                .and_then(|entry| entry.completion_notice(completion))
-            {
+            if let Some(notice) = self.resolve_completion(teb, completion) {
                 return Some(notice);
             }
         }
@@ -455,14 +482,12 @@ pub(super) fn complete(
             queue.push_back(completion);
             return Ok(CallbackStart::Return(value));
         }
-        let Some(first) = handles
-            .handles
-            .get(&completion.handle)
-            .and_then(|entry| entry.completion_notice(completion))
-        else {
+        let token = handles.pumps.start(teb);
+        let Some(first) = handles.resolve_completion(teb, completion) else {
+            handles.pumps.0.remove(&teb);
             return Ok(CallbackStart::Return(value));
         };
-        (handles.pumps.start(teb), first)
+        (token, first)
     };
     let delivery = Delivery {
         state: Arc::clone(state),

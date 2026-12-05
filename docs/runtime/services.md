@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1362 |
+| Services with a declared ABI | 1367 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1347 |
-| Unique handler implementations | 1271 |
+| Generated adapters | 1352 |
+| Unique handler implementations | 1276 |
 | Implemented | 357 |
-| Partial | 997 |
+| Partial | 1002 |
 | Stub | 8 |
-| Conformance-tested through guest dispatch | 1362 |
+| Conformance-tested through guest dispatch | 1367 |
 | API-set aliases (not services) | 1125 |
 | Independently accepted | 0 |
 
@@ -1381,3 +1381,8 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `winmm.dll!midiOutGetNumDevs` | `() -> u32` | implemented | never: no MIDI output device class is modelled |
 | `winmm.dll!midiInGetNumDevs` | `() -> u32` | implemented | never: no MIDI input device class is modelled |
 | `winmm.dll!auxGetNumDevs` | `() -> u32` | implemented | never: no auxiliary audio device class is modelled |
+| `ws2_32.dll!ioctlsocket` | `(socket: handle, command: i32, argument: ptr) -> i32` | partial | SOCKET_ERROR with a Winsock error; only the bounded loopback FIONBIO and FIONREAD commands are admitted |
+| `ws2_32.dll!WSAPoll` | `(fds: ptr, count: u32, timeout: i32) -> i32` | partial | SOCKET_ERROR with a Winsock error for an invalid count, descriptor array, event mask or unsupported timeout |
+| `ws2_32.dll!WSAEventSelect` | `(socket: handle, event: handle, network_events: i32) -> i32` | partial | SOCKET_ERROR with a Winsock error for an invalid socket, event or unsupported network event mask |
+| `ws2_32.dll!WSAEnumNetworkEvents` | `(socket: handle, event: handle, network_events: ptr) -> i32` | partial | SOCKET_ERROR with a Winsock error for an invalid socket, event or output structure |
+| `ws2_32.dll!WSAWaitForMultipleEvents` | `(count: u32, events: ptr, wait_all: u32, timeout: u32, alertable: u32) -> u32` | partial | WSA_WAIT_FAILED with a Winsock error for an invalid count, event array or unsupported alertable wait |

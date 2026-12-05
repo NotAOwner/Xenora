@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1362] = [
+pub static SERVICES: [ServiceMetadata; 1367] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -15016,6 +15016,61 @@ pub static SERVICES: [ServiceMetadata; 1362] = [
         reference: "mmeapi.h auxGetNumDevs",
         tests: &["winmm::wave_counts_report_no_devices"],
     },
+    ServiceMetadata {
+        library: "ws2_32.dll",
+        symbol: "ioctlsocket",
+        parameters: &[Parameter { name: "socket", kind: "handle" }, Parameter { name: "command", kind: "i32" }, Parameter { name: "argument", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SOCKET_ERROR with a Winsock error; only the bounded loopback FIONBIO and FIONREAD commands are admitted",
+        reference: "winsock2.h ioctlsocket, Winsock IOCTLs",
+        tests: &["guest_winsock_loopback::tcp_and_udp_echo_quantum_1", "guest_winhttp_https_winsock::winsock_readiness_on_guest_engines"],
+    },
+    ServiceMetadata {
+        library: "ws2_32.dll",
+        symbol: "WSAPoll",
+        parameters: &[Parameter { name: "fds", kind: "ptr" }, Parameter { name: "count", kind: "u32" }, Parameter { name: "timeout", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SOCKET_ERROR with a Winsock error for an invalid count, descriptor array, event mask or unsupported timeout",
+        reference: "winsock2.h WSAPoll, WSAPOLLFD",
+        tests: &["guest_udp_loopback_delivers_datagrams_through_bound_imports", "guest_winhttp_https_winsock::winsock_readiness_on_guest_engines"],
+    },
+    ServiceMetadata {
+        library: "ws2_32.dll",
+        symbol: "WSAEventSelect",
+        parameters: &[Parameter { name: "socket", kind: "handle" }, Parameter { name: "event", kind: "handle" }, Parameter { name: "network_events", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SOCKET_ERROR with a Winsock error for an invalid socket, event or unsupported network event mask",
+        reference: "winsock2.h WSAEventSelect",
+        tests: &["guest_winhttp_https_winsock::winsock_readiness_on_guest_engines"],
+    },
+    ServiceMetadata {
+        library: "ws2_32.dll",
+        symbol: "WSAEnumNetworkEvents",
+        parameters: &[Parameter { name: "socket", kind: "handle" }, Parameter { name: "event", kind: "handle" }, Parameter { name: "network_events", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SOCKET_ERROR with a Winsock error for an invalid socket, event or output structure",
+        reference: "winsock2.h WSAEnumNetworkEvents, WSANETWORKEVENTS",
+        tests: &["guest_winhttp_https_winsock::winsock_readiness_on_guest_engines"],
+    },
+    ServiceMetadata {
+        library: "ws2_32.dll",
+        symbol: "WSAWaitForMultipleEvents",
+        parameters: &[Parameter { name: "count", kind: "u32" }, Parameter { name: "events", kind: "ptr" }, Parameter { name: "wait_all", kind: "u32" }, Parameter { name: "timeout", kind: "u32" }, Parameter { name: "alertable", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "WSA_WAIT_FAILED with a Winsock error for an invalid count, event array or unsupported alertable wait",
+        reference: "winsock2.h WSAWaitForMultipleEvents",
+        tests: &["guest_winhttp_https_winsock::winsock_readiness_on_guest_engines"],
+    },
 ];
 
 /// Register every generated service and its API-set aliases.
@@ -27532,6 +27587,58 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let _ = args;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: u32 = handlers::aux_get_num_devs(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ws2_32.dll", "ioctlsocket", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::ioctl_socket(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ws2_32.dll", "WSAPoll", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.i32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::wsa_poll(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ws2_32.dll", "WSAEventSelect", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::wsa_event_select(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ws2_32.dll", "WSAEnumNetworkEvents", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::wsa_enum_network_events(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ws2_32.dll", "WSAWaitForMultipleEvents", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wsa_wait_for_multiple_events(&mut context, a0, a1, a2, a3, a4)?;
         Ok(result.place(cpu))
     });
     for service in &SERVICES {

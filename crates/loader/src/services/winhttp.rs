@@ -3,15 +3,16 @@
 //! A bounded subset of the publicly documented WinHTTP API.
 //!
 //! The object layer models sessions, connections and requests. The transport
-//! layer performs one cleartext HTTP/1.1 request/response exchange per connection
-//! with `Connection: close`, limited to loopback addresses and `localhost`.
-//! No DNS resolution is performed. TLS, cancellation of a transfer in
-//! progress, authentication, proxying and connection reuse remain
-//! unsupported. Requests can follow supported cleartext redirects or expose
-//! the original redirect response when automatic following is disabled. An
-//! explicit WebSocket upgrade consumes a validated HTTP 101 response and
-//! transfers the loopback stream to a WebSocket handle. Unfragmented text,
-//! binary and close messages are supported with bounded operations.
+//! layer performs one HTTP/1.1 request/response exchange per connection with
+//! `Connection: close`, limited to loopback addresses and `localhost`. Secure
+//! requests use TLS 1.2 with explicit session trust and the session clock.
+//! DNS resolution, cancellation of a transfer in progress, HTTP
+//! authentication, proxying and connection reuse remain unsupported.
+//! Requests can follow admitted HTTP(S) redirects or expose the original
+//! redirect response when automatic following is disabled. An explicit
+//! WebSocket upgrade consumes a validated HTTP 101 response and transfers
+//! the underlying transport to a WebSocket handle. Unfragmented text, binary
+//! and close messages are supported with bounded operations.
 //!
 //! `WINHTTP_FLAG_ASYNC` sessions report results through the status callback.
 //! The transfer itself still runs on the calling guest thread, bounded by the
@@ -29,14 +30,25 @@ use std::time::{Duration, Instant};
 
 mod completion;
 mod request_headers;
+mod tls;
 mod url;
 mod websocket;
 
 use completion::{Completion, Information, Operation, Success};
+use tls::Stream;
 
 /// The caller-owned opaque value Windows stores on every WinHTTP handle
 /// (Microsoft Learn, WINHTTP_OPTION_CONTEXT_VALUE in "Option Flags").
 const WINHTTP_OPTION_CONTEXT_VALUE: u32 = 78;
+// Microsoft Learn, WinHTTP option flags and WINHTTP_CERTIFICATE_INFO.
+const WINHTTP_OPTION_SECURITY_FLAGS: u32 = 31;
+const WINHTTP_OPTION_SECURITY_CERTIFICATE_STRUCT: u32 = 32;
+const WINHTTP_OPTION_SECURITY_KEY_BITNESS: u32 = 36;
+const WINHTTP_OPTION_SECURE_PROTOCOLS: u32 = 84;
+const WINHTTP_OPTION_REDIRECT_POLICY: u32 = 88;
+const TLS_1_2: u32 = 0x0000_0800;
+const SECURITY_FLAG_SECURE: u32 = 1;
+const SECURITY_FLAG_STRENGTH_STRONG: u32 = 0x2000_0000;
 const WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET: u32 = 114;
 // Request-only DWORD option and its supported flag (Windows SDK winhttp.h).
 const WINHTTP_OPTION_DISABLE_FEATURE: u32 = 63;
@@ -225,7 +237,7 @@ struct TransportState {
     phase: TransportPhase,
     request_headers: Vec<(String, String)>,
     verb: String,
-    stream: Option<BufReader<TcpStream>>,
+    stream: Option<BufReader<Stream>>,
     response: Option<ResponseHead>,
     write_remaining: u64,
     chunked_upload: bool,
@@ -249,6 +261,9 @@ struct TransportState {
     redirects_disabled: bool,
     upgrade_requested: bool,
     upgrade_key: Option<String>,
+    secure_failure: Option<u32>,
+    redirect_policy: u32,
+    peer_certificate: Option<xenora_tls::x509::Certificate>,
 }
 
 impl TransportState {
@@ -285,6 +300,9 @@ impl TransportState {
             redirects_disabled: false,
             upgrade_requested: false,
             upgrade_key: None,
+            secure_failure: None,
+            redirect_policy: 1,
+            peer_certificate: None,
         }
     }
 }
@@ -311,8 +329,8 @@ fn resolve_redirect(transport: &mut TransportState, location: &str) -> Result<()
     if absolute {
         let wide: Vec<u16> = location.encode_utf16().collect();
         let parsed = url::parser::parse(&wide, true).map_err(|_| ERROR_WINHTTP_REDIRECT_FAILED)?;
-        if parsed.scheme_id != 1 {
-            // HTTPS targets need TLS, which the transport does not implement.
+        let secure = parsed.scheme_id == 2;
+        if transport.secure && !secure && transport.redirect_policy != 2 {
             return Err(ERROR_WINHTTP_REDIRECT_FAILED);
         }
         let text = |range: &std::ops::Range<usize>| -> String {
@@ -330,6 +348,10 @@ fn resolve_redirect(transport: &mut TransportState, location: &str) -> Result<()
             path.push('/');
         }
         path.push_str(&text(&parsed.extra));
+        if secure && loopback_addresses(&host, parsed.port).is_err() {
+            return Err(ERROR_WINHTTP_REDIRECT_FAILED);
+        }
+        transport.secure = secure;
         transport.server = host;
         transport.port = u32::from(parsed.port);
         transport.object_name = path;
@@ -365,6 +387,7 @@ struct WinHttpHandle {
     callback: Option<StatusCallback>,
     /// Set for a `WINHTTP_FLAG_ASYNC` session and every handle derived from it.
     asynchronous: bool,
+    redirect_policy: u32,
 }
 
 /// The WinHTTP handle table owns all copied strings and request settings.
@@ -390,12 +413,18 @@ impl WinHttpHandles {
         if self.handles.len() >= MAX_HANDLES {
             return Err(ERROR_OUTOFMEMORY);
         }
-        let (callback, asynchronous) = match parent {
+        let (callback, asynchronous, redirect_policy) = match parent {
             Some(parent) => {
                 let parent = self.live_handle(parent).ok_or(ERROR_INVALID_HANDLE)?;
-                (parent.callback, parent.asynchronous)
+                let policy = parent
+                    .parent
+                    .and_then(|handle| self.live_handle(handle))
+                    .filter(|entry| matches!(entry.kind, HandleKind::Session { .. }))
+                    .unwrap_or(parent)
+                    .redirect_policy;
+                (parent.callback, parent.asynchronous, policy)
             }
-            None => (None, false),
+            None => (None, false, 1),
         };
         self.next = self
             .next
@@ -411,6 +440,7 @@ impl WinHttpHandles {
                 context: 0,
                 callback,
                 asynchronous,
+                redirect_policy,
             },
         );
         Ok(handle)
@@ -815,6 +845,19 @@ fn connect_tcp(server: &str, port: u16, timeouts: TimeoutSettings) -> Result<Tcp
     }
 }
 
+fn connect_stream(
+    state: &ServicesState,
+    snapshot: &RequestSnapshot,
+) -> Result<Stream, tls::ConnectError> {
+    let port = effective_port(snapshot.port, snapshot.secure);
+    let socket = connect_tcp(&snapshot.server, port, snapshot.timeouts)?;
+    if snapshot.secure {
+        Stream::secure(socket, state, &snapshot.server)
+    } else {
+        Ok(Stream::plain(socket))
+    }
+}
+
 fn io_winhttp_error(error: std::io::Error) -> u32 {
     if matches!(
         error.kind(),
@@ -829,18 +872,16 @@ fn io_winhttp_error(error: std::io::Error) -> u32 {
 fn fail_transport(transport: &Mutex<TransportState>) {
     let mut request = transport.lock().expect("WinHTTP transport");
     request.phase = TransportPhase::Failed;
-    if request.upgrade_requested {
-        request.stream = None;
-        request.upgrade_key = None;
-    }
+    request.stream = None;
+    request.upgrade_key = None;
 }
 
-fn read_crlf_line(reader: &mut BufReader<TcpStream>) -> Result<Vec<u8>, u32> {
+fn read_crlf_line(reader: &mut BufReader<Stream>) -> Result<Vec<u8>, u32> {
     read_crlf_line_until(reader, None)
 }
 
 fn read_crlf_line_until(
-    reader: &mut BufReader<TcpStream>,
+    reader: &mut BufReader<Stream>,
     deadline: Option<Instant>,
 ) -> Result<Vec<u8>, u32> {
     let mut line = Vec::new();
@@ -874,7 +915,7 @@ fn read_crlf_line_until(
 }
 
 fn parse_one_response_head(
-    reader: &mut BufReader<TcpStream>,
+    reader: &mut BufReader<Stream>,
     deadline: Option<Instant>,
 ) -> Result<ResponseHead, u32> {
     let status_line = read_crlf_line_until(reader, deadline)?;
@@ -926,7 +967,7 @@ fn parse_one_response_head(
 }
 
 fn parse_response(
-    reader: &mut BufReader<TcpStream>,
+    reader: &mut BufReader<Stream>,
     verb: &str,
     deadline: Option<Instant>,
 ) -> Result<(ResponseHead, BodyKind), u32> {
@@ -986,7 +1027,7 @@ fn parse_response(
 }
 
 fn fill_chunked_queue(
-    reader: &mut BufReader<TcpStream>,
+    reader: &mut BufReader<Stream>,
     state: &mut ChunkedState,
     target: usize,
 ) -> Result<(), u32> {
@@ -1475,7 +1516,10 @@ fn write_http_date_string(
 }
 
 /// Reads the response head for a sent request, following supported redirects.
-fn receive_response(transport_guard: &mut TransportState) -> Result<(), u32> {
+fn receive_response(
+    state: &ServicesState,
+    transport_guard: &mut TransportState,
+) -> Result<(), u32> {
     loop {
         let verb = transport_guard.verb.clone();
         let deadline = transport_guard.upgrade_requested.then(|| {
@@ -1496,7 +1540,10 @@ fn receive_response(transport_guard: &mut TransportState) -> Result<(), u32> {
                 return Err(error);
             }
         };
-        if transport_guard.redirects_disabled || !matches!(head.status, 301 | 302 | 307 | 308) {
+        if transport_guard.redirects_disabled
+            || transport_guard.redirect_policy == 0
+            || !matches!(head.status, 301 | 302 | 307 | 308)
+        {
             transport_guard.response = Some(head);
             transport_guard.body = body;
             transport_guard.phase = TransportPhase::Ready;
@@ -1525,6 +1572,7 @@ fn receive_response(transport_guard: &mut TransportState) -> Result<(), u32> {
         };
         let location = location.clone();
         transport_guard.stream = None;
+        transport_guard.peer_certificate = None;
         if let Err(error) = resolve_redirect(transport_guard, &location) {
             transport_guard.phase = TransportPhase::Failed;
             return Err(error);
@@ -1563,30 +1611,30 @@ fn receive_response(transport_guard: &mut TransportState) -> Result<(), u32> {
                 return Err(error);
             }
         };
-        let port = effective_port(snapshot.port, snapshot.secure);
-        let result =
-            connect_tcp(&snapshot.server, port, snapshot.timeouts).and_then(|mut stream| {
-                stream.write_all(&wire).map_err(io_winhttp_error)?;
-                stream
-                    .write_all(&transport_guard.replay_body)
-                    .map_err(io_winhttp_error)?;
-                Ok(stream)
-            });
+        let result = connect_stream(state, &snapshot).and_then(|mut stream| {
+            stream.write_all(&wire).map_err(io_winhttp_error)?;
+            stream
+                .write_all(&transport_guard.replay_body)
+                .map_err(io_winhttp_error)?;
+            Ok(stream)
+        });
         match result {
             Ok(stream) => {
+                transport_guard.peer_certificate = stream.peer_certificate().cloned();
                 transport_guard.stream = Some(BufReader::new(stream));
             }
             Err(error) => {
                 transport_guard.phase = TransportPhase::Failed;
-                return Err(error);
+                transport_guard.secure_failure = error.failure;
+                return Err(error.code);
             }
         }
     }
 }
 
 /// Register the implemented handle-lifecycle and utility subset. Every object
-/// function remains partial: proxying, TLS, progress notifications and
-/// unsupported flag combinations are refused or never raised.
+/// function remains partial: proxying, unsupported TLS profiles, progress
+/// notifications and unsupported flag combinations are refused or never raised.
 pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
     url::register(registry, state);
     websocket_guest::register(registry, state);
@@ -1923,7 +1971,61 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
                 Ok(value) => value,
                 Err(_) => return set_option.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0),
             };
-            let handles = set_option.winhttp.lock().expect("WinHTTP handle table");
+            let mut handles = set_option.winhttp.lock().expect("WinHTTP handle table");
+            let option = args.rdx as u32;
+            if matches!(
+                option,
+                WINHTTP_OPTION_SECURITY_FLAGS
+                    | WINHTTP_OPTION_SECURE_PROTOCOLS
+                    | WINHTTP_OPTION_REDIRECT_POLICY
+            ) {
+                let entry = match handles.live_handle_mut(args.rcx) {
+                    Ok(entry) => entry,
+                    Err(error) => return set_option.fail(cpu.gs_base, error, 0),
+                };
+                let result = match (&entry.kind, option) {
+                    (HandleKind::Session { .. }, WINHTTP_OPTION_SECURE_PROTOCOLS) => {
+                        if value == TLS_1_2 {
+                            Ok(())
+                        } else {
+                            Err(ERROR_NOT_SUPPORTED)
+                        }
+                    }
+                    (HandleKind::Session { .. }, WINHTTP_OPTION_REDIRECT_POLICY) => {
+                        if value <= 2 {
+                            entry.redirect_policy = value;
+                            Ok(())
+                        } else {
+                            Err(ERROR_INVALID_PARAMETER)
+                        }
+                    }
+                    (
+                        HandleKind::Request { transport, .. },
+                        WINHTTP_OPTION_SECURITY_FLAGS | WINHTTP_OPTION_REDIRECT_POLICY,
+                    ) => {
+                        let request = transport.lock().expect("WinHTTP transport");
+                        if request.phase != TransportPhase::New {
+                            Err(ERROR_WINHTTP_INCORRECT_HANDLE_STATE)
+                        } else if option == WINHTTP_OPTION_SECURITY_FLAGS {
+                            if value == 0 {
+                                Ok(())
+                            } else {
+                                Err(ERROR_NOT_SUPPORTED)
+                            }
+                        } else if value <= 2 {
+                            entry.redirect_policy = value;
+                            Ok(())
+                        } else {
+                            Err(ERROR_INVALID_PARAMETER)
+                        }
+                    }
+                    _ => Err(ERROR_WINHTTP_INCORRECT_HANDLE_TYPE),
+                };
+                return match result {
+                    Ok(()) => Ok(1),
+                    Err(error) => set_option.fail(cpu.gs_base, error, 0),
+                };
+            }
             if args.rdx as u32 == WINHTTP_OPTION_DISABLE_FEATURE {
                 let transport = match request_transport(&handles, args.rcx) {
                     Ok(transport) => transport,
@@ -1997,10 +2099,7 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
             {
                 let handles = send.winhttp.lock().expect("WinHTTP handle table");
                 match handles.kind(args.rcx) {
-                    Some(HandleKind::Request { secure: false, .. }) => {}
-                    Some(HandleKind::Request { secure: true, .. }) => {
-                        return refuse(send, teb, ERROR_WINHTTP_CANNOT_CONNECT);
-                    }
+                    Some(HandleKind::Request { .. }) => {}
                     Some(_) => {
                         return refuse(send, teb, ERROR_WINHTTP_INCORRECT_HANDLE_TYPE);
                     }
@@ -2097,6 +2196,10 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
                     request.server = snapshot.server.clone();
                     request.port = u32::from(effective_port(snapshot.port, snapshot.secure));
                     request.secure = snapshot.secure;
+                    request.redirect_policy = handles
+                        .live_handle(args.rcx)
+                        .expect("request")
+                        .redirect_policy;
                     request.object_name = snapshot.object_name.clone();
                     request.verb = snapshot.verb.clone();
                     request.timeouts = snapshot.timeouts;
@@ -2128,16 +2231,14 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
                 snapshot.timeouts.receive =
                     websocket_guest::bounded_timeout(snapshot.timeouts.receive).as_millis() as u32;
             }
-            let port = effective_port(snapshot.port, snapshot.secure);
-            let result =
-                connect_tcp(&snapshot.server, port, snapshot.timeouts).and_then(|mut stream| {
-                    if upgrade {
-                        websocket_guest::write_upgrade(&mut stream, &wire, snapshot.timeouts.send)?;
-                    } else {
-                        stream.write_all(&wire).map_err(io_winhttp_error)?;
-                    }
-                    Ok(stream)
-                });
+            let result = connect_stream(send, &snapshot).and_then(|mut stream| {
+                if upgrade {
+                    websocket_guest::write_upgrade(&mut stream, &wire, snapshot.timeouts.send)?;
+                } else {
+                    stream.write_all(&wire).map_err(io_winhttp_error)?;
+                }
+                Ok(stream)
+            });
             let result = match result {
                 Ok(stream) => {
                     let mut transport_guard = transport.lock().expect("WinHTTP transport");
@@ -2149,6 +2250,7 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
                         TransportPhase::Writing
                     };
                     transport_guard.verb = snapshot.verb;
+                    transport_guard.peer_certificate = stream.peer_certificate().cloned();
                     transport_guard.stream = Some(BufReader::new(stream));
                     Ok(Success::Guest {
                         address: args.r9,
@@ -2157,7 +2259,8 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
                 }
                 Err(error) => {
                     fail_transport(&transport);
-                    Err(error)
+                    transport.lock().expect("WinHTTP transport").secure_failure = error.failure;
+                    Err(error.code)
                 }
             };
             finish_call(
@@ -2168,6 +2271,7 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
                     handle: args.rcx,
                     operation: Operation::SendRequest,
                     result,
+                    secure_failure: transport.lock().expect("WinHTTP transport").secure_failure,
                 },
             )
         },
@@ -2254,6 +2358,7 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
                     handle: args.rcx,
                     operation: Operation::WriteData,
                     result,
+                    secure_failure: None,
                 },
             )
         },
@@ -2280,7 +2385,7 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
                 if !acceptable {
                     return refuse(receive, teb, ERROR_WINHTTP_INCORRECT_HANDLE_STATE);
                 }
-                receive_response(&mut transport_guard).map(|()| Success::Empty)
+                receive_response(receive, &mut transport_guard).map(|()| Success::Empty)
             };
             finish_call(
                 receive,
@@ -2290,6 +2395,7 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
                     handle: args.rcx,
                     operation: Operation::ReceiveResponse,
                     result,
+                    secure_failure: transport.lock().expect("WinHTTP transport").secure_failure,
                 },
             )
         },
@@ -2376,6 +2482,7 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
                     handle: args.rcx,
                     operation: Operation::QueryDataAvailable,
                     result,
+                    secure_failure: None,
                 },
             )
         },
@@ -2493,6 +2600,7 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
                     handle: args.rcx,
                     operation: Operation::ReadData,
                     result,
+                    secure_failure: None,
                 },
             )
         },
@@ -2715,6 +2823,81 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
                 memory.write_u64(args.r8, value).map_err(memory_fault)?;
                 return Ok(1);
             }
+            let option = args.rdx as u32;
+            if matches!(
+                option,
+                WINHTTP_OPTION_SECURITY_FLAGS
+                    | WINHTTP_OPTION_SECURITY_CERTIFICATE_STRUCT
+                    | WINHTTP_OPTION_SECURITY_KEY_BITNESS
+                    | WINHTTP_OPTION_SECURE_PROTOCOLS
+                    | WINHTTP_OPTION_REDIRECT_POLICY
+            ) {
+                let handles = query_option.winhttp.lock().expect("WinHTTP handle table");
+                let Some(entry) = handles.live_handle(args.rcx) else {
+                    return query_option.fail(cpu.gs_base, ERROR_INVALID_HANDLE, 0);
+                };
+                let value = match (&entry.kind, option) {
+                    (HandleKind::Session { .. }, WINHTTP_OPTION_SECURE_PROTOCOLS) => TLS_1_2,
+                    (
+                        HandleKind::Session { .. } | HandleKind::Request { .. },
+                        WINHTTP_OPTION_REDIRECT_POLICY,
+                    ) => entry.redirect_policy,
+                    (
+                        HandleKind::Request { transport, .. },
+                        WINHTTP_OPTION_SECURITY_FLAGS
+                        | WINHTTP_OPTION_SECURITY_KEY_BITNESS
+                        | WINHTTP_OPTION_SECURITY_CERTIFICATE_STRUCT,
+                    ) => {
+                        let request = transport.lock().expect("WinHTTP transport");
+                        let cert = request.peer_certificate.as_ref();
+                        if option == WINHTTP_OPTION_SECURITY_FLAGS {
+                            if cert.is_some() {
+                                SECURITY_FLAG_SECURE | SECURITY_FLAG_STRENGTH_STRONG
+                            } else {
+                                0
+                            }
+                        } else {
+                            let Some(cert) = cert else {
+                                return query_option.fail(
+                                    cpu.gs_base,
+                                    ERROR_WINHTTP_INCORRECT_HANDLE_STATE,
+                                    0,
+                                );
+                            };
+                            if option == WINHTTP_OPTION_SECURITY_CERTIFICATE_STRUCT {
+                                memory
+                                    .write_u32(length_ptr, tls::CERTIFICATE_INFO_SIZE as u32)
+                                    .map_err(memory_fault)?;
+                                if args.r8 == 0 || capacity < tls::CERTIFICATE_INFO_SIZE as u32 {
+                                    return query_option.fail(
+                                        cpu.gs_base,
+                                        ERROR_INSUFFICIENT_BUFFER,
+                                        0,
+                                    );
+                                }
+                                return match tls::write_certificate_info(memory, args.r8, cert) {
+                                    Ok(()) => Ok(1),
+                                    Err(error) => query_option.fail(cpu.gs_base, error, 0),
+                                };
+                            }
+                            128
+                        }
+                    }
+                    _ => {
+                        return query_option.fail(
+                            cpu.gs_base,
+                            ERROR_WINHTTP_INCORRECT_HANDLE_TYPE,
+                            0,
+                        );
+                    }
+                };
+                memory.write_u32(length_ptr, 4).map_err(memory_fault)?;
+                if args.r8 == 0 || capacity < 4 {
+                    return query_option.fail(cpu.gs_base, ERROR_INSUFFICIENT_BUFFER, 0);
+                }
+                memory.write_u32(args.r8, value).map_err(memory_fault)?;
+                return Ok(1);
+            }
             let mut timeouts = {
                 let handles = query_option.winhttp.lock().expect("WinHTTP handle table");
                 match handles.kind(args.rcx) {
@@ -2822,13 +3005,13 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
 }
 
 mod websocket_guest {
+    use super::Stream;
     use super::websocket::{
         Error, MAX_MESSAGE_BYTES, MAX_TIMEOUT, Message, State, WebSocket, base64_encode,
         valid_close_code,
     };
-    use std::fs::File;
-    use std::io::{Read, Write};
-    use std::net::TcpStream;
+    use crate::services::com::host_entropy;
+    use std::io::Write;
     use std::time::{Duration, Instant};
 
     use super::completion::{self, Completion, Information, Operation, Success};
@@ -2866,7 +3049,7 @@ mod websocket_guest {
     }
 
     pub(super) fn write_upgrade(
-        stream: &mut TcpStream,
+        stream: &mut Stream,
         mut bytes: &[u8],
         timeout: u32,
     ) -> Result<(), u32> {
@@ -2894,7 +3077,9 @@ mod websocket_guest {
 
     pub(super) fn fresh_key() -> Result<String, Error> {
         let mut bytes = [0; 16];
-        File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+        if !host_entropy(&mut bytes) {
+            return Err(std::io::Error::other("host entropy unavailable").into());
+        }
         Ok(base64_encode(&bytes))
     }
 
@@ -2927,7 +3112,7 @@ mod websocket_guest {
     }
 
     pub(super) struct GuestSocket {
-        wire: WebSocket,
+        wire: WebSocket<Stream>,
         pending: Option<PendingMessage>,
         close: Option<(u16, String)>,
         close_called: bool,
@@ -3055,6 +3240,7 @@ mod websocket_guest {
                     handle,
                     operation,
                     result,
+                    secure_failure: None,
                 },
             },
         }
@@ -5176,7 +5362,7 @@ mod tests {
         assert_eq!(fixture.call("WinHttpReceiveResponse", &[request, 0]), 0);
         assert_eq!(fixture.state.last_error(0), ERROR_WINHTTP_HEADER_NOT_FOUND);
         server.join().unwrap();
-        // An HTTPS target cannot be followed because TLS is unsupported.
+        // An external HTTPS target cannot be followed.
         let (port, _captured, server) = serve_chain(&[
             b"HTTP/1.1 301 Moved\r\nContent-Length: 0\r\nLocation: https://example.test/\r\n\r\n",
         ]);
@@ -5206,7 +5392,6 @@ mod tests {
             "http://localhost:0/",
             "http://user@localhost/",
             "http://user:password@localhost/",
-            "https://localhost/",
             "ftp://localhost/",
             "//localhost/path",
             "\\example.invalid\\path",
@@ -5240,6 +5425,24 @@ mod tests {
         assert_eq!(transport.server, "127.0.0.1");
         assert_eq!(transport.port, 80);
         assert_eq!(transport.object_name, "/?x=1");
+        assert_eq!(
+            resolve_redirect(&mut transport, "https://localhost/"),
+            Ok(())
+        );
+        assert!(transport.secure);
+        assert_eq!(transport.port, 443);
+        assert_eq!(
+            resolve_redirect(&mut transport, "http://localhost/"),
+            Err(ERROR_WINHTTP_REDIRECT_FAILED)
+        );
+        assert!(transport.secure);
+        transport.redirect_policy = 2;
+        assert_eq!(
+            resolve_redirect(&mut transport, "http://localhost/"),
+            Ok(())
+        );
+        assert!(!transport.secure);
+        assert_eq!(transport.port, 80);
     }
 
     #[test]
@@ -6000,10 +6203,30 @@ mod tests {
     }
 
     #[test]
-    fn plaintext_secure_requests_are_refused_before_transport() {
-        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        listener.set_nonblocking(true).unwrap();
+    fn secure_request_never_sends_plain_http_to_a_plaintext_peer() {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut header = [0; 5];
+            socket.read_exact(&mut header).unwrap();
+            assert_eq!(&header[..3], &[22, 3, 3]);
+            let count = u16::from_be_bytes([header[3], header[4]]) as usize;
+            let mut hello = vec![0; count];
+            socket.read_exact(&mut hello).unwrap();
+            assert_eq!(hello[0], 1);
+            socket.write_all(b"HTTP/1.1 200 OK\r\n\r\n").unwrap();
+            let mut extra = [0];
+            match socket.read(&mut extra) {
+                Ok(0) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {}
+                other => panic!("unexpected client bytes after plaintext response: {other:?}"),
+            }
+        });
         let mut fixture = Fixture::new();
         write_loopback_host(&mut fixture);
         let session = fixture.open_session();
@@ -6017,18 +6240,14 @@ mod tests {
             fixture.call("WinHttpSendRequest", &[request, 0, 0, 0, 0, 0, 0]),
             0
         );
-        assert_eq!(fixture.state.last_error(0), ERROR_WINHTTP_CANNOT_CONNECT);
-        assert_eq!(
-            listener.accept().unwrap_err().kind(),
-            std::io::ErrorKind::WouldBlock
-        );
+        assert_eq!(fixture.state.last_error(0), tls::ERROR_SECURE_FAILURE);
         assert_eq!(fixture.call("WinHttpReceiveResponse", &[request, 0]), 0);
         assert_eq!(
             fixture.state.last_error(0),
             ERROR_WINHTTP_INCORRECT_HANDLE_STATE
         );
+        server.join().unwrap();
         for (handle, expected) in [
-            (request, ERROR_WINHTTP_CANNOT_CONNECT),
             (session, ERROR_WINHTTP_INCORRECT_HANDLE_TYPE),
             (0, ERROR_INVALID_HANDLE),
         ] {

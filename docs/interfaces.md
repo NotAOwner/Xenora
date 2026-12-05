@@ -4204,7 +4204,7 @@ unsupported. Nothing here was compared with Windows or an Xbox console.
 
 `WSAIoctl(SIO_GET_EXTENSION_FUNCTION_POINTER)` resolves the public `WSAID_ACCEPTEX`, `WSAID_CONNECTEX` and `WSAID_GETACCEPTEXSOCKADDRS` GUIDs to guest-callable service trampolines backed by a private Xenora fixture module rather than extra public `ws2_32.dll` imports. `ConnectEx` requires a bound stream socket, performs the deterministic loopback connection synchronously when it can, and copies the optional initial send payload; as documented, a null send buffer makes both the send length and byte-count output irrelevant. `AcceptEx` adopts the caller-created unbound accept socket, writes the receive prefix followed by local and remote address blocks, and waits for first data when `dwReceiveDataLength` is nonzero, including when the connection arrived before any data; a zero receive length completes as soon as a connection arrives. `GetAcceptExSockaddrs` parses those blocks. `SO_UPDATE_ACCEPT_CONTEXT` and `SO_UPDATE_CONNECT_CONTEXT` validate the relevant connected/listener state and are compatibility no-ops because the loopback transfer already installs that state atomically.
 
-The transport remains strictly process-local loopback: there is no host socket, DNS, external route, Internet reachability or Xbox network behavior. Raw completion routines/APCs, blocking sockets, external addresses, quality-of-service, IPv6 and provider-specific extension functions other than the three named above remain unsupported. Local verification uses original freestanding PE32+ witnesses through the cooperative scheduler under both the ARM64 DBT and the x86-64 interpreter at quanta 1 and 64, and through the explicitly opt-in native parallel DBT scheduler with two workers at the same quanta. Parallel execution remains experimental and is not schedule-deterministic; this is service compatibility evidence only, not production multicore networking. Independent acceptance and Windows comparison are pending.
+The transport remains strictly process-local loopback: there is no host socket, DNS, external route, Internet reachability or Xbox network behavior. Raw completion routines/APCs, external addresses, quality-of-service, IPv6 and provider-specific extension functions other than the three named above remain unsupported. For the scheduled blocking-mode, polling and network-event subset, see [Secure WinHTTP and Winsock loopback readiness](runtime/winhttp-tls-winsock.md). Local verification uses original freestanding PE32+ witnesses through the cooperative scheduler under both the ARM64 DBT and the x86-64 interpreter at quanta 1 and 64, and through the explicitly opt-in native parallel DBT scheduler with two workers at the same quanta. Parallel execution remains experimental and is not schedule-deterministic; this is service compatibility evidence only, not production multicore networking. Independent acceptance and Windows comparison are pending.
 
 Sources: Microsoft Learn documentation for [WSARecv](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsarecv), [WSASend](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsasend), [WSAGetOverlappedResult](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsagetoverlappedresult), [CreateIoCompletionPort](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-createiocompletionport), [GetQueuedCompletionStatus](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getqueuedcompletionstatus), [GetQueuedCompletionStatusEx](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getqueuedcompletionstatusex), [CancelIo](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-cancelio), [CancelIoEx](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-cancelioex), [AcceptEx](https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nf-mswsock-acceptex), [ConnectEx](https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nc-mswsock-lpfn_connectex), [GetAcceptExSockaddrs](https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nf-mswsock-getacceptexsockaddrs), and [Winsock IOCTLs](https://learn.microsoft.com/en-us/windows/win32/winsock/winsock-ioctls).
 
@@ -4213,9 +4213,9 @@ Sources: Microsoft Learn documentation for [WSARecv](https://learn.microsoft.com
 `WinHttpOpen` accepts `WINHTTP_FLAG_ASYNC` and refuses every other flag.
 Connection, request and WebSocket handles take the asynchronous mode, the status
 callback and its mask from the handle they derive from.
-`WinHttpCheckPlatform` returns `TRUE`. The transport underneath is the existing
-cleartext HTTP/1.1 and WebSocket transport to `127.0.0.1`, `[::1]` and
-`localhost`.
+`WinHttpCheckPlatform` returns `TRUE`. HTTP/1.1 and WebSocket use the
+loopback transport to `127.0.0.1`, `[::1]` and `localhost`. The secure-request
+flag enables a validated TLS 1.2 stream behind the same protocol handlers.
 
 `WinHttpSetStatusCallback` accepts
 `WINHTTP_CALLBACK_FLAG_ALL_NOTIFICATIONS`, or any combination of the handle
@@ -4267,8 +4267,10 @@ Because a transfer holds its guest thread, a call returns only after the
 loopback I/O finishes or times out. A WebSocket receive posted before the guest
 has sent what the peer is waiting for therefore times out, a callback that waits
 for a later completion of its own thread never receives it, and a transfer in
-progress cannot be cancelled. TLS, proxies, external hosts, fragmented
-WebSocket messages and the progress notifications remain unsupported. The
+progress cannot be cancelled. Proxies, external hosts, fragmented
+WebSocket messages and the progress notifications remain unsupported. Secure
+transport and certificate options are described in
+[Secure WinHTTP and Winsock loopback readiness](runtime/winhttp-tls-winsock.md). The
 original PE32+ witness `fixtures/pe/winhttp-async/async.c` runs under the ARM64
 DBT and the x86-64 interpreter against a scripted loopback server. Nothing here
 was compared with Windows or with an Xbox console.

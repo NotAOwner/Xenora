@@ -2385,6 +2385,10 @@ pub(crate) mod handlers {
         free_context_buffer, free_credentials_handle, initialize_security_context_a,
         initialize_security_context_w, query_context_attributes_a, query_context_attributes_w,
     };
+    pub(crate) use super::winsock::{
+        ioctl_socket, wsa_enum_network_events, wsa_event_select, wsa_poll,
+        wsa_wait_for_multiple_events,
+    };
     pub(crate) use super::wintrust::win_verify_trust;
 
     pub(crate) use super::delayload::{resolve_delay_loaded_api, resolve_delay_loads_from_dll};
