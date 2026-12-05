@@ -194,6 +194,18 @@ limitations = "Host-only original MOV/MP4/M4V and WAV fixtures. One H.264 video 
 test = "cargo test --locked -p xenora-media"
 
 [[feature]]
+id = "guest-cng-aes-pbkdf2"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = []
+architecture = "arm64 macOS"
+semantics = "Guest bcrypt.dll AES keys in ECB, CBC, CFB8 and CFB128 with chained IVs and ECB/CBC PKCS#7 block padding, and PBKDF2 over HMAC-SHA1, SHA256, SHA384 and SHA512, checked against published NIST SP 800-38A and RFC 6070/7914 answers and an original PE32+ witness"
+metal_mapping = "Not applicable; computed on the CPU"
+limitations = "No CFB block padding, other CFB segment sizes, CCM, chained GCM, HMAC-MD5 PBKDF2, key import/export or algorithm pseudo-handles for these paths. PBKDF2 is bounded to 2^24 iteration-blocks per call. Padding failure status, padded-decrypt size queries and updated IV bytes are not compared with Windows. Cipher round keys and HMAC states are not wiped, and no side-channel claim is made. Independent acceptance remains pending."
+test = "cargo test --locked -p xenora-loader --test runtime_bcrypt_aes --test runtime_bcrypt_pbkdf2 --test guest_cng_cipher"
+
+[[feature]]
 id = "xbox-execution"
 implementation = "unsupported"
 correctness = "untested"
