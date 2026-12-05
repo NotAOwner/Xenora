@@ -5,7 +5,9 @@ Xenora's original audio implementation combines the safe Rust XAudio2 model
 native Apple Silicon PCM output crate (`crates/audio`). The scheduled guest
 runtime renders audio independently of voice state queries. It produces signed
 float stereo at 48 kHz from validated original guest buffers. XAudio2 and the
-bounded Windows Audio Session API (WASAPI) render client share the output.
+bounded Windows Audio Session API (WASAPI) render streams share the output, and
+[WASAPI capture streams](#wasapi-shared-streams) record it or a synthetic
+signal.
 
 By default the output is headless. It keeps the most recent two seconds of
 interleaved stereo PCM, accessible to the harness through
@@ -296,7 +298,8 @@ uses the monotonic ten-millisecond deadline to schedule a guest-owned
 processing worker. It also considers that deadline when guest threads are
 waiting. After a host stall, the scheduler advances to the next deadline
 on the original timeline and records the skipped periods in `missed_quanta`.
-This bounds catch-up work and avoids a burst of overdue renders. The worker dispatches callbacks through the existing Windows x64
+This bounds catch-up work and avoids a burst of overdue renders. WASAPI capture
+streams mark the skipped periods as lost data. The worker dispatches callbacks through the existing Windows x64
 callback task ABI. The CoreAudio pull callback touches only the lock-free
 PCM ring. It never executes guest code or accesses guest memory. For older
 unscheduled test entry points, a valid `GetState` renders one quantum; in a
@@ -341,31 +344,139 @@ Public sources: [sample-rate conversions](https://learn.microsoft.com/en-us/wind
 [AudioUnit render callback](https://developer.apple.com/documentation/audiotoolbox/aurendercallback),
 [Apple Audio Unit programming guide](https://developer.apple.com/library/archive/documentation/MusicAudio/Conceptual/AudioUnitProgrammingGuide/TheAudioUnit/TheAudioUnit.html).
 
-## WASAPI shared render client
+## WASAPI shared streams
 
 `CoCreateInstance` accepts local activation of `MMDeviceEnumerator` after
-COM apartment initialization. The enumerator returns the synthetic default
-render endpoint for the console, multimedia and communications roles.
-`IMMDevice::Activate` supplies `IAudioClient`. The supported shared-mode
-format is 48 kHz mono or stereo PCM16 or float32, including corresponding
-extensible descriptions. The client allocates a bounded render buffer,
-reports padding and buffer size, and exposes `IAudioRenderClient` through
-`GetService`. `GetBuffer` and `ReleaseBuffer` validate the packet range,
-frame count, outstanding request and calling guest thread. Thread retirement
+COM apartment initialization. `GetDefaultAudioEndpoint` returns a synthetic
+default device for `eRender` or `eCapture` and for the console, multimedia and
+communications roles; other values return `E_INVALIDARG`. `IMMDevice::Activate`
+supplies `IAudioClient`. The supported shared-mode format is 48 kHz mono or
+stereo PCM16 or float32, including corresponding extensible descriptions. The
+endpoint buffer holds at least one 10 ms period of 480 frames and at most one
+second.
+
+| Device | Stream flag | Service | Stream behaviour |
+|---|---|---|---|
+| render | none | `IAudioRenderClient` | queued frames join the shared mix |
+| render | `AUDCLNT_STREAMFLAGS_LOOPBACK` | `IAudioCaptureClient` | records the final shared mix |
+| capture | none | `IAudioCaptureClient` | records the synthetic capture signal |
+
+`AUDCLNT_STREAMFLAGS_EVENTCALLBACK` combines with each of the three. `LOOPBACK`
+on the capture device returns `AUDCLNT_E_WRONG_ENDPOINT_TYPE`, and in exclusive
+mode returns `E_INVALIDARG`. Exclusive mode and every other stream flag return
+`E_NOTIMPL`. `GetService` returns `AUDCLNT_E_WRONG_ENDPOINT_TYPE` for the render
+or capture service which does not match the stream.
+
+### Buffers and stream control
+
+A render client reports padding and buffer size. `GetBuffer` and
+`ReleaseBuffer` validate the packet range, frame count, outstanding request and
+calling guest thread, and silent packets are supported. Thread retirement
 reclaims an outstanding uncommitted packet and its zero-frame ownership before
-the guest thread environment block may be reused; committed frames remain queued. Silence packets
-are supported. `Start`, `Stop` and `Reset` control queued consumption.
+the guest thread environment block may be reused; committed frames remain
+queued.
 
-The WASAPI endpoint feeds the same 48 kHz stereo mixer and scheduled output
-as XAudio2. The implementation does not enumerate physical devices or
-support capture, exclusive mode, event-driven WASAPI, session controls,
-endpoint properties, or cross-apartment marshaling. See [COM services](com.md)
-for the wider activation boundary.
+`Start` on a started stream returns `AUDCLNT_E_NOT_STOPPED` and `Stop` on a
+stopped stream returns `S_FALSE`. `Reset` requires a stopped stream with no
+outstanding buffer (`AUDCLNT_E_NOT_STOPPED`,
+`AUDCLNT_E_BUFFER_OPERATION_PENDING`), discards queued frames and captured
+packets and returns the clock to zero. Xenora returns `S_OK` from a repeated
+`Reset`, where Microsoft documents `S_FALSE`.
 
-Public sources: [shared initialization](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-initialize),
+### Event-driven buffering
+
+An `EVENTCALLBACK` stream needs `SetEventHandle` before `Start`, which
+otherwise returns `AUDCLNT_E_EVENTHANDLE_NOT_SET`. `SetEventHandle` takes an
+event handle with `EVENT_MODIFY_STATE` access. A null, closed or non-event
+handle returns `E_INVALIDARG`, and a polled stream returns
+`AUDCLNT_E_EVENTHANDLE_NOT_EXPECTED`. A later call replaces the event. The
+stream keeps the event object, so closing the handle afterwards does not change
+which event it sets.
+
+After the scheduled audio worker completes a 10 ms period, it sets the event of
+every started stream with a buffer ready: a render stream with free space, or a
+capture stream with a queued packet. A guest thread blocked in
+`WaitForSingleObject` wakes through the ordinary cooperative scheduler. `Start`
+sets no event. If the audio output fails, the streams stop and their events are
+set once so that a blocked thread wakes. The parallel scheduler does not drive
+the audio device.
+
+### Capture and loopback
+
+Each completed period appends one packet of up to 480 frames to every started
+capture stream. A loopback stream records the final clipped device mix, which
+includes XAudio2 voices and every WASAPI render stream. A capture-device stream
+records a synthetic signal: silence by default, or finite interleaved stereo
+samples of at most ten seconds which a host harness loads with
+`ServicesState::set_wasapi_capture_signal`. The signal advances only while a
+capture-device stream is started. **The host microphone is never opened.** A
+mono client receives the mean of the two channels, and PCM16 saturates.
+
+`GetBuffer` returns the oldest packet with its device position and timestamp.
+With nothing queued it reports zero frames and returns
+`AUDCLNT_S_BUFFER_EMPTY`. A second `GetBuffer` returns
+`AUDCLNT_E_OUT_OF_ORDER`. `ReleaseBuffer` accepts the whole packet, which
+removes it, or zero, which keeps it for the next call; another count returns
+`AUDCLNT_E_INVALID_SIZE`. Both calls must come from the same thread.
+`GetNextPacketSize` and `GetCurrentPadding` report the size of the oldest
+packet.
+
+`AUDCLNT_BUFFERFLAGS_SILENT` marks a packet whose samples are all zero.
+`AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY` marks the first packet after data was
+lost: a full capture buffer drops the newest packet, a stop and restart
+interrupts the stream, and a scheduled period which the device missed is not
+recorded.
+
+### Stream clock
+
+`IAudioClock` is available from `GetService`, as documented, and also from
+`QueryInterface` on the audio client; the clock reports the client as its
+`IUnknown` identity. `GetCharacteristics` returns
+`AUDIOCLOCK_CHARACTERISTIC_FIXED_FREQ`. Microsoft defines position units only
+relative to the frequency. Xenora uses bytes: `GetFrequency` returns 48,000
+times the bytes per frame, and `GetPosition` returns a byte offset in the stream
+format.
+
+The position counts frames the device has moved: frames consumed from a render
+queue, and frames produced for a capture stream, including lost ones. It is
+monotonic until `Reset`, and `Stop` freezes it. A render underrun does not
+advance it, which differs from the uniform rate Microsoft describes. The
+timestamp is in 100 ns units of the guest performance counter. While a stream is
+running it is the reading taken at the last device period; after `Start` or
+`Stop` and before the next period it is the time of the call.
+
+### Not supported
+
+Physical device enumeration, `EnumAudioEndpoints` and device collections,
+exclusive mode, other stream flags such as `NOPERSIST` or
+`AUTOCONVERTPCM`, session controls, endpoint properties and cross-apartment
+marshaling are not implemented. No WASAPI behaviour here has been compared with
+Windows or Xbox. See [COM services](com.md) for the wider activation boundary.
+
+The original program `fixtures/pe/wasapi-capture` runs under the interpreter
+and under the ARM64 translator. A dedicated guest thread feeds a ramp from the
+render event while loopback and capture streams run, and the program checks the
+captured packets bit for bit, the clock and the refused calls. The test then
+requires the same device PCM from both engines. This is a local headless result
+with a deterministic clock; independent acceptance is pending.
+
+Public sources:
+[shared initialization](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-initialize),
+[stream flags](https://learn.microsoft.com/en-us/windows/win32/coreaudio/audclnt-streamflags-xxx-constants),
 [mix format](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-getmixformat),
+[default endpoint](https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nf-mmdeviceapi-immdeviceenumerator-getdefaultaudioendpoint),
+[event handle](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-seteventhandle),
+[service access](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-getservice),
+[reset](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-reset),
 [render buffer](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudiorenderclient-getbuffer),
-[release buffer](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudiorenderclient-releasebuffer).
+[release buffer](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudiorenderclient-releasebuffer),
+[loopback recording](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording),
+[capture buffer](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudiocaptureclient-getbuffer),
+[capture release](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudiocaptureclient-releasebuffer),
+[next packet size](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudiocaptureclient-getnextpacketsize),
+[clock position](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclock-getposition),
+[clock frequency](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclock-getfrequency),
+[clock characteristics](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclock-getcharacteristics).
 
 ## Verification and limits
 
@@ -398,7 +509,9 @@ Reproduce the focused tests with:
 
 ```sh
 cargo test --locked -j 4 -p xenora-xaudio2 -p xenora-audio
-cargo test --locked -j 4 -p xenora-loader --test guest_xaudio2 --test guest_xaudio2_effects --test guest_xaudio2_callbacks --test guest_xaudio2_fractional_clock --test guest_xaudio2_pcm_prefix --test xaudio2_services --test guest_wasapi --test wasapi_services --test guest_audio_stream
+cargo test --locked -j 4 -p xenora-loader --test guest_xaudio2 --test guest_xaudio2_effects --test guest_xaudio2_callbacks --test guest_xaudio2_fractional_clock --test guest_xaudio2_pcm_prefix --test xaudio2_services --test guest_wasapi --test guest_wasapi_capture --test wasapi_services --test guest_audio_stream
+cargo test --locked -j 4 -p xenora-loader --lib wasapi
+fixtures/pe/wasapi-capture/build.sh --check
 XENORA_AUDIO_OUTPUT=coreaudio cargo test --locked -j 4 -p xenora-loader --test guest_xaudio2_callbacks guest_xaudio2_samples_reach_native_output -- --ignored
 XENORA_AUDIO_OUTPUT=coreaudio cargo test --locked -j 4 -p xenora-loader --test guest_audio_stream guest_sustains_both_audio_apis_on_native_output -- --ignored
 cargo test --locked -j 4 -p xenora-audio --test output native_finish_drains_a_paused_queue_and_disposes_the_owner -- --ignored
@@ -406,8 +519,8 @@ cargo test --locked -j 4 -p xenora-audio --test output native_finish_drains_a_pa
 
 Engine flags, XAPOs implemented by a guest, other effect libraries such as
 FXAPO or HRTF, `xaudio2_8.dll`, WMA, XMA decoding, engine callback
-registration, spatial audio, capture and commercial Xbox execution remain
-unsupported. No filter or reverb output has been compared with Windows or Xbox
+registration, spatial audio, host microphone capture and commercial Xbox
+execution remain unsupported. No filter or reverb output has been compared with Windows or Xbox
 audio, and independent acceptance of the filters and effects is pending.
 The real-time path has bounded processing and buffering, and the reported
 underrun and reject counters describe the actual output. No general latency

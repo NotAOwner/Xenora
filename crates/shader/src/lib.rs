@@ -6,6 +6,8 @@ use std::collections::HashMap;
 use std::fmt::{self, Write};
 
 mod graphics;
+mod guest_compute;
+pub use guest_compute::{GuestComputeShader, compile_guest_compute};
 mod runtime_loop;
 pub use graphics::{PIXEL_ENTRY_POINT, VERTEX_ENTRY_POINT, compile_graphics};
 

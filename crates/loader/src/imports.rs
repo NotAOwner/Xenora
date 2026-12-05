@@ -407,6 +407,31 @@ pub(crate) struct CallbackFrame {
     after: u64,
 }
 
+impl CallbackFrame {
+    /// The caller's context after this service call returns.
+    ///
+    /// An exception raised inside a guest callback unwinds through the host
+    /// service that made the call, so the raise walk continues at the
+    /// service's return address, with the stack the call returns to and the
+    /// nonvolatile registers the call preserves. The service never resumes.
+    pub(crate) fn resume_context(&self, teb: u64) -> CpuState {
+        use Register::{R12, R13, R14, R15, Rbp, Rbx, Rdi, Rsi, Rsp};
+        let mut context = CpuState::new(self.resume, self.after);
+        context.gs_base = teb;
+        for (register, value) in [Rbx, Rbp, Rdi, Rsi, Rsp, R12, R13, R14, R15]
+            .into_iter()
+            .zip(self.preserved.gpr)
+        {
+            context.set(register, value);
+        }
+        // The call returned: RSP is past its return slot, not at the
+        // callback's own frame.
+        context.set(Rsp, self.after);
+        context.xmm[6..].copy_from_slice(&self.preserved.xmm);
+        context
+    }
+}
+
 /// Registry for resolving and binding import symbols to guest trampoline VAs.
 pub struct ImportRegistry {
     image_providers: std::collections::BTreeSet<String>,
@@ -1111,6 +1136,8 @@ impl ImportRegistry {
             || rip == crate::exceptions::EXCEPTION_RETURN
             || rip == crate::exceptions::SCOPE_RETURN
             || rip == crate::exceptions::FILTER_RETURN
+            || rip == crate::exceptions::VEH_RETURN
+            || rip == crate::exceptions::VCH_RETURN
             || rip == crate::exceptions::EH3_RETURN
             || rip == crate::exceptions::EH3_CATCH
             || rip == crate::tls::TLS_CALLBACK_RETURN
@@ -1166,6 +1193,9 @@ impl ImportRegistry {
         }
         if rip == crate::exceptions::FILTER_RETURN {
             return crate::exceptions::filter_resume(cpu, memory);
+        }
+        if rip == crate::exceptions::VEH_RETURN || rip == crate::exceptions::VCH_RETURN {
+            return crate::exceptions::vectored_resume(cpu, memory);
         }
         if rip == crate::exceptions::EH3_RETURN {
             return crate::exceptions::eh3_resume(cpu, memory);
@@ -1730,5 +1760,32 @@ mod wave78_provider_tests {
         assert!(registry.has_binding("xenora_host_test.dll", "Probe"));
 
         assert!(!registry.has_binding("xenora_provider_test.dll", "Probe"));
+    }
+
+    #[test]
+    fn a_callback_continuation_returns_to_the_service_caller() {
+        let mut saved = CpuState::new(0x1000, 0x7000);
+        saved.gs_base = 0x5000;
+        saved.set(Register::Rbx, 0x11);
+        saved.set(Register::Rbp, 0x22);
+        saved.xmm[6] = 0x33;
+        let mut preserved = Nonvolatile::of(&saved);
+        // The service rewrites the saved RSP to the callback slot it entered.
+        preserved.gpr[4] = 0x7008;
+        let frame = CallbackFrame {
+            resume: 0x1_4000_0100,
+            preserved,
+            task: None,
+            after: 0x7f00,
+        };
+        let context = frame.resume_context(0x5000);
+        assert_eq!(context.rip, 0x1_4000_0100);
+        // The service returned: RSP is past its return slot, not at the
+        // callback frame the service owns.
+        assert_eq!(context.get(Register::Rsp), 0x7f00);
+        assert_eq!(context.get(Register::Rbx), 0x11);
+        assert_eq!(context.get(Register::Rbp), 0x22);
+        assert_eq!(context.xmm[6], 0x33);
+        assert_eq!(context.gs_base, 0x5000);
     }
 }

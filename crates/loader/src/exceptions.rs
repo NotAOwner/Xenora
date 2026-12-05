@@ -47,10 +47,18 @@ const _: () = assert!(EXCEPTION_RETURN & !0xFFF == crate::imports::RETURN_SENTIN
 pub(crate) const FILTER_RETURN: u64 = SCOPE_RETURN - crate::imports::IMPORT_TRAMPOLINE_STRIDE;
 const _: () = assert!(FILTER_RETURN & !0xFFF == crate::imports::RETURN_SENTINEL_PAGE);
 
+/// Return addresses under vectored exception and continue handlers.
+pub(crate) const VEH_RETURN: u64 = msvc_eh3::EH3_CATCH - crate::imports::IMPORT_TRAMPOLINE_STRIDE;
+pub(crate) const VCH_RETURN: u64 = VEH_RETURN - crate::imports::IMPORT_TRAMPOLINE_STRIDE;
+const _: () = assert!(VEH_RETURN & !0xFFF == crate::imports::RETURN_SENTINEL_PAGE);
+const _: () = assert!(VCH_RETURN & !0xFFF == crate::imports::RETURN_SENTINEL_PAGE);
+
 /// `UnhandledExceptionFilter` results (`SetUnhandledExceptionFilter`).
 const FILTER_CONTINUE_EXECUTION: i32 = -1;
 const FILTER_CONTINUE_SEARCH: i32 = 0;
 const FILTER_EXECUTE_HANDLER: i32 = 1;
+pub(crate) const MAX_VECTORED_HANDLERS: usize = 64;
+const VECTORED_HANDLE_BASE: u64 = 0x0000_00E4_C000_0000;
 
 const UNW_FLAG_EHANDLER: u8 = 0x1;
 const UNW_FLAG_UHANDLER: u8 = 0x2;
@@ -76,6 +84,12 @@ const CONTEXT_SIZE: u64 = 0x4D0;
 const CONTEXT_FULL: u32 = 0x0010_000B;
 const DISPATCHER_SIZE: u64 = 0x50;
 const RECORD_SIZE: u64 = 0x98;
+/// `raise_record_with_payload` stores its payload in the parameter slots after
+/// the first, so those fourteen slots must stay inside the record.
+const _: () = assert!(
+    0x28 + (EXCEPTION_MAXIMUM_PARAMETERS - 1) * 8 <= RECORD_SIZE,
+    "the exception payload must fit in the record's spare parameter slots"
+);
 /// Guest stack the dispatcher uses below its caller: the CONTEXT of the frame
 /// being looked at, a DISPATCHER_CONTEXT, the EXCEPTION_RECORD and, 16-byte
 /// aligned, the CONTEXT of the raise or fault itself.
@@ -325,6 +339,7 @@ pub(crate) struct Frame {
 /// caller-owned output slot is then left alone.
 #[derive(Default)]
 struct NonvolatileRestores {
+    stack_bounds: Option<(u64, u64)>,
     integer_mask: u16,
     integer: [u64; 16],
     floating_mask: u16,
@@ -332,6 +347,22 @@ struct NonvolatileRestores {
 }
 
 impl NonvolatileRestores {
+    fn stack_u64(&self, memory: &GuestMemory, address: u64) -> Result<u64, ExitReason> {
+        if let Some((low, high)) = self.stack_bounds
+            && (address < low || address.checked_add(8).is_none_or(|end| end > high))
+        {
+            return Err(ExitReason::InvalidUnwind);
+        }
+        read_u64(memory, address)
+    }
+
+    fn pop(&self, memory: &GuestMemory, ctx: &mut CpuState) -> Result<u64, ExitReason> {
+        let rsp = ctx.get(Register::Rsp);
+        let value = self.stack_u64(memory, rsp)?;
+        ctx.set(Register::Rsp, at(rsp, 8)?);
+        Ok(value)
+    }
+
     fn integer_at(&mut self, register: usize, address: u64) {
         self.integer_mask |= 1 << register;
         self.integer[register] = address;
@@ -348,10 +379,7 @@ pub(crate) fn read_u64(memory: &GuestMemory, address: u64) -> Result<u64, ExitRe
 }
 
 fn pop(memory: &GuestMemory, ctx: &mut CpuState) -> Result<u64, ExitReason> {
-    let rsp = ctx.get(Register::Rsp);
-    let value = read_u64(memory, rsp)?;
-    ctx.set(Register::Rsp, at(rsp, 8)?);
-    Ok(value)
+    NonvolatileRestores::default().pop(memory, ctx)
 }
 
 /// `RtlVirtualUnwind` for one frame: undo its prolog in `ctx` and pop the
@@ -365,6 +393,23 @@ pub(crate) fn virtual_unwind(
 ) -> Result<Frame, ExitReason> {
     let mut ignored = NonvolatileRestores::default();
     virtual_unwind_recording(memory, base, entry, ctx, handler_type, &mut ignored)
+}
+
+/// Unwind one frame while checking the guest thread's stack bounds before
+/// each stack read, including register restores and epilog pops.
+pub(crate) fn virtual_unwind_bounded(
+    memory: &GuestMemory,
+    base: u64,
+    entry: u64,
+    ctx: &mut CpuState,
+    low: u64,
+    high: u64,
+) -> Result<Frame, ExitReason> {
+    let mut restores = NonvolatileRestores {
+        stack_bounds: Some((low, high)),
+        ..Default::default()
+    };
+    virtual_unwind_recording(memory, base, entry, ctx, 0, &mut restores)
 }
 
 /// [`virtual_unwind`] plus the stack locations of restored nonvolatile state.
@@ -439,7 +484,7 @@ fn virtual_unwind_recording(
             None
         };
     if !machine_frame {
-        ctx.rip = pop(memory, ctx)?;
+        ctx.rip = restores.pop(memory, ctx)?;
     }
     Ok(Frame {
         handler,
@@ -525,7 +570,7 @@ fn apply_codes(
         match op {
             0 => {
                 let address = rsp;
-                ctx.gpr[register] = pop(memory, ctx)?;
+                ctx.gpr[register] = restores.pop(memory, ctx)?;
                 restores.integer_at(register, address);
             }
             1 => {
@@ -540,12 +585,12 @@ fn apply_codes(
             3 => ctx.set(Register::Rsp, establisher),
             4 => {
                 let address = at(establisher, slot(memory, info, index + 1)? * 8)?;
-                ctx.gpr[register] = read_u64(memory, address)?;
+                ctx.gpr[register] = restores.stack_u64(memory, address)?;
                 restores.integer_at(register, address);
             }
             5 => {
                 let address = at(establisher, far()?)?;
-                ctx.gpr[register] = read_u64(memory, address)?;
+                ctx.gpr[register] = restores.stack_u64(memory, address)?;
                 restores.integer_at(register, address);
             }
             8 | 9 => {
@@ -555,15 +600,15 @@ fn apply_codes(
                     far()?
                 };
                 let address = at(establisher, offset)?;
-                let low = read_u64(memory, address)?;
-                let high = read_u64(memory, at(address, 8)?)?;
+                let low = restores.stack_u64(memory, address)?;
+                let high = restores.stack_u64(memory, at(address, 8)?)?;
                 ctx.xmm[register] = u128::from(low) | u128::from(high) << 64;
                 restores.floating_at(register, address);
             }
             10 => {
                 let frame = at(rsp, if op_info == 1 { 8 } else { 0 })?;
-                ctx.rip = read_u64(memory, frame)?;
-                ctx.set(Register::Rsp, read_u64(memory, at(frame, 24)?)?);
+                ctx.rip = restores.stack_u64(memory, frame)?;
+                ctx.set(Register::Rsp, restores.stack_u64(memory, at(frame, 24)?)?);
                 machine_frame = true;
             }
             _ => return Err(ExitReason::InvalidUnwind),
@@ -666,10 +711,10 @@ fn unwind_epilog(
     }
     for register in pops {
         let address = trial.get(Register::Rsp);
-        trial.gpr[register] = pop(memory, &mut trial)?;
+        trial.gpr[register] = restores.pop(memory, &mut trial)?;
         restores.integer_at(register, address);
     }
-    trial.rip = pop(memory, &mut trial)?;
+    trial.rip = restores.pop(memory, &mut trial)?;
     if byte(pc)? == 0xC2 {
         let extra = u64::from(memory.fetch_instruction_byte(pc + 1).map_err(fault)?)
             | u64::from(memory.fetch_instruction_byte(pc + 2).map_err(fault)?) << 8;
@@ -707,50 +752,52 @@ fn eflags(cpu: &CpuState) -> u32 {
         | u32::from(f.of) << 11
 }
 
+/// Serialize the modeled register fields in the public x64 CONTEXT layout.
+pub(crate) fn context_bytes(cpu: &CpuState) -> [u8; CONTEXT_SIZE as usize] {
+    let mut bytes = [0; CONTEXT_SIZE as usize];
+    bytes[0x30..0x34].copy_from_slice(&CONTEXT_FULL.to_le_bytes());
+    bytes[0x34..0x38].copy_from_slice(&cpu.mxcsr.0.to_le_bytes());
+    bytes[0x118..0x11C].copy_from_slice(&cpu.mxcsr.0.to_le_bytes());
+    bytes[0x44..0x48].copy_from_slice(&eflags(cpu).to_le_bytes());
+    for (index, value) in cpu.gpr.iter().enumerate() {
+        let offset = 0x78 + 8 * index;
+        bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes[0xF8..0x100].copy_from_slice(&cpu.rip.to_le_bytes());
+    for (index, value) in cpu.xmm.iter().enumerate() {
+        let offset = 0x1A0 + 16 * index;
+        bytes[offset..offset + 16].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes
+}
+
 /// Write `cpu` as a full x64 `CONTEXT` at `address`.
 fn write_context(memory: &mut GuestMemory, address: u64, cpu: &CpuState) -> Result<(), ExitReason> {
     span(address, CONTEXT_SIZE)?;
     memory
-        .write_bytes(address, &[0; CONTEXT_SIZE as usize])
-        .map_err(fault)?;
-    memory
-        .write_u32(address + 0x30, CONTEXT_FULL)
-        .map_err(fault)?;
-    memory
-        .write_u32(address + 0x34, cpu.mxcsr.0)
-        .map_err(fault)?;
-    memory
-        .write_u32(address + 0x118, cpu.mxcsr.0)
-        .map_err(fault)?;
-    store_registers(memory, address, cpu)
+        .write_bytes(address, &context_bytes(cpu))
+        .map_err(fault)
 }
 
-/// The integer, flag, instruction pointer and XMM fields of a `CONTEXT`.
-fn store_registers(
+/// Update only the integer, flag, instruction pointer and XMM fields of a
+/// caller-owned CONTEXT, preserving its other fields.
+pub(crate) fn store_registers(
     memory: &mut GuestMemory,
     address: u64,
     cpu: &CpuState,
 ) -> Result<(), ExitReason> {
     span(address, CONTEXT_SIZE)?;
-    memory
-        .write_u32(address + 0x44, eflags(cpu))
-        .map_err(fault)?;
-    for (index, value) in cpu.gpr.iter().enumerate() {
+    let bytes = context_bytes(cpu);
+    for range in [0x44..0x48, 0x78..0x100, 0x1A0..0x2A0] {
         memory
-            .write_u64(address + 0x78 + 8 * index as u64, *value)
-            .map_err(fault)?;
-    }
-    memory.write_u64(address + 0xF8, cpu.rip).map_err(fault)?;
-    for (index, value) in cpu.xmm.iter().enumerate() {
-        memory
-            .write_bytes(address + 0x1A0 + 16 * index as u64, &value.to_le_bytes())
+            .write_bytes(address + range.start as u64, &bytes[range])
             .map_err(fault)?;
     }
     Ok(())
 }
 
 /// Load the integer, flag, instruction pointer and XMM fields of a `CONTEXT`.
-fn load_registers(
+pub(crate) fn load_registers(
     memory: &GuestMemory,
     address: u64,
     cpu: &mut CpuState,
@@ -788,6 +835,29 @@ pub(crate) struct Target {
     pub(crate) frame: u64,
     pub(crate) ip: u64,
     pub(crate) value: u64,
+}
+
+/// One registered vectored handler. The handle is opaque to the guest and the
+/// entry is the guest function invoked with `EXCEPTION_POINTERS`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct VectoredHandler {
+    pub(crate) handle: u64,
+    pub(crate) entry: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VectoredKind {
+    Exception,
+    Continue,
+}
+
+/// A vectored chain whose current guest handler has not returned yet.
+#[derive(Clone)]
+pub(crate) struct VectoredDispatch {
+    kind: VectoredKind,
+    remaining: Vec<u64>,
+    scratch: u64,
+    dispatch: Dispatch,
 }
 
 /// A dispatch waiting for a guest language handler to return.
@@ -998,6 +1068,20 @@ fn walk(
             }
             continue;
         }
+        if frame.rip == CALLBACK_RETURN {
+            // The raise unwound through the host service that called this
+            // guest callback. The callback's own frames are gone, but the
+            // service's guest caller is not: continue at the call's return
+            // address with the stack and nonvolatile registers it preserves.
+            // The frame stays until a handler is installed below it, which
+            // prunes it, and until then a later unwind pass sees the same
+            // boundary the search did.
+            if let Some(callback) = memory.callback_frames.get(&(teb, frame.get(Register::Rsp))) {
+                dispatch.next = callback.resume_context(teb);
+                dispatch.leaf = false;
+                continue;
+            }
+        }
         if end_of_stack(frame.rip) {
             if dispatch.unwind.is_some() {
                 return Err(ExitReason::InvalidUnwind);
@@ -1164,6 +1248,9 @@ fn install(
     memory
         .scope_frames
         .retain(|&(t, key), _| t != teb || key >= rsp);
+    memory
+        .vectored_frames
+        .retain(|&(t, key), _| t != teb || key >= rsp);
     let mut retired_catches = Vec::new();
     memory.eh3_frames.retain(|&(t, key), pending| {
         let keep = t != teb || key >= rsp;
@@ -1293,6 +1380,116 @@ pub(crate) fn filter_resume(
     }
 }
 
+fn vectored_entries(memory: &GuestMemory, kind: VectoredKind) -> &Vec<VectoredHandler> {
+    match kind {
+        VectoredKind::Exception => &memory.vectored_exception_handlers,
+        VectoredKind::Continue => &memory.vectored_continue_handlers,
+    }
+}
+
+fn vectored_entry(memory: &GuestMemory, kind: VectoredKind, handle: u64) -> Option<u64> {
+    vectored_entries(memory, kind)
+        .iter()
+        .find(|handler| handler.handle == handle)
+        .map(|handler| handler.entry)
+}
+
+/// Start one vectored handler, skipping handles removed while an earlier
+/// handler was running. When the chain is empty a search enters SEH and a
+/// continue chain performs the continuation.
+fn enter_vectored(
+    mut pending: VectoredDispatch,
+    cpu: &mut CpuState,
+    memory: &mut GuestMemory,
+) -> Result<(), ExitReason> {
+    while let Some(handle) = pending.remaining.first().copied() {
+        pending.remaining.remove(0);
+        let Some(entry) = vectored_entry(memory, pending.kind, handle) else {
+            continue;
+        };
+        let s = pending.scratch;
+        let pointers = s + DISPATCHER_AT;
+        memory.write_u64(pointers, s + RECORD_AT).map_err(fault)?;
+        memory
+            .write_u64(pointers + 8, s + EXCEPTION_CONTEXT_AT)
+            .map_err(fault)?;
+        let call = s - 40;
+        let sentinel = match pending.kind {
+            VectoredKind::Exception => VEH_RETURN,
+            VectoredKind::Continue => VCH_RETURN,
+        };
+        memory.write_u64(call, sentinel).map_err(fault)?;
+        memory.fetch_instruction_byte(entry).map_err(fault)?;
+        let key = (cpu.gs_base, call + 8);
+        if memory.vectored_frames.contains_key(&key) {
+            return Err(ExitReason::InvalidUnwind);
+        }
+        memory.vectored_frames.insert(key, pending);
+        cpu.set(Register::Rcx, pointers);
+        cpu.set(Register::Rsp, call);
+        cpu.rip = entry;
+        return Ok(());
+    }
+    match pending.kind {
+        VectoredKind::Exception => walk(pending.dispatch, cpu, memory),
+        VectoredKind::Continue => finish_continue_execution(pending.dispatch, cpu, memory),
+    }
+}
+
+/// Start exception dispatch with the process-wide vectored exception chain
+/// before frame-based SEH. The chain holds opaque handles so removal during a
+/// handler cannot invalidate an iterator or deadlock the dispatcher.
+pub(crate) fn start_search(
+    dispatch: Dispatch,
+    cpu: &mut CpuState,
+    memory: &mut GuestMemory,
+) -> Result<(), ExitReason> {
+    let remaining = memory
+        .vectored_exception_handlers
+        .iter()
+        .map(|handler| handler.handle)
+        .collect::<Vec<_>>();
+    if remaining.is_empty() {
+        return walk(dispatch, cpu, memory);
+    }
+    let scratch = dispatch.scratch;
+    enter_vectored(
+        VectoredDispatch {
+            kind: VectoredKind::Exception,
+            remaining,
+            scratch,
+            dispatch,
+        },
+        cpu,
+        memory,
+    )
+}
+
+/// A vectored handler returned to its sentinel. Exception handlers obey the
+/// documented `EXCEPTION_CONTINUE_SEARCH`/`EXCEPTION_CONTINUE_EXECUTION`
+/// results. Continue handlers are observers before the continuation itself;
+/// their result is not a second exception search, so the chain runs to its
+/// end and the continuation then happens once.
+pub(crate) fn vectored_resume(
+    cpu: &mut CpuState,
+    memory: &mut GuestMemory,
+) -> Result<(), ExitReason> {
+    let key = (cpu.gs_base, cpu.get(Register::Rsp));
+    let pending = memory
+        .vectored_frames
+        .remove(&key)
+        .ok_or(ExitReason::InvalidUnwind)?;
+    let result = cpu.get(Register::Rax) as u32 as i32;
+    match pending.kind {
+        VectoredKind::Exception => match result {
+            FILTER_CONTINUE_SEARCH => enter_vectored(pending, cpu, memory),
+            FILTER_CONTINUE_EXECUTION => continue_execution(pending.dispatch, cpu, memory),
+            _ => Err(ExitReason::InvalidUnwind),
+        },
+        VectoredKind::Continue => enter_vectored(pending, cpu, memory),
+    }
+}
+
 /// Continue with the exception context the handler or filter was given,
 /// including any change it made: after a raise this returns from the raise,
 /// and after a fault it runs the faulting instruction again unless the
@@ -1300,7 +1497,7 @@ pub(crate) fn filter_resume(
 fn continue_execution(
     dispatch: Dispatch,
     cpu: &mut CpuState,
-    memory: &GuestMemory,
+    memory: &mut GuestMemory,
 ) -> Result<(), ExitReason> {
     let flags = memory
         .read_u32(dispatch.scratch + RECORD_AT + 4)
@@ -1308,12 +1505,43 @@ fn continue_execution(
     if flags & EXCEPTION_NONCONTINUABLE != 0 {
         return Err(ExitReason::InvalidUnwind);
     }
+    let remaining = memory
+        .vectored_continue_handlers
+        .iter()
+        .map(|handler| handler.handle)
+        .collect::<Vec<_>>();
+    if !remaining.is_empty() {
+        let scratch = dispatch.scratch;
+        return enter_vectored(
+            VectoredDispatch {
+                kind: VectoredKind::Continue,
+                remaining,
+                scratch,
+                dispatch,
+            },
+            cpu,
+            memory,
+        );
+    }
+    finish_continue_execution(dispatch, cpu, memory)
+}
+
+fn finish_continue_execution(
+    dispatch: Dispatch,
+    cpu: &mut CpuState,
+    memory: &GuestMemory,
+) -> Result<(), ExitReason> {
     let mut resumed = dispatch.origin;
     load_registers(
         memory,
         dispatch.scratch + EXCEPTION_CONTEXT_AT,
         &mut resumed,
     )?;
+    // A handler owns the context it mutates, but an instruction pointer
+    // outside executable guest memory is a dispatcher contract violation.
+    memory
+        .fetch_instruction_byte(resumed.rip)
+        .map_err(|_| ExitReason::InvalidUnwind)?;
     *cpu = resumed;
     Ok(())
 }
@@ -1381,6 +1609,56 @@ pub(crate) fn raise_record(
         return Err(ExitReason::InvalidUnwind);
     }
     let (origin, scratch) = caller(cpu, memory)?;
+    raise_prepared(code, flags, parameters, None, origin, scratch, cpu, memory)
+}
+
+/// Raise an exception whose only parameter points at `payload`, which is
+/// copied into the fourteen parameter slots the record itself leaves unused.
+///
+/// The payload therefore lives exactly as long as the exception and needs no
+/// guest allocation. A handler that reads `ExceptionInformation[0]` sees it as
+/// Microsoft documents for the delay-load exception: a pointer to the
+/// `DelayLoadInfo` structure. The unused slots are not reachable through the
+/// record's declared parameter count of one, and nothing in the dispatcher
+/// writes them while the exception is being handled.
+pub(crate) fn raise_record_with_payload(
+    code: u32,
+    flags: u32,
+    payload: &[u8],
+    cpu: &mut CpuState,
+    memory: &mut GuestMemory,
+) -> Result<(), ExitReason> {
+    let available = (EXCEPTION_MAXIMUM_PARAMETERS - 1) * 8;
+    if payload.is_empty() || payload.len() as u64 > available {
+        return Err(ExitReason::InvalidUnwind);
+    }
+    let (origin, scratch) = caller(cpu, memory)?;
+    let pointer = scratch + RECORD_AT + 0x28;
+    raise_prepared(
+        code,
+        flags,
+        &[pointer],
+        Some(payload),
+        origin,
+        scratch,
+        cpu,
+        memory,
+    )
+}
+
+/// Write the record and start the search. `payload`, when present, occupies
+/// the parameter slots after the ones `parameters` fills.
+#[allow(clippy::too_many_arguments)]
+fn raise_prepared(
+    code: u32,
+    flags: u32,
+    parameters: &[u64],
+    payload: Option<&[u8]>,
+    origin: CpuState,
+    scratch: u64,
+    cpu: &mut CpuState,
+    memory: &mut GuestMemory,
+) -> Result<(), ExitReason> {
     let record = scratch + RECORD_AT;
     memory
         .write_bytes(record, &[0; RECORD_SIZE as usize])
@@ -1401,10 +1679,13 @@ pub(crate) fn raise_record(
             .write_u64(record + 0x20 + index as u64 * 8, value)
             .map_err(fault)?;
     }
+    if let Some(payload) = payload {
+        memory.write_bytes(record + 0x28, payload).map_err(fault)?;
+    }
     write_context(memory, scratch + EXCEPTION_CONTEXT_AT, &origin)?;
     let mut dispatch = Dispatch::search(origin, scratch, false);
     dispatch.raised = true;
-    walk(dispatch, cpu, memory)
+    start_search(dispatch, cpu, memory)
 }
 
 /// `RaiseException(code, flags, count, arguments)`.
@@ -1487,7 +1768,13 @@ fn backtrace_end(pc: u64) -> bool {
         || end_of_stack(pc)
         || matches!(
             pc,
-            EXCEPTION_RETURN | FILTER_RETURN | SCOPE_RETURN | EH3_RETURN | EH3_CATCH
+            EXCEPTION_RETURN
+                | FILTER_RETURN
+                | SCOPE_RETURN
+                | EH3_RETURN
+                | EH3_CATCH
+                | VEH_RETURN
+                | VCH_RETURN
         )
 }
 
@@ -1592,6 +1879,57 @@ fn capture_stack_backtrace(
     Ok(addresses.len() as u64)
 }
 
+fn add_vectored_handler(
+    memory: &mut GuestMemory,
+    first: bool,
+    entry: u64,
+    continue_chain: bool,
+) -> Result<u64, ExitReason> {
+    if entry == 0 {
+        return Ok(0);
+    }
+    let kind = if continue_chain {
+        VectoredKind::Continue
+    } else {
+        VectoredKind::Exception
+    };
+    let entries = match kind {
+        VectoredKind::Exception => &mut memory.vectored_exception_handlers,
+        VectoredKind::Continue => &mut memory.vectored_continue_handlers,
+    };
+    if entries.len() >= MAX_VECTORED_HANDLERS {
+        return Ok(0);
+    }
+    if memory.next_vectored_handle == 0 {
+        memory.next_vectored_handle = VECTORED_HANDLE_BASE;
+    }
+    let handle = memory.next_vectored_handle;
+    memory.next_vectored_handle = memory
+        .next_vectored_handle
+        .checked_add(8)
+        .ok_or(ExitReason::InvalidUnwind)?;
+    let handler = VectoredHandler { handle, entry };
+    if first {
+        entries.insert(0, handler);
+    } else {
+        entries.push(handler);
+    }
+    Ok(handle)
+}
+
+fn remove_vectored_handler(memory: &mut GuestMemory, handle: u64, continue_chain: bool) -> bool {
+    let entries = if continue_chain {
+        &mut memory.vectored_continue_handlers
+    } else {
+        &mut memory.vectored_exception_handlers
+    };
+    let Some(index) = entries.iter().position(|handler| handler.handle == handle) else {
+        return false;
+    };
+    entries.remove(index);
+    true
+}
+
 pub(crate) fn register(registry: &mut ImportRegistry) {
     registry.register_context_service(
         KERNEL32,
@@ -1622,6 +1960,66 @@ pub(crate) fn register(registry: &mut ImportRegistry) {
     );
     for module in CAPTURE_STACK_BACKTRACE_APIS {
         registry.alias(module, KERNEL32, "RtlCaptureStackBackTrace");
+    }
+    for (symbol, continue_chain) in [
+        ("AddVectoredExceptionHandler", false),
+        ("AddVectoredContinueHandler", true),
+    ] {
+        registry.register_with_status(
+            KERNEL32,
+            symbol,
+            ServiceStatus::Partial,
+            move |args, _, memory| {
+                add_vectored_handler(memory, args.rcx as u32 != 0, args.rdx, continue_chain)
+            },
+        );
+    }
+    for (symbol, continue_chain) in [
+        ("RemoveVectoredExceptionHandler", false),
+        ("RemoveVectoredContinueHandler", true),
+    ] {
+        registry.register_with_status(
+            KERNEL32,
+            symbol,
+            ServiceStatus::Partial,
+            move |args, _, memory| {
+                Ok(u64::from(remove_vectored_handler(
+                    memory,
+                    args.rcx,
+                    continue_chain,
+                )))
+            },
+        );
+    }
+    for (rtl, continue_chain) in [
+        ("RtlAddVectoredExceptionHandler", false),
+        ("RtlAddVectoredContinueHandler", true),
+    ] {
+        registry.register_with_status(
+            "ntdll.dll",
+            rtl,
+            ServiceStatus::Partial,
+            move |args, _, memory| {
+                add_vectored_handler(memory, args.rcx as u32 != 0, args.rdx, continue_chain)
+            },
+        );
+    }
+    for (rtl, continue_chain) in [
+        ("RtlRemoveVectoredExceptionHandler", false),
+        ("RtlRemoveVectoredContinueHandler", true),
+    ] {
+        registry.register_with_status(
+            "ntdll.dll",
+            rtl,
+            ServiceStatus::Partial,
+            move |args, _, memory| {
+                Ok(u64::from(remove_vectored_handler(
+                    memory,
+                    args.rcx,
+                    continue_chain,
+                )))
+            },
+        );
     }
     registry.register_with_status(
         KERNEL32,
@@ -2203,6 +2601,34 @@ mod tests {
         assert_eq!(lookup(&memory, BASE + BEGIN + 0x100), Ok(None));
         assert_eq!(lookup(&memory, BASE + BEGIN - 1), Ok(None));
         assert_eq!(lookup(&memory, 0x1000), Ok(None));
+    }
+
+    #[test]
+    fn continuation_restores_a_mutated_context_but_refuses_an_unfetchable_rip() {
+        let mut memory = image(1, None);
+        let scratch = STACK;
+        let origin = CpuState::new(BASE + BEGIN, STACK + 0xF00);
+        write_context(&mut memory, scratch + EXCEPTION_CONTEXT_AT, &origin).unwrap();
+        let dispatch = Dispatch::search(origin, scratch, false);
+        let mut cpu = CpuState::new(0, 0);
+        finish_continue_execution(dispatch.clone(), &mut cpu, &memory).unwrap();
+        assert_eq!(cpu.rip, BASE + BEGIN);
+
+        memory
+            .write_u64(scratch + EXCEPTION_CONTEXT_AT + 0xF8, ENTRY_RETURN)
+            .unwrap();
+        assert_eq!(
+            finish_continue_execution(dispatch.clone(), &mut cpu, &memory),
+            Err(ExitReason::InvalidUnwind)
+        );
+
+        memory
+            .write_u64(scratch + EXCEPTION_CONTEXT_AT + 0xF8, 0xDEAD_0000)
+            .unwrap();
+        assert_eq!(
+            finish_continue_execution(dispatch, &mut cpu, &memory),
+            Err(ExitReason::InvalidUnwind)
+        );
     }
 
     #[test]

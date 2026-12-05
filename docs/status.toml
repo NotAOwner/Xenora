@@ -29,6 +29,19 @@ limitations = "Synthetic memory contract, statically resolved forward control fl
 test = "scripts/demo.sh"
 
 [[feature]]
+id = "guest-compute-dispatch"
+implementation = "implemented"
+correctness = "synthetic-guest-parity-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-GUEST-COMPUTE-METAL"]
+architecture = "gfx1030 Wave32, ARM64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Translated guest compute dispatch with 3D group counts, one CBV, four SRV and four UAV dword views, uniform bounded loop, group-private LDS, barriers and wrapping integer atomics"
+metal_mapping = "Native Metal compute over separate buffers and complete threadgroups, checked logical ranges and staged guest resource publication"
+limitations = "32–256 threads in multiples of 32, 256 groups, 65,536 threads per dispatch, 256 KiB per buffer and one uniform CBV-driven countdown. Synthetic integer subset. Tested on one Apple M1 Max with Metal validation, maintainer acceptance pending. Game execution unsupported. Xbox ABI and other GPUs unverified."
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_compute_dispatch -- --test-threads=1"
+
+[[feature]]
 id = "guest-graphics-path"
 implementation = "implemented"
 correctness = "guest-frame-readback-passed"
@@ -66,6 +79,19 @@ semantics = "Translated instanced indexed triangle lists with an optional per-in
 metal_mapping = "Native Metal instanced indexed rendering, native compressed BC1 for exact endpoint/transparent palettes and canonical decoded RGBA8 upload for other BC1 palettes, native texture/filter/attachment bindings"
 limitations = "Synthetic ABI, 512x512 guest targets/textures, 1-8 mips, 1,024 vertices/instances, 4,096 indices, 65,536 index-instance pairs per draw and 64 records/262,144 pairs per indirect batch. Exact point/BC1 and one-LSB filtered RGB comparison in original fixtures. Canonical BC1 expansion handles measured native interpolation differences. Explicit synthetic derivative LOD rule, no implicit derivative generation, generalized edge precision, GPU-native indirect command submission, game execution or Xbox verification. Maintainer acceptance pending."
 test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test translated_guest_instancing -- --test-threads=1; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-metal --features gpu-tests --test native_compute translated_render::compiled_ -- --test-threads=1"
+
+[[feature]]
+id = "guest-dxgi-swapchain"
+implementation = "implemented"
+correctness = "synthetic-six-image-witness-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-GUEST-DXGI-PRESENT"]
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Public DXGI factory, adapter, output and swapchain subset over synthetic USER32 windows and Xenora direct graphics queues"
+metal_mapping = "Synchronous RGBA8 upload and blit into bounded native MetalPresenter headless rings"
+limitations = "Two or three buffers, at most 512 by 512 pixels, logical RGBA8 surface aliases for RGBA8 and BGRA8 declarations, synthetic display/timing and waitable credits, bounded explicit capture history. Exact six-frame CPU and native Metal readback passed locally, with Metal API and shader validation. Independent acceptance pending. Game execution, Windows and Xbox comparison remain unsupported."
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test dxgi_swapchain_present -- --test-threads=1"
 
 [[feature]]
 id = "guest-frame-pipeline"
@@ -106,6 +132,30 @@ limitations = "The hosted program uses the Itanium C++ ABI guard services for th
 test = "cargo test --locked -p xenora-loader --test guest_cpp_path"
 
 [[feature]]
+id = "guest-exception-memory"
+implementation = "implemented"
+correctness = "guest-veh-pageguard-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-VEH-PAGEGUARD-M1"]
+architecture = "arm64 macOS"
+semantics = "Original PE32+ guests register vectored exception and continue handlers, mutate continuation contexts, interact with frame-based SEH and trigger one-shot guarded read, write and execute accesses through the loader runtime"
+metal_mapping = "Not applicable; this milestone exercises the guest CPU and virtual-memory runtime, not the GPU"
+limitations = "Synthetic bounded vectored-handler chains and guard pages on one local host. No debugger, Windows Error Reporting, Windows comparison, Xbox execution or commercial-title compatibility; PAGE_EXECUTE_WRITECOPY remains unsupported. Independent acceptance remains pending."
+test = "cargo test --locked -p xenora-loader --test guest_veh_pageguard"
+
+[[feature]]
+id = "guest-dbghelp"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-DBGHELP"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "Per-instance DbgHelp symbol sessions, mapped PE module metadata and named exports, bounded AMD64 stack walking, MSVC demangling and atomic MiniDumpNormal in the guest VFS"
+metal_mapping = "Not applicable; CPU and guest runtime diagnostics"
+limitations = "Current synthetic process and calling thread only; export tables, no PDB/DWARF or external symbol sources; flat AMD64 stack addresses, no custom unwind callbacks; up to 256 KiB captured stack and 1 MiB dump, only a writable synthetic C: file handle. Windows/Xbox comparison and commercial game execution unsupported; independent maintainer acceptance pending."
+test = "cargo test --locked -p xenora-loader --test guest_dbghelp; cargo test --locked -p xenora-loader --lib dbghelp; cargo test --locked -p xenora-loader --lib synthetic_dump"
+
+[[feature]]
 id = "guest-audio-path"
 implementation = "implemented"
 correctness = "native-guest-audio-suite-passed"
@@ -115,8 +165,8 @@ claims = ["CLAIM-AUDIO-M1-NATIVE-PULL", "CLAIM-GUEST-AUDIO-M1-SCHEDULED", "CLAIM
 architecture = "arm64 macOS"
 semantics = "Original PE32+ XAudio2 and WASAPI render clients with scheduled audio callbacks, PCM mixing and sample-rate conversion"
 metal_mapping = "Not applicable; native CoreAudio output and headless PCM capture"
-limitations = "Bounded Windows audio interfaces and codecs. Voice and send filters and a built-in volume meter and reverb are covered by local CPU tests only, outside the native claims of this row, and were not compared with Windows or Xbox audio. No XAPOs implemented by a guest, capture, XMA decoding, physical waveform measurement or Xbox execution. Independent acceptance remains pending."
-test = "cargo test --locked -p xenora-loader --test guest_audio_stream; explicit CoreAudio tests in guest_xaudio2_callbacks and guest_audio_stream"
+limitations = "Bounded Windows audio interfaces and codecs. Voice and send filters, a built-in volume meter and reverb, and WASAPI event-driven buffering, stream clock, render loopback and synthetic capture are covered by local CPU tests only, outside the native claims of this row, and were not compared with Windows or Xbox audio. No XAPOs implemented by a guest, host microphone capture, exclusive mode, XMA decoding, physical waveform measurement or Xbox execution. Independent acceptance remains pending."
+test = "cargo test --locked -p xenora-loader --test guest_audio_stream; explicit CoreAudio tests in guest_xaudio2_callbacks and guest_audio_stream; local CPU tests guest_wasapi_capture and wasapi_services"
 
 [[feature]]
 id = "host-streaming"
@@ -134,14 +184,14 @@ test = "cargo test --locked -p xenora-streaming; MTL_DEBUG_LAYER=1 MTL_SHADER_VA
 [[feature]]
 id = "guest-dstorage-com"
 implementation = "implemented"
-correctness = "local-dbt-and-interpreter-witness-passed"
+correctness = "local-dbt-interpreter-and-metal-witness-passed"
 hardware_verification = "not-applicable"
 claims = []
 architecture = "arm64 macOS"
-semantics = "Original guest PE32+ witnesses reach a deterministic memory-destination DirectStorage COM subset over xenora-streaming: factory, memory/file queues, status arrays, guest events, cancellation, error records and synthetic-VFS file opening"
-metal_mapping = "Not applicable; completion decodes on the CPU and copies into guest memory at Submit"
-limitations = "Public Windows DirectStorage layouts and identifiers only; memory destinations; source types memory and synthetic-VFS file; uncompressed, zlib and raw LZ4 block plus LZ4 frame through Xenora custom-format slots; no GPU/texture destination, GDeflate, Zstandard, authentic Xbox IDStorage*X ABI, asynchronous worker scheduling, real title assets or commercial-title compatibility. xcrdapi.dll!DStorageGetFactory is an explicit E_NOTIMPL stub. Independent acceptance remains pending."
-test = "cargo test --locked -p xenora-loader --test dstorage_com; cargo test --locked -p xenora-loader --test runtime_file_types wave17_storage_factory_identity"
+semantics = "Original guest PE32+ witnesses reach a deterministic DirectStorage COM subset over xenora-streaming: factory, memory/file queues, status arrays, guest events, cancellation, error records and synthetic-VFS file opening, with GDeflate streams decoded into memory or xenora_graphics.dll buffer/texture destinations and EnqueueSignal ordering graphics fences FIFO at Submit"
+metal_mapping = "Completion decodes on the CPU and copies into guest memory or xenora_graphics.dll resource backing at Submit; the end-to-end witness consumes the streamed resources in a translated RDNA2 draw validated on native Metal"
+limitations = "Public Windows DirectStorage layouts and identifiers only; memory and xenora_graphics.dll buffer/texture-region/multiple-subresources destinations through opaque graphics handles; source types memory and synthetic-VFS file; uncompressed, public GDeflate, zlib and raw LZ4 block plus LZ4 frame through Xenora custom-format slots; no TILES destination, Zstandard, GPU-private destinations, authentic Xbox IDStorage*X ABI, asynchronous worker scheduling, real title assets or commercial-title compatibility. xcrdapi.dll!DStorageGetFactory is an explicit E_NOTIMPL stub. Independent acceptance remains pending."
+test = "cargo test --locked -p xenora-loader --test dstorage_com --test dstorage_gpu; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test dstorage_gpu -- --test-threads=1; cargo test --locked -p xenora-loader --test runtime_file_types wave17_storage_factory_identity"
 
 [[feature]]
 id = "host-media-av"

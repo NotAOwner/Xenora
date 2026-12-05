@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use crate::frame_profile::MetalRenderProfile;
 
 use xenora_loader::ServicesState;
+use xenora_loader::graphics::dxgi::DxgiPresentRequest;
 use xenora_loader::graphics::{
     D3D12_TEXTURE_ADDRESS_MODE_BORDER, D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
     D3D12_TEXTURE_ADDRESS_MODE_MIRROR, D3D12_TEXTURE_ADDRESS_MODE_MIRROR_ONCE,
@@ -16,6 +17,7 @@ use xenora_loader::graphics::{
     SamplerDesc as GuestSamplerDesc, TextureFormat, TexturedDraw, TranslatedDraw,
 };
 use xenora_metal::frame::MetalFrameBackend;
+use xenora_metal::presentation::MetalGuestPresenter;
 use xenora_metal::sampler::MetalSampler;
 use xenora_metal::texture_pipeline::{MetalRgba8Texture, Rgba8MipLevel, Rgba8TextureDesc};
 use xenora_metal::{
@@ -104,6 +106,17 @@ fn install_metal_backend(
         .graphics
         .lock()
         .map_err(|_| "the hosted graphics context is poisoned")?;
+    let presenter = MetalGuestPresenter::new(Arc::clone(&gpu))?;
+    graphics.set_dxgi_present_backend(move |request| match request {
+        DxgiPresentRequest::Present(frame) => presenter
+            .present(frame.swapchain, frame.width, frame.height, &frame.pixels)
+            .map(Some)
+            .map_err(backend_error),
+        DxgiPresentRequest::Release(swapchain) => presenter
+            .release(swapchain)
+            .map(|()| None)
+            .map_err(backend_error),
+    });
     let fence_gpu = Arc::clone(&gpu);
     graphics.set_native_fence_factory(move |initial| {
         let fence = fence_gpu.new_render_fence(initial).map_err(backend_error)?;
@@ -119,6 +132,12 @@ fn install_metal_backend(
         Ok(adapter)
     })?;
     graphics.set_frame_backend(MetalFrameBackend::new(&gpu)?)?;
+    let compute_gpu = Arc::clone(&gpu);
+    graphics.set_metal_compute_backend(move |source, dispatch| {
+        compute_gpu
+            .run_guest_dispatch(source, dispatch)
+            .map_err(backend_error)
+    });
     let flat_gpu = Arc::clone(&gpu);
     let flat_profile = profile.clone();
     graphics.set_metal_backend(move |vertices, (width, height), clear| {
@@ -358,6 +377,21 @@ pub fn trace(state: &ServicesState) {
     let Ok(graphics) = state.graphics.lock() else {
         return;
     };
+    if let Some(frame) = graphics.dxgi_presented_frames().back() {
+        let backend = match frame.backend {
+            GraphicsBackendId::SoftwareReference => Backend::Reference.name(),
+            GraphicsBackendId::MetalNative => Backend::Metal.name(),
+        };
+        eprintln!(
+            "trace dxgi backend={backend} frames={} last_sequence={} swapchain={} width={} height={} format={}",
+            graphics.dxgi_total_presented_frames(),
+            frame.sequence,
+            frame.swapchain,
+            frame.width,
+            frame.height,
+            frame.format,
+        );
+    }
     let presentation = Arc::clone(&graphics.last_presentation);
     drop(graphics);
     let Ok(frame) = presentation.lock() else {
