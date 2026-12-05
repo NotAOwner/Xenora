@@ -2345,10 +2345,9 @@ pub(crate) mod handlers {
     pub(crate) use super::delayload::{resolve_delay_loaded_api, resolve_delay_loads_from_dll};
 
     pub(crate) use super::winmm::{
-        aux_get_num_devs, joy_get_num_devs, joy_get_pos, joy_get_pos_ex, midi_in_get_num_devs,
-        midi_out_get_num_devs, time_begin_period, time_end_period, time_get_dev_caps,
-        time_get_system_time, time_get_time, time_kill_event, time_set_event, wave_in_get_num_devs,
-        wave_out_get_num_devs,
+        aux_get_num_devs, joy_get_pos_ex, midi_in_get_num_devs, midi_out_get_num_devs,
+        time_begin_period, time_end_period, time_get_dev_caps, time_get_system_time, time_get_time,
+        time_kill_event, time_set_event, wave_in_get_num_devs, wave_out_get_num_devs,
     };
 
     pub(crate) use super::modules::{

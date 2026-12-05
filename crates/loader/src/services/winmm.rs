@@ -67,8 +67,6 @@ const MAX_TIMERS: usize = 16;
 /// `JOYSTICKID4`. `joystickapi.h` accepts identifiers up to 15; Xenora
 /// models four, matching its XInput slots.
 const JOYSTICKS: usize = 4;
-/// `sizeof(JOYINFO)`: four `UINT` fields.
-const JOYINFO_BYTES: u32 = 16;
 /// `sizeof(JOYINFOEX)`: thirteen `DWORD` fields.
 const JOYINFOEX_BYTES: u32 = 52;
 /// The center of each joystick axis and of the point-of-view control.
@@ -362,40 +360,6 @@ pub(crate) fn time_kill_event(context: &mut ServiceContext<'_>, id: u32) -> Outc
     }
 }
 
-/// `joyGetNumDevs`: the four joystick slots of the synthetic driver. A slot
-/// is connected only while the host publishes a snapshot for it.
-pub(crate) fn joy_get_num_devs(_context: &mut ServiceContext<'_>) -> Outcome<u32> {
-    Ok(JOYSTICKS as u32)
-}
-
-/// `joyGetPos`: the documented `JOYINFO` position and button status.
-pub(crate) fn joy_get_pos(context: &mut ServiceContext<'_>, id: u32, info: u64) -> Outcome<u32> {
-    if info == 0 {
-        return Ok(MMSYSERR_INVALPARAM);
-    }
-    if id as usize >= JOYSTICKS {
-        return Ok(JOYERR_PARMS);
-    }
-    let Some(snapshot) = context.state.winmm().joysticks[id as usize] else {
-        return Ok(JOYERR_UNPLUGGED);
-    };
-    let position = |axis: u32| axis.min(u32::from(u16::MAX));
-    let mut bytes = [0u8; JOYINFO_BYTES as usize];
-    for (offset, value) in [
-        (0, position(snapshot.x)),
-        (4, position(snapshot.y)),
-        (8, position(snapshot.z)),
-        (12, snapshot.buttons),
-    ] {
-        bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-    }
-    context
-        .memory
-        .write_bytes(info, &bytes)
-        .map_err(ExitReason::MemoryFault)?;
-    Ok(JOYERR_NOERROR)
-}
-
 /// `joyGetPosEx`: the documented `JOYINFOEX` subset selected by `dwFlags`.
 /// Members outside the requested supported flags are zero, as documented.
 /// `dwButtonNumber` counts the pressed buttons, as Wine reports it; the
@@ -404,12 +368,6 @@ pub(crate) fn joy_get_pos_ex(context: &mut ServiceContext<'_>, id: u32, info: u6
     if info == 0 {
         return Ok(MMSYSERR_INVALPARAM);
     }
-    if id as usize >= JOYSTICKS {
-        return Ok(JOYERR_PARMS);
-    }
-    let Some(snapshot) = context.state.winmm().joysticks[id as usize] else {
-        return Ok(JOYERR_UNPLUGGED);
-    };
     let size = context
         .memory
         .read_u32(info)
@@ -421,13 +379,19 @@ pub(crate) fn joy_get_pos_ex(context: &mut ServiceContext<'_>, id: u32, info: u6
     if size < JOYINFOEX_BYTES || flags == 0 {
         return Ok(MMSYSERR_INVALPARAM);
     }
+    if id as usize >= JOYSTICKS {
+        return Ok(JOYERR_PARMS);
+    }
+    let Some(snapshot) = context.state.winmm().joysticks[id as usize] else {
+        return Ok(JOYERR_UNPLUGGED);
+    };
     let requested = flags & JOY_RETURNALL;
     let mut bytes = [0u8; JOYINFOEX_BYTES as usize];
     let mut put = |offset: usize, value: u32| {
         bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     };
     put(0, size);
-    put(4, requested);
+    put(4, flags);
     for (flag, offset, value) in [
         (JOY_RETURNX, 8, snapshot.x),
         (JOY_RETURNY, 12, snapshot.y),

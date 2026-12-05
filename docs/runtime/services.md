@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1232 |
+| Services with a declared ABI | 1230 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1217 |
-| Unique handler implementations | 1141 |
+| Generated adapters | 1215 |
+| Unique handler implementations | 1139 |
 | Implemented | 307 |
-| Partial | 919 |
+| Partial | 917 |
 | Stub | 6 |
-| Conformance-tested through guest dispatch | 1232 |
+| Conformance-tested through guest dispatch | 1230 |
 | API-set aliases (not services) | 979 |
 | Independently accepted | 0 |
 
@@ -1243,9 +1243,7 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `winmm.dll!timeEndPeriod` | `(period: u32) -> u32` | partial | TIMERR_NOCANDO (97) outside the period range or without a matching timeBeginPeriod (stricter than Windows, which documents only the range check) |
 | `winmm.dll!timeSetEvent` | `(delay: u32, resolution: u32, procedure: ptr, user: ptr, flags: u32) -> u32` | partial | 0 when the delay is outside 1-to-65535 milliseconds, the timer table is full, or an event-object or unknown flag is requested; an invalid callback is accepted and faults the guest when it fires |
 | `winmm.dll!timeKillEvent` | `(id: u32) -> u32` | implemented | MMSYSERR_INVALPARAM (11) for an identifier no live timer holds |
-| `winmm.dll!joyGetNumDevs` | `() -> u32` | partial | never: the synthetic driver always answers four slots |
-| `winmm.dll!joyGetPos` | `(id: u32, info: ptr) -> u32` | partial | JOYERR_PARMS (165) outside the four modeled slots, MMSYSERR_INVALPARAM (11) for a null info, JOYERR_UNPLUGGED (167) without a host snapshot; guest fault on an info it cannot write |
-| `winmm.dll!joyGetPosEx` | `(id: u32, info: ptr) -> u32` | partial | MMSYSERR_INVALPARAM (11) for a null info, JOYERR_PARMS (165) outside the four modeled slots, a dwSize smaller than 52 or zero dwFlags; JOYERR_UNPLUGGED (167) without a host snapshot; guest fault on an info it cannot write |
+| `winmm.dll!joyGetPosEx` | `(id: u32, info: ptr) -> u32` | partial | MMSYSERR_INVALPARAM (11) for a null info, a dwSize smaller than 52 or zero dwFlags, JOYERR_PARMS (165) outside the four modeled slots; JOYERR_UNPLUGGED (167) without a host snapshot; guest fault on an info it cannot write; the caller's dwFlags is preserved and unsupported members are zero |
 | `winmm.dll!waveOutGetNumDevs` | `() -> u32` | implemented | never: no waveform-audio output device class is modelled |
 | `winmm.dll!waveInGetNumDevs` | `() -> u32` | implemented | never: no waveform-audio input device class is modelled |
 | `winmm.dll!midiOutGetNumDevs` | `() -> u32` | implemented | never: no MIDI output device class is modelled |

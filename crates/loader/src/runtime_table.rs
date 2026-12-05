@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1232] = [
+pub static SERVICES: [ServiceMetadata; 1230] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -13500,34 +13500,12 @@ pub static SERVICES: [ServiceMetadata; 1232] = [
     },
     ServiceMetadata {
         library: "winmm.dll",
-        symbol: "joyGetNumDevs",
-        parameters: &[],
-        result: "u32",
-        status: ServiceStatus::Partial,
-        aliases: &[],
-        failure: "never: the synthetic driver always answers four slots",
-        reference: "joystickapi.h joyGetNumDevs",
-        tests: &["winmm::joystick_snapshots_round_trip_through_the_documented_structures"],
-    },
-    ServiceMetadata {
-        library: "winmm.dll",
-        symbol: "joyGetPos",
-        parameters: &[Parameter { name: "id", kind: "u32" }, Parameter { name: "info", kind: "ptr" }],
-        result: "u32",
-        status: ServiceStatus::Partial,
-        aliases: &[],
-        failure: "JOYERR_PARMS (165) outside the four modeled slots, MMSYSERR_INVALPARAM (11) for a null info, JOYERR_UNPLUGGED (167) without a host snapshot; guest fault on an info it cannot write",
-        reference: "joystickapi.h joyGetPos, JOYINFO",
-        tests: &["winmm::joystick_snapshots_round_trip_through_the_documented_structures"],
-    },
-    ServiceMetadata {
-        library: "winmm.dll",
         symbol: "joyGetPosEx",
         parameters: &[Parameter { name: "id", kind: "u32" }, Parameter { name: "info", kind: "ptr" }],
         result: "u32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "MMSYSERR_INVALPARAM (11) for a null info, JOYERR_PARMS (165) outside the four modeled slots, a dwSize smaller than 52 or zero dwFlags; JOYERR_UNPLUGGED (167) without a host snapshot; guest fault on an info it cannot write",
+        failure: "MMSYSERR_INVALPARAM (11) for a null info, a dwSize smaller than 52 or zero dwFlags, JOYERR_PARMS (165) outside the four modeled slots; JOYERR_UNPLUGGED (167) without a host snapshot; guest fault on an info it cannot write; the caller's dwFlags is preserved and unsupported members are zero",
         reference: "joystickapi.h joyGetPosEx, JOYINFOEX",
         tests: &["winmm::joystick_snapshots_round_trip_through_the_documented_structures"],
     },
@@ -24762,22 +24740,6 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a0 = call.u32(0)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: u32 = handlers::time_kill_event(&mut context, a0)?;
-        Ok(result.place(cpu))
-    });
-    let s = state.clone();
-    registry.register_with_status("winmm.dll", "joyGetNumDevs", ServiceStatus::Partial, move |args, cpu, memory| {
-        let _ = args;
-        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
-        let result: u32 = handlers::joy_get_num_devs(&mut context)?;
-        Ok(result.place(cpu))
-    });
-    let s = state.clone();
-    registry.register_with_status("winmm.dll", "joyGetPos", ServiceStatus::Partial, move |args, cpu, memory| {
-        let call = Call::new(args, cpu, memory);
-        let a0 = call.u32(0)?;
-        let a1 = call.u64(1)?;
-        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
-        let result: u32 = handlers::joy_get_pos(&mut context, a0, a1)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();

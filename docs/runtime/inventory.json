@@ -28881,26 +28881,6 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
-      "symbol": "joyGetNumDevs"
-    },
-    {
-      "data_import": false,
-      "family": "other",
-      "kind": "name",
-      "library": "winmm.dll",
-      "source": "typed",
-      "status": "partial",
-      "status_explicit": true,
-      "symbol": "joyGetPos"
-    },
-    {
-      "data_import": false,
-      "family": "other",
-      "kind": "name",
-      "library": "winmm.dll",
-      "source": "typed",
-      "status": "partial",
-      "status_explicit": true,
       "symbol": "joyGetPosEx"
     },
     {
@@ -40277,7 +40257,7 @@
   "summary": {
     "aliases": 1252,
     "api_set_aliases": 1027,
-    "canonical_services": 2756,
+    "canonical_services": 2754,
     "data_import_services": 24,
     "duplicate_registrations": 0,
     "implemented": 475,
@@ -40285,11 +40265,11 @@
     "libraries": 78,
     "manual_services": 1524,
     "ordinal_aliases": 36,
-    "partial": 2200,
+    "partial": 2198,
     "structural_consistency_findings": 6,
     "stub": 81,
-    "typed_registry_entries": 1232,
-    "typed_services": 1232,
+    "typed_registry_entries": 1230,
+    "typed_services": 1230,
     "wanted_imports": null,
     "wanted_missing": null
   },

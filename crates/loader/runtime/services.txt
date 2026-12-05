@@ -10108,24 +10108,10 @@ service winmm.dll timeKillEvent(id: u32) -> u32
     ref timeapi.h timeKillEvent
     test winmm::multimedia_timer_calls_the_guest_callback_on_the_clock
 
-service winmm.dll joyGetNumDevs() -> u32
-    handler joy_get_num_devs
-    status partial
-    fails never: the synthetic driver always answers four slots
-    ref joystickapi.h joyGetNumDevs
-    test winmm::joystick_snapshots_round_trip_through_the_documented_structures
-
-service winmm.dll joyGetPos(id: u32, info: ptr) -> u32
-    handler joy_get_pos
-    status partial
-    fails JOYERR_PARMS (165) outside the four modeled slots, MMSYSERR_INVALPARAM (11) for a null info, JOYERR_UNPLUGGED (167) without a host snapshot; guest fault on an info it cannot write
-    ref joystickapi.h joyGetPos, JOYINFO
-    test winmm::joystick_snapshots_round_trip_through_the_documented_structures
-
 service winmm.dll joyGetPosEx(id: u32, info: ptr) -> u32
     handler joy_get_pos_ex
     status partial
-    fails MMSYSERR_INVALPARAM (11) for a null info, JOYERR_PARMS (165) outside the four modeled slots, a dwSize smaller than 52 or zero dwFlags; JOYERR_UNPLUGGED (167) without a host snapshot; guest fault on an info it cannot write
+    fails MMSYSERR_INVALPARAM (11) for a null info, a dwSize smaller than 52 or zero dwFlags, JOYERR_PARMS (165) outside the four modeled slots; JOYERR_UNPLUGGED (167) without a host snapshot; guest fault on an info it cannot write; the caller's dwFlags is preserved and unsupported members are zero
     ref joystickapi.h joyGetPosEx, JOYINFOEX
     test winmm::joystick_snapshots_round_trip_through_the_documented_structures
 

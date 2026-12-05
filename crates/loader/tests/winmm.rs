@@ -28,8 +28,6 @@ const IMPORTS: &[(&str, &str)] = &[
     (WINMM, "timeEndPeriod"),
     (WINMM, "timeSetEvent"),
     (WINMM, "timeKillEvent"),
-    (WINMM, "joyGetNumDevs"),
-    (WINMM, "joyGetPos"),
     (WINMM, "joyGetPosEx"),
     (WINMM, "waveOutGetNumDevs"),
     (WINMM, "waveInGetNumDevs"),
@@ -229,20 +227,19 @@ fn joystick_snapshots_round_trip_through_the_documented_structures() {
     assert!(guest.state.set_joystick(0, Some(snapshot)));
     assert!(!guest.state.set_joystick(4, Some(snapshot)));
 
-    assert_eq!(guest.call("joyGetNumDevs", &[]), 4);
-    // Identifier outside the four modeled slots and unplugged slot.
     // A null info is checked before the identifier, as Wine does.
     assert_eq!(guest.call("joyGetPosEx", &[4, 0]), 11);
     assert_eq!(guest.call("joyGetPosEx", &[1, 0]), 11);
-    assert_eq!(guest.call("joyGetPosEx", &[4, SCRATCH]), 165);
-    assert_eq!(guest.call("joyGetPosEx", &[1, SCRATCH]), 167);
     // The caller must set dwSize and dwFlags first.
     assert_eq!(guest.call("joyGetPosEx", &[0, SCRATCH]), 11);
     guest.memory.write_u32(SCRATCH, 52).unwrap();
     guest.memory.write_u32(SCRATCH + 4, 0xff).unwrap();
+    assert_eq!(guest.call("joyGetPosEx", &[4, SCRATCH]), 165);
+    assert_eq!(guest.call("joyGetPosEx", &[1, SCRATCH]), 167);
+
     assert_eq!(guest.call("joyGetPosEx", &[0, SCRATCH]), 0);
     assert_eq!(guest.u32_at(SCRATCH), 52);
-    assert_eq!(guest.u32_at(SCRATCH + 4), 0xff);
+    assert_eq!(guest.u32_at(SCRATCH + 4), 0xff); // caller flags preserved
     assert_eq!(guest.u32_at(SCRATCH + 8), 100);
     assert_eq!(guest.u32_at(SCRATCH + 12), 200);
     assert_eq!(guest.u32_at(SCRATCH + 16), 300);
@@ -261,30 +258,18 @@ fn joystick_snapshots_round_trip_through_the_documented_structures() {
     assert_eq!(guest.u32_at(SCRATCH + 36), 2);
     assert_eq!(guest.call("joyGetPosEx", &[0, 0]), 11);
 
-    // Zero flags is refused, and unsupported flags are cleared.
+    // Zero flags is refused, and unsupported return flags are ignored but the
+    // caller's dwFlags stays as it was.
     guest.memory.write_u32(SCRATCH + 4, 0).unwrap();
     assert_eq!(guest.call("joyGetPosEx", &[0, SCRATCH]), 11);
-    assert_eq!(guest.call("joyGetPosEx", &[0, 0]), 11);
     guest.memory.write_u32(SCRATCH + 4, 0x801).unwrap();
     assert_eq!(guest.call("joyGetPosEx", &[0, SCRATCH]), 0);
-    assert_eq!(guest.u32_at(SCRATCH + 4), 0x1);
+    assert_eq!(guest.u32_at(SCRATCH + 4), 0x801);
     assert_eq!(guest.u32_at(SCRATCH + 8), 100);
     assert_eq!(guest.u32_at(SCRATCH + 12), 0);
 
-    // The classic JOYINFO carries the first three axes and the buttons.
-    assert_eq!(guest.call("joyGetPos", &[0, SCRATCH + 0x100]), 0);
-    assert_eq!(guest.u32_at(SCRATCH + 0x100), 100);
-    assert_eq!(guest.u32_at(SCRATCH + 0x104), 200);
-    assert_eq!(guest.u32_at(SCRATCH + 0x108), 300);
-    assert_eq!(guest.u32_at(SCRATCH + 0x10C), 0x21);
-    assert_eq!(guest.call("joyGetPos", &[4, SCRATCH + 0x100]), 165);
-    assert_eq!(guest.call("joyGetPos", &[1, SCRATCH + 0x100]), 167);
-    assert_eq!(guest.call("joyGetPos", &[0, 0]), 11);
-    assert_eq!(guest.call("joyGetPos", &[4, 0]), 11);
-
     assert!(guest.state.set_joystick(0, None));
     assert_eq!(guest.call("joyGetPosEx", &[0, SCRATCH]), 167);
-    assert_eq!(guest.call("joyGetPos", &[0, SCRATCH + 0x100]), 167);
 }
 
 #[test]
