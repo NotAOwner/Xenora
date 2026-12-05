@@ -284,6 +284,26 @@ test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-
 uncertainty = "One original PE and one Apple GPU. The native host tests also cover several 3D shapes, 32/64/128/256-thread groups and ordinary LDS writes and barriers inside a counted loop. They verify a bounded synthetic integer subset rather than arbitrary AMD or Xbox compute semantics. Game execution remains unsupported and maintainer acceptance is pending."
 
 [[claim]]
+id = "CLAIM-TRANSLATED-ATTACHMENT-METAL"
+class = "A"
+claim = "Original gfx1030 vertex and pixel fixtures translated to MSL rendered four RGBA8 color targets and a combined D32_FLOAT/S8 depth-stencil target on an Apple M1 Max. The native Metal tests compared exact attachment readbacks with hand-derived known answers for independent color masks, blending, scissor, depth export, stencil operations, loaded contents and four independently observable vertex constant-buffer slots."
+sources = ["crates/metal/tests/native/translated_render.rs", "crates/ref/src/graphics.rs", "fixtures/rdna2/x9-mrt4-depth-ps.s", "fixtures/rdna2/x9-mrt-cbv-vs.s", "fixtures/rdna2/x9-mrt-sample-ps.s"]
+retrieved = "2026-12-05"
+architecture = "Apple M1 Max, macOS 27.2.1, macOS SDK 27.2, Rust 1.100.0, LLVM 23.1.6"
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-metal --features gpu-tests --test native_compute translated_indexed -- --test-threads=1"
+uncertainty = "Host-level bounded synthetic fixtures on one Apple GPU. Native and reference tests cover the recorded inputs; agreement with Xbox hardware, arbitrary shader semantics, guest execution and independent project acceptance are not established by this evidence."
+
+[[claim]]
+id = "CLAIM-GUEST-TRANSLATED-ATTACHMENTS"
+class = "A"
+claim = "An original freestanding x86-64 PE32+ program executed two translated indexed draws through xenora_graphics.dll, under both the ARM64 DBT and x86-64 interpreter on the software reference and native Metal on Apple M1 Max. Four 4 by 3 RGBA8 color readbacks (192 bytes), twelve D32 depth words (48 bytes), twelve stencil bytes and frame metadata matched analytically derived values, with the backend identifier checked separately. Rejected descriptors and draws preserved the previously completed frame and attachment contents."
+sources = ["crates/loader/tests/translated_guest_mrt.rs", "fixtures/pe/guest-translated-mrt.c", "docs/runtime/guest-graphics.md"]
+retrieved = "2026-12-05"
+architecture = "Apple M1 Max, macOS 27.2.1, macOS SDK 27.2, Rust 1.100.0"
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test translated_guest_mrt --test translated_guest_path -- --test-threads=1"
+uncertainty = "One original synthetic PE scene and one Apple GPU. The fixture exercises two draws, contiguous RGBA8 exports, a texture sample, eight stage constant-buffer slots, per-target masks and blending, scissor, depth export and stencil operations; it does not establish arbitrary shader semantics or compatibility with Windows, Xbox hardware or commercial games. Process heap leak measurements cover selected native tests; the full guest registry has pre-existing GameInput v0 service-name allocations in both reference and native runs. Independent project acceptance is pending."
+
+[[claim]]
 id = "CLAIM-GUEST-FRAME-METAL"
 class = "A"
 claim = "An original guest PE32+ program rendered three animated frames of a shadowed, instanced, mipmapped three-pass scene at 1280 by 720 through the synthetic frame pipeline, collected them with a timeline fence, and every pixel an independent ray caster could decide matched the native Metal readback within one step of 1/255."
@@ -292,6 +312,26 @@ retrieved = "2026-12-02"
 architecture = "Apple M1 Max, macOS 27.2.1, macOS SDK 27.2, Rust 1.100.0, Homebrew clang 23.1.6"
 test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_frame_scene -- --nocapture"
 uncertainty = "One original scene and one Apple GPU. The programs are authored for a synthetic interface, undecided boundary pixels are excluded from the ray-cast comparison, and a bounded number of edge pixels may differ from the software reference. No console hardware was observed and no commercial-title compatibility is claimed."
+
+[[claim]]
+id = "CLAIM-GUEST-RAYTRACING-METAL"
+class = "A"
+claim = "An original freestanding PE32+ x86-64 guest exercised the synthetic triangle ray tracing ABI on the interpreter, ARM64 DBT with the software BVH, and ARM64 DBT with native Metal. Forty primary, shadow and opacity-filtered hit records matched independently calculated identifiers and distances/barycentrics within the documented tolerance, and sixteen RGBA8 pixels matched exactly across two TLAS placements."
+sources = ["fixtures/pe/guest-raytracing.c", "crates/loader/tests/guest_raytracing.rs", "crates/ref/tests/raytracing.rs", "crates/metal/tests/native/raytracing.rs", "docs/runtime/guest-raytracing.md"]
+retrieved = "2026-12-05"
+architecture = "Apple M1 Max, macOS 27.2.1, native aarch64-apple-darwin Rust 1.100.0, Homebrew clang 23.1.6, Metal API and shader validation"
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_raytracing -- --test-threads=1"
+uncertainty = "One original bounded scene and one Apple GPU. Hit IDs and pixels are exact; distances and barycentrics have 1e-4 tolerances. Shared edges, equal-distance hits, extreme ill-conditioned affine transforms and other GPUs are outside this parity evidence. Dedicated ray tracing hardware, DXR and Xbox compatibility remain unverified. Game execution remains unsupported. Maintainer acceptance is pending."
+
+[[claim]]
+id = "CLAIM-GUEST-DBGHELP"
+class = "A"
+claim = "An original compiler-linked PE32+ executable and C++ DLL resolved real named exports and displacements, enumerated guest modules reentrantly, walked compiler-emitted AMD64 unwind frames across the DLL boundary, and wrote and read back an MDMP file in the synthetic VFS. The provisioned DLL witness passed on the interpreter and ARM64 DBT; the explicit package witness passed on the DBT."
+sources = ["crates/loader/tests/guest_dbghelp.rs", "fixtures/pe/dbghelp/entry.cpp", "fixtures/pe/dbghelp/provider.cpp", "fixtures/pe/dbghelp/build.sh"]
+retrieved = "2026-12-05"
+architecture = "Apple M1 Max, macOS 27.2.1, native aarch64-apple-darwin, Rust 1.100.0"
+test = "cargo test --locked -p xenora-loader --test guest_dbghelp"
+uncertainty = "One original synthetic EXE/DLL pair and bounded diagnostic ABI on a single host. No external symbols, full process dumps, cross-thread snapshots, Windows debugger comparison, Xbox hardware comparison or real game execution. Independent maintainer acceptance remains pending."
 
 [[claim]]
 id = "CLAIM-GUEST-CPP-PATH"
@@ -515,3 +555,13 @@ retrieved = "2026-12-03"
 architecture = "Apple M1 Max, macOS 27.2.1, native ARM64, Rust 1.100.0"
 test = "cargo test --locked -p xenora-media"
 uncertainty = "Original synthetic local media on one host only. The test verifies hardware selection, decode success, dimensions, IOSurface backing and timestamps, but not independent decoded pixel values. No Media Foundation ABI, IMFSourceReader, IMFAttributes, compressed audio, AAC, embedded MOV audio, seeking, real-time guarantee, protected content, Windows behavior, Xbox hardware behavior, commercial-title compatibility or independent acceptance is claimed."
+
+[[claim]]
+id = "CLAIM-GUEST-DXGI-PRESENT"
+class = "A"
+claim = "One original PE32+ x86-64 guest rendered and explicitly presented six images through the public DXGI subset and Xenora graphics services. The interpreter and ARM64 DBT software reference and ARM64 DBT native Metal witness matched analytically derived logical RGBA8 pixels for five 128 by 96 frames and one 160 by 120 frame after a window resize and BGRA8 descriptor change. The native path uploaded, blitted into a MetalPresenter headless ring, waited for checked completion, and read back the native texture."
+sources = ["crates/loader/tests/dxgi_swapchain_present.rs", "fixtures/pe/guest-dxgi-present.c", "crates/metal/tests/native/presentation.rs", "docs/runtime/dxgi-swapchain.md"]
+retrieved = "2026-12-05"
+architecture = "Apple M1 Max, macOS 27.2.1, ARM64 native host and x86-64 guest"
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test dxgi_swapchain_present -- --nocapture --test-threads=1"
+uncertainty = "One synthetic guest and one Apple GPU. The command queue and surface aliases use Xenora's graphics ABI; adapter identity, output and timing are synthetic. BGRA8 descriptors retain canonical logical RGBA8 resource bytes. The adapter uses CPU-visible transfer and headless texture readback. A scoped presentation-adapter leak check reported zero leaks; the whole guest native test reported 74 outstanding allocations in the pre-existing GameInput registration path and no DXGI or Metal roots. Independent static review covered claims and semantics, but independent runtime reruns and maintainer acceptance are pending. Physical display timing, other devices, Windows and Xbox compatibility, and commercial games remain unverified."

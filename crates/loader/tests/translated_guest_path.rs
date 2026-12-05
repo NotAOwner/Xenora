@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 use xenora_loader::cpu::CpuState;
-use xenora_loader::graphics::GraphicsHandle;
+use xenora_loader::graphics::{GraphicsHandle, ResourceStates};
 use xenora_loader::imports::{ImportRegistry, Win64Args};
 use xenora_loader::memory::{GuestMemory, MemoryPermissions};
 use xenora_loader::services::{MockClock, ServicesState, register_standard_services};
@@ -40,6 +40,7 @@ const HANDLE_ADDRESS: u64 = 0x17_0000;
 const STACK_ADDRESS: u64 = 0x18_0000;
 const E_INVALIDARG_HRESULT: u64 = 0x8007_0057;
 const E_FAIL_HRESULT: u64 = 0x8000_4005;
+const E_ACCESSDENIED_HRESULT: u64 = 0x8007_0005;
 
 /// A standalone RTS0 version-1 payload with three root parameters: a
 /// pixel-visible SRV table at parameter 0, a pixel-visible sampler table at
@@ -253,13 +254,22 @@ fn install_metal_backend(graphics: &mut xenora_loader::graphics::GraphicsContext
 }
 
 fn execute_scene(native_metal: bool) -> (Vec<u8>, Vec<u8>) {
-    execute_scene_with_options(native_metal, false, true).expect("translated guest scene execution")
+    execute_scene_with_options(native_metal, false, true, None)
+        .expect("translated guest scene execution")
+}
+
+#[derive(Clone, Copy)]
+enum InvalidScene {
+    VertexCopyDest,
+    IndexCopyDest,
+    ForeignQueue,
 }
 
 fn execute_scene_with_options(
     native_metal: bool,
     second_draw: bool,
     bind_cbv: bool,
+    invalid: Option<InvalidScene>,
 ) -> Result<(Vec<u8>, Vec<u8>), u64> {
     let positions: [[f32; 4]; 7] = [
         [-2.0, -2.0, 0.5, 1.0],
@@ -568,6 +578,25 @@ fn execute_scene_with_options(
         [list, index_buffer, 0, 57],
         &[],
     );
+    // The legacy guest service creates both geometry buffers in the
+    // VERTEX_AND_CONSTANT_BUFFER state. Record a transition before drawing.
+    if let Some(resource) = match invalid {
+        Some(InvalidScene::VertexCopyDest) => Some(vertex_buffer),
+        Some(InvalidScene::IndexCopyDest) => Some(index_buffer),
+        _ => None,
+    } {
+        state
+            .graphics
+            .lock()
+            .unwrap()
+            .cmd_resource_barrier(
+                GraphicsHandle::from_u64(list),
+                GraphicsHandle::from_u64(resource),
+                ResourceStates::VERTEX_AND_CONSTANT_BUFFER,
+                ResourceStates::COPY_DEST,
+            )
+            .expect("record invalid geometry read state");
+    }
     export_call(
         &registry,
         &mut memory,
@@ -576,11 +605,13 @@ fn execute_scene_with_options(
         &[],
     );
     if second_draw {
+        // Submit only the background at the same depth. Existing foreground
+        // pixels and depth must survive, including if this draw covers them.
         export_call(
             &registry,
             &mut memory,
             "XenoraDrawIndexed",
-            [list, 9, 1, 0],
+            [list, 3, 1, 0],
             &[],
         );
     }
@@ -591,6 +622,26 @@ fn execute_scene_with_options(
         [list, 0, 0, 0],
         &[],
     );
+    let queue = if matches!(invalid, Some(InvalidScene::ForeignQueue)) {
+        let foreign_device = create_handle(
+            &registry,
+            &mut memory,
+            "XenoraCreateDevice",
+            [HANDLE_ADDRESS + 20 * 8, 0, 0],
+            20,
+            &[],
+        );
+        create_handle(
+            &registry,
+            &mut memory,
+            "XenoraCreateCommandQueue",
+            [foreign_device, 0, HANDLE_ADDRESS + 21 * 8],
+            21,
+            &[],
+        )
+    } else {
+        queue
+    };
     let execution = export_hresult(
         &registry,
         &mut memory,
@@ -615,7 +666,7 @@ fn execute_scene_with_options(
         .clone();
     assert_eq!(presentation.width, WIDTH);
     assert_eq!(presentation.height, HEIGHT);
-    assert_eq!(presentation.draw_count, 1);
+    assert_eq!(presentation.draw_count, if second_draw { 2 } else { 1 });
     Ok((
         presentation.pixels,
         graphics
@@ -634,17 +685,33 @@ fn translated_guest_indexed_mvp_texture_depth_scene_matches_analytic_pixels_at_5
 }
 
 #[test]
-fn translated_guest_path_rejects_a_second_draw_in_one_command_list() {
-    assert_eq!(
-        execute_scene_with_options(false, true, true),
-        Err(E_FAIL_HRESULT)
-    );
+fn translated_guest_path_preserves_attachments_across_two_draws_in_one_command_list() {
+    let actual = execute_scene_with_options(false, true, true, None).expect("two translated draws");
+    assert_eq!(actual, expected_scene());
 }
 
 #[test]
 fn translated_guest_path_rejects_a_missing_root_cbv_binding() {
     assert_eq!(
-        execute_scene_with_options(false, false, false),
+        execute_scene_with_options(false, false, false, None),
+        Err(E_FAIL_HRESULT)
+    );
+}
+
+#[test]
+fn translated_guest_path_rejects_geometry_buffers_in_copy_dest_state() {
+    for invalid in [InvalidScene::VertexCopyDest, InvalidScene::IndexCopyDest] {
+        assert_eq!(
+            execute_scene_with_options(false, false, true, Some(invalid)),
+            Err(E_ACCESSDENIED_HRESULT)
+        );
+    }
+}
+
+#[test]
+fn translated_guest_path_rejects_a_queue_from_another_device() {
+    assert_eq!(
+        execute_scene_with_options(false, false, true, Some(InvalidScene::ForeignQueue)),
         Err(E_FAIL_HRESULT)
     );
 }

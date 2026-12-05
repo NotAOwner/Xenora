@@ -4,12 +4,13 @@
 //!
 //! This module is intentionally not a complete GPU. It executes the verified
 //! scalar/vector operations needed by Xenora's translated vertex/pixel ABI,
-//! rasterizes one indexed triangle-list draw into a persistent color/depth
-//! pair, and rejects every other instruction or input. Pixel centers exactly
+//! rasterizes one indexed triangle-list draw into persistent color, depth and
+//! stencil attachments, and rejects every other instruction or input. Pixel centers exactly
 //! on triangle edges are rejected rather than resolved by a fill rule.
 
 use std::fmt;
 
+use crate::blend::{RefBlend, blend_float_channel};
 use crate::depth::CompareFunction;
 use crate::indexed::RefIndices;
 use crate::texture_sampling::{Rgba8TextureDesc, sample_rgba8_2d};
@@ -67,6 +68,122 @@ pub struct RefTranslatedOutput {
     pub depth: Option<Vec<f32>>,
 }
 
+/// Initial contents of an attachment. Load requires exactly one value per pixel.
+#[derive(Clone, Copy, Debug)]
+pub enum RefAttachment<'a, T> {
+    Clear(T),
+    Load(&'a [T]),
+}
+
+impl<T: Copy> RefAttachment<'_, T> {
+    fn initialize(self, pixels: usize) -> Result<Vec<T>, GraphicsRefError> {
+        match self {
+            Self::Clear(value) => Ok(vec![value; pixels]),
+            Self::Load(values) if values.len() == pixels => Ok(values.to_vec()),
+            Self::Load(_) => Err(GraphicsRefError::Attachment),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct RefColorTarget<'a> {
+    pub initial: RefAttachment<'a, [u8; 4]>,
+    pub blend: Option<RefBlend>,
+    pub mask: [bool; 4],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct RefDepthTarget<'a> {
+    pub initial: RefAttachment<'a, f32>,
+    pub compare: CompareFunction,
+    pub write: bool,
+}
+
+/// Eight operations on an unsigned eight-bit stencil attachment.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RefStencilOperation {
+    Keep,
+    Zero,
+    Replace,
+    IncrementClamp,
+    DecrementClamp,
+    Invert,
+    IncrementWrap,
+    DecrementWrap,
+}
+
+impl RefStencilOperation {
+    fn apply(self, stored: u8, reference: u8, mask: u8) -> u8 {
+        let value = match self {
+            Self::Keep => stored,
+            Self::Zero => 0,
+            Self::Replace => reference,
+            Self::IncrementClamp => stored.saturating_add(1),
+            Self::DecrementClamp => stored.saturating_sub(1),
+            Self::Invert => !stored,
+            Self::IncrementWrap => stored.wrapping_add(1),
+            Self::DecrementWrap => stored.wrapping_sub(1),
+        };
+        (stored & !mask) | (value & mask)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct RefStencilFace {
+    pub compare: CompareFunction,
+    pub fail: RefStencilOperation,
+    pub depth_fail: RefStencilOperation,
+    pub pass: RefStencilOperation,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct RefStencilTarget<'a> {
+    pub initial: RefAttachment<'a, u8>,
+    pub reference: u8,
+    pub read_mask: u8,
+    pub write_mask: u8,
+    pub front: RefStencilFace,
+    pub back: RefStencilFace,
+}
+
+/// Half-open framebuffer coordinates, bounded by the attachment extent.
+#[derive(Clone, Copy, Debug)]
+pub struct RefScissor {
+    pub left: usize,
+    pub top: usize,
+    pub right: usize,
+    pub bottom: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct RefTranslatedDraw<'a> {
+    pub vertex_shader: &'a [u8],
+    pub pixel_shader: &'a [u8],
+    pub extent: [usize; 2],
+    pub positions: &'a [[f32; 4]],
+    pub attributes: &'a [[f32; 4]],
+    pub indices: RefIndices<'a>,
+    pub start_index: usize,
+    pub index_count: usize,
+    pub base_vertex: i32,
+    pub texture: Option<(&'a [u8], usize, usize)>,
+    pub vertex_constant_buffers: &'a [RefConstantBuffer<'a>],
+    pub pixel_constant_buffers: &'a [RefConstantBuffer<'a>],
+    pub colors: &'a [RefColorTarget<'a>],
+    pub depth: Option<RefDepthTarget<'a>>,
+    pub stencil: Option<RefStencilTarget<'a>>,
+    pub scissor: Option<RefScissor>,
+    pub front_counter_clockwise: bool,
+}
+
+/// Row-major attachment outputs in binding order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RefTranslatedDrawOutput {
+    pub colors: Vec<Vec<[u8; 4]>>,
+    pub depth: Option<Vec<f32>>,
+    pub stencil: Option<Vec<u8>>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum GraphicsRefError {
     Extent,
@@ -78,6 +195,8 @@ pub enum GraphicsRefError {
     MissingExport(&'static str),
     EdgeTie(usize, usize),
     Depth,
+    Attachment,
+    Scissor,
 }
 
 impl fmt::Display for GraphicsRefError {
@@ -293,14 +412,21 @@ struct PixelContext<'a> {
     texture: Option<(&'a [u8], usize, usize)>,
 }
 
+struct PixelOutput {
+    colors: [Option<[f32; 4]>; 4],
+    depth: Option<f32>,
+}
+
 fn execute_pixel(
     program: &[DecodedInstruction],
     context: &PixelContext<'_>,
     constants: &[RefConstantBuffer<'_>],
-) -> Result<([f32; 4], Option<f32>), GraphicsRefError> {
+) -> Result<PixelOutput, GraphicsRefError> {
     let mut registers = StageRegisters::new(constants);
-    let mut color = None::<[f32; 4]>;
+    let mut colors = [None; 4];
     let mut depth = None::<f32>;
+    let mut sampled = false;
+    let mut exported = false;
     let mut pc = 0;
     while pc < program.len() {
         let instruction = program[pc];
@@ -414,12 +540,17 @@ fn execute_pixel(
                     f32::from_bits(registers.vector(coord + 1)?),
                 )
                 .map_err(|_| GraphicsRefError::Texture)?;
+                sampled = true;
                 for component in 0..4 {
                     registers.vector[usize::from(dst) + component] =
                         Some((f32::from(texel[component]) / 255.0).to_bits());
                 }
             }
+            Op::WaitRead if sampled && !exported => {
+                sampled = false;
+            }
             Op::GraphicsExport { target, sources } => {
+                exported = true;
                 let read = || -> Result<[f32; 4], GraphicsRefError> {
                     let mut values = [0.0; 4];
                     for (slot, source) in sources.iter().enumerate() {
@@ -428,9 +559,11 @@ fn execute_pixel(
                     Ok(values)
                 };
                 match target {
-                    GraphicsExportTarget::RenderTarget { index: 0, .. } => color = Some(read()?),
+                    GraphicsExportTarget::RenderTarget { index, .. } => {
+                        colors[usize::from(index)] = Some(read()?)
+                    }
                     GraphicsExportTarget::Depth { .. } => depth = Some(read()?[0]),
-                    _ => return unsupported("pixel export other than MRT0 and MRTZ depth"),
+                    _ => return unsupported("pixel export other than MRT0-3 and MRTZ depth"),
                 }
             }
             _ => {
@@ -440,7 +573,7 @@ fn execute_pixel(
             }
         }
     }
-    Ok((color.ok_or(GraphicsRefError::MissingExport("MRT0"))?, depth))
+    Ok(PixelOutput { colors, depth })
 }
 
 fn edge(a: [f64; 3], b: [f64; 3], p: [f64; 3]) -> f64 {
@@ -459,6 +592,154 @@ fn byte_color(value: f32) -> u8 {
 pub fn render_translated(
     scene: &RefTranslatedScene<'_>,
 ) -> Result<RefTranslatedOutput, GraphicsRefError> {
+    let output = render_draw(
+        &RefTranslatedDraw {
+            vertex_shader: scene.vertex_shader,
+            pixel_shader: scene.pixel_shader,
+            extent: scene.extent,
+            positions: scene.positions,
+            attributes: scene.attributes,
+            indices: scene.indices,
+            start_index: scene.start_index,
+            index_count: scene.index_count,
+            base_vertex: scene.base_vertex,
+            texture: scene.texture,
+            vertex_constant_buffers: scene.constant_buffers,
+            pixel_constant_buffers: scene.constant_buffers,
+            colors: &[RefColorTarget {
+                initial: RefAttachment::Clear(scene.clear_color),
+                blend: None,
+                mask: [true; 4],
+            }],
+            depth: scene.depth.map(|depth| RefDepthTarget {
+                initial: RefAttachment::Clear(depth.clear),
+                compare: depth.compare,
+                write: depth.write,
+            }),
+            stencil: None,
+            scissor: None,
+            front_counter_clockwise: false,
+        },
+        false,
+    )?;
+    Ok(RefTranslatedOutput {
+        color: output.colors.into_iter().next().expect("one color target"),
+        depth: output.depth,
+    })
+}
+
+fn validate_constants(
+    bindings: &[RefConstantBuffer<'_>],
+    program: &[DecodedInstruction],
+    exact_lengths: bool,
+) -> Result<(), GraphicsRefError> {
+    let mut seen = [false; 4];
+    let mut actual = [0; 4];
+    let mut required = [0; 4];
+    for binding in bindings {
+        if binding.slot > 3
+            || seen[usize::from(binding.slot)]
+            || binding.bytes.len() % 256 != 0
+            || binding.bytes.is_empty()
+            || binding.bytes.len() > MAX_CONSTANT_BUFFER_BYTES
+        {
+            return Err(GraphicsRefError::ConstantBuffer);
+        }
+        seen[usize::from(binding.slot)] = true;
+        actual[usize::from(binding.slot)] = binding.bytes.len();
+    }
+    // Check even when a draw covers no pixels.
+    let registers = StageRegisters::new(bindings);
+    for instruction in program {
+        if let Op::ScalarLoad {
+            resource,
+            offset,
+            register,
+            dwords,
+            ..
+        } = instruction.op
+        {
+            if !(28..=40).contains(&resource) || !resource.is_multiple_of(4) {
+                return Err(GraphicsRefError::ConstantBuffer);
+            }
+            let slot = usize::from((resource - 28) / 4);
+            if !seen[slot] {
+                return Err(GraphicsRefError::ConstantBuffer);
+            }
+            if register.is_none() {
+                registers.constant_words(resource, offset, dwords)?;
+                required[slot] = required[slot].max(offset as usize + usize::from(dwords) * 4);
+            } else if exact_lengths {
+                // The extended reference ABI admits only statically bounded
+                // load ranges; the legacy wrapper retains runtime SGPR offsets.
+                return Err(GraphicsRefError::ConstantBuffer);
+            }
+        }
+    }
+    if exact_lengths && actual != required.map(|bytes| bytes.next_multiple_of(256)) {
+        return Err(GraphicsRefError::ConstantBuffer);
+    }
+    Ok(())
+}
+
+fn validate_pixel_exports(
+    program: &[DecodedInstruction],
+    colors: usize,
+    depth: bool,
+) -> Result<(), GraphicsRefError> {
+    let mut seen = [false; 4];
+    let mut seen_depth = false;
+    let mut done = false;
+    for instruction in program {
+        if let Op::GraphicsExport { target, .. } = instruction.op {
+            if done {
+                return unsupported("pixel export after DONE");
+            }
+            match target {
+                GraphicsExportTarget::RenderTarget {
+                    index,
+                    done: final_export,
+                } => {
+                    let index = usize::from(index);
+                    if index >= colors || seen[index] {
+                        return Err(GraphicsRefError::Attachment);
+                    }
+                    seen[index] = true;
+                    done = final_export;
+                }
+                GraphicsExportTarget::Depth { done: final_export } => {
+                    if !depth || seen_depth {
+                        return Err(GraphicsRefError::Depth);
+                    }
+                    seen_depth = true;
+                    done = final_export;
+                }
+                _ => return unsupported("pixel export other than MRT0-3 and MRTZ depth"),
+            }
+        }
+    }
+    if !seen[..colors].iter().all(|&present| present) {
+        return Err(GraphicsRefError::MissingExport("bound MRT"));
+    }
+    if !done {
+        return Err(GraphicsRefError::MissingExport("final DONE pixel export"));
+    }
+    Ok(())
+}
+
+/// Execute one translated indexed draw, initializing each attachment from a
+/// clear value or previous output. Input slices are immutable, so an error
+/// cannot partially update caller-owned attachment contents.
+pub fn render_translated_draw(
+    scene: &RefTranslatedDraw<'_>,
+) -> Result<RefTranslatedDrawOutput, GraphicsRefError> {
+    render_draw(scene, true)
+}
+
+fn render_draw(
+    scene: &RefTranslatedDraw<'_>,
+    exact_constant_lengths: bool,
+) -> Result<RefTranslatedDrawOutput, GraphicsRefError> {
     let [width, height] = scene.extent;
     if width == 0 || height == 0 || width > MAX_TRANSLATED_WIDTH || height > MAX_TRANSLATED_HEIGHT {
         return Err(GraphicsRefError::Extent);
@@ -472,32 +753,52 @@ pub fn render_translated(
     {
         return Err(GraphicsRefError::Geometry);
     }
-    let mut seen = [false; 4];
-    for binding in scene.constant_buffers {
-        if binding.slot > 3
-            || seen[usize::from(binding.slot)]
-            || binding.bytes.len() % 256 != 0
-            || binding.bytes.is_empty()
-            || binding.bytes.len() > MAX_CONSTANT_BUFFER_BYTES
-        {
-            return Err(GraphicsRefError::ConstantBuffer);
-        }
-        seen[usize::from(binding.slot)] = true;
+    if !(1..=4).contains(&scene.colors.len()) {
+        return Err(GraphicsRefError::Attachment);
     }
     if let Some((bytes, tex_width, tex_height)) = scene.texture
-        && (tex_width == 0 || tex_height == 0 || bytes.len() < tex_width * tex_height * 4)
+        && (tex_width == 0
+            || tex_height == 0
+            || tex_width
+                .checked_mul(tex_height)
+                .and_then(|n| n.checked_mul(4))
+                .is_none_or(|n| n > bytes.len()))
     {
         return Err(GraphicsRefError::Texture);
     }
-    if let Some(depth) = scene.depth
-        && (!(0.0..=1.0).contains(&depth.clear)
-            || (!depth.write && depth.compare == CompareFunction::Never))
+    let scissor = scene.scissor.unwrap_or(RefScissor {
+        left: 0,
+        top: 0,
+        right: width,
+        bottom: height,
+    });
+    if scissor.left > scissor.right
+        || scissor.top > scissor.bottom
+        || scissor.right > width
+        || scissor.bottom > height
     {
-        return Err(GraphicsRefError::Depth);
+        return Err(GraphicsRefError::Scissor);
     }
-
     let vertex_program = decode_stage(scene.vertex_shader, "vertex")?;
     let pixel_program = decode_stage(scene.pixel_shader, "pixel")?;
+    validate_constants(
+        scene.vertex_constant_buffers,
+        &vertex_program,
+        exact_constant_lengths,
+    )?;
+    validate_constants(
+        scene.pixel_constant_buffers,
+        &pixel_program,
+        exact_constant_lengths,
+    )?;
+    validate_pixel_exports(&pixel_program, scene.colors.len(), scene.depth.is_some())?;
+    if scene.texture.is_none()
+        && pixel_program
+            .iter()
+            .any(|inst| matches!(inst.op, Op::ImageSample { .. }))
+    {
+        return Err(GraphicsRefError::Texture);
+    }
     let vertex_count = scene.positions.len();
     let end = scene
         .start_index
@@ -510,7 +811,7 @@ pub fn render_translated(
             &vertex_program,
             scene.positions[index],
             scene.attributes[index],
-            scene.constant_buffers,
+            scene.vertex_constant_buffers,
         )?;
         if output.position[3] != 1.0
             || output.position.iter().any(|value| !value.is_finite())
@@ -521,8 +822,43 @@ pub fn render_translated(
         vertices.push(output);
     }
 
-    let mut color = vec![scene.clear_color; width * height];
-    let mut stored_depth = scene.depth.map(|depth| vec![depth.clear; width * height]);
+    let pixels = width * height;
+    let mut colors = scene
+        .colors
+        .iter()
+        .map(|target| target.initial.initialize(pixels))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut stored_depth = scene
+        .depth
+        .map(|target| target.initial.initialize(pixels))
+        .transpose()?;
+    if stored_depth
+        .as_ref()
+        .is_some_and(|values| values.iter().any(|z| !(0.0..=1.0).contains(z)))
+    {
+        return Err(GraphicsRefError::Depth);
+    }
+    let mut stored_stencil = scene
+        .stencil
+        .map(|target| target.initial.initialize(pixels))
+        .transpose()?;
+    let interpolation_mask =
+        pixel_program
+            .iter()
+            .fold(0_u16, |mask, instruction| match instruction.op {
+                Op::GraphicsInterpolate { attribute, .. } if attribute < 8 => {
+                    mask | (1 << attribute)
+                }
+                _ => mask,
+            });
+    if vertices
+        .iter()
+        .any(|vertex| vertex.parameters_mask & interpolation_mask != interpolation_mask)
+    {
+        return Err(GraphicsRefError::MissingExport(
+            "interpolated vertex parameter",
+        ));
+    }
     for first_index in (scene.start_index..end).step_by(3) {
         let mut triangle = Vec::with_capacity(3);
         for position in first_index..first_index + 3 {
@@ -554,8 +890,15 @@ pub fn render_translated(
         if area == 0.0 {
             continue;
         }
-        for y in 0..height {
-            for x in 0..width {
+        let stencil_face = scene.stencil.map(|stencil| {
+            if (area > 0.0) != scene.front_counter_clockwise {
+                stencil.front
+            } else {
+                stencil.back
+            }
+        });
+        for y in scissor.top..scissor.bottom {
+            for x in scissor.left..scissor.right {
                 let centre = [x as f64 + 0.5, y as f64 + 0.5, 0.0];
                 let weights = [
                     edge(screen[1], screen[2], centre),
@@ -592,47 +935,75 @@ pub fn render_translated(
                     }
                 }
                 let slot = y * width + x;
-                if let Some(depth) = scene.depth {
-                    let stored = stored_depth
-                        .as_mut()
-                        .expect("depth vector exists with state");
-                    if !depth.compare.passes(depth_value, stored[slot]) {
-                        continue;
-                    }
-                }
-                let (fragment, exported_depth) = execute_pixel(
+                let fragment = execute_pixel(
                     &pixel_program,
                     &PixelContext {
                         attributes: &attributes,
                         texture: scene.texture,
                     },
-                    scene.constant_buffers,
+                    scene.pixel_constant_buffers,
                 )?;
-                let depth_value = exported_depth.unwrap_or(depth_value);
+                let depth_value = fragment.depth.unwrap_or(depth_value);
                 if !(0.0..=1.0).contains(&depth_value) {
                     return Err(GraphicsRefError::Depth);
                 }
-                if let Some(depth) = scene.depth {
-                    let stored = stored_depth
-                        .as_mut()
-                        .expect("depth vector exists with state");
-                    // The depth test conceptually follows interpolation and
-                    // shader depth export; test again when the shader replaced z.
-                    if exported_depth.is_some() && !depth.compare.passes(depth_value, stored[slot])
-                    {
+                let depth_passes = match (scene.depth, stored_depth.as_ref()) {
+                    (Some(depth), Some(values)) => depth.compare.passes(depth_value, values[slot]),
+                    _ => true,
+                };
+                if let (Some(stencil), Some(face), Some(values)) =
+                    (scene.stencil, stencil_face, stored_stencil.as_mut())
+                {
+                    let stencil_passes = face.compare.passes(
+                        f32::from(stencil.reference & stencil.read_mask),
+                        f32::from(values[slot] & stencil.read_mask),
+                    );
+                    let operation = if !stencil_passes {
+                        face.fail
+                    } else if !depth_passes {
+                        face.depth_fail
+                    } else {
+                        face.pass
+                    };
+                    values[slot] =
+                        operation.apply(values[slot], stencil.reference, stencil.write_mask);
+                    if !stencil_passes {
                         continue;
                     }
-                    if depth.write {
-                        stored[slot] = depth_value;
+                }
+                if !depth_passes {
+                    continue;
+                }
+                if let (Some(depth), Some(values)) = (scene.depth, stored_depth.as_mut())
+                    && depth.write
+                {
+                    values[slot] = depth_value;
+                }
+                for (index, (target, pixels)) in scene.colors.iter().zip(&mut colors).enumerate() {
+                    let source = fragment.colors[index]
+                        .ok_or(GraphicsRefError::MissingExport("bound MRT"))?;
+                    if source.iter().any(|value| !value.is_finite()) {
+                        return unsupported("non-finite fragment color");
+                    }
+                    let destination = pixels[slot];
+                    for (channel, write) in target.mask.iter().enumerate() {
+                        if *write {
+                            pixels[slot][channel] = match target.blend {
+                                Some(blend) => {
+                                    blend_float_channel(blend, source, destination, channel)
+                                }
+                                None => byte_color(source[channel]),
+                            };
+                        }
                     }
                 }
-                color[slot] = fragment.map(byte_color);
             }
         }
     }
-    Ok(RefTranslatedOutput {
-        color,
+    Ok(RefTranslatedDrawOutput {
+        colors,
         depth: stored_depth,
+        stencil: stored_stencil,
     })
 }
 
@@ -671,6 +1042,420 @@ impl IndexAccess for RefIndices<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::blend::{RefBlendFactor, RefBlendOperation};
+
+    fn constant_bytes(offset: usize, values: [f32; 4]) -> [u8; 256] {
+        let mut bytes = [0; 256];
+        for (word, value) in bytes[offset..offset + 16]
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(values)
+        {
+            *word = value.to_le_bytes();
+        }
+        bytes
+    }
+
+    #[test]
+    fn stencil_operations_cover_wrapping_saturation_and_write_masks() {
+        use RefStencilOperation::*;
+        for (operation, stored, expected) in [
+            (Keep, 37, 37),
+            (Zero, 37, 0),
+            (Replace, 37, 142),
+            (IncrementClamp, 255, 255),
+            (IncrementClamp, 37, 38),
+            (DecrementClamp, 0, 0),
+            (DecrementClamp, 37, 36),
+            (Invert, 0x53, 0xac),
+            (IncrementWrap, 255, 0),
+            (DecrementWrap, 0, 255),
+            (IncrementWrap, 37, 38),
+            (DecrementWrap, 37, 36),
+        ] {
+            assert_eq!(operation.apply(stored, 142, 0xff), expected);
+        }
+        assert_eq!(Replace.apply(0xa2, 0x5c, 0x0f), 0xac);
+        assert_eq!(Invert.apply(0xa2, 0, 0xf0), 0x52);
+        assert_eq!(Zero.apply(0xa2, 0, 0), 0xa2);
+    }
+
+    #[test]
+    fn four_attachments_stage_constants_late_depth_and_scissor_survive_load() {
+        use RefBlendFactor::{One, SourceAlpha, Zero as BlendZero};
+        use RefBlendOperation::*;
+        use RefStencilOperation::*;
+        let positions = [
+            [-2.0, -2.0, 0.25, 1.0],
+            [6.0, -2.0, 0.25, 1.0],
+            [-2.0, 6.0, 0.25, 1.0],
+        ];
+        // Positive area is clockwise in framebuffer coordinates. Reverse
+        // index order to make this a front-facing triangle with default winding.
+        let indices = [0_u16, 2, 1];
+        let attributes = [[0.0; 4]; 3];
+        let vertex_bytes =
+            [0x10, 0x20, 0x30, 0x40].map(|offset| constant_bytes(offset, [0.0, 0.0, 0.125, 0.0]));
+        let pixel_bytes = [
+            constant_bytes(0, [1.0 / 256.0, 0.5, 0.75, 0.5]),
+            constant_bytes(0x10, [1.0, 0.0, 0.25, 1.0]),
+            constant_bytes(0x20, [0.75, 0.5, 0.25, 0.0]),
+            constant_bytes(0x30, [0.0, 0.25, 0.5, 0.75]),
+        ];
+        let vertex_constant_buffers: [_; 4] = std::array::from_fn(|slot| RefConstantBuffer {
+            slot: slot as u8,
+            bytes: &vertex_bytes[slot],
+        });
+        let pixel_constant_buffers: [_; 4] = std::array::from_fn(|slot| RefConstantBuffer {
+            slot: slot as u8,
+            bytes: &pixel_bytes[slot],
+        });
+        let colors = [
+            RefColorTarget {
+                initial: RefAttachment::Clear([17; 4]),
+                blend: Some(RefBlend {
+                    source_rgb: SourceAlpha,
+                    destination_rgb: BlendZero,
+                    rgb_operation: Add,
+                    source_alpha: One,
+                    destination_alpha: BlendZero,
+                    alpha_operation: Add,
+                }),
+                mask: [true, true, false, true],
+            },
+            RefColorTarget {
+                initial: RefAttachment::Clear([31; 4]),
+                blend: None,
+                mask: [true, false, true, false],
+            },
+            RefColorTarget {
+                initial: RefAttachment::Clear([32; 4]),
+                blend: Some(RefBlend {
+                    source_rgb: One,
+                    destination_rgb: One,
+                    rgb_operation: Subtract,
+                    source_alpha: BlendZero,
+                    destination_alpha: BlendZero,
+                    alpha_operation: Max,
+                }),
+                mask: [true; 4],
+            },
+            RefColorTarget {
+                initial: RefAttachment::Clear([47; 4]),
+                blend: None,
+                mask: [true; 4],
+            },
+        ];
+        let stencil = RefStencilTarget {
+            initial: RefAttachment::Clear(0xa3),
+            reference: 0x13,
+            read_mask: 0x0f,
+            write_mask: 0xf0,
+            front: RefStencilFace {
+                compare: CompareFunction::Equal,
+                fail: Zero,
+                depth_fail: Invert,
+                pass: Replace,
+            },
+            back: RefStencilFace {
+                compare: CompareFunction::Never,
+                fail: IncrementClamp,
+                depth_fail: Keep,
+                pass: Keep,
+            },
+        };
+        let depth = RefDepthTarget {
+            initial: RefAttachment::Clear(0.625),
+            compare: CompareFunction::Less,
+            write: true,
+        };
+        let scene = RefTranslatedDraw {
+            vertex_shader: include_bytes!("../../../fixtures/rdna2/x9-mrt-cbv-vs.bin"),
+            pixel_shader: include_bytes!("../../../fixtures/rdna2/x9-mrt4-depth-ps.bin"),
+            extent: [4, 2],
+            positions: &positions,
+            attributes: &attributes,
+            indices: RefIndices::U16(&indices),
+            start_index: 0,
+            index_count: 3,
+            base_vertex: 0,
+            texture: None,
+            vertex_constant_buffers: &vertex_constant_buffers,
+            pixel_constant_buffers: &pixel_constant_buffers,
+            colors: &colors,
+            depth: Some(depth),
+            stencil: Some(stencil),
+            scissor: Some(RefScissor {
+                left: 1,
+                top: 0,
+                right: 3,
+                bottom: 2,
+            }),
+            front_counter_clockwise: false,
+        };
+        let output = render_translated_draw(&scene).expect("four independent MRTs");
+        // Raster z=.75 would fail against .625, but MRTZ=.5 must pass.
+        // MRT0 R=(1/256)*.5 * 255 = .498..., rounds to 0, whereas
+        // premature source quantization would round it up. MRT2 subtracts
+        // 32/255 from each float RGB; its alpha max ignores factors.
+        let expected = [
+            [0, 64, 17, 128],
+            [255, 31, 64, 31],
+            [159, 96, 32, 32],
+            [0, 64, 128, 191],
+        ];
+        for pixel in 0..8 {
+            let covered = matches!(pixel % 4, 1 | 2);
+            for target in 0..4 {
+                assert_eq!(
+                    output.colors[target][pixel],
+                    if covered {
+                        expected[target]
+                    } else {
+                        [[17; 4], [31; 4], [32; 4], [47; 4]][target]
+                    }
+                );
+            }
+            assert_eq!(
+                output.depth.as_ref().unwrap()[pixel],
+                if covered { 0.5 } else { 0.625 }
+            );
+            assert_eq!(
+                output.stencil.as_ref().unwrap()[pixel],
+                if covered { 0x13 } else { 0xa3 }
+            );
+        }
+        // Make every vertex CBV observable independently of MRTZ. With clip
+        // x shifted by 19/64, the left edge is x=-45/64 and the
+        // diagonal is x=19/64-y. Pixel centers at x=-3/4,-1/4,1/4,3/4
+        // and y=1/2,-1/2 therefore cover exactly these four locations.
+        // Omitting any slot leaves at most 15/64 shift, changing both rows.
+        let shifted_positions = [
+            [-1.0, -1.0, 0.25, 1.0],
+            [1.0, -1.0, 0.25, 1.0],
+            [-1.0, 1.0, 0.25, 1.0],
+        ];
+        let shifts = [0.0625, 0.0703125, 0.078125, 0.0859375];
+        let offsets = [0x10, 0x20, 0x30, 0x40];
+        let shifted_bytes: [_; 4] = std::array::from_fn(|slot| {
+            constant_bytes(offsets[slot], [shifts[slot], 0.0, 0.0, 0.0])
+        });
+        let shifted_bindings: [_; 4] = std::array::from_fn(|slot| RefConstantBuffer {
+            slot: slot as u8,
+            bytes: &shifted_bytes[slot],
+        });
+        let shifted_scene = RefTranslatedDraw {
+            positions: &shifted_positions,
+            vertex_constant_buffers: &shifted_bindings,
+            depth: Some(RefDepthTarget {
+                compare: CompareFunction::Always,
+                ..depth
+            }),
+            stencil: None,
+            scissor: None,
+            ..scene
+        };
+        let check_coverage = |output: RefTranslatedDrawOutput, covered: [bool; 8]| {
+            for (pixel, covered) in covered.into_iter().enumerate() {
+                for (target, source) in expected.into_iter().enumerate() {
+                    assert_eq!(
+                        output.colors[target][pixel],
+                        if covered {
+                            source
+                        } else {
+                            [[17; 4], [31; 4], [32; 4], [47; 4]][target]
+                        }
+                    );
+                }
+                assert_eq!(
+                    output.depth.as_ref().unwrap()[pixel],
+                    if covered { 0.5 } else { 0.625 }
+                );
+            }
+        };
+        check_coverage(
+            render_translated_draw(&shifted_scene).unwrap(),
+            [false, true, false, false, false, true, true, true],
+        );
+        let zero = [0; 256];
+        for slot in 0..4 {
+            let mut omitted = shifted_bindings;
+            omitted[slot].bytes = &zero;
+            check_coverage(
+                render_translated_draw(&RefTranslatedDraw {
+                    vertex_constant_buffers: &omitted,
+                    ..shifted_scene
+                })
+                .unwrap(),
+                [true, false, false, false, true, true, true, false],
+            );
+        }
+
+        let loaded_colors = std::array::from_fn::<_, 4, _>(|index| RefColorTarget {
+            initial: RefAttachment::Load(&output.colors[index]),
+            ..colors[index]
+        });
+        let loaded_depth = RefDepthTarget {
+            initial: RefAttachment::Load(output.depth.as_ref().unwrap()),
+            ..depth
+        };
+        let loaded_stencil = RefStencilTarget {
+            initial: RefAttachment::Load(output.stencil.as_ref().unwrap()),
+            ..stencil
+        };
+        let second = render_translated_draw(&RefTranslatedDraw {
+            colors: &loaded_colors,
+            depth: Some(loaded_depth),
+            stencil: Some(loaded_stencil),
+            ..scene
+        })
+        .unwrap();
+        // Same MRTZ now fails Less against .5. No color/depth change, only
+        // inversion of the upper nibble on depth failure.
+        assert_eq!(second.colors, output.colors);
+        assert_eq!(second.depth, output.depth);
+        assert_eq!(
+            second.stencil,
+            Some(vec![0xa3, 0xe3, 0xe3, 0xa3, 0xa3, 0xe3, 0xe3, 0xa3])
+        );
+        let back = render_translated_draw(&RefTranslatedDraw {
+            colors: &loaded_colors,
+            depth: Some(loaded_depth),
+            stencil: Some(RefStencilTarget {
+                write_mask: 0xff,
+                ..loaded_stencil
+            }),
+            front_counter_clockwise: true,
+            ..scene
+        })
+        .unwrap();
+        assert_eq!(back.colors, output.colors);
+        assert_eq!(back.depth, output.depth);
+        assert_eq!(
+            back.stencil,
+            Some(vec![0xa3, 0x14, 0x14, 0xa3, 0xa3, 0x14, 0x14, 0xa3])
+        );
+
+        let empty = render_translated_draw(&RefTranslatedDraw {
+            colors: &loaded_colors,
+            depth: Some(loaded_depth),
+            stencil: Some(loaded_stencil),
+            scissor: Some(RefScissor {
+                left: 2,
+                top: 0,
+                right: 2,
+                bottom: 2,
+            }),
+            ..scene
+        })
+        .unwrap();
+        assert_eq!(empty, output);
+        let empty_clear = render_translated_draw(&RefTranslatedDraw {
+            scissor: Some(RefScissor {
+                left: 0,
+                top: 2,
+                right: 4,
+                bottom: 2,
+            }),
+            ..scene
+        })
+        .unwrap();
+        assert_eq!(
+            empty_clear.colors,
+            vec![
+                vec![[17; 4]; 8],
+                vec![[31; 4]; 8],
+                vec![[32; 4]; 8],
+                vec![[47; 4]; 8]
+            ]
+        );
+        assert_eq!(empty_clear.depth, Some(vec![0.625; 8]));
+        assert_eq!(empty_clear.stencil, Some(vec![0xa3; 8]));
+
+        let oversized = [0; 512];
+        let too_long = [
+            RefConstantBuffer {
+                slot: 0,
+                bytes: &oversized,
+            },
+            vertex_constant_buffers[1],
+            vertex_constant_buffers[2],
+            vertex_constant_buffers[3],
+        ];
+        assert_eq!(
+            render_translated_draw(&RefTranslatedDraw {
+                vertex_constant_buffers: &too_long,
+                ..scene
+            }),
+            Err(GraphicsRefError::ConstantBuffer)
+        );
+
+        assert_eq!(
+            render_translated_draw(&RefTranslatedDraw {
+                vertex_shader: include_bytes!("../../../fixtures/rdna2/x9-constant-vs.bin"),
+                ..scene
+            }),
+            Err(GraphicsRefError::ConstantBuffer)
+        );
+
+        assert_eq!(
+            render_translated_draw(&RefTranslatedDraw {
+                colors: &colors[..3],
+                ..scene
+            }),
+            Err(GraphicsRefError::Attachment)
+        );
+        assert_eq!(
+            render_translated_draw(&RefTranslatedDraw {
+                depth: None,
+                ..scene
+            }),
+            Err(GraphicsRefError::Depth)
+        );
+        assert_eq!(
+            render_translated_draw(&RefTranslatedDraw {
+                vertex_constant_buffers: &vertex_constant_buffers[..3],
+                ..scene
+            }),
+            Err(GraphicsRefError::ConstantBuffer)
+        );
+        assert_eq!(
+            render_translated_draw(&RefTranslatedDraw {
+                pixel_constant_buffers: &pixel_constant_buffers[..3],
+                ..scene
+            }),
+            Err(GraphicsRefError::ConstantBuffer)
+        );
+        assert_eq!(
+            render_translated_draw(&RefTranslatedDraw {
+                colors: &[
+                    RefColorTarget {
+                        initial: RefAttachment::Load(&[]),
+                        ..colors[0]
+                    },
+                    colors[1],
+                    colors[2],
+                    colors[3]
+                ],
+                ..scene
+            }),
+            Err(GraphicsRefError::Attachment)
+        );
+        assert_eq!(
+            render_translated_draw(&RefTranslatedDraw {
+                scissor: Some(RefScissor {
+                    left: 0,
+                    top: 0,
+                    right: 5,
+                    bottom: 2
+                }),
+                ..scene
+            }),
+            Err(GraphicsRefError::Scissor)
+        );
+    }
 
     #[test]
     fn translated_mvp_texture_depth_scene_matches_analytic_pixels_at_512() {

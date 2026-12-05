@@ -269,6 +269,8 @@ kernel objects, WinHTTP objects, Winsock sockets and task-queue handles,
 which `ServicesState::open_handle_count` counts together. Synthetic children
 retain their existing shared kernel object-table policy. Files stay on the
 synthetic `C:` drive and the main image remains available for inspection.
+Changes still cached on a mounted [package drive](#guest-package-drive) are
+written to its overlay when those handles close.
 Completed Win32 process shutdown releases runtime-loaded images and their TLS
 storage as described below. The Win32 process services do not run `atexit`
 functions. `ServicesState::exit_status` reports the committed status. After an
@@ -615,7 +617,16 @@ exception code, leaves `exit_status`
 uncommitted and can retain handles and runtime ownership. CRT shutdown inside
 detach can close the handles and commit the reserved status without completing
 the runtime DLL cleanup. Static package and CRT shutdown remain separate.
-Stock delay-load helper compatibility remains unverified;
+Stock delay-load helper compatibility is partially verified. The Windows
+resolver exports are implemented (see "Delay-load resolution" below), and
+Xenora binds `DelayLoadFailureHook` from
+`api-ms-win-core-delayload-l1-1-0.dll`, `api-ms-win-core-delayload-l1-1-1.dll`,
+`kernel32.dll` and `kernelbase.dll`, and raises the documented `VcppException`
+when it is called. An original image linked with `/delayload` now starts, a
+guest `__except` filter receives and validates the documented code and
+`DelayLoadInfo`, and an unhandled raise ends the process with `0xC06D007E`.
+The MSVC `__delayLoadHelper2` from `delayimp.lib` itself has not been run; the
+fixture links its own helper with the documented calling convention.
 `DONT_RESOLVE_DLL_REFERENCES` remains unsupported. `prepare_runtime_load` remains the crate-internal
 non-executing preparation seam the service builds on. It takes logical roots, collects
 their in-package transitive dependencies, including circular components. It uses the existing layout planner with caller-supplied
@@ -643,6 +654,107 @@ embedded logical module name: one omits the function export and one refuses
 LLVM toolchain. No initializer execution, registry publication, reference
 counting, unloading or end-to-end dynamic loading is implied.
 
+### Delay-load resolution (#2871)
+
+`kernel32.dll` exports `ResolveDelayLoadedAPI` and `ResolveDelayLoadsFromDll`,
+also reachable through `kernelbase.dll` and
+`api-ms-win-core-delayload-l1-1-1.dll`. Microsoft's API-set data lists both as
+exports of the l1-1-1 set; the `api-ms-win-core-delayload-l1-1-0.dll` contract
+lists `DelayLoadFailureHook` and neither resolve function, so Xenora does not
+register the resolve functions there. The resolver reads the importing image's
+mapped headers back from guest memory, accepts only descriptors inside the
+declared delay-load directory with the documented `RvaBased` attribute, and
+binds only thunks that fall on an eight-byte slot of the descriptor's delayed
+import address table and have a nonzero name-table entry.
+
+`ResolveDelayLoadedAPI` reads its fifth argument (`ThunkAddress`) and the
+reserved sixth (`Flags`) from the caller's Win64 stack slots, as the documented
+six-argument signature requires; a nonzero `Flags` answers null with
+`ERROR_INVALID_PARAMETER`. Resolution follows the same path as
+`GetProcAddress`: host services and their API-set aliases produce service
+trampolines, including a registered service DLL that has no image handle
+(`xaudio2_9.dll` and `advapi32.dll`, for example, resolve to the same
+trampoline a static import would use; such a DLL has no `GetModuleHandle`
+image handle); loaded guest modules resolve directly;
+guest forwarders are followed, including one that names a handle-less host
+service DLL; and an unloaded module named by the closed-world provisioned
+store is loaded through the `LoadLibrary` sequence (mapping, relocation,
+import binding, static TLS preparation, TLS callbacks, `DllMain`) before the
+first export lookup. The resolved address is written into the
+delayed import address table slot and returned.
+
+A load or procedure failure records the loader error it observed
+(`ERROR_MOD_NOT_FOUND`, `ERROR_DLL_INIT_FAILED`, `ERROR_NOT_SUPPORTED` or
+`ERROR_PROC_NOT_FOUND`), then calls the caller's DLL failure hook with the
+documented `dliFailLoadLib` or `dliFailGetProc` notification and a 72-byte
+`DELAYLOAD_INFO` allocated from the guest process heap: size, descriptor,
+thunk address, target DLL name, name-or-ordinal descriptor, module base and
+last error. A hook that returns a module handle continues resolution; a hook
+that returns zero, or an invocation without a hook, falls through to the
+caller's system failure routine with the DLL name and procedure name. When
+neither hook answers, the resolver returns zero and leaves the slot unchanged.
+The resolver itself never raises: the documented helper raises through
+`DelayLoadFailureHook`, which Xenora exports separately. A caller may pass that
+export as the system failure hook, as the Microsoft helper does; the raise then
+starts inside the resolver's service callback and unwinds to the guest scope
+that called the delay-loaded procedure. The raise uses flags zero; the public pages do not
+state the Microsoft helper's own flags, so this is Xenora's choice rather than
+a documented parity claim. A filter that answers `EXCEPTION_CONTINUE_EXECUTION`
+therefore resumes at the callback sentinel and is not a supported continuation;
+the documented uses answer `EXCEPTION_EXECUTE_HANDLER` or continue the search.
+A host-service data cell is refused rather than bound to its cell provider; a
+guest image's data export is not distinguished from code and would be bound to
+its address.
+
+`DelayLoadFailureHook` is registered for `kernel32.dll` and aliased from
+`kernelbase.dll`, `api-ms-win-core-delayload-l1-1-0.dll` and
+`api-ms-win-core-delayload-l1-1-1.dll`. Microsoft's export list also names
+the OneCore `mincoredload.dll` and `minkernelbase.dll`, which Xenora does not
+register for any API. The hook never returns: it raises
+`VcppException(ERROR_SEVERITY_ERROR, ERROR_MOD_NOT_FOUND)` (`0xC06D007E`) with
+a 72-byte `DelayLoadInfo` in `ExceptionInformation[0]`. The record's DLL and
+procedure names are the two arguments the hook received, `fImportByName` is
+true and the last error is `ERROR_MOD_NOT_FOUND`; the descriptor, thunk,
+module base and resolved procedure are zero because the documented hook
+signature carries none of them. The record occupies the exception record's
+unused parameter slots, so it stays valid for the whole handler search and
+unwind and needs no guest allocation. Xenora does not distinguish a failed
+`GetProcAddress` here: Microsoft assigns `ERROR_PROC_NOT_FOUND` to the helper,
+and a by-ordinal thunk's ordinal travels through the same procedure-name
+argument.
+
+`ResolveDelayLoadsFromDll` resolves every delayed import the parent image lists
+for one DLL. It answers `STATUS_SUCCESS`, `STATUS_DLL_NOT_FOUND` when no
+descriptor names the DLL or the module cannot be loaded, and
+`STATUS_PROCEDURE_NOT_FOUND` when a listed export is missing, and
+`STATUS_DLL_INIT_FAILED` when a loaded initializer refuses. A batch whose
+export lookup fails leaves every slot unchanged; a guest write fault stops at
+the faulting slot after the earlier slots were written. The reserved `Flags`
+argument must be zero (`STATUS_INVALID_PARAMETER` otherwise).
+
+Local evidence: `cargo test -p xenora-loader` drives both exports against the
+original `fixtures/pe/delay-imports.exe` image for a named host service, a
+host service DLL outside `kernel32`, an API-set alias, a `GetProcAddress`
+forwarder to a handle-less host service DLL (the shared resolution path), the
+generated six-argument adapter with stack arguments 5 and 6, two-entry
+batches, both failure notifications, the system routine, a hook-supplied
+module, an ordinal failure, a fresh load of the compiler-linked
+`fixtures/pe/delay-runtime/xenora_delay.dll` driven through its initializer
+callback, a batch fresh load, a refusing initializer reported as a load
+failure for both entries, a batch with a missing export and no partial writes,
+a malformed short optional header, malformed parameters, and the documented
+export placement. `crates/cli/tests/delay_failure_hook.rs` runs the original
+`fixtures/pe/delay-failure-hook` images through the CLI: the caught variant
+checks the exception code, its single information slot and every
+`DelayLoadInfo` field in a guest `__except` filter, and the unhandled variant
+ends the guest with `0xC06D007E`. Not covered: the
+stock MSVC `__delayLoadHelper2` path end to end, guest execution of the newly
+loaded image's initializer by this resolver (the unit tests answer the
+callback directly; the CLI delay-runtime fixture executes the same provider's
+`DllMain` through `LoadLibraryA`), the notify notifications the image's own
+helper raises around the call, unloading a delay-loaded DLL, and any Windows
+or Xbox comparison. Independent acceptance is pending.
+
 `xenora probe --mode static` inventories ordinary and delay-loaded PE imports
 without guest execution. Without `--report` it writes to `diagnostics/probe`,
 where `xenora imports sync` also looks. `missing_imports.csv` lists unresolved ordinary keys
@@ -661,9 +773,11 @@ the full inventory.
 Delay-loaded imports come from the PE32+ delay-load directory, data directory
 13 in Microsoft's PE format. The probe reports each one with its DLL, symbol or
 ordinal, and slot in the delay import address table, after the ordinary rows.
-Binding does not resolve them: the PE format leaves that to a delay-load helper
-inside the image. The totals above and `missing_imports.csv` therefore cover
-ordinary imports only, and the JSON report counts delayed slots and DLLs in
+Static inspection does not resolve them: the PE format leaves that to a
+delay-load helper, and the probe stays read-only even though the runtime now
+supplies the Windows resolver exports. The totals above and
+`missing_imports.csv` therefore cover ordinary imports only, and the JSON
+report counts delayed slots and DLLs in
 `delayed_imports` and `delayed_imported_dlls_count`. `xenora imports sync`
 leaves delayed rows out of its backlog for the same reason.
 
@@ -1329,6 +1443,14 @@ exception code in EAX. The scope-table layout is derived from compiled
 programs, not from a public specification; `docs/research/exception-handling.md`
 records it.
 
+An exception raised while a host service runs guest code in a callback frame
+can leave that callback. When the walk reaches the callback's return sentinel
+it continues at the service call's return address, with the stack the call
+returns to and the nonvolatile registers the call preserves; the service is
+never resumed, and a handler installed below the boundary prunes the callback
+frame. This is the path `ResolveDelayLoadedAPI`'s system failure hook takes to
+a guest `__except` scope, and `fixtures/pe/delay-failure-hook` exercises it.
+
 A fault raised by a guest instruction becomes an exception the guest can
 catch when the process has an exception directory:
 
@@ -1375,6 +1497,19 @@ synthetic diagnostic and is not Windows-compatible. Unwind codes, frame-pointer
 chains, chained unwind data and host stacks are not interpreted. A null hash
 pointer suppresses the hash, and an unwritable output address faults before any
 pointer is stored.
+
+### Guest DbgHelp diagnostics
+
+The standard service registry provides partial `dbghelp.dll` exports for
+current-process symbol sessions, PE module metadata, reentrant enumeration,
+ANSI/wide named export lookups and MSVC demangling. `StackWalk64` and
+`SymFunctionTableAccess64` use the existing registered AMD64 PE exception
+metadata and checked guest stack reads. `MiniDumpWriteDump` serializes a
+bounded current-thread `MiniDumpNormal` file into a writable synthetic VFS
+handle. The record layouts, option effects, callback restrictions, error
+boundaries and reproduction commands are described in
+[Guest DbgHelp diagnostics](runtime/dbghelp.md). PDB/DWARF, host inspection,
+Windows comparison and Xbox execution remain outside the supported scope.
 
 ### CRT strings and byte memory
 
@@ -1890,11 +2025,12 @@ fills the gap with zero bytes. A text-mode seek to any offset is allowed,
 where Microsoft guarantees only offsets `ftell` returned. Positions of the
 standard streams are not modelled and stop the guest. `remove` deletes a
 file: `ENOENT` when it is missing or the name is rejected, `EACCES` for a
-directory. `rename` moves a file's bytes to a new name: `ENOENT` when the old
-name holds nothing, `EACCES` when the new name exists or its directory does
-not, `EINVAL` for a null or rejected name; renaming a directory is not
-modelled and stops the guest. Neither is stopped by an open stream, whose
-later operations fail with `EBADF`. `fseek`, `ftell` and `rewind` remain
+directory or a file a kernel handle holds. `rename` moves a file's bytes to a
+new name: `ENOENT` when the old name holds nothing, `EACCES` when a kernel
+handle holds the old name or the new name exists or its directory does not,
+`EINVAL` for a null or rejected name; renaming a directory is not modelled and
+stops the guest. Neither is stopped by an open stream, whose later operations
+fail with `EBADF`. `fseek`, `ftell` and `rewind` remain
 unprovided here; #312 holds them. `remove` is `implemented`, the other five
 `partial`.
 
@@ -2203,6 +2339,14 @@ directory names, ASCII case folding, synchronous I/O, per-open file positions, a
 read/write sharing. SetFilePointerEx supports seeking from the beginning,
 current position, and end. SetEndOfFile truncates or zero-extends writable
 files at the current position. Seeks alone do not change file length.
+SetFilePointer without a high pointer takes a signed 32-bit distance and fails
+with `ERROR_INVALID_PARAMETER` when the new position does not fit in 32 bits.
+A directory handle, the `NUL` device and a link opened as itself have no
+content: size queries and end-relative seeks answer zero, SetEndOfFile refuses
+them and a link refuses transfers. A handle whose file a temporary C runtime
+stream or descriptor removed fails content operations with
+`ERROR_FILE_NOT_FOUND`. These refusal codes are Xenora's choices, not compared
+with Windows.
 Paths cannot access host files. The drive supports
 256 files and 16 MiB of data, with a 1 MiB limit per transfer.
 CreateDirectoryW and RemoveDirectoryW manage up to 256 directories. Parents
@@ -2314,14 +2458,54 @@ one-time initialization that another thread has pending.
   Headers and entries must be 16-byte aligned. Updates are atomic with
   respect to other services. They are not atomic with respect to guest
   instructions that modify the header directly on another host thread.
-- TLS provides the documented 1,088 indexes. FLS provides the 128
-  `FLS_MAXIMUM_AVAILABLE` slots defined in the MinGW-w64 headers. Values are
-  per guest thread, new indexes read as zero everywhere, and successful
-  `TlsGetValue` calls clear the last error; `TlsGetValue2` leaves it unchanged.
-  Values live in the runtime, not in the TEB
-  `TlsSlots` array, so guest code that reads the TEB directly does not see
-  them. `FlsFree` releases the slot, then calls its cleanup callback on the
-  calling thread for each thread's nonnull value, in TEB order.
+- TLS provides the documented 1,088 indexes and remains thread-local. FLS
+  provides the 128 `FLS_MAXIMUM_AVAILABLE` slots defined in the MinGW-w64
+  headers. New indexes read as zero everywhere, and successful `TlsGetValue`
+  calls clear the last error; `TlsGetValue2` leaves it unchanged. Values live
+  in the runtime, not in the TEB `TlsSlots` array, so guest code that reads
+  the TEB directly does not see them. On a thread that has not converted to a
+  fiber, FLS values keep the existing thread owner key; after conversion they
+  are isolated per fiber. `FlsFree` releases the slot, then calls its cleanup
+  callback on the calling thread for each fiber or unconverted thread's
+  nonnull value, in owner-key order.
+
+### Win32 fibers
+
+`ConvertThreadToFiber`, `ConvertThreadToFiberEx`, `CreateFiber`,
+`CreateFiberEx`, `SwitchToFiber`, `DeleteFiber`, `ConvertFiberToThread` and
+`IsThreadAFiber` implement a bounded user-mode fiber subset. At most 128
+fiber objects exist in one guest process. Created fiber stacks are committed
+whole, capped at 8 MiB and bracketed by inaccessible guard pages; the commit
+size is validated but incremental stack growth is not modelled. `CreateFiber`
+requires the calling thread to be converted first and reports
+`ERROR_NOT_FIBER` otherwise. Repeating thread conversion reports
+`ERROR_ALREADY_FIBER`; converting back when the current thread is not a fiber
+reports `ERROR_NOT_FIBER`.
+
+`SwitchToFiber` saves the suspended fiber at the documented service-return
+continuation and restores the target in both the ARM64 DBT and the x86-64
+interpreter. It preserves the Win64 nonvolatile integer registers and flags;
+when `FIBER_FLAG_FLOAT_SWITCH` is set for a fiber it also preserves that
+fiber's XMM6-XMM15, MXCSR and x87 state. Without the flag the floating-point
+state deliberately remains the thread's current state, matching the documented
+corruption hazard rather than inventing isolation. Fibers may be resumed by a
+different guest thread; the runtime retargets the thread's TEB while keeping
+the fiber context. `NT_TIB.StackBase`, `StackLimit` and `FiberData` (`teb +
+0x08/0x10/0x20`) are updated on every conversion and switch, so
+`GetCurrentThreadStackLimits`, the `GetCurrentFiber`/`GetFiberData` macros and
+SEH stack walking observe the active fiber. Those two macros are header
+macros, not extra exported kernel32 services; the witness reads the public
+`gs:0x20` layout directly.
+
+Deleting an inactive fiber releases its stack and runs nonnull FLS callbacks
+for that fiber through the guest callback machinery. `ConvertFiberToThread`
+does the same for the converted thread fiber. Deleting the currently running
+fiber enters the existing thread-exit path, as Microsoft documents; deleting a
+fiber active on another thread is refused explicitly instead of corrupting
+that thread. A fiber start routine that returns reaches a sentinel and is a
+guest ABI violation. Fiber state is process-local and no preemptive fiber
+scheduling, APC, fiber-local storage in the TEB, sparse/commit-on-demand fiber
+stack growth, Windows comparison or Xbox execution is implemented or claimed.
 
 ### System information, calendar time and sleeping
 
@@ -2499,8 +2683,18 @@ original Xenora implementations; XAPOs implemented by a guest are refused.
 The scheduled loader reads guest audio through its memory
 controller, renders 48 kHz stereo, and dispatches guest voice callbacks
 at playback boundaries. The limited WASAPI default render endpoint uses
-local COM activation and joins the same mix. The native `xenora-audio` crate
+local COM activation and joins the same mix. The default render device also
+offers loopback capture of the final mix, and a synthetic default capture
+device which never opens the host microphone supplies silence or a bounded
+signal loaded by a host harness. The native `xenora-audio` crate
 uses an opt-in CoreAudio AudioUnit and a bounded atomic pull ring.
+
+The scheduled 10 ms audio period is the only clock behind these streams. It
+consumes render queues, records capture packets, advances the `IAudioClock`
+positions and then sets the events of event-driven streams. In the host API,
+`xenora_audio` owns the hardware-free `StreamClock`, `CaptureQueue` and
+`SyntheticSource` types, and `ServicesState` exposes
+`set_wasapi_capture_signal` and `run_wasapi_period` for harnesses.
 The headless PCM capture and guest audio diagnostics remain available
 through `ServicesState`. See the [guest audio contract](runtime/xaudio2.md)
 for supported formats, guest ABI, reproducible tests and limits. Commercial
@@ -2635,10 +2829,23 @@ format.
 
 ## Native Metal ray tracing (`xenora_metal::raytracing`)
 
-A host interface for trusted callers that builds Metal acceleration structures
-over triangles and traces bounded ray batches from compute. It is not DXR or an
-Xbox layout, and no guest or loader path calls it. The CPU reference structures
-in `xenora-loader` are separate and unchanged.
+A host interface for authored triangle geometry that builds Metal acceleration
+structures and traces bounded ray batches from compute. The persistent
+`PersistentRaytracingBackend` implements the same bounded tracing contract as
+`xenora_ref::raytracing::SoftwareBackend` and backs the synthetic
+[guest triangle ray tracing ABI](runtime/guest-raytracing.md) in
+`xenora_graphics.dll`. These are Xenora layouts.
+
+Persistent BLAS and TLAS handles remain live until destroyed. A TLAS retains
+its listed BLAS objects and a rebuild replaces only the TLAS after success.
+The persistent context limits live BLAS to 64, live TLAS to 16 and aggregate
+Metal acceleration structure storage to 64 MiB. The software backend builds
+median-split AABB hierarchies at both levels and uses binary64 ray and
+triangle mathematics. Both backends reject exactly singular binary32 affine
+transforms using an error-free determinant expansion. The guest ABI requires
+finite interval endpoints. The persistent native adapter reports capability
+at installation and compiles its intersection pipeline on the first valid
+BLAS creation; the host context retains eager compile and validation.
 
 ### Capability
 
@@ -2675,7 +2882,9 @@ barycentric weights of triangle vertices 1 and 2.
 `TraceOptions` can cull front or back faces, following the Metal intersector's
 default winding, and can skip triangles that are not effectively opaque;
 otherwise every triangle is treated as opaque. No intersection functions are
-bound.
+bound. Persistent guest traces define facing in world space, including
+a winding override for negative-determinant instance transforms. The original
+host trace keeps Metal's default facing convention.
 
 Each build, compaction step and trace commits its own command buffer and waits
 for completion, so bottom-level builds have finished before a top-level build
@@ -2704,9 +2913,20 @@ instance masks, interval limits, culling and opacity options, the triangle,
 instance and ray limits, and recovery after refused requests. CPU-only tests
 cover the input contracts and hand-worked answers of the reference.
 
-Not covered: a device without ray tracing support (the refusal is tested only
-through the capability check itself), any other Apple GPU, behaviour exactly on
-a shared edge or interval limit, which side Metal calls the front, refit, motion,
+The persistent adapter adds three focused native tests with class A local
+evidence on the same Apple M1 Max, covering software/oracle trace parity
+and replacement, world-space culling of reflected instances, count and
+allocation budget refusal and recovery. The allocation test measured
+11,535,104 bytes for each 65,536-triangle BLAS and admitted five under the
+64 MiB cap; a sixth was refused, then destruction allowed a new build.
+The PE witness tests also passed under the interpreter and the ARM64 DBT
+with both backends (`CLAIM-GUEST-RAYTRACING-METAL`).
+The [guest contract](runtime/guest-raytracing.md) specifies the record layouts
+and evidence boundaries.
+
+Not covered: an actual device without ray tracing support (the refusal is tested
+through the capability check or absent adapter), any other Apple GPU, behaviour
+exactly on a shared edge or interval limit, refit, motion,
 curve or bounding-box geometry, intersection functions, ray tracing from render
 stages, performance and Xbox behaviour. Independent acceptance is pending
 (#2868).
@@ -2786,6 +3006,15 @@ more than eight varyings, MRT4-7, compressed exports, stencil/sample-mask export
 other export targets and non-centered/non-perspective interpolation remain
 unsupported.
 
+The linked compiler result reports the contiguous color attachment count,
+whether the pixel stage exports depth or samples a texture, and the exact
+required byte end for each of the four logical constant-buffer slots in each
+stage. Vertex constant slots b0–b3 map to Metal buffers 2–5 and fragment
+slots map to buffers 0–3. The merged four-slot byte extent remains available
+for callers with a common stage binding. A sampled pixel fixture explicitly
+waits for its image load before exporting. Both translated execution models
+handle that operation synchronously under the bounded fixture ABI.
+
 ## Graphics draw and blend contracts
 
 `NativeCompute::render_indexed` issues one real `drawIndexedPrimitives` call
@@ -2830,6 +3059,32 @@ depth is read back with a grid-stride compute dispatch, so depth readback is
 not limited to the older 4096-word fixture dispatch. This is a trusted-MSL
 primitive only: constant-buffer descriptors, guest command ordering and upload
 or readback rings are not yet exposed to guest code.
+
+`NativeCompute::render_translated_indexed_pass` executes one indexed draw
+through the linked shaders into one to four RGBA8 targets. Each target takes a
+clear value or an exact previous image, a color write mask, and its own RGB
+and alpha blend equations. An optional depth attachment uses `Depth32Float`.
+With stencil enabled the backend requires `Depth32Float_Stencil8` and reads
+both planes back from Metal. Stencil comparisons use the masked reference and
+stored byte, with independently selected front and back operations for stencil
+failure, depth failure and success. The eight operations are keep, zero,
+replace, saturating increment/decrement, invert and wrapping
+increment/decrement. Scissor coordinates are half-open and bounded by the
+target; an empty rectangle applies attachment loads and clears with no draw.
+The extended interface requires separate stage constant bindings with exactly
+the compiler's byte extents rounded up to 256-byte boundaries. It supports
+one indexed triangle-list draw per call, and callers may feed the exact
+returned attachment images into the next call.
+
+`xenora_ref::graphics::render_translated_draw` implements the independent CPU
+reference with the same attachment and scissor contract. Pixel depth exports
+are tested against the loaded depth before writes. The reference preserves
+its bounded geometry rules, including clip W equal to one and rejection of
+covered pixel centers exactly on a triangle edge. The native adapter uses the
+shared typed draw inputs and reads its outputs directly from Metal. Both
+renderers have exact known-answer tests for the four color targets, combined
+depth and stencil, and independent stage bindings. This evidence is local to
+Apple M1 Max (class A, `CLAIM-TRANSLATED-ATTACHMENT-METAL`).
 
 These passes are checked on the GPU with Metal validation against expectations
 derived independently from the public semantics; synthetic fixtures only.
@@ -3324,9 +3579,19 @@ that every backend performs every check in the same place.
   executable ABI still resolves pixel-stage `t0` and `s0`. A bounded
   translated-RDNA2 pipeline path additionally exposes one direct root `b0`
   constant-buffer view and one `D32_FLOAT` depth target for one complete
-  indexed draw per command list, executed in one pass; unordered-access views,
-  render-target views, stencil views, upload heaps and readback heaps are not
-  exposed.
+  indexed draw in the legacy single-target ABI, with successive indexed draws
+  preserving attachment contents on the reference and extended Metal backend.
+  The extended synthetic translated attachment ABI accepts a fixed 192-byte pipeline descriptor,
+  one through four distinct RGBA8 targets, optional D32_FLOAT/S8, per-target
+  blend and write masks, separate vertex and pixel b0–b3 buffers and scissor.
+  Indexed draws retain attachment contents in API order, with explicit
+  per-attachment clear or load actions consumed after each successful draw.
+  Stage-slot bindings survive pipeline changes and are invalidated on root
+  signature changes. Combined depth/stencil readback is
+  tightly packed depth words followed by stencil bytes. See the
+  [guest attachment ABI](runtime/guest-graphics.md#translated-attachment-abi)
+  for the wire layout. Arbitrary root descriptors, unordered-access views,
+  render-target views, upload heaps and readback heaps are outside this ABI.
 - At most 16 timeline fences are live in one graphics context and eight
   distinct fences may be pending on one queue. A host wait is bounded to one
   second and reports a timeout with the completed value when the target is not
@@ -3611,8 +3876,9 @@ addresses are not modelled. `UnmapViewOfFile` releases the view.
 The independent `xenora-streaming` crate accepts the original `XSTRM01` synthetic
 chunk archive format, with stored bytes, zlib, raw DEFLATE and raw LZ4. CPU
 decoding validates exact framing and lengths before returning an owned output
-of at most 64 MiB. `AssetFile` retains an explicitly opened regular file and
-supports positioned reads of at most 128 MiB within its captured size. An
+of at most 64 MiB. `AssetFile` retains an explicitly opened regular file or an immutable
+caller-supplied snapshot and supports positioned reads of at most 128 MiB
+within its captured size. An
 `ArchiveQueueFactory` owns up to sixteen queues with up to 256 entries apiece
 and a shared 128 MiB pending encoded-byte budget. The caller stages requests,
 submits batches and processes one completion at a time, in priority order and
@@ -3631,9 +3897,18 @@ synchronous compute dispatch, with 16 MiB aggregate input and output budgets,
 zero-copy shared input/output allocations, logical in-flight cancellation and
 per-request error isolation. It supports stored bytes, zlib, raw DEFLATE and
 raw LZ4 blocks; LZ4 frames remain CPU-only. The model is caller-driven and
-deterministic, has no COM or guest registration, no GPU-private or texture
-destination and no authentic Xbox `IDStorage*X` ABI. Its exact boundary and
-unsupported contracts are documented in
+deterministic and has no GPU-private or texture destination and no authentic
+Xbox `IDStorage*X` ABI. A separate guest adapter exposes the public
+`dstorage.dll`/`dstoragecore.dll` memory-destination COM subset over this model:
+factory, memory/file queues, status arrays, guest events, cancellation, error
+records and synthetic-VFS file opening. Its objects are assembled from private
+dispatch trampolines, completion is synchronous at `Submit`, and file paths
+never leave the synthetic guest drive. The public header has no
+`IDStorageFactory::CreateErrorEvent`; the error event is per queue. ZLIB and raw
+LZ4 are exposed only through Xenora's application-defined custom-format slots,
+not as Windows built-ins. GPU/texture destinations, GDeflate/Zstandard,
+`EnqueueSignal` fences and the Xbox `IDStorage*X` ABI remain refused or
+unsupported. Exact layouts, bounds and evidence are documented in
 [DirectStorage-style host streaming](runtime/directstorage.md).
 
 The crate also decodes the public tiled GDeflate container on the CPU. The original scalar implementation validates the container and tile table, independent 64 KiB pages, 32-lane packet scheduling, stored/static/dynamic Huffman blocks and DEFLATE64 length and distance extensions. Input is limited to 128 MiB and output to 64 MiB. Test vectors are independently authored plaintext compressed out-of-tree by the public Microsoft/NVIDIA reference compressor. Focused negative stress covers exhaustive short prefixes, deterministic byte corruption and 10,000 repeated decode cycles. This is not guest registration, GPU decompression, an authentic Xbox ABI or commercial-title compatibility; GDeflate integration with the DirectStorage host queue remains a separate task.
@@ -3747,19 +4022,42 @@ Tests include deterministic adversarial path inputs and 10,000-cycle open/close
 churn.
 
 A `UserOverlayVfs` adds one isolated writable user overlay above the same mount
-table. The overlay is a complete shadow tree resolved per complete path before
+table. Its root must be disjoint from every package root. The overlay is a complete shadow tree resolved per complete path before
 the package fallback; writes are confined to the overlay through a synchronized
 temporary file and an atomic rename, keep one overlay entry per virtual path
 across letter case, and are bounded by the 64 MiB file, 4096-file and 256 MiB
 total overlay budgets. Deletes shadow both layers with whiteout markers until a
-new write lifts them. Marker and temporary namespace names are refused as
-virtual components, and symlinks are rejected at construction and on use.
+new write lifts them; deleting a file only the overlay holds leaves no marker.
+Marker and temporary namespace names are refused as virtual components in any
+letter case, and symlinks are rejected at construction and on use.
 
-This is not guest Win32 file-service registration, writable guest storage,
-package compression/encryption, or an authentic Xbox package format. Unicode
-lowercase matching is a documented host approximation rather than exact NTFS
-case-mapping evidence. See `docs/runtime/package-vfs.md`; run the suite with
-`cargo test --locked -p xenora-package-vfs`.
+This is not package compression/encryption or an authentic Xbox package format.
+Unicode lowercase matching is a documented host approximation rather than exact
+NTFS case-mapping evidence. See `docs/runtime/package-vfs.md`; run the suite
+with `cargo test --locked -p xenora-package-vfs`.
+
+### Guest package drive
+
+`ServicesState::mount_package_drive(&PackageDriveConfig)` mounts one package
+directory, and optionally one overlay directory, on the guest drive `P:`
+(`PACKAGE_DRIVE`) before the guest runs. It returns `PackageDriveError` for a
+refused directory or a second mount. The package is never written; without an
+overlay every change fails with `ERROR_ACCESS_DENIED`.
+`ServicesState::sync_package_drive` writes every cached change to the overlay
+and reports the first refusal; a host calls it after the guest stops.
+`try_sync_package_drive` is the non-blocking form for a deadline watchdog.
+`xenora run --package-mount <DIR> [--overlay-dir <DIR>]` uses these calls.
+
+The Win32 file, attribute, search, directory, delete and move services and the
+C runtime's streams and descriptors follow names on `P:`. Services without a
+package drive route refuse such a name instead of resolving it on `C:`.
+Without a mount nothing changes. A file holds at most 64 MiB, the overlay at
+most 256 MiB and 4096 files with unwritten changes counted, and the cache at
+most 512 files and 256 MiB (`MAX_PACKAGE_CACHED_FILES`,
+`MAX_PACKAGE_CACHED_BYTES`). The served and unserved operations, commit points
+and errors are listed in [the package drive
+description](runtime/package-vfs.md#guest-package-drive). This is a synthetic
+drive for original content, not an Xbox package or storage interface.
 
 ### Chunked streaming acceptance guest
 
@@ -3799,6 +4097,67 @@ rejects an unterminated or oversized block. The original portable guests in
 explicit environment selection and null-block inheritance. This remains a
 synthetic process model, not general Windows process creation. Nothing here
 was compared with Windows or with an Xbox console.
+
+## Winsock overlapped loopback I/O and completion ports
+
+`ws2_32.dll` supports the bounded overlapped form of its process-local IPv4 loopback sockets. `socket()` keeps the documented overlapped-capable legacy behavior, while `WSASocketA/W` accepts `WSA_FLAG_OVERLAPPED` and rejects other flag bits. `WSARecv`, `WSASend`, `WSARecvFrom` and `WSASendTo` validate their x64 `WSABUF` arrays and `WSAOVERLAPPED` storage before starting an operation. When loopback input or stream-window space is already available they complete synchronously, write the byte count, set `OVERLAPPED.Internal` and `InternalHigh`, signal a valid `hEvent`, and queue the associated completion-port packet unless `FILE_SKIP_COMPLETION_PORT_ON_SUCCESS` suppresses that synchronous-success packet. When a stream receive is empty or a stream send has no window space, a bounded per-socket and process-local pending table holds the operation, returns `WSA_IO_PENDING`, and completes it when the loopback peer writes, drains, shuts down or closes. Pending stream sends consume newly opened window space incrementally but publish completion only after their whole captured gather image has been consumed; same-socket send order is retained. Completion-port slots are reserved while an operation is pending, so a later manual-post flood cannot silently consume the capacity needed for that completion.
+
+`WSAGetOverlappedResult` reports successful byte counts and flags or the recorded socket error. A nonblocking query of a live pending operation reports `WSA_IO_INCOMPLETE`; a waiting query parks through the cooperative scheduler and is retried after socket progress. `CancelIo`, `CancelIoEx` and `closesocket` complete canceled operations with `WSA_OPERATION_ABORTED` and their normal event or IOCP notification. `CancelIo` is restricted to operations owned by the calling guest thread; `CancelIoEx` can cancel process-local operations regardless of their owner thread. Completion routines are not silently ignored: a non-null `lpCompletionRoutine` remains an explicit `WSAEOPNOTSUPP` refusal because Xenora has no user APC dispatcher.
+
+`CreateIoCompletionPort` now associates overlapped socket handles as well as overlapped synthetic-file handles. A socket uses the same permanent one-port association and completion-key rules even though its handle lives in the Winsock table rather than the kernel object table. `GetQueuedCompletionStatus` writes a null overlapped output on timeout, and `GetQueuedCompletionStatusEx` uses the documented Win64 `OVERLAPPED_ENTRY` field order: completion key, overlapped pointer, internal status, then byte count. Setting the low bit of `OVERLAPPED.hEvent` suppresses the completion-port packet as Microsoft documents.
+
+`WSAIoctl(SIO_GET_EXTENSION_FUNCTION_POINTER)` resolves the public `WSAID_ACCEPTEX`, `WSAID_CONNECTEX` and `WSAID_GETACCEPTEXSOCKADDRS` GUIDs to guest-callable service trampolines backed by a private Xenora fixture module rather than extra public `ws2_32.dll` imports. `ConnectEx` requires a bound stream socket, performs the deterministic loopback connection synchronously when it can, and copies the optional initial send payload; as documented, a null send buffer makes both the send length and byte-count output irrelevant. `AcceptEx` adopts the caller-created unbound accept socket, writes the receive prefix followed by local and remote address blocks, and waits for first data when `dwReceiveDataLength` is nonzero, including when the connection arrived before any data; a zero receive length completes as soon as a connection arrives. `GetAcceptExSockaddrs` parses those blocks. `SO_UPDATE_ACCEPT_CONTEXT` and `SO_UPDATE_CONNECT_CONTEXT` validate the relevant connected/listener state and are compatibility no-ops because the loopback transfer already installs that state atomically.
+
+The transport remains strictly process-local loopback: there is no host socket, DNS, external route, Internet reachability or Xbox network behavior. Raw completion routines/APCs, blocking sockets, external addresses, quality-of-service, IPv6 and provider-specific extension functions other than the three named above remain unsupported. Local verification uses original freestanding PE32+ witnesses through the cooperative scheduler under both the ARM64 DBT and the x86-64 interpreter at quanta 1 and 64, and through the explicitly opt-in native parallel DBT scheduler with two workers at the same quanta. Parallel execution remains experimental and is not schedule-deterministic; this is service compatibility evidence only, not production multicore networking. Independent acceptance and Windows comparison are pending.
+
+Sources: Microsoft Learn documentation for [WSARecv](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsarecv), [WSASend](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsasend), [WSAGetOverlappedResult](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsagetoverlappedresult), [CreateIoCompletionPort](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-createiocompletionport), [GetQueuedCompletionStatus](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getqueuedcompletionstatus), [GetQueuedCompletionStatusEx](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getqueuedcompletionstatusex), [CancelIo](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-cancelio), [CancelIoEx](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-cancelioex), [AcceptEx](https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nf-mswsock-acceptex), [ConnectEx](https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nc-mswsock-lpfn_connectex), [GetAcceptExSockaddrs](https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nf-mswsock-getacceptexsockaddrs), and [Winsock IOCTLs](https://learn.microsoft.com/en-us/windows/win32/winsock/winsock-ioctls).
+
+## Local crypt32 string conversion, DPAPI and memory certificate store
+
+`crypt32.dll` exposes a bounded local subset. `CryptBinaryToStringA/W` and
+`CryptStringToBinaryA/W` implement the publicly documented base64, headered
+base64 (certificate, certificate-request and X.509 CRL envelopes), hex,
+hex-ASCII, hex-address and raw-hex formats plus the `ANY` decode variants,
+with exact Windows two-pass size probing (the probe size includes the null
+terminator; a successful write reports the length without it), `NOCR`/`NOCRLF`
+newline control, strict malformed-input rejection (`ERROR_INVALID_DATA`) and
+`ERROR_MORE_DATA` for small output buffers. The hex-dump column layout is
+Xenora's documented canonical form — sixteen bytes per line, uppercase pairs
+separated by single spaces, optional lowercase offset column, then the ASCII
+rendering after two spaces — because Microsoft Learn names the formats without
+publishing their exact layout.
+
+`CryptProtectData`/`CryptUnprotectData` implement authenticated AES-256-GCM
+protection scoped to the emulated process session: a versioned Xenora envelope
+(magic `XDP1`, version, flags, description length, random nonce, ciphertext,
+tag) keyed by SHA-256 over a host-entropy session secret mixed with the
+optional entropy, with the description authenticated but not encrypted. Output
+blobs and returned descriptions are allocated in the process heap so guests
+release them with `LocalFree` as the public contract requires. Corrupted,
+foreign or wrongly keyed envelopes fail authentication with
+`ERROR_INVALID_DATA`; null or wild input fails cleanly with
+`ERROR_INVALID_PARAMETER`. This is not Windows DPAPI: it uses no macOS
+keychain, no user or machine credential store, and protects nothing across
+sessions or machines. `CryptProtectMemory`/`CryptUnprotectMemory` obfuscate
+memory in place with a session-keyed keystream for exact multiples of the
+16-byte block size (other lengths fail with `ERROR_INVALID_USER_BUFFER`);
+like the documented in-place contract they provide confidentiality within the
+session but no integrity protection.
+
+`CertOpenStore` opens bounded in-memory certificate stores for the memory
+provider; the documented system provider names open empty local memory stores
+because Xenora exposes no macOS or Windows system certificate database, and
+unknown external providers fail with `ERROR_NOT_SUPPORTED`.
+`CertAddEncodedCertificateToStore` validates the outer DER SEQUENCE shape and
+creates stable guest `CERT_CONTEXT` blocks whose `pCertInfo` is null because
+no X.509 semantic parsing exists. Enumeration follows the documented
+previous-context-consuming contract, `CertFindCertificateInStore` implements
+`CERT_FIND_ANY` and `CERT_FIND_SHA1_HASH` over the encoded bytes, contexts are
+reference-counted through `CertDuplicateCertificateContext`/
+`CertFreeCertificateContext`, and `CertCloseStore` implements the exact
+`CERT_CLOSE_STORE_CHECK_FLAG`/`CRYPT_E_PENDING_CLOSE`/`CERT_CLOSE_STORE_FORCE_FLAG`
+contract. No chain validation, revocation checking, network access or trust
+decision exists.
 
 ## XNetworking connectivity, statistics, configuration and preferred-port queries
 
@@ -4072,6 +4431,21 @@ or a performance claim.
 - Validation isolation: archives record whether `MTL_SHADER_VALIDATION=1` was active when opened or created, and `NativeCompute::attach_binary_archive` / `prepare_compute_pipeline` fail explicitly if the attached archive does not match the active validation state.
 - Scope: accelerates compute pipeline builds on `NativeCompute` (`create_binary_archive`, `open_binary_archive`, `attach_binary_archive`, `save_binary_archive`, `detach_binary_archive`, `binary_archive_stats`). Render pipelines, dynamic libraries, and unkeyed cross-validation archive sharing are outside this interface.
 
+
+### Explicit guest DXGI presentation
+
+The loader's [`dxgi.dll` subset](runtime/dxgi-swapchain.md) maps a live USER32
+window and Xenora direct queue to a bounded flip-model swapchain. The
+`IDXGISurface` guest identity returned by `GetBuffer` is a live alias of a
+swapchain-owned render target. COM references and recorded resource commands
+block replacement of a back-buffer. `GraphicsContext::dxgi_presented_frames`
+exposes the recent successful explicit presentations, and
+`dxgi_total_presented_frames` preserves the cumulative count. The native
+adapter executes an RGBA8 Metal upload and headless ring blit with checked
+completion and texture readback. Presentations with a positive interval and
+zero flags wait cooperatively for 17 milliseconds per interval on the guest
+scheduler. The synthetic window, adapter and timing model use no physical
+host display timing or Xbox ABI.
 
 ### Native bounded presentation surfaces (#2181)
 

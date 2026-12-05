@@ -12,6 +12,7 @@ mod geometry;
 mod properties;
 mod timers;
 mod windows;
+pub(super) use windows::WindowState;
 
 const MODULE: &str = "user32.dll";
 const ERROR_INVALID_WINDOW_HANDLE: u32 = 1400;
@@ -437,8 +438,17 @@ fn register_message_queues(
     timers::register(registry, state, windows, messages);
 }
 
+pub(super) fn dxgi_client_extent(state: &ServicesState, hwnd: u64) -> Option<[u32; 2]> {
+    let windows = state.user32_windows.lock().expect("guest window state");
+    windows.live_window(hwnd).map(geometry::dxgi_client_extent)
+}
+
+pub(super) fn dxgi_primary_monitor() -> u64 {
+    geometry::PRIMARY_MONITOR
+}
+
 pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
-    let windows = Arc::new(Mutex::new(windows::WindowState::default()));
+    let windows = Arc::clone(&state.user32_windows);
     let messages = Arc::new(Mutex::new(MessageState::default()));
     register_message_queues(registry, state, &windows, &messages);
     windows::register(registry, state, &windows, &messages);

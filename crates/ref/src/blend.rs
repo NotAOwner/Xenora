@@ -60,6 +60,23 @@ impl RefBlendFactor {
             Self::OneMinusDestinationAlpha => 255 - da,
         }
     }
+
+    fn float_value(self, source: [f64; 4], destination: [f64; 4], channel: usize) -> f64 {
+        let (s, d) = (source[channel], destination[channel]);
+        let (sa, da) = (source[3], destination[3]);
+        match self {
+            Self::Zero => 0.0,
+            Self::One => 1.0,
+            Self::SourceColor => s,
+            Self::OneMinusSourceColor => 1.0 - s,
+            Self::SourceAlpha => sa,
+            Self::OneMinusSourceAlpha => 1.0 - sa,
+            Self::DestinationColor => d,
+            Self::OneMinusDestinationColor => 1.0 - d,
+            Self::DestinationAlpha => da,
+            Self::OneMinusDestinationAlpha => 1.0 - da,
+        }
+    }
 }
 
 /// A blend operation; `Min` and `Max` ignore the factors.
@@ -148,6 +165,38 @@ pub fn blend_channel(
         value: u8::try_from((2 * result + 255) / 510).expect("clamped to 0..=255"),
         exact: result % 255 == 0,
     }
+}
+
+/// Blend a floating-point shader export into RGBA8 unorm, quantizing once,
+/// after the blend equation. The unorm destination is already quantized.
+pub(crate) fn blend_float_channel(
+    blend: RefBlend,
+    source: [f32; 4],
+    destination: [u8; 4],
+    channel: usize,
+) -> u8 {
+    let source = source.map(|value| f64::from(value.clamp(0.0, 1.0)));
+    let destination = destination.map(|value| f64::from(value) / 255.0);
+    let (source_factor, destination_factor, operation) = if channel == 3 {
+        (
+            blend.source_alpha,
+            blend.destination_alpha,
+            blend.alpha_operation,
+        )
+    } else {
+        (blend.source_rgb, blend.destination_rgb, blend.rgb_operation)
+    };
+    let (s, d) = (source[channel], destination[channel]);
+    let weighted_s = s * source_factor.float_value(source, destination, channel);
+    let weighted_d = d * destination_factor.float_value(source, destination, channel);
+    let value = match operation {
+        RefBlendOperation::Add => weighted_s + weighted_d,
+        RefBlendOperation::Subtract => weighted_s - weighted_d,
+        RefBlendOperation::ReverseSubtract => weighted_d - weighted_s,
+        RefBlendOperation::Min => s.min(d),
+        RefBlendOperation::Max => s.max(d),
+    };
+    (value.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -248,6 +297,49 @@ mod tests {
                 Err(BlendRefError::Extent)
             );
         }
+    }
+
+    #[test]
+    fn floating_blend_matches_hand_derived_factors_and_operations() {
+        use RefBlendFactor::*;
+        let source = [0.625, 0.5, 0.75, 0.25];
+        let destination = [37, 128, 192, 149];
+        // Source red is 159.375 in byte units. Destination red is 37.
+        // Multipliers for red are 0, 1, 5/8, 3/8, 1/4, 3/4,
+        // 37/255, 218/255, 149/255, and 106/255 respectively.
+        let source_expected = [0, 159, 100, 60, 40, 120, 23, 136, 93, 66];
+        let destination_expected = [0, 37, 23, 14, 9, 28, 5, 32, 22, 15];
+        for (index, factor) in RefBlendFactor::ALL.into_iter().enumerate() {
+            assert_eq!(
+                blend_float_channel(blend(factor, Zero, Add), source, destination, 0),
+                source_expected[index]
+            );
+            assert_eq!(
+                blend_float_channel(blend(Zero, factor, Add), source, destination, 0),
+                destination_expected[index]
+            );
+        }
+        for (operation, expected) in [
+            (Add, 196),
+            (Subtract, 122),
+            (ReverseSubtract, 0),
+            (Min, 37),
+            (Max, 159),
+        ] {
+            assert_eq!(
+                blend_float_channel(blend(One, One, operation), source, destination, 0),
+                expected
+            );
+        }
+        // Alpha uses alpha factors and a separate equation.
+        let state = RefBlend {
+            source_alpha: SourceAlpha,
+            destination_alpha: OneMinusSourceAlpha,
+            alpha_operation: Add,
+            ..blend(Zero, Zero, Min)
+        };
+        // 63.75 * 1/4 + 149 * 3/4 = 127.6875.
+        assert_eq!(blend_float_channel(state, source, destination, 3), 128);
     }
 
     #[test]

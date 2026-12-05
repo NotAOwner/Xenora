@@ -51,8 +51,34 @@ claims = ["CLAIM-GUEST-GRAPHICS-METAL", "CLAIM-GUEST-TEXTURED-METAL", "CLAIM-GUE
 architecture = "arm64 macOS"
 semantics = "Guest programs author graphics commands that render through the translated gfx1030 vertex and pixel stages, and bind their own texture for a sampled draw"
 metal_mapping = "Native Metal offscreen rendering behind the guest graphics service boundary"
-limitations = "One instance per textured or indexed draw (a flat non-indexed draw of any positive instance count draws the image of one instance; zero instances draw nothing), a float4 position per vertex at the bound stride plus an optional float4 texture coordinate for a textured draw, R8G8B8A8 render targets and textures of at most 512 by 512 pixels, a point sampler with clamp addressing, and synchronous draw execution and readback. Flat, textured and indexed draws are triangle lists. A bounded translated-RDNA2 pipeline path also supports one root b0 constant buffer, one complete indexed multi-triangle draw per command list with D32 depth test/write, and exact 512 by 512 software-reference and native-Metal validation; scissor composition, stencil, upload/readback heaps and render target views remain outside this command path."
+limitations = "One instance per textured or indexed draw (a flat non-indexed draw of any positive instance count draws the image of one instance; zero instances draw nothing), a float4 position per vertex at the bound stride plus an optional float4 texture coordinate for a textured draw, R8G8B8A8 render targets and textures of at most 512 by 512 pixels, a point sampler with clamp addressing, and synchronous draw execution and readback. Flat, textured and indexed draws are triangle lists. The legacy translated-RDNA2 path supports one root b0 constant buffer and indexed multi-triangle draws with D32 depth test/write; the original 512 by 512 scene has exact reference and Metal validation on M1 Max. See translated-graphics-attachments for extended attachment, scissor and stencil support on M1 Max. Upload/readback heaps and render target views remain outside this ABI."
 test = "cargo test --locked -p xenora-loader --features gpu-tests --test guest_graphics_path --test guest_textured_path --test translated_guest_path"
+
+[[feature]]
+id = "translated-graphics-attachments"
+implementation = "implemented"
+correctness = "guest-attachment-readback-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-TRANSLATED-ATTACHMENT-METAL", "CLAIM-GUEST-TRANSLATED-ATTACHMENTS"]
+architecture = "arm64 macOS and synthetic gfx1030"
+semantics = "Translated indexed draws and persistent attachments with up to four RGBA8 color targets, blend/write masks, D32_FLOAT and optional S8, scissor and separate b0-b3 stage buffers"
+metal_mapping = "Metal render pipelines and load/store attachments with native depth/stencil and color readback"
+limitations = "Bounded indexed triangle lists and translated synthetic shaders. The original 4 by 3 PE fixture has exact color, depth and stencil readback through both CPU execution engines on the software reference and native Metal on Apple M1 Max. One sampled RGBA8 texture with point-clamp sampler; synthetic guest pipeline and resource ABI. Independent acceptance, Xbox and game execution remain unverified."
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test translated_guest_mrt --test translated_guest_path -- --test-threads=1"
+
+[[feature]]
+id = "guest-dxgi-swapchain"
+implementation = "implemented"
+correctness = "synthetic-six-image-witness-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-GUEST-DXGI-PRESENT"]
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Public DXGI factory, adapter, output and swapchain subset over synthetic USER32 windows and Xenora direct graphics queues"
+metal_mapping = "Synchronous RGBA8 upload and blit into bounded native MetalPresenter headless rings"
+limitations = "Two or three buffers, at most 512 by 512 pixels, logical RGBA8 surface aliases for RGBA8 and BGRA8 declarations, synthetic display/timing and waitable credits, bounded explicit capture history. Exact six-frame CPU and native Metal readback passed locally, with Metal API and shader validation. Independent acceptance pending. Game execution, Windows and Xbox comparison remain unsupported."
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test dxgi_swapchain_present -- --test-threads=1"
 
 [[feature]]
 id = "guest-frame-pipeline"
@@ -68,6 +94,19 @@ limitations = "A synthetic ABI, not Direct3D 12, with three authored programs in
 test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_frame_scene --test frame_metal"
 
 [[feature]]
+id = "guest-raytracing"
+implementation = "implemented"
+correctness = "synthetic-guest-parity-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-GUEST-RAYTRACING-METAL"]
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Persistent triangle BLAS and instance TLAS with trace, scene update and destruction behind a synthetic Win64 guest ABI; deterministic software BVH and native Metal adapters"
+metal_mapping = "Native compute intersector over persistent primitive and instance acceleration structures"
+limitations = "64 BLAS, 16 TLAS, 64 MiB live structure budget, 1,024 instances, 65,536 rays per batch, synchronous operations. Local unambiguous-scene evidence on one Apple M1 Max with Metal API/shader validation, maintainer acceptance pending. Game execution unsupported. DXR and Xbox compatibility unverified."
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_raytracing -- --test-threads=1"
+
+[[feature]]
 id = "guest-cpp-path"
 implementation = "implemented"
 correctness = "guest-cpp-program-passed"
@@ -80,6 +119,18 @@ limitations = "The hosted program uses the Itanium C++ ABI guard services for th
 test = "cargo test --locked -p xenora-loader --test guest_cpp_path"
 
 [[feature]]
+id = "guest-dbghelp"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-DBGHELP"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "Per-instance DbgHelp symbol sessions, mapped PE module metadata and named exports, bounded AMD64 stack walking, MSVC demangling and atomic MiniDumpNormal in the guest VFS"
+metal_mapping = "Not applicable; CPU and guest runtime diagnostics"
+limitations = "Current synthetic process and calling thread only; export tables, no PDB/DWARF or external symbol sources; flat AMD64 stack addresses, no custom unwind callbacks; up to 256 KiB captured stack and 1 MiB dump, only a writable synthetic C: file handle. Windows/Xbox comparison and commercial game execution unsupported; independent maintainer acceptance pending."
+test = "cargo test --locked -p xenora-loader --test guest_dbghelp; cargo test --locked -p xenora-loader --lib dbghelp; cargo test --locked -p xenora-loader --lib synthetic_dump"
+
+[[feature]]
 id = "guest-audio-path"
 implementation = "implemented"
 correctness = "native-guest-audio-suite-passed"
@@ -89,8 +140,8 @@ claims = ["CLAIM-AUDIO-M1-NATIVE-PULL", "CLAIM-GUEST-AUDIO-M1-SCHEDULED", "CLAIM
 architecture = "arm64 macOS"
 semantics = "Original PE32+ XAudio2 and WASAPI render clients with scheduled audio callbacks, PCM mixing and sample-rate conversion"
 metal_mapping = "Not applicable; native CoreAudio output and headless PCM capture"
-limitations = "Bounded Windows audio interfaces and codecs. Voice and send filters and a built-in volume meter and reverb are covered by local CPU tests only, outside the native claims of this row, and were not compared with Windows or Xbox audio. No XAPOs implemented by a guest, capture, XMA decoding, physical waveform measurement or Xbox execution. Independent acceptance remains pending."
-test = "cargo test --locked -p xenora-loader --test guest_audio_stream; explicit CoreAudio tests in guest_xaudio2_callbacks and guest_audio_stream"
+limitations = "Bounded Windows audio interfaces and codecs. Voice and send filters, a built-in volume meter and reverb, and WASAPI event-driven buffering, stream clock, render loopback and synthetic capture are covered by local CPU tests only, outside the native claims of this row, and were not compared with Windows or Xbox audio. No XAPOs implemented by a guest, host microphone capture, exclusive mode, XMA decoding, physical waveform measurement or Xbox execution. Independent acceptance remains pending."
+test = "cargo test --locked -p xenora-loader --test guest_audio_stream; explicit CoreAudio tests in guest_xaudio2_callbacks and guest_audio_stream; local CPU tests guest_wasapi_capture and wasapi_services"
 
 [[feature]]
 id = "host-streaming"
@@ -102,8 +153,20 @@ claims = ["CLAIM-DSTORAGE-HOST-M1", "CLAIM-DSTORAGE-GPU-BATCH-M1"]
 architecture = "arm64 macOS"
 semantics = "Host DirectStorage-style prioritized batches decode bounded independent stored, zlib, raw DEFLATE and raw LZ4 requests through Metal compute into zero-copy shared output"
 metal_mapping = "One bounded Metal compute invocation per independent request over page-aligned shared memory"
-limitations = "Host middleware only; no COM or guest registration, authentic Xbox ABI, GPU-private or texture destination, LZ4-frame/GDeflate GPU decoding, recall of dispatched GPU work or commercial-title evidence. Independent acceptance remains pending."
+limitations = "Host middleware. The separate guest-dstorage-com row covers the memory-destination COM adapter; this row does not claim an authentic Xbox ABI, GPU-private or texture destination, LZ4-frame/GDeflate GPU decoding, recall of dispatched GPU work or commercial-title evidence. Independent acceptance remains pending."
 test = "cargo test --locked -p xenora-streaming; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-streaming --features gpu-tests --test gpu_pipeline -- --test-threads=1"
+
+[[feature]]
+id = "guest-dstorage-com"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = []
+architecture = "arm64 macOS"
+semantics = "Original guest PE32+ witnesses reach a deterministic memory-destination DirectStorage COM subset over xenora-streaming: factory, memory/file queues, status arrays, guest events, cancellation, error records and synthetic-VFS file opening"
+metal_mapping = "Not applicable; completion decodes on the CPU and copies into guest memory at Submit"
+limitations = "Public Windows DirectStorage layouts and identifiers only; memory destinations; source types memory and synthetic-VFS file; uncompressed, zlib and raw LZ4 block plus LZ4 frame through Xenora custom-format slots; no GPU/texture destination, GDeflate, Zstandard, authentic Xbox IDStorage*X ABI, asynchronous worker scheduling, real title assets or commercial-title compatibility. xcrdapi.dll!DStorageGetFactory is an explicit E_NOTIMPL stub. Independent acceptance remains pending."
+test = "cargo test --locked -p xenora-loader --test dstorage_com; cargo test --locked -p xenora-loader --test runtime_file_types wave17_storage_factory_identity"
 
 [[feature]]
 id = "host-media-av"

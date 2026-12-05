@@ -7,6 +7,8 @@ pub mod depth;
 pub mod graphics;
 pub mod guest_compute;
 pub mod indexed;
+pub mod raytracing;
+
 pub mod texture_sampling;
 
 use std::fmt;

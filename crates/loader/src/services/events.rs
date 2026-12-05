@@ -834,6 +834,158 @@ pub(super) fn set_or_reset_event_typed(
     Ok(1)
 }
 
+/// A resolved guest event object. The queue keeps the object alive through the
+/// `Arc`, so closing the handle after `EnqueueSetEvent` does not cancel the
+/// completion signal, matching the documented object lifetime.
+pub(super) struct GuestEvent {
+    object: Arc<Mutex<Waitable>>,
+    access: u32,
+}
+
+impl GuestEvent {
+    pub(super) const fn can_modify(&self) -> bool {
+        self.access & EVENT_MODIFY_STATE != 0
+    }
+
+    /// Set the event. The caller checked [`Self::can_modify`] when the command
+    /// was enqueued; rights cannot widen afterwards.
+    pub(super) fn signal(&self, hooks: &super::threads::SchedulerHooks) -> bool {
+        if !self.can_modify() {
+            return false;
+        }
+        let mut event = self.object.lock().expect("guest waitable state");
+        let Waitable::Event { signaled, .. } = &mut *event else {
+            return false;
+        };
+        if !*signaled {
+            *signaled = true;
+            hooks.signal();
+        }
+        true
+    }
+
+    /// Clear a manual-reset runtime event after `RetrieveErrorRecord`.
+    pub(super) fn reset(&self) -> bool {
+        if !self.can_modify() {
+            return false;
+        }
+        let mut event = self.object.lock().expect("guest waitable state");
+        let Waitable::Event { signaled, .. } = &mut *event else {
+            return false;
+        };
+        *signaled = false;
+        true
+    }
+}
+
+/// Create a manual-reset event owned by the runtime for a queue error event.
+pub(super) fn create_runtime_event(state: &ServicesState, teb: u64) -> Result<u64, ExitReason> {
+    insert_waitable(
+        state,
+        teb,
+        Waitable::Event {
+            manual_reset: true,
+            signaled: false,
+        },
+        EVENT_ALL_ACCESS,
+    )
+}
+
+/// Resolve one live event handle for `EnqueueSetEvent`/`GetErrorEvent`.
+pub(super) fn resolve_event_handle(state: &ServicesState, handle: u64) -> Result<GuestEvent, u32> {
+    let objects = state.objects.lock().expect("guest object state");
+    let Some(GuestObject::Waitable {
+        state: object,
+        access,
+    }) = objects.handles.get(&handle)
+    else {
+        return Err(ERROR_INVALID_HANDLE);
+    };
+    if !matches!(
+        &*object.lock().expect("guest waitable state"),
+        Waitable::Event { .. }
+    ) {
+        return Err(ERROR_INVALID_HANDLE);
+    }
+    Ok(GuestEvent {
+        object: Arc::clone(object),
+        access: *access,
+    })
+}
+
+/// A swapchain-owned counting semaphore. Guest handles carry wait access
+/// only, so consuming or closing a handle cannot let the guest mint credits.
+pub(super) struct DxgiLatencySignal {
+    handle: u64,
+    object: Arc<Mutex<Waitable>>,
+}
+
+pub(super) fn create_dxgi_latency_signal(
+    state: &ServicesState,
+    teb: u64,
+    maximum: u32,
+) -> Result<DxgiLatencySignal, u64> {
+    if !(1..=3).contains(&maximum) {
+        return Err(0x8007_0057);
+    }
+    let object = Arc::new(Mutex::new(Waitable::Semaphore {
+        count: maximum as i32,
+        maximum: maximum as i32,
+        name: None,
+    }));
+    let mut objects = state.objects.lock().expect("guest object state");
+    let handle = insert_waitable_handle(&mut objects, state, teb, Arc::clone(&object), SYNCHRONIZE)
+        .map_err(|_| 0x8007_000e_u64)?;
+    if handle == 0 {
+        return Err(0x8007_000e);
+    }
+    Ok(DxgiLatencySignal { handle, object })
+}
+
+impl DxgiLatencySignal {
+    pub(super) fn handle(&self) -> u64 {
+        self.handle
+    }
+
+    pub(super) fn set_maximum(&self, state: &ServicesState, new_maximum: u32) {
+        let mut waitable = self.object.lock().expect("guest waitable state");
+        if let Waitable::Semaphore { count, maximum, .. } = &mut *waitable {
+            let occupied = *maximum - *count;
+            let old_count = *count;
+            *maximum = new_maximum as i32;
+            *count = (*maximum - occupied).max(0);
+            if *count > old_count {
+                state.hooks.signal();
+            }
+        }
+    }
+
+    pub(super) fn release_credit(&self, state: &ServicesState) {
+        let mut waitable = self.object.lock().expect("guest waitable state");
+        if let Waitable::Semaphore { count, maximum, .. } = &mut *waitable
+            && *count < *maximum
+        {
+            *count += 1;
+            state.hooks.signal();
+        }
+    }
+
+    pub(super) fn close(&self, state: &ServicesState) {
+        remove_runtime_handle(state, self.handle);
+    }
+}
+
+/// Remove one runtime-owned handle. Used when a queue releases its error
+/// event; an already closed guest handle is not an error.
+pub(super) fn remove_runtime_handle(state: &ServicesState, handle: u64) {
+    state
+        .objects
+        .lock()
+        .expect("guest object state")
+        .handles
+        .remove(&handle);
+}
+
 pub(super) fn create_mutex_ex_typed(
     state: &ServicesState,
     teb: u64,

@@ -621,6 +621,11 @@ impl<'a> Emitter<'a> {
             msl,
             compute_output: Some(ComputeOutputMemory::LaneLocal),
             graphics_constant_buffer_bytes: [0; 4],
+            graphics_vertex_constant_buffer_bytes: [0; 4],
+            graphics_fragment_constant_buffer_bytes: [0; 4],
+            graphics_color_count: 0,
+            graphics_writes_depth: false,
+            graphics_uses_texture: false,
         })
     }
 

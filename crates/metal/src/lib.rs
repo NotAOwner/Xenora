@@ -36,7 +36,10 @@ pub use compute::{
     GuestBuffer, GuestBufferView, IndexBuffer, IndexedDraw, IndexedPass,
     MAX_TRANSLATED_CONSTANT_BUFFER_BYTES, MAX_TRANSLATED_SCENE_HEIGHT, MAX_TRANSLATED_SCENE_WIDTH,
     MetalError, NativeCompute, PipelineCacheStats, RunProfile, Submission, SubmissionGate,
-    TranslatedConstantBuffer, TranslatedDepth, TranslatedIndexedOutput, TranslatedIndexedScene,
+    TranslatedColorAttachment, TranslatedConstantBuffer, TranslatedDepth,
+    TranslatedDepthAttachment, TranslatedIndexedOutput, TranslatedIndexedPass,
+    TranslatedIndexedPassOutput, TranslatedIndexedScene, TranslatedLoad,
+    TranslatedStencilAttachment, TranslatedStencilFace, TranslatedStencilOperation,
     validate_msl_source,
 };
 
