@@ -54,6 +54,9 @@ pub enum Compression {
     Deflate,
     Lz4Block,
     Lz4Frame,
+    /// The public tiled GDeflate stream format, decoded by the bounded
+    /// clean-room scalar decoder in [`crate::gdeflate`].
+    GDeflate,
 }
 
 /// Source kind a queue accepts.
@@ -232,6 +235,7 @@ pub enum StorageFailure {
     ZlibOrDeflate,
     Lz4Block,
     Lz4Frame(Lz4FrameError),
+    GDeflate(crate::gdeflate::GDeflateError),
     SizeMismatch,
     Allocation,
 }
@@ -243,6 +247,7 @@ impl fmt::Display for StorageFailure {
             Self::ZlibOrDeflate => f.write_str("zlib or DEFLATE stream did not decode exactly"),
             Self::Lz4Block => f.write_str("LZ4 block did not decode exactly"),
             Self::Lz4Frame(error) => error.fmt(f),
+            Self::GDeflate(error) => error.fmt(f),
             Self::SizeMismatch => {
                 f.write_str("decoded size differs from the request destination size")
             }
@@ -955,6 +960,14 @@ impl StorageFactory {
             }
             Compression::Lz4Frame => {
                 let output = decode_lz4_frame(&encoded).map_err(StorageFailure::Lz4Frame)?;
+                if output.len() != request.uncompressed_size {
+                    return Err(StorageFailure::SizeMismatch);
+                }
+                Ok(output)
+            }
+            Compression::GDeflate => {
+                let output =
+                    crate::gdeflate::decode_gdeflate(&encoded).map_err(StorageFailure::GDeflate)?;
                 if output.len() != request.uncompressed_size {
                     return Err(StorageFailure::SizeMismatch);
                 }

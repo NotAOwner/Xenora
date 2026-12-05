@@ -35,6 +35,8 @@ use crate::runtime::HResult;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
+#[path = "graphics_compute.rs"]
+mod compute;
 mod translated_mrt;
 
 const MODULE: &str = "xenora_graphics.dll";
@@ -287,7 +289,12 @@ fn xenora_create_command_queue(
     let device = args.get(0, memory).map_err(ExitReason::MemoryFault)?;
     let list_type = args.get(1, memory).map_err(ExitReason::MemoryFault)? as u32;
     let out = args.get(2, memory).map_err(ExitReason::MemoryFault)?;
-    if list_type != 0 || out == 0 || !writable_out(memory, out) {
+    let list_type = match list_type {
+        0 => CommandListType::Direct,
+        2 => CommandListType::Compute,
+        _ => return Ok(invalid_arg()),
+    };
+    if out == 0 || !writable_out(memory, out) {
         return Ok(invalid_arg());
     }
     let mut graphics = lock_graphics(state)?;
@@ -295,12 +302,20 @@ fn xenora_create_command_queue(
         device,
         memory,
         GraphicsError::InvalidDeviceHandle,
-        |handle| graphics.create_command_queue(handle, CommandListType::Direct),
+        |handle| graphics.create_command_queue(handle, list_type),
     ) {
         Ok(queue) => queue,
         Err(error) => return Ok(hresult(&error)),
     };
-    if memory.write_u64(out, queue.to_u64()).is_err() {
+    if compute::publish_handle(
+        &mut graphics,
+        memory,
+        out,
+        queue,
+        GraphicsContext::destroy_command_queue,
+    )
+    .is_err()
+    {
         return Ok(invalid_arg());
     }
     Ok(ok())
@@ -443,7 +458,12 @@ fn xenora_create_command_allocator(
     let device = args.get(0, memory).map_err(ExitReason::MemoryFault)?;
     let list_type = args.get(1, memory).map_err(ExitReason::MemoryFault)? as u32;
     let out = args.get(2, memory).map_err(ExitReason::MemoryFault)?;
-    if list_type != 0 || out == 0 || !writable_out(memory, out) {
+    let list_type = match list_type {
+        0 => CommandListType::Direct,
+        2 => CommandListType::Compute,
+        _ => return Ok(invalid_arg()),
+    };
+    if out == 0 || !writable_out(memory, out) {
         return Ok(invalid_arg());
     }
     let mut graphics = lock_graphics(state)?;
@@ -451,12 +471,20 @@ fn xenora_create_command_allocator(
         device,
         memory,
         GraphicsError::InvalidDeviceHandle,
-        |handle| graphics.create_command_allocator(handle, CommandListType::Direct),
+        |handle| graphics.create_command_allocator(handle, list_type),
     ) {
         Ok(allocator) => allocator,
         Err(error) => return Ok(hresult(&error)),
     };
-    if memory.write_u64(out, allocator.to_u64()).is_err() {
+    if compute::publish_handle(
+        &mut graphics,
+        memory,
+        out,
+        allocator,
+        GraphicsContext::destroy_command_allocator,
+    )
+    .is_err()
+    {
         return Ok(invalid_arg());
     }
     Ok(ok())
@@ -472,7 +500,12 @@ fn xenora_create_command_list(
     let allocator = args.get(1, memory).map_err(ExitReason::MemoryFault)?;
     let list_type = args.get(2, memory).map_err(ExitReason::MemoryFault)? as u32;
     let out = args.get(3, memory).map_err(ExitReason::MemoryFault)?;
-    if list_type != 0 || out == 0 || !writable_out(memory, out) {
+    let list_type = match list_type {
+        0 => CommandListType::Direct,
+        2 => CommandListType::Compute,
+        _ => return Ok(invalid_arg()),
+    };
+    if out == 0 || !writable_out(memory, out) {
         return Ok(invalid_arg());
     }
     let mut graphics = lock_graphics(state)?;
@@ -486,7 +519,7 @@ fn xenora_create_command_list(
                 memory,
                 GraphicsError::InvalidAllocatorHandle,
                 |allocator_handle| {
-                    graphics.create_command_list(handle, allocator_handle, CommandListType::Direct)
+                    graphics.create_command_list(handle, allocator_handle, list_type)
                 },
             )
         },
@@ -494,7 +527,15 @@ fn xenora_create_command_list(
         Ok(list) => list,
         Err(error) => return Ok(hresult(&error)),
     };
-    if memory.write_u64(out, list.to_u64()).is_err() {
+    if compute::publish_handle(
+        &mut graphics,
+        memory,
+        out,
+        list,
+        compute::destroy_unpublished_list,
+    )
+    .is_err()
+    {
         return Ok(invalid_arg());
     }
     Ok(ok())
@@ -1974,6 +2015,7 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
     );
     export!("XenoraDestroyCommandQueue", xenora_destroy_command_queue);
     export!("XenoraDestroyDevice", xenora_destroy_device);
+    compute::register(registry, state);
 }
 
 #[cfg(test)]

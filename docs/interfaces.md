@@ -24,6 +24,27 @@ wait. A multi-wave dispatch uses a threadgroup width divisible by 32.
 
 The native backend exposes `NativeCompute::new()` and `run_words(source, entry, input)` for trusted MSL. It binds input at index 0 and output at index 1, dispatches one invocation per word and returns owned readback after completion. The output is poison-filled in that legacy path as a write-coverage diagnostic. Compute translation exposes `CompiledShader::compute_output`: `LaneLocal` uses `run_words`, `SharedIndexed` requires `run_words_zeroed` to initialize the shared MUBUF output, and `FlatAperture` requires `run_words_flat` for a four-word-per-invocation output. Graphics translation has no compute output contract. `run_words_profiled` returns the same output plus measured library, pipeline, GPU and host durations for the benchmark harness; those timings are single submissions, not distributions. The caller runs generated MSL in a bounded child process. Raw MSL is a trusted developer input. Errors report the operation and backend detail. Across other stages, diagnostics carry a stage, error kind, optional byte offset and human-readable context.
 
+## Multi-group guest compute dispatch
+
+The normal guest graphics service path provides a separate
+[synthetic compute ABI](runtime/guest-compute.md) using the existing
+device, command-list, queue, resource, descriptor heap and fence objects.
+`xenora_shader::compile_guest_compute` verifies original gfx1030
+bytes against a fixed nine-view binding layout and a bounded integer
+Wave32 subset. Groups have 32–256 threads and share 1,024 bytes of LDS
+across all their waves. Three-dimensional group counts are bounded to
+256 groups. The compiler admits a verified uniform runtime countdown,
+dword SRV/UAV operations, CBV loads and group barriers with integer
+atomic addition. It supplies MSL and binding requirements.
+
+`xenora_ref::guest_compute::execute` independently decodes the bytes and
+executes whole groups with private LDS. `NativeCompute::run_guest_dispatch`
+binds eleven separate Metal buffers and submits complete threadgroups.
+Both consume the current UAV snapshots and return new contents after
+success. Guest list execution stages these contents and resource states
+until all commands succeed. The original two-buffer host fixture ABI
+above remains available with its original wave-local LDS model.
+
 ## Typed formatted buffer contract
 
 Non-D16 MTBUF compute fixtures use a tightly packed synthetic structured
@@ -596,13 +617,17 @@ exception code, leaves `exit_status`
 uncommitted and can retain handles and runtime ownership. CRT shutdown inside
 detach can close the handles and commit the reserved status without completing
 the runtime DLL cleanup. Static package and CRT shutdown remain separate.
-Stock delay-load helper compatibility remains unverified end to end. The
-Windows resolver exports are implemented (see "Delay-load resolution" below),
-but a stock MSVC `/DELAYLOAD` image also imports `DelayLoadFailureHook` from
-`api-ms-win-core-delayload-l1-1-0.dll`, and Xenora neither binds that export
-nor raises its `VcppException`, so such an image cannot start until that is
-implemented. The MSVC `__delayLoadHelper2` wrapper and its exception stub have
-not been run. `DONT_RESOLVE_DLL_REFERENCES` remains unsupported. `prepare_runtime_load` remains the crate-internal
+Stock delay-load helper compatibility is partially verified. The Windows
+resolver exports are implemented (see "Delay-load resolution" below), and
+Xenora binds `DelayLoadFailureHook` from
+`api-ms-win-core-delayload-l1-1-0.dll`, `api-ms-win-core-delayload-l1-1-1.dll`,
+`kernel32.dll` and `kernelbase.dll`, and raises the documented `VcppException`
+when it is called. An original image linked with `/delayload` now starts, a
+guest `__except` filter receives and validates the documented code and
+`DelayLoadInfo`, and an unhandled raise ends the process with `0xC06D007E`.
+The MSVC `__delayLoadHelper2` from `delayimp.lib` itself has not been run; the
+fixture links its own helper with the documented calling convention.
+`DONT_RESOLVE_DLL_REFERENCES` remains unsupported. `prepare_runtime_load` remains the crate-internal
 non-executing preparation seam the service builds on. It takes logical roots, collects
 their in-package transitive dependencies, including circular components. It uses the existing layout planner with caller-supplied
 occupied ranges, then composes batch mapping, relocation, exception-directory
@@ -668,10 +693,35 @@ last error. A hook that returns a module handle continues resolution; a hook
 that returns zero, or an invocation without a hook, falls through to the
 caller's system failure routine with the DLL name and procedure name. When
 neither hook answers, the resolver returns zero and leaves the slot unchanged.
-Xenora does not install a failure stub that raises the delay-load exception.
+The resolver itself never raises: the documented helper raises through
+`DelayLoadFailureHook`, which Xenora exports separately. A caller may pass that
+export as the system failure hook, as the Microsoft helper does; the raise then
+starts inside the resolver's service callback and unwinds to the guest scope
+that called the delay-loaded procedure. The raise uses flags zero; the public pages do not
+state the Microsoft helper's own flags, so this is Xenora's choice rather than
+a documented parity claim. A filter that answers `EXCEPTION_CONTINUE_EXECUTION`
+therefore resumes at the callback sentinel and is not a supported continuation;
+the documented uses answer `EXCEPTION_EXECUTE_HANDLER` or continue the search.
 A host-service data cell is refused rather than bound to its cell provider; a
 guest image's data export is not distinguished from code and would be bound to
 its address.
+
+`DelayLoadFailureHook` is registered for `kernel32.dll` and aliased from
+`kernelbase.dll`, `api-ms-win-core-delayload-l1-1-0.dll` and
+`api-ms-win-core-delayload-l1-1-1.dll`. Microsoft's export list also names
+the OneCore `mincoredload.dll` and `minkernelbase.dll`, which Xenora does not
+register for any API. The hook never returns: it raises
+`VcppException(ERROR_SEVERITY_ERROR, ERROR_MOD_NOT_FOUND)` (`0xC06D007E`) with
+a 72-byte `DelayLoadInfo` in `ExceptionInformation[0]`. The record's DLL and
+procedure names are the two arguments the hook received, `fImportByName` is
+true and the last error is `ERROR_MOD_NOT_FOUND`; the descriptor, thunk,
+module base and resolved procedure are zero because the documented hook
+signature carries none of them. The record occupies the exception record's
+unused parameter slots, so it stays valid for the whole handler search and
+unwind and needs no guest allocation. Xenora does not distinguish a failed
+`GetProcAddress` here: Microsoft assigns `ERROR_PROC_NOT_FOUND` to the helper,
+and a by-ordinal thunk's ordinal travels through the same procedure-name
+argument.
 
 `ResolveDelayLoadsFromDll` resolves every delayed import the parent image lists
 for one DLL. It answers `STATUS_SUCCESS`, `STATUS_DLL_NOT_FOUND` when no
@@ -693,13 +743,17 @@ module, an ordinal failure, a fresh load of the compiler-linked
 callback, a batch fresh load, a refusing initializer reported as a load
 failure for both entries, a batch with a missing export and no partial writes,
 a malformed short optional header, malformed parameters, and the documented
-export placement. Not covered: the
+export placement. `crates/cli/tests/delay_failure_hook.rs` runs the original
+`fixtures/pe/delay-failure-hook` images through the CLI: the caught variant
+checks the exception code, its single information slot and every
+`DelayLoadInfo` field in a guest `__except` filter, and the unhandled variant
+ends the guest with `0xC06D007E`. Not covered: the
 stock MSVC `__delayLoadHelper2` path end to end, guest execution of the newly
 loaded image's initializer by this resolver (the unit tests answer the
 callback directly; the CLI delay-runtime fixture executes the same provider's
 `DllMain` through `LoadLibraryA`), the notify notifications the image's own
-helper raises around the call, unloading a delay-loaded DLL, a raising failure
-stub, and any Windows or Xbox comparison. Independent acceptance is pending.
+helper raises around the call, unloading a delay-loaded DLL, and any Windows
+or Xbox comparison. Independent acceptance is pending.
 
 `xenora probe --mode static` inventories ordinary and delay-loaded PE imports
 without guest execution. Without `--report` it writes to `diagnostics/probe`,
@@ -1389,6 +1443,14 @@ exception code in EAX. The scope-table layout is derived from compiled
 programs, not from a public specification; `docs/research/exception-handling.md`
 records it.
 
+An exception raised while a host service runs guest code in a callback frame
+can leave that callback. When the walk reaches the callback's return sentinel
+it continues at the service call's return address, with the stack the call
+returns to and the nonvolatile registers the call preserves; the service is
+never resumed, and a handler installed below the boundary prunes the callback
+frame. This is the path `ResolveDelayLoadedAPI`'s system failure hook takes to
+a guest `__except` scope, and `fixtures/pe/delay-failure-hook` exercises it.
+
 A fault raised by a guest instruction becomes an exception the guest can
 catch when the process has an exception directory:
 
@@ -1435,6 +1497,19 @@ synthetic diagnostic and is not Windows-compatible. Unwind codes, frame-pointer
 chains, chained unwind data and host stacks are not interpreted. A null hash
 pointer suppresses the hash, and an unwritable output address faults before any
 pointer is stored.
+
+### Guest DbgHelp diagnostics
+
+The standard service registry provides partial `dbghelp.dll` exports for
+current-process symbol sessions, PE module metadata, reentrant enumeration,
+ANSI/wide named export lookups and MSVC demangling. `StackWalk64` and
+`SymFunctionTableAccess64` use the existing registered AMD64 PE exception
+metadata and checked guest stack reads. `MiniDumpWriteDump` serializes a
+bounded current-thread `MiniDumpNormal` file into a writable synthetic VFS
+handle. The record layouts, option effects, callback restrictions, error
+boundaries and reproduction commands are described in
+[Guest DbgHelp diagnostics](runtime/dbghelp.md). PDB/DWARF, host inspection,
+Windows comparison and Xbox execution remain outside the supported scope.
 
 ### CRT strings and byte memory
 
@@ -2608,8 +2683,18 @@ original Xenora implementations; XAPOs implemented by a guest are refused.
 The scheduled loader reads guest audio through its memory
 controller, renders 48 kHz stereo, and dispatches guest voice callbacks
 at playback boundaries. The limited WASAPI default render endpoint uses
-local COM activation and joins the same mix. The native `xenora-audio` crate
+local COM activation and joins the same mix. The default render device also
+offers loopback capture of the final mix, and a synthetic default capture
+device which never opens the host microphone supplies silence or a bounded
+signal loaded by a host harness. The native `xenora-audio` crate
 uses an opt-in CoreAudio AudioUnit and a bounded atomic pull ring.
+
+The scheduled 10 ms audio period is the only clock behind these streams. It
+consumes render queues, records capture packets, advances the `IAudioClock`
+positions and then sets the events of event-driven streams. In the host API,
+`xenora_audio` owns the hardware-free `StreamClock`, `CaptureQueue` and
+`SyntheticSource` types, and `ServicesState` exposes
+`set_wasapi_capture_signal` and `run_wasapi_period` for harnesses.
 The headless PCM capture and guest audio diagnostics remain available
 through `ServicesState`. See the [guest audio contract](runtime/xaudio2.md)
 for supported formats, guest ABI, reproducible tests and limits. Commercial
@@ -3820,12 +3905,15 @@ dispatch trampolines, completion is synchronous at `Submit`, and file paths
 never leave the synthetic guest drive. The public header has no
 `IDStorageFactory::CreateErrorEvent`; the error event is per queue. ZLIB and raw
 LZ4 are exposed only through Xenora's application-defined custom-format slots,
-not as Windows built-ins. GPU/texture destinations, GDeflate/Zstandard,
-`EnqueueSignal` fences and the Xbox `IDStorage*X` ABI remain refused or
-unsupported. Exact layouts, bounds and evidence are documented in
+not as Windows built-ins. Public GDeflate decodes through the clean-room
+tiled decoder, buffer/texture-region/multiple-subresources destinations write
+into live `xenora_graphics.dll` resources through opaque handles, and
+`EnqueueSignal` signals graphics fences FIFO at `Submit`. The TILES
+destination, Zstandard, GPU-private destinations and the Xbox `IDStorage*X`
+ABI remain refused or unsupported. Exact layouts, bounds and evidence are documented in
 [DirectStorage-style host streaming](runtime/directstorage.md).
 
-The crate also decodes the public tiled GDeflate container on the CPU. The original scalar implementation validates the container and tile table, independent 64 KiB pages, 32-lane packet scheduling, stored/static/dynamic Huffman blocks and DEFLATE64 length and distance extensions. Input is limited to 128 MiB and output to 64 MiB. Test vectors are independently authored plaintext compressed out-of-tree by the public Microsoft/NVIDIA reference compressor. Focused negative stress covers exhaustive short prefixes, deterministic byte corruption and 10,000 repeated decode cycles. This is not guest registration, GPU decompression, an authentic Xbox ABI or commercial-title compatibility; GDeflate integration with the DirectStorage host queue remains a separate task.
+The crate also decodes the public tiled GDeflate container on the CPU. The original scalar implementation validates the container and tile table, independent 64 KiB pages, 32-lane packet scheduling, stored/static/dynamic Huffman blocks and DEFLATE64 length and distance extensions. Input is limited to 128 MiB and output to 64 MiB. Test vectors are independently authored plaintext compressed out-of-tree by the public Microsoft/NVIDIA reference compressor. Focused negative stress covers exhaustive short prefixes, deterministic byte corruption and 10,000 repeated decode cycles. This is not guest registration, GPU decompression, an authentic Xbox ABI or commercial-title compatibility; GDeflate is wired into the DirectStorage host queue and guest COM adapter.
 
 The optional `metal-staging` feature publishes an `UmaSharedBuffer` only upon
 successful CPU decode. The separate `metal-codecs` feature runs exact archive
@@ -4348,6 +4436,21 @@ or a performance claim.
 - Validation isolation: archives record whether `MTL_SHADER_VALIDATION=1` was active when opened or created, and `NativeCompute::attach_binary_archive` / `prepare_compute_pipeline` fail explicitly if the attached archive does not match the active validation state.
 - Scope: accelerates compute pipeline builds on `NativeCompute` (`create_binary_archive`, `open_binary_archive`, `attach_binary_archive`, `save_binary_archive`, `detach_binary_archive`, `binary_archive_stats`). Render pipelines, dynamic libraries, and unkeyed cross-validation archive sharing are outside this interface.
 
+
+### Explicit guest DXGI presentation
+
+The loader's [`dxgi.dll` subset](runtime/dxgi-swapchain.md) maps a live USER32
+window and Xenora direct queue to a bounded flip-model swapchain. The
+`IDXGISurface` guest identity returned by `GetBuffer` is a live alias of a
+swapchain-owned render target. COM references and recorded resource commands
+block replacement of a back-buffer. `GraphicsContext::dxgi_presented_frames`
+exposes the recent successful explicit presentations, and
+`dxgi_total_presented_frames` preserves the cumulative count. The native
+adapter executes an RGBA8 Metal upload and headless ring blit with checked
+completion and texture readback. Presentations with a positive interval and
+zero flags wait cooperatively for 17 milliseconds per interval on the guest
+scheduler. The synthetic window, adapter and timing model use no physical
+host display timing or Xbox ABI.
 
 ### Native bounded presentation surfaces (#2181)
 

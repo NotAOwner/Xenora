@@ -5,7 +5,9 @@ use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
-use xenora_loader::graphics::{FramePresentation, GraphicsBackendId, GraphicsError};
+use xenora_loader::graphics::{
+    FenceOperation, FramePresentation, GraphicsBackendId, GraphicsError, NativeFence,
+};
 use xenora_loader::services::{MockClock, ServicesState, register_standard_services};
 use xenora_loader::startup::{StartupLayout, run_synthetic_startup};
 use xenora_loader::{ExitReason, ImportRegistry};
@@ -531,7 +533,8 @@ fn require_guest_exit(reason: ExitReason, expected: u32, steps: usize) -> Result
 }
 
 fn install_metal(services: &ServicesState, native_draws: Arc<AtomicUsize>) -> Result<(), String> {
-    let gpu = NativeCompute::new().map_err(|error| format!("native Metal device: {error}"))?;
+    let gpu =
+        Arc::new(NativeCompute::new().map_err(|error| format!("native Metal device: {error}"))?);
     let msl = compile_graphics(Architecture::Gfx1030, VERTEX_SHADER, PIXEL_SHADER)
         .map_err(|error| format!("translate application graphics: {error}"))?
         .msl;
@@ -543,6 +546,32 @@ fn install_metal(services: &ServicesState, native_draws: Arc<AtomicUsize>) -> Re
     graphics
         .set_frame_backend(frame)
         .map_err(|error| format!("Metal frame: {error}"))?;
+    let fence_gpu = Arc::clone(&gpu);
+    graphics
+        .set_native_fence_factory(move |initial| {
+            let failed =
+                |error: xenora_metal::MetalError| GraphicsError::BackendError(error.to_string());
+            let fence = fence_gpu.new_render_fence(initial).map_err(failed)?;
+            let adapter: NativeFence = Box::new(move |operation| {
+                match operation {
+                    FenceOperation::CompletedValue => fence.completed_value(),
+                    FenceOperation::Signal(value) => fence.signal(value),
+                    FenceOperation::QueueWait { value, timeout } => {
+                        fence.queue_wait(value, timeout)
+                    }
+                    FenceOperation::HostWait { value, timeout } => fence.host_wait(value, timeout),
+                }
+                .map_err(failed)
+            });
+            Ok(adapter)
+        })
+        .map_err(|error| format!("Metal fence: {error}"))?;
+    let compute_gpu = Arc::clone(&gpu);
+    graphics.set_metal_compute_backend(move |source, dispatch| {
+        compute_gpu
+            .run_guest_dispatch(source, dispatch)
+            .map_err(|error| GraphicsError::BackendError(error.to_string()))
+    });
     let raytracing = if gpu.supports_raytracing() {
         Some(
             xenora_metal::raytracing::PersistentRaytracingBackend::new(&gpu)

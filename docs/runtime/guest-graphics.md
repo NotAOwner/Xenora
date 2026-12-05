@@ -19,6 +19,8 @@ from guest execution is not guest compatibility.
 
 This document specifies the interface that closes it.
 
+Guest programs can also use the [bounded guest DXGI swapchain subset](dxgi-swapchain.md) to obtain a live render-target surface alias and explicitly present the current back-buffer.
+
 ## Module and calling convention
 
 The guest graphics path is exported from `xenora_graphics.dll`. It is a
