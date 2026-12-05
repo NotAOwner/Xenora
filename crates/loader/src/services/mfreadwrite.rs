@@ -211,6 +211,7 @@ pub(crate) enum ObjectKind {
         flags: u32,
     },
     MediaType(MediaTypeStore),
+    Attributes(MediaTypeStore),
     ByteStream {
         bytes: Vec<u8>,
         position: u64,
@@ -296,7 +297,7 @@ fn drop_payload(s: &mut MfState, m: &mut GuestMemory, kind: ObjectKind) -> Resul
         ObjectKind::Reader(core) => {
             let _ = std::fs::remove_file(&core.scratch);
         }
-        ObjectKind::MediaType(_) | ObjectKind::ByteStream { .. } => {}
+        ObjectKind::MediaType(_) | ObjectKind::Attributes(_) | ObjectKind::ByteStream { .. } => {}
     }
     Ok(())
 }
@@ -331,6 +332,7 @@ pub(crate) fn query_interface(
         ObjectKind::Buffer { .. } => &[&IID_MEDIA_BUFFER],
         ObjectKind::Sample { .. } => &[&IID_SAMPLE, &IID_ATTRIBUTES],
         ObjectKind::MediaType(_) => &[&IID_MEDIA_TYPE, &IID_ATTRIBUTES],
+        ObjectKind::Attributes(_) => &[&IID_ATTRIBUTES],
         ObjectKind::ByteStream { .. } => &[&IID_BYTE_STREAM],
         ObjectKind::Reader(_) => &[&IID_SOURCE_READER],
     };
@@ -546,7 +548,7 @@ fn sample_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut GuestMe
 
 fn media_store_items(s: &mut MfState, p: u64) -> Option<&mut BTreeMap<[u8; 16], AttrValue>> {
     match &mut s.objects.get_mut(&p)?.kind {
-        ObjectKind::MediaType(store) => Some(&mut store.items),
+        ObjectKind::MediaType(store) | ObjectKind::Attributes(store) => Some(&mut store.items),
         _ => None,
     }
 }
@@ -556,6 +558,36 @@ fn media_store_items(s: &mut MfState, p: u64) -> Option<&mut BTreeMap<[u8; 16], 
 /// layout follows the public IMFAttributes order.
 fn media_type_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut GuestMemory, slot: usize) -> Result<u64, ExitReason> {
     match slot {
+        4 => {
+            // GetItemType(key, out): public MF_ATTRIBUTE_TYPE ordinals.
+            if a.r8 == 0 { return Ok(E_POINTER); }
+            let key = read_guid(m, a.rdx)?;
+            let items = media_store_items(s, a.rcx).ok_or(LIMIT)?;
+            let Some(v) = items.get(&key) else { return Ok(MF_E_NOT_FOUND); };
+            let kind = match v {
+                AttrValue::U32(_) => 19,
+                AttrValue::U64(_) => 20,
+                AttrValue::Guid(_) => 72,
+            };
+            w32(m, a.r8, kind)?;
+            Ok(0)
+        }
+        32 => {
+            // CopyAllItems(destination): merge every key into the target store.
+            let target = a.rdx;
+            let source_items = media_store_items(s, a.rcx).ok_or(LIMIT)?.clone();
+            if media_store_items(s, target).is_none() {
+                return Ok(E_INVALIDARG);
+            }
+            let items = media_store_items(s, target).ok_or(LIMIT)?;
+            for (key, value) in source_items {
+                if !items.contains_key(&key) && items.len() >= 256 {
+                    return Ok(E_OUTOFMEMORY);
+                }
+                items.insert(key, value);
+            }
+            Ok(0)
+        }
         7 | 8 | 10 => {
             // getters: (key, out)
             if a.r8 == 0 { return Ok(E_POINTER); }
@@ -862,6 +894,12 @@ fn reader_method(
                         && matches!(subtype, Some(AttrValue::Guid(g)) if *g == AUDIO_PCM || *g == AUDIO_FLOAT),
                 }
             };
+            // Bounded contract: only reader-created media type objects are
+            // introspectable host-side (foreign COM objects cannot be read
+            // without guest dispatch), so types from other object systems
+            // are refused as invalid even when their content would match.
+            // The decode output formats are fixed (32-bit RGB video, PCM16
+            // audio), so negotiation validates rather than reconfigures.
             if !accepted { return Ok(MF_E_INVALIDMEDIATYPE); }
             // The decode output format is fixed; the negotiated type is a
             // validation contract only (PCM16/BGRA payloads, documented).
