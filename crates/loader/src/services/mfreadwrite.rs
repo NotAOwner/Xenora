@@ -1479,15 +1479,9 @@ pub(super) fn register(registry: &mut ImportRegistry, service: &Arc<ServicesStat
         &state,
         service,
         &BYTE_STREAM_NAMES,
-        |s, a, m, slot| byte_stream_method(s, a, m, slot),
+        byte_stream_method,
     );
-    let reader = register_table(
-        registry,
-        &state,
-        service,
-        &READER_NAMES,
-        move |s, a, m, slot| reader_method(s, a, m, slot),
-    );
+    let reader = register_table(registry, &state, service, &READER_NAMES, reader_method);
     {
         let mut s = state.lock().expect("MF objects");
         s.tables = ObjectTables {

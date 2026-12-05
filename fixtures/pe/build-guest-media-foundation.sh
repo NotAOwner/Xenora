@@ -55,6 +55,7 @@ EXPORTS
     CreateFileW
     WriteFile
     CloseHandle
+    Sleep
 DEF
 cat > mfplat.def <<'DEF'
 LIBRARY mfplat.dll
@@ -70,15 +71,51 @@ EXPORTS
     MFCreateSourceReaderFromURL
     MFCreateSourceReaderFromByteStream
 DEF
-link /implib:kernel32.lib /def:kernel32.def /machine:x64 /out:. >/dev/null
-link /implib:mfplat.lib /def:mfplat.def /machine:x64 /out:. >/dev/null
-link /implib:mfreadwrite.lib /def:mfreadwrite.def /machine:x64 /out:. >/dev/null
+cat > user32.def <<'DEF'
+LIBRARY user32.dll
+EXPORTS
+    RegisterClassExW
+    CreateWindowExW
+    DefWindowProcW
+    DestroyWindow
+DEF
+cat > dxgi.def <<'DEF'
+LIBRARY dxgi.dll
+EXPORTS
+    CreateDXGIFactory2
+DEF
+cat > ole32.def <<'DEF'
+LIBRARY ole32.dll
+EXPORTS
+    CoInitializeEx
+    CoUninitialize
+    CoCreateInstance
+    CoTaskMemFree
+DEF
+{
+    echo 'LIBRARY xenora_graphics.dll'
+    echo 'EXPORTS'
+    sed -n 's/^IMPORT u32 \(Xenora[^ (]*\)(.*/    \1/p' "$here/guest-media-foundation.c"
+} > xenora_graphics.def
+sed -i '' 's/^IMPORT void Sleep/IMPORT u32 Sleep/' /dev/null 2>/dev/null || true
+for module in kernel32 mfplat mfreadwrite user32 dxgi ole32 xenora_graphics; do
+    link /implib:$module.lib /def:$module.def /machine:x64 /out:. >/dev/null
+done
+shader() {
+    printf 'static const unsigned char %s[] = {\n' "$1"
+    od -An -v -t x1 "$root/fixtures/rdna2/$2.bin" | awk '{ for(i=1;i<=NF;i++) printf("0x%s,",$i); print "" }'
+    printf '};\n'
+}
+{
+    shader mvp_vs x9-mvp-vs
+    shader sample_ps x9-sample-ps
+} > translated-shaders.h
 
 arch -arm64 "$clang" -target x86_64-pc-windows-msvc -ffreestanding -fno-stack-protector \
     -fno-exceptions -fno-unwind-tables -O2 -Wall -Werror -I"$here" -I. \
     -c "$here/guest-media-foundation.c" -o guest-media-foundation.o
-link /subsystem:console /entry:entry /nodefaultlib /machine:x64 \
-    guest-media-foundation.o kernel32.lib mfplat.lib mfreadwrite.lib \
+link /subsystem:console /entry:entry /nodefaultlib /timestamp:0 /machine:x64 \
+    guest-media-foundation.o kernel32.lib mfplat.lib mfreadwrite.lib user32.lib dxgi.lib ole32.lib xenora_graphics.lib \
     /out:guest-media-foundation.exe >/dev/null
 if $check; then
     cmp -s guest-media-foundation.exe "$here/guest-media-foundation.exe" || {

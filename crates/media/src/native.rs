@@ -1186,13 +1186,15 @@ fn add_reader_output(
     Ok(())
 }
 
+type PresentationIndex = (Vec<u64>, Option<(u32, u32)>);
+
 /// Compressed AVAssetReader output is in decode order. Index the presentation
 /// timestamps first; this permits synchronous VideoToolbox decoding and a
 /// strictly bounded queue of frames awaiting their true presentation order.
 fn video_presentation_index(
     asset: &AVURLAsset,
     track: &AVAssetTrack,
-) -> Result<(Vec<u64>, Option<(u32, u32)>), NativeMediaError> {
+) -> Result<PresentationIndex, NativeMediaError> {
     // SAFETY: the retained asset owns the retained track. All operations
     // finish before the reader and its output are released.
     let reader = unsafe { AVAssetReader::assetReaderWithAsset_error(asset) }

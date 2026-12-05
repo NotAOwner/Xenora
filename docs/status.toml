@@ -133,7 +133,7 @@ test = "cargo test --locked -p xenora-loader --test guest_veh_pageguard"
 [[feature]]
 id = "guest-dbghelp"
 implementation = "implemented"
-correctness = "local-dbt-and-interpreter-witness-passed"
+correctness = "local-dbt-interpreter-and-metal-witness-passed"
 hardware_verification = "not-applicable"
 claims = ["CLAIM-GUEST-DBGHELP"]
 architecture = "arm64 macOS, original PE32+ x86-64 guest"
@@ -202,8 +202,8 @@ claims = []
 architecture = "arm64 macOS"
 semantics = "Original guest PE32+ witness exercises the Media Foundation mfplat/mfreadwrite subset over xenora-media: MFStartup FULL/NOSOCKET with process reference counting, IMFMediaBuffer/IMFSample/IMFMediaType/IMFByteStream COM objects with public vtable layouts, IMFSourceReader creation from synthetic-VFS URLs and VFS-backed byte streams, H.264 video decoded to 32-bit RGB payloads verified per-pixel inside the documented tolerance, AAC decoded to PCM16 with energy conformance, exact duration through GetPresentationAttribute, bounded SetCurrentPosition seek, stream selection, Flush, balanced and unbalanced startup/shutdown contracts"
 metal_mapping = "Not applicable; decoded pixels are delivered into guest memory buffers without a rendering path"
-limitations = "Public Microsoft Learn layouts and identifiers only; synthetic-VFS C:/P: sources with traversal and non-VFS schemes refused; decode output formats fixed (32-bit RGB video, PCM16 audio) so media type negotiation validates rather than reconfigures; only reader-created media type objects are introspectable; no guest IStream model (MFCreateMFByteStreamOnStream is an explicit E_NOTIMPL stub), no network streaming, work queues, transforms, protected content, DXGI/WASAPI presentation integration inside this witness, or commercial-title compatibility. Independent acceptance remains pending."
-test = "cargo test --locked -p xenora-loader --test guest_media_foundation"
+limitations = "Public Microsoft Learn layouts and identifiers only; synthetic-VFS C:/P: sources with traversal and non-VFS schemes refused; decode output formats fixed (32-bit RGB video, PCM16 audio) so media type negotiation validates rather than reconfigures; only reader-created media type objects are introspectable; no guest IStream model (MFCreateMFByteStreamOnStream is an explicit E_NOTIMPL stub), no network streaming, work queues, transforms, protected content, or commercial-title compatibility. Composition presentation validates call ordering and frame counts rather than re-verifying pixels already proven in memory. Independent acceptance remains pending."
+test = "cargo test --locked -p xenora-loader --test guest_media_foundation; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_media_foundation -- --test-threads=1"
 
 [[feature]]
 id = "xbox-execution"

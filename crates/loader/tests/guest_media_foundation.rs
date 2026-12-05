@@ -99,3 +99,103 @@ fn guest_media_foundation_witness_runs_on_the_interpreter() {
     assert_eq!(state.exit_status(), Some(0));
     assert_eq!(state.open_handle_count(), 0);
 }
+
+#[cfg(feature = "gpu-tests")]
+#[test]
+fn guest_media_foundation_witness_native_metal_under_both_cpu_engines() {
+    use xenora_loader::graphics::dxgi::DxgiPresentRequest;
+    use xenora_loader::graphics::{FenceOperation, GraphicsBackendId, GraphicsError, NativeFence};
+    use xenora_metal::{NativeCompute, presentation::MetalGuestPresenter};
+    use xenora_shader::{PIXEL_ENTRY_POINT, VERTEX_ENTRY_POINT};
+    let gpu = Arc::new(NativeCompute::new().expect("native Metal device"));
+    eprintln!("media foundation witness on {}", gpu.device_name());
+    for interpreted in [false, true] {
+        let state = Arc::new(ServicesState::new(Arc::new(MockClock::new(0))));
+        let mut registry = ImportRegistry::new();
+        register_standard_services(&mut registry, Arc::clone(&state));
+        let native = Arc::clone(&gpu);
+        state
+            .graphics
+            .lock()
+            .unwrap()
+            .set_metal_translated_pass_backend(move |pass| {
+                native
+                    .render_translated_draw(
+                        pass.msl,
+                        [VERTEX_ENTRY_POINT, PIXEL_ENTRY_POINT],
+                        &pass.draw,
+                        pass.vertex_constant_buffer_bytes,
+                        pass.fragment_constant_buffer_bytes,
+                        pass.writes_depth,
+                    )
+                    .map_err(|error| GraphicsError::BackendError(error.to_string()))
+            });
+        let presenter = MetalGuestPresenter::new(Arc::clone(&gpu)).expect("native guest presenter");
+        state
+            .graphics
+            .lock()
+            .unwrap()
+            .set_dxgi_present_backend(move |request| {
+                match request {
+                    DxgiPresentRequest::Present(frame) => presenter
+                        .present(frame.swapchain, frame.width, frame.height, &frame.pixels)
+                        .map(Some),
+                    DxgiPresentRequest::Release(chain) => presenter.release(chain).map(|()| None),
+                }
+                .map_err(|error| GraphicsError::BackendError(error.to_string()))
+            });
+        let native = Arc::clone(&gpu);
+        state
+            .graphics
+            .lock()
+            .unwrap()
+            .set_native_fence_factory(move |initial| {
+                let fence = native
+                    .new_render_fence(initial)
+                    .map_err(|error| GraphicsError::BackendError(error.to_string()))?;
+                let adapter: NativeFence = Box::new(move |operation| {
+                    match operation {
+                        FenceOperation::CompletedValue => fence.completed_value(),
+                        FenceOperation::Signal(value) => fence.signal(value),
+                        FenceOperation::QueueWait { value, timeout } => {
+                            fence.queue_wait(value, timeout)
+                        }
+                        FenceOperation::HostWait { value, timeout } => {
+                            fence.host_wait(value, timeout)
+                        }
+                    }
+                    .map_err(|error| GraphicsError::BackendError(error.to_string()))
+                });
+                Ok(adapter)
+            })
+            .expect("native fence factory");
+        let result = if interpreted {
+            run_synthetic_startup_interpreted_scheduled(
+                GUEST,
+                layout(),
+                registry,
+                Arc::clone(&state),
+                INSTRUCTION_LIMIT,
+                64,
+                |_| {},
+            )
+            .expect("start the Media Foundation witness")
+        } else {
+            run_synthetic_startup_scheduled(
+                GUEST,
+                layout(),
+                registry,
+                Arc::clone(&state),
+                INSTRUCTION_LIMIT,
+                64,
+                |_| {},
+            )
+            .expect("start the Media Foundation witness")
+        };
+        assert_eq!(result.execution.exit_reason, ExitReason::ProcessExit(0));
+        assert_eq!(state.exit_status(), Some(0));
+        let graphics = state.graphics.lock().unwrap();
+        let presentation = graphics.last_presentation.lock().unwrap();
+        assert_eq!(presentation.backend, Some(GraphicsBackendId::MetalNative));
+    }
+}

@@ -213,5 +213,13 @@ are refused with `MF_E_INVALIDMEDIATYPE`. The original PE32+ witness verifies
 decoded pixels inside the documented bounded tolerance of 16 per channel
 (the measured limited-range-YUV roundtrip error is at most 13) and audio
 energy conformance on both the ARM64 dynamic binary translator and the
-x86-64 interpreter. There is no DXGI/WASAPI presentation integration in this
-witness, no network streaming, no transforms and no protected content.
+x86-64 interpreter. It then composes the decoded payload end to end: each of
+three frames is swizzled into RGBA byte order, uploaded as a sampled texture,
+drawn by the translated RDNA2 pipeline into the swapchain back buffer and
+presented through IDXGISwapChain with monotonically increasing presentation
+counts, validated on native Metal under both CPU engines with the Metal
+debug layer and shader validation enabled; the decoded PCM16 audio is
+converted to float32 and written through a WASAPI render client in bounded
+pieces. Composition validates call ordering and presentation counts; the
+pixel-exactness proof lives in the decode verification itself. There is no
+network streaming, no transforms and no protected content.

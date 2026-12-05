@@ -256,8 +256,8 @@ fn embedded_pcm_mono_matches_original_signal_and_timeline() {
             chunk.duration_units,
             (chunk.pcm.len() / 2) as u64 * SECOND / 48_000
         );
-        for bytes in chunk.pcm.chunks_exact(2) {
-            let actual = i16::from_le_bytes([bytes[0], bytes[1]]);
+        for bytes in chunk.pcm.as_chunks::<2>().0 {
+            let actual = i16::from_le_bytes(*bytes);
             let expected = (8000.0
                 * (2.0 * std::f64::consts::PI * 480.0 * frames as f64 / 48_000.0).sin())
             .round() as i16;

@@ -10,6 +10,7 @@ typedef long long i64;
 typedef short i16;
 typedef u64 (*method)(u64, ...);
 typedef struct { method *vtable; } Object;
+int _fltused = 0;
 #define CALL(obj, slot, ...) ((obj)->vtable[slot]((u64)(obj), __VA_ARGS__))
 #define RELEASE(obj) CALL((Object*)(obj), 2, 0ULL)
 #define CHECK(x) do { if (!(x)) ExitProcess(__LINE__); } while (0)
@@ -25,7 +26,45 @@ IMPORT u64 MFCreateSourceReaderFromURL(const void*, u64, u64*);
 IMPORT u64 MFCreateSourceReaderFromByteStream(u64, u64, u64*);
 IMPORT u64 MFCreateFile(u32, u32, u32, const void*, u64*);
 IMPORT u64 MFCreateMediaType(u64*);
+IMPORT void Sleep(u32);
+IMPORT u16 RegisterClassExW(const void*);
+IMPORT u64 CreateWindowExW(u32,const void*,const void*,u32,int,int,int,int,u64,u64,u64,void*);
+IMPORT i64 DefWindowProcW(u64,u32,u64,i64);
+IMPORT u32 DestroyWindow(u64);
+IMPORT u32 CreateDXGIFactory2(u32,const void*,u64*);
+IMPORT u32 CoInitializeEx(u64,u32);
+IMPORT void CoUninitialize(void);
+IMPORT u32 CoCreateInstance(const void*,u64,u32,const void*,u64*);
+IMPORT void CoTaskMemFree(u64);
+IMPORT u32 XenoraCreateDevice(u64*);
+IMPORT u32 XenoraCreateCommandQueue(u64,u32,u64*);
+IMPORT u32 XenoraCreateCommandAllocator(u64,u32,u64*);
+IMPORT u32 XenoraCreateCommandList(u64,u64,u32,u64*);
+IMPORT u32 XenoraCreateBuffer(u64,u64,u64,u64*);
+IMPORT u32 XenoraCreateTexture2D(u64,u32,u32,u32,u64,u64*);
+IMPORT u32 XenoraCreateDescriptorHeap(u64,u32,u32,u64*);
+IMPORT u32 XenoraCreateShaderResourceView(u64,u64,u32,u64,u32);
+IMPORT u32 XenoraCreateSampler(u64,u64,u32,u32,u32,u32,u32);
+IMPORT u32 XenoraCreateRootSignature(u64,u32,u32,u64*);
+IMPORT u32 XenoraCreateTranslatedPipelineState(u64,u64,u64,u32,u64,u32,u64,u64*);
+IMPORT u32 XenoraSetDescriptorHeaps(u64,u64,u64);
+IMPORT u32 XenoraSetGraphicsRootSignature(u64,u64);
+IMPORT u32 XenoraSetGraphicsRootDescriptorTable(u64,u32,u64,u32);
+IMPORT u32 XenoraSetViewport(u64,u32,u32);
+IMPORT u32 XenoraSetVertexBuffer(u64,u32,u64,u64,u64);
+IMPORT u32 XenoraSetIndexBuffer(u64,u64,u64,u32);
+IMPORT u32 XenoraDrawIndexed(u64,u32,u32,u64);
+IMPORT u32 XenoraSetTranslatedRenderTargets(u64,u64,u32);
+IMPORT u32 XenoraSetPipelineState(u64,u64);
+IMPORT u32 XenoraSetTranslatedConstantBuffer(u64,u32,u32,u64,u32);
+IMPORT u32 XenoraDraw(u64,u32,u32,u32);
+IMPORT u32 XenoraCloseCommandList(u64);
+IMPORT u32 XenoraExecuteCommandLists(u64,u64);
+IMPORT u32 XenoraDestroyCommandList(u64);
+IMPORT u32 XenoraDestroyCommandQueue(u64);
+IMPORT u32 XenoraDestroyResource(u64);
 
+#include "translated-shaders.h"
 #include "guest-media-foundation-mp4.h"
 
 #define E_POINTER 0x80004003ULL
@@ -85,6 +124,233 @@ static void verify_frame(const u8* px, u32 frame) {
         }
         CHECK(px[offsets[q] + 3] == 255);
     }
+}
+
+
+/* ---- DXGI/WASAPI composition of the decoded AV payload ---- */
+
+struct WindowClass {
+    u32 size, style;
+    i64 (*proc)(u64,u32,u64,i64);
+    int class_extra, window_extra;
+    u64 instance, icon, cursor, background;
+    const u16 *menu_name, *class_name;
+    u64 small_icon;
+};
+struct SwapDesc { u32 width,height,format,stereo,samples,quality,usage,count,scaling,effect,alpha,flags; };
+struct ColorState { u32 mask, enable, source_rgb, dest_rgb, rgb_op, source_a, dest_a, alpha_op; };
+struct FaceState { u32 compare, fail, depth_fail, pass; };
+struct PipelineConfig {
+    u32 count, depth_compare, depth_write, stencil_enable, read_mask, write_mask, ccw, reserved;
+    struct ColorState colors[4];
+    struct FaceState front, back;
+};
+struct TargetBinding { u64 target; u32 load, clear; };
+static i64 composition_window_proc(u64 hwnd,u32 id,u64 wp,i64 lp) {
+    return DefWindowProcW(hwnd,id,wp,lp);
+}
+static const struct PipelineConfig composition_pipeline = {
+    .count=1, .depth_compare=8, .depth_write=0, .stencil_enable=0,
+    .colors={{.mask=15}},
+};
+__declspec(align(256)) static const float composition_mvp[64] = {[0]=1,[5]=1,[10]=1,[15]=1};
+
+/* Fullscreen triangle, float4 position + float4 uv per vertex, UVs spanning
+   the decoded 32x32 texture so every rendered pixel samples it. */
+static float composition_vertices[3*8];
+static const u16 composition_indices[3] = {0, 1, 2};
+static void build_composition_vertices(void) {
+    static const float v[3*8] = {
+        -1.f, 1.f, 0.5f, 1.f, 0.f, 0.f, 0.f, 0.f,
+        -1.f, -3.f, 0.5f, 1.f, 0.f, 2.f, 0.f, 0.f,
+        3.f, 1.f, 0.5f, 1.f, 2.f, 0.f, 0.f, 0.f,
+    };
+    for (u32 i = 0; i < 24; i++) composition_vertices[i] = v[i];
+}
+
+/* BGRA decoded payload swizzled into RGBA byte order for format 28. */
+static u8 swizzled_frame[32*32*4];
+
+static void compose_av(void) {
+    build_composition_vertices();
+    static const u16 cls[] = {'M','F','A','V',0};
+    static const struct WindowClass window_class = {.size=80,.proc=composition_window_proc,.class_name=cls};
+    CHECK(RegisterClassExW(&window_class));
+    u64 hwnd = CreateWindowExW(0, cls, cls, 0, 0, 0, 64, 64, 0, 0, 0, 0);
+    CHECK(hwnd);
+
+    static const u8 factory4[16] = {0x02,0xea,0xc6,0x1b,0x36,0xef,0x4f,0x46,0xbf,0x0c,0x21,0xca,0x39,0xe5,0x16,0x8a};
+    u64 factory = 0;
+    CHECK(CreateDXGIFactory2(0, factory4, &factory) == 0);
+    Object* fac = (Object*)factory;
+    u64 device, queue, allocator;
+    CHECK(XenoraCreateDevice(&device) == 0);
+    CHECK(XenoraCreateCommandQueue(device, 0, &queue) == 0);
+    CHECK(XenoraCreateCommandAllocator(device, 0, &allocator) == 0);
+    struct SwapDesc desc = {0,0,28,0,1,0,32,3,0,4,3,64};
+    u64 chain = 0;
+    CHECK(CALL(fac, 15, queue, hwnd, (u64)&desc, 0ULL, 0ULL, (u64)&chain) == 0);
+    CHECK(chain != 0);
+
+    u64 geometry, indices, srv_heap, sampler_heap, root, pipeline;
+    CHECK(XenoraCreateBuffer(device, (u64)composition_vertices, sizeof(composition_vertices), &geometry) == 0);
+    CHECK(XenoraCreateBuffer(device, (u64)composition_indices, sizeof(composition_indices), &indices) == 0);
+    CHECK(XenoraCreateDescriptorHeap(device, 0, 1, &srv_heap) == 0);
+    CHECK(XenoraCreateDescriptorHeap(device, 1, 1, &sampler_heap) == 0);
+    CHECK(XenoraCreateSampler(device, sampler_heap, 0, 0, 1, 1, 1) == 0);
+    CHECK(XenoraCreateRootSignature(device, 0, 1, &root) == 0);
+    CHECK(XenoraCreateTranslatedPipelineState(device, root, (u64)mvp_vs, sizeof(mvp_vs),
+                                              (u64)sample_ps, sizeof(sample_ps),
+                                              (u64)&composition_pipeline, &pipeline) == 0);
+
+    /* Fresh reader for the composition pass. */
+    u16 path[64];
+    wide(path, "C:\\echo-av.mp4");
+    u64 reader3 = 0;
+    CHECK(MFCreateSourceReaderFromURL(path, 0, &reader3) == 0);
+    Object* rd3 = (Object*)reader3;
+
+    /* Decode three frames, upload each as a sampled texture and present it. */
+    for (u32 frame = 0; frame < 3; frame++) {
+        u32 actual = 0, flags = 0;
+        u64 timestamp = 0, sample = 0;
+        CHECK(CALL(rd3, 9, (u64)VIDEO_STREAM, 0ULL, (u64)&actual, (u64)&flags, (u64)&timestamp, (u64)&sample) == 0);
+        CHECK(sample != 0);
+        Object* sm = (Object*)sample;
+        u64 mbuf = 0;
+        CHECK(CALL(sm, 41, (u64)&mbuf, 0ULL) == 0);
+        Object* bf = (Object*)mbuf;
+        u64 bytes = 0;
+        u32 curlen = 0;
+        CHECK(CALL(bf, 3, (u64)&bytes, (u64)0, (u64)&curlen) == 0);
+        CHECK(curlen == 32*32*4);
+        const u8* px = (const u8*)bytes;
+        for (u32 i = 0; i < 32*32; i++) {
+            swizzled_frame[i*4+0] = px[i*4+2];
+            swizzled_frame[i*4+1] = px[i*4+1];
+            swizzled_frame[i*4+2] = px[i*4+0];
+            swizzled_frame[i*4+3] = 255;
+        }
+        CHECK(CALL(bf, 4, 0ULL) == 0);
+        u64 texture = 0;
+        CHECK(XenoraCreateTexture2D(device, 32, 32, 28, (u64)swizzled_frame, &texture) == 0);
+        CHECK(texture != 0);
+        CHECK(XenoraCreateShaderResourceView(device, srv_heap, 0, texture, 28) == 0);
+
+        static const u8 surface_iid[16] = {0x6c,0xb5,0xfc,0xca,0xc3,0x6a,0x89,0x48,0xbf,0x47,0x9e,0x23,0xbb,0xd2,0x60,0xec};
+        u64 backbuffer = 0;
+        CHECK(CALL((Object*)chain, 9, (u64)frame % 3, (u64)surface_iid, (u64)&backbuffer) == 0);
+        CHECK(backbuffer != 0);
+        u64 list = 0;
+        CHECK(XenoraCreateCommandList(device, allocator, 0, &list) == 0);
+        CHECK(XenoraSetDescriptorHeaps(list, srv_heap, sampler_heap) == 0);
+        CHECK(XenoraSetGraphicsRootSignature(list, root) == 0);
+        CHECK(XenoraSetGraphicsRootDescriptorTable(list, 0, srv_heap, 0) == 0);
+        CHECK(XenoraSetGraphicsRootDescriptorTable(list, 1, sampler_heap, 0) == 0);
+        CHECK(XenoraSetViewport(list, 64, 64) == 0);
+        CHECK(XenoraSetVertexBuffer(list, 0, geometry, 0, 32) == 0);
+        CHECK(XenoraSetIndexBuffer(list, indices, 0, 57) == 0);
+        struct TargetBinding binding[] = {{backbuffer, 1, 0xff000000u}};
+        CHECK(XenoraSetTranslatedRenderTargets(list, (u64)binding, 1) == 0);
+        CHECK(XenoraSetPipelineState(list, pipeline) == 0);
+        CHECK(XenoraSetTranslatedConstantBuffer(list, 0, 0, (u64)composition_mvp, 256) == 0);
+        CHECK(XenoraDrawIndexed(list, 3, 1, 0) == 0);
+        CHECK(XenoraCloseCommandList(list) == 0);
+        CHECK(XenoraExecuteCommandLists(queue, list) == 0);
+        CHECK(XenoraDestroyCommandList(list) == 0);
+        RELEASE(backbuffer);
+        CHECK(CALL((Object*)chain, 8, 1ULL, 0ULL) == 0);
+        u32 presented = 0;
+        CHECK(CALL((Object*)chain, 17, (u64)&presented, 0ULL) == 0);
+        CHECK(presented == frame + 1);
+        CHECK(XenoraDestroyResource(texture) == 0);
+        RELEASE(bf);
+        RELEASE(sm);
+    }
+
+    /* Decode the audio track and render it through WASAPI as float32. */
+    static const u8 clsid_enum[16] = {0x95,0x03,0xde,0xbc,0x2f,0xe5,0x7c,0x46,0x8e,0x3d,0xc4,0x57,0x92,0x91,0x69,0x2e};
+    static const u8 iid_enum[16] = {0xd2,0x64,0x56,0xa9,0x14,0x96,0x35,0x4f,0xa7,0x46,0xde,0x8d,0xb6,0x36,0x17,0xe6};
+    static const u8 iid_client[16] = {0x4c,0xad,0xb9,0x1c,0xfa,0xdb,0x32,0x4c,0xb1,0x78,0xc2,0xf5,0x68,0xa7,0x03,0xb2};
+    static const u8 iid_render[16] = {0xfc,0xac,0x94,0xf2,0x46,0x31,0x83,0x44,0xa7,0xbf,0xad,0xdc,0xa7,0xc2,0x60,0xe2};
+    CHECK(CoInitializeEx(0, 0) == 0);
+    u64 enumerator = 0, mmdevice = 0, client = 0, render = 0;
+    CHECK(CoCreateInstance(clsid_enum, 0, 1, iid_enum, &enumerator) == 0);
+    CHECK(CALL((Object*)enumerator, 4, 0ULL, 0ULL, (u64)&mmdevice) == 0);
+    CHECK(CALL((Object*)mmdevice, 3, (u64)iid_client, 1ULL, 0ULL, (u64)&client) == 0);
+    u64 mixformat = 0;
+    CHECK(CALL((Object*)client, 8, (u64)&mixformat, 0ULL) == 0);
+    CHECK(mixformat != 0);
+    CHECK(CALL((Object*)client, 3, 0ULL, 0ULL, 100000ULL, 0ULL, mixformat, 0ULL) == 0);
+    CoTaskMemFree(mixformat);
+    u32 capacity = 0;
+    CHECK(CALL((Object*)client, 4, (u64)&capacity, 0ULL) == 0);
+    CHECK(capacity == 480);
+    CHECK(CALL((Object*)client, 14, (u64)iid_render, (u64)&render) == 0);
+
+    /* Fill the render buffer in bounded pieces from decoded PCM16 chunks. */
+    u32 fills = 0;
+    u64 audio_bytes_total = 0;
+    CHECK(CALL((Object*)client, 10, 0ULL) == 0);
+    for (u32 iter = 0; iter < 200 && fills < 4; iter++) {
+        u32 padding = 0;
+        CHECK(CALL((Object*)client, 6, (u64)&padding, 0ULL) == 0);
+        u32 room = capacity - padding;
+        if (room == 0) {
+            Sleep(2);
+            continue;
+        }
+        /* Decode one audio chunk. */
+        u32 actual = 0, aflags = 0;
+        u64 ats = 0, asample = 0;
+        CHECK(CALL(rd3, 9, (u64)AUDIO_STREAM, 0ULL, (u64)&actual, (u64)&aflags, (u64)&ats, (u64)&asample) == 0);
+        if ((aflags & EOS) != 0) break;
+        CHECK(asample != 0);
+        Object* asmpl = (Object*)asample;
+        u64 abuf = 0;
+        CHECK(CALL(asmpl, 41, (u64)&abuf, 0ULL) == 0);
+        Object* ab = (Object*)abuf;
+        u64 abytes = 0;
+        u32 alen = 0;
+        CHECK(CALL(ab, 3, (u64)&abytes, (u64)0, (u64)&alen) == 0);
+        const i16* pcm16 = (const i16*)abytes;
+        u32 frames_available = alen / 4;
+        u32 frames = frames_available < room ? frames_available : room;
+        if (frames == 0) {
+            CHECK(CALL(ab, 4, 0ULL) == 0);
+            RELEASE(ab);
+            RELEASE(asmpl);
+            break;
+        }
+        u64 dest = 0;
+        CHECK(CALL((Object*)render, 3, (u64)frames, (u64)&dest) == 0);
+        CHECK(dest != 0);
+        float* out_pcm = (float*)dest;
+        for (u32 i = 0; i < frames * 2; i++) {
+            out_pcm[i] = (float)pcm16[i] / 32768.0f;
+        }
+        CHECK(CALL((Object*)render, 4, (u64)frames, 0ULL) == 0);
+        audio_bytes_total += frames;
+        fills++;
+        CHECK(CALL(ab, 4, 0ULL) == 0);
+        RELEASE(ab);
+        RELEASE(asmpl);
+    }
+    CHECK(fills >= 2);
+    CHECK(audio_bytes_total > 0);
+    Sleep(20);
+    CHECK(CALL((Object*)client, 11, 0ULL) == 0);
+    CHECK(CALL((Object*)render, 2, 0ULL) == 0);
+    CHECK(CALL((Object*)client, 2, 0ULL) == 0);
+    CHECK(CALL((Object*)mmdevice, 2, 0ULL) == 0);
+    CHECK(CALL((Object*)enumerator, 2, 0ULL) == 0);
+    CoUninitialize();
+
+    RELEASE(rd3);
+    CHECK(DestroyWindow(hwnd));
+    CHECK(RELEASE((Object*)chain) == 0);
+    CHECK(XenoraDestroyCommandQueue(queue) == 0);
+    RELEASE(fac);
 }
 
 void entry(void) {
@@ -300,6 +566,10 @@ void entry(void) {
     RELEASE(rd2);
     RELEASE((Object*)stream);
     RELEASE(rd);
+
+    /* Composition: decoded frames presented through DXGI, audio rendered
+       through WASAPI, proving the interfaces compose in one guest binary. */
+    compose_av();
 
     /* Shutdown balance: matching pair is accepted, extra shutdown fails. */
     CHECK(MFShutdown() == 0);
