@@ -108,7 +108,7 @@ symlinked `sessions` directory itself, are refused.
 
 The following remain explicit non-goals of this middleware slice:
 
-- guest `XGameSave`, Connected Storage or `xgameruntime` registration;
+- Connected Storage registration; the partial offline `xgameruntime.dll!XGameSave*` surface is separate and remains partial;
 - Xbox Live authentication, user identity, privilege elevation or entitlement;
 - cloud synchronization, conflict resolution, machine-provider distinctions or
   service-configured quota extensions;
@@ -125,6 +125,8 @@ Run:
 cargo test --locked -p xenora-save
 cargo clippy --locked -j 4 -p xenora-save --all-targets -- -D warnings
 ```
+
+A separate loader witness (`cargo test --locked -p xenora-loader --test guest_xgamesave`) proves local XUser/XGameSave persistence across two fresh guest instances through both the ARM64 DBT path and the x86-64 interpreter entry path. Version-2 snapshots persist the public display name atomically with an update; version-1 snapshots remain readable and use the stable container name as the display string.
 
 The integration tests cover documented valid and invalid container names,
 deferred container publication, exact persistence across provider reopening,
