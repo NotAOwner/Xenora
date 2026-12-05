@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1217] = [
+pub static SERVICES: [ServiceMetadata; 1248] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -13421,6 +13421,347 @@ pub static SERVICES: [ServiceMetadata; 1217] = [
         reference: "mfreadwrite.h MFCreateSourceReaderFromByteStream",
         tests: &["guest_media_foundation::original_media_guest_on_both_cpu_engines"],
     },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "NtQueryInformationProcess",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "class", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "u32" }, Parameter { name: "returned", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_HANDLE, STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; bounded current guest classes 0,7,20,26,27,29,36",
+        reference: "winternl.h NtQueryInformationProcess",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "NtSetInformationProcess",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "class", kind: "u32" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "length", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_HANDLE, STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; class 29 is guest-local metadata",
+        reference: "winternl.h NtSetInformationProcess",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "NtQueryInformationThread",
+        parameters: &[Parameter { name: "thread", kind: "handle" }, Parameter { name: "class", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "u32" }, Parameter { name: "returned", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_HANDLE, STATUS_ACCESS_DENIED, STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; classes 0 and 9 for local threads",
+        reference: "winternl.h NtQueryInformationThread",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "NtQuerySystemInformation",
+        parameters: &[Parameter { name: "class", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "u32" }, Parameter { name: "returned", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; synthetic classes 0,1,2,3,5",
+        reference: "winternl.h NtQuerySystemInformation",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "NtQueryVirtualMemory",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "address", kind: "ptr" }, Parameter { name: "class", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "u64" }, Parameter { name: "returned", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_HANDLE, STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; section names require tracked VFS backing",
+        reference: "ntifs.h NtQueryVirtualMemory",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "NtAllocateVirtualMemory",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "base", kind: "ptr" }, Parameter { name: "zero_bits", kind: "u64" }, Parameter { name: "size", kind: "ptr" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "protect", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "NTSTATUS for invalid pointers, address, protection and allocation type; zero_bits must be zero and allocation is guest-local",
+        reference: "ntifs.h NtAllocateVirtualMemory",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "NtFreeVirtualMemory",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "base", kind: "ptr" }, Parameter { name: "size", kind: "ptr" }, Parameter { name: "kind", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "NTSTATUS for invalid pointers, span or free type; only local guest memory",
+        reference: "ntifs.h NtFreeVirtualMemory",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "NtProtectVirtualMemory",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "base", kind: "ptr" }, Parameter { name: "size", kind: "ptr" }, Parameter { name: "protect", kind: "u32" }, Parameter { name: "old", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "NTSTATUS for invalid pointers, spans or protection; only local guest memory",
+        reference: "ntifs.h NtProtectVirtualMemory",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "RtlGetVersion",
+        parameters: &[Parameter { name: "version", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_PARAMETER for sizes other than 276 or 284, STATUS_ACCESS_VIOLATION for invalid memory",
+        reference: "wdm.h RtlGetVersion",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "RtlVerifyVersionInfo",
+        parameters: &[Parameter { name: "version", kind: "ptr" }, Parameter { name: "types", kind: "u32" }, Parameter { name: "conditions", kind: "u64" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_REVISION_MISMATCH for unsatisfied comparisons, STATUS_INVALID_PARAMETER for invalid sizes or masks, STATUS_ACCESS_VIOLATION for invalid memory",
+        reference: "wdm.h RtlVerifyVersionInfo",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "RtlPcToFileHeader",
+        parameters: &[Parameter { name: "pc", kind: "ptr" }, Parameter { name: "base", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "null for an address outside every mapped guest image; invalid output may fault",
+        reference: "rtl.h RtlPcToFileHeader",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "RtlNtStatusToDosError",
+        parameters: &[Parameter { name: "status", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "unmapped statuses produce ERROR_MR_MID_NOT_FOUND",
+        reference: "winternl.h RtlNtStatusToDosError",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "RtlInitUnicodeString",
+        parameters: &[Parameter { name: "destination", kind: "ptr" }, Parameter { name: "source", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest memory fault for invalid inputs; bounded counted UTF-16 descriptor",
+        reference: "wdm.h RtlInitUnicodeString",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "RtlInitAnsiString",
+        parameters: &[Parameter { name: "destination", kind: "ptr" }, Parameter { name: "source", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest memory fault for invalid inputs; bounded counted UTF-8 descriptor",
+        reference: "wdm.h RtlInitAnsiString",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "RtlCreateUnicodeString",
+        parameters: &[Parameter { name: "destination", kind: "ptr" }, Parameter { name: "source", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false on allocation or invalid input; memory faults for invalid descriptor writes",
+        reference: "ntifs.h RtlCreateUnicodeString",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "RtlFreeUnicodeString",
+        parameters: &[Parameter { name: "string", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest memory fault for invalid descriptor; releases owned RTL string allocations",
+        reference: "wdm.h RtlFreeUnicodeString",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "RtlCompareUnicodeString",
+        parameters: &[Parameter { name: "left", kind: "ptr" }, Parameter { name: "right", kind: "ptr" }, Parameter { name: "insensitive", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "invalid counted buffers may fault; bounded code-unit case folding",
+        reference: "wdm.h RtlCompareUnicodeString",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "RtlEqualUnicodeString",
+        parameters: &[Parameter { name: "left", kind: "ptr" }, Parameter { name: "right", kind: "ptr" }, Parameter { name: "insensitive", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "invalid counted buffers may fault; bounded code-unit case folding",
+        reference: "wdm.h RtlEqualUnicodeString",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "RtlUnicodeStringToAnsiString",
+        parameters: &[Parameter { name: "destination", kind: "ptr" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "allocate", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "NTSTATUS on invalid pointers, insufficient destination or failed bounded heap allocation; synthetic UTF-8 codepage",
+        reference: "wdm.h RtlUnicodeStringToAnsiString",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "RtlFreeAnsiString",
+        parameters: &[Parameter { name: "string", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "invalid descriptor may fault; releases owned RTL string allocations",
+        reference: "wdm.h RtlFreeAnsiString",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "LdrLoadDll",
+        parameters: &[Parameter { name: "path", kind: "ptr" }, Parameter { name: "flags", kind: "ptr" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "module", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "NTSTATUS for invalid input, unavailable module, failed initialization or unsupported flags; provisioned PE images only",
+        reference: "winternl.h public loader ABI and Microsoft loader documentation",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "LdrUnloadDll",
+        parameters: &[Parameter { name: "module", kind: "handle" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_HANDLE for an unknown handle; local reference-counted unload and detach",
+        reference: "winternl.h public loader ABI and Microsoft loader documentation",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "LdrGetDllHandle",
+        parameters: &[Parameter { name: "path", kind: "ptr" }, Parameter { name: "flags", kind: "ptr" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "module", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_DLL_NOT_FOUND, STATUS_ACCESS_VIOLATION or unsupported search options",
+        reference: "winternl.h public loader ABI and Microsoft loader documentation",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "LdrGetProcedureAddress",
+        parameters: &[Parameter { name: "module", kind: "handle" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "ordinal", kind: "u32" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_PROCEDURE_NOT_FOUND, STATUS_INVALID_HANDLE or STATUS_ACCESS_VIOLATION",
+        reference: "winternl.h public loader ABI and Microsoft loader documentation",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "LdrAddRefDll",
+        parameters: &[Parameter { name: "flags", kind: "u32" }, Parameter { name: "module", kind: "handle" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "NTSTATUS for unsupported flags, unavailable module or exhausted reference count",
+        reference: "winternl.h public loader ABI and Microsoft loader documentation",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CheckRemoteDebuggerPresent",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "output", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE or ERROR_NOACCESS; synthetic owned process handles only",
+        reference: "debugapi.h CheckRemoteDebuggerPresent",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "DisableThreadLibraryCalls",
+        parameters: &[Parameter { name: "module", kind: "handle" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false for invalid or static-TLS module; local PE thread notifications only",
+        reference: "libloaderapi.h DisableThreadLibraryCalls",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetCurrentDirectoryA",
+        parameters: &[Parameter { name: "capacity", kind: "u32" }, Parameter { name: "buffer", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "zero on invalid output; required size including NUL when undersized; synthetic VFS only",
+        reference: "processenv.h GetCurrentDirectoryA",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetCurrentDirectoryW",
+        parameters: &[Parameter { name: "capacity", kind: "u32" }, Parameter { name: "buffer", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "zero on invalid output; required size including NUL when undersized; synthetic VFS only",
+        reference: "processenv.h GetCurrentDirectoryW",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "SetCurrentDirectoryA",
+        parameters: &[Parameter { name: "path", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false for inaccessible or invalid directory within the synthetic VFS",
+        reference: "processenv.h SetCurrentDirectoryA",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "SetCurrentDirectoryW",
+        parameters: &[Parameter { name: "path", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false for inaccessible or invalid directory within the synthetic VFS",
+        reference: "processenv.h SetCurrentDirectoryW",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
 ];
 
 /// Register every generated service and its API-set aliases.
@@ -24542,6 +24883,311 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a2 = call.u64(2)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: u32 = handlers::mf_create_source_reader_from_byte_stream(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "NtQueryInformationProcess", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::nt_query_information_process(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "NtSetInformationProcess", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::nt_set_information_process(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "NtQueryInformationThread", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::nt_query_information_thread(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "NtQuerySystemInformation", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::nt_query_system_information(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "NtQueryVirtualMemory", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::nt_query_virtual_memory(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "NtAllocateVirtualMemory", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::nt_allocate_virtual_memory(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "NtFreeVirtualMemory", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::nt_free_virtual_memory(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "NtProtectVirtualMemory", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::nt_protect_virtual_memory(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "RtlGetVersion", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rtl_get_version(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "RtlVerifyVersionInfo", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rtl_verify_version_info(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "RtlPcToFileHeader", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::rtl_pc_to_file_header(&mut context, &module_context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "RtlNtStatusToDosError", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rtl_nt_status_to_dos_error(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "RtlInitUnicodeString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::rtl_init_unicode_string(&mut context, a0, a1)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "RtlInitAnsiString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::rtl_init_ansi_string(&mut context, a0, a1)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "RtlCreateUnicodeString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::rtl_create_unicode_string(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "RtlFreeUnicodeString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::rtl_free_unicode_string(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "RtlCompareUnicodeString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::rtl_compare_unicode_string(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "RtlEqualUnicodeString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::rtl_equal_unicode_string(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "RtlUnicodeStringToAnsiString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rtl_unicode_string_to_ansi_string(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "RtlFreeAnsiString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::rtl_free_ansi_string(&mut context, a0)?;
+        Ok(0)
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_callback_task("ntdll.dll", "LdrLoadDll", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::ldr_load_dll(&s, &module_context, memory, teb, scratch, a0, a1, a2, a3)
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_callback_task("ntdll.dll", "LdrUnloadDll", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::ldr_unload_dll(&s, &module_context, memory, teb, scratch, a0)
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "LdrGetDllHandle", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ldr_get_dll_handle(&mut context, &module_context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "LdrGetProcedureAddress", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ldr_get_procedure_address(&mut context, &module_context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "LdrAddRefDll", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ldr_add_ref_dll(&mut context, &module_context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CheckRemoteDebuggerPresent", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::check_remote_debugger_present(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "DisableThreadLibraryCalls", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::disable_thread_library_calls(&mut context, &module_context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetCurrentDirectoryA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_current_directory_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetCurrentDirectoryW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_current_directory_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SetCurrentDirectoryA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::set_current_directory_a(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SetCurrentDirectoryW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::set_current_directory_w(&mut context, a0)?;
         Ok(result.place(cpu))
     });
     for service in &SERVICES {

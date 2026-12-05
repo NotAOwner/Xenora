@@ -625,3 +625,13 @@ retrieved = "2026-12-05"
 architecture = "Native ARM64 macOS host, original PE32+ x86-64 guest"
 test = "cargo test --locked -p xenora-loader --test guest_wincodec --test dxgi_swapchain_present"
 uncertainty = "Synthetic software reference on one local host. No native GPU imaging, Windows comparison, Xbox hardware behavior or game execution. Independent runtime rerun and maintainer acceptance remain pending."
+
+[[claim]]
+id = "CLAIM-GUEST-PEB-NTDLL-ABI"
+class = "A"
+claim = "Original PE32+ EXE/DLL witnesses exercised guest PEB/TEB pointers and client IDs, normalized process parameters, three circular loader lists across static and dynamic DLL lifetime, native process/system/thread and virtual-memory queries, counted strings, refcounted loader operations, worker TLS and DllMain notices, and isolated child-process metadata. The checked assertions passed locally on the ARM64 DBT and x86-64 interpreter at scheduler quanta 1 and 64 with preferred and rebased package placement."
+sources = ["crates/loader/tests/guest_peb_ntdll_abi.rs", "fixtures/pe/peb-ntdll-abi/entry.c", "fixtures/pe/peb-ntdll-abi/child.c", "fixtures/pe/peb-ntdll-abi/static.c", "fixtures/pe/peb-ntdll-abi/dynamic.c", "docs/runtime/peb-ntdll-abi.md"]
+retrieved = "2026-12-05"
+architecture = "Native ARM64 macOS host, original PE32+ x86-64 guests"
+test = "cargo test --locked -p xenora-loader --test guest_peb_ntdll_abi"
+uncertainty = "Class A applies to these local synthetic witnesses. The selected layout is desktop Windows 10 22H2 from public symbols; undocumented fields, Windows native error conversion details, Xbox hardware and game execution remain unverified. Independent runtime rerun and maintainer acceptance are pending."

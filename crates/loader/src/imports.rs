@@ -453,6 +453,7 @@ pub struct ImportRegistry {
     /// initializes its built-in portion during service registration; the
     /// dynamic half is crate-internal and per registry, not process-global.
     pub(crate) module_catalog: crate::services::modules::ModuleCatalog,
+    pub(crate) process_state: Option<Arc<crate::services::ServicesState>>,
     /// Structured import diagnostics observed through this registry. Kept
     /// separate from `handlers` so an observed failure never counts as a
     /// registered or implemented service.
@@ -478,6 +479,7 @@ impl ImportRegistry {
             trampoline_to_service: HashMap::new(),
             dynamic_trampolines: DynamicTrampolines::default(),
             module_catalog: crate::services::modules::ModuleCatalog::default(),
+            process_state: None,
             diagnostics: ImportDiagnosticLog::default(),
         }
     }

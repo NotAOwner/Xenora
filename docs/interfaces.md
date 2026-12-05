@@ -1435,6 +1435,20 @@ likewise refused rather than confused with `VirtualAlloc` ownership. The
 registrations remain partial; no Windows comparison, independent acceptance
 or game execution is claimed.
 
+### Win64 process environment and NTDLL services
+
+Each synthetic process owns a bounded PEB, loader list and normalized
+process-parameter record in guest memory. Main and worker x64 TEBs publish
+`GS:[0x30]` (self), `GS:[0x40]`/`GS:[0x48]` (client IDs), `GS:[0x58]`
+(static TLS array) and `GS:[0x60]` (PEB). The supported Windows 10 22H2
+layout presents the real rebased image, heap identity, version 10.0.19045,
+loaded image lists and process strings. Native queries and loader services
+share the existing guest memory/module lifecycle. The same metadata is
+visible in interpreter and DBT execution. See [Win64 process environment
+and native runtime ABI](runtime/peb-ntdll-abi.md) for fields, classes,
+references and bounds. These are synthetic desktop interfaces; Windows and
+Xbox runtime comparison remain unestablished.
+
 ### Structured exceptions and CPU faults
 
 `__C_specific_handler` is registered as a partial service for `ucrtbase.dll`,
@@ -2305,19 +2319,19 @@ acceptance is claimed.
 
 The program's module handle is the base address its image was loaded at.
 `GetModuleHandleA` and `GetModuleHandleW` return it for a null name, and
-otherwise recognize the built-in Kernel32, KernelBase and UCRT modules, the
-API sets registered for Kernel32 and the UCRT, and prepared guest modules
-admitted to the in-memory dynamic catalog. Names compare without case; `.dll`
-is appended to a name without a dot, while a trailing dot means exactly that
-extensionless name. Paths and the program's own file name are not recognized.
-Built-in handles are identities without an image.
+otherwise recognize the built-in Kernel32, KernelBase, UCRT and NTDLL
+identities, registered API sets, the program name, static package images and
+prepared guest modules admitted to the in-memory dynamic catalog. Names
+compare without case; `.dll` is appended to a name without a dot, while a
+trailing dot means exactly that extensionless name. Built-in handles are
+identities without an image and are absent from PEB loader lists.
 
 `GetModuleHandleExA` and `GetModuleHandleExW` also count a reference, pin the
 module, leave the count alone, or find the module by an address. Pinning cannot
 be combined with an unchanged count. The address may lie anywhere in the program's
 image or in a registered guest module's half-open image range; a built-in module
-contains only its handle. The program, Kernel32 and KernelBase stay loaded
-whatever the count; the UCRT is unloaded with its last reference unless it was
+contains only its handle. The program, static package images, Kernel32,
+KernelBase and NTDLL stay loaded for their owning process; the UCRT is unloaded with its last reference unless it was
 pinned. `FreeLibrary` releases only references that were counted.
 
 `K32GetModuleInformation`, and `GetModuleInformation` of `psapi.dll`, give the

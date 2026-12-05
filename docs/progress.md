@@ -36,6 +36,7 @@ reproducible tests, not by estimated game compatibility percentages.
 | guest-media-foundation-av | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-interpreter-and-metal-witness-passed | verified on Apple M1 Max | A | Public Windows interfaces and guest VFS C:/mounted P: only, 64 MiB input, 128 MiB aggregate byte-stream/decoded cache, one video and optional mono/stereo audio track. No scaling, resampling, guest IStream, asynchronous source reading, network, protected content, physical device timing, Windows/Xbox or game compatibility. Local CPU/Metal witness evidence on one Apple M1 Max; independent acceptance pending. |
 | guest-process-ipc | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable |  | Bounded synthetic session with up to 64 concurrent scheduled processes and 1,024 lifetime child launches, one job per member, and no arbitrary executable launch, cross-session global namespace, remote pipes or Windows commit-charge accounting. Original PE32+ witness passed locally at quanta 1 and 64 under both CPU engines. Independent acceptance pending. Xbox and game execution unsupported. |
 | guest-cng-aes-pbkdf2 | arm64 macOS | implemented | local-dbt-and-interpreter-witness-passed | not-applicable |  | No CFB block padding, other CFB segment sizes, CCM, chained GCM, HMAC-MD5 PBKDF2, key import/export or algorithm pseudo-handles for these paths. PBKDF2 is bounded to 2^24 iteration-blocks per call. Padding failure status, padded-decrypt size queries and updated IV bytes are not compared with Windows. Cipher round keys and HMAC states are not wiped, and no side-channel claim is made. Independent acceptance remains pending. |
+| guest-peb-ntdll-abi | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | Windows 10 22H2 selected public-symbol offsets, bounded closed-world guest modules and local VM operations, synthetic clock/process/system state, UTF-8 ANSI codepage and partial native status mapping. Original multi-image and child witnesses passed at scheduler quanta 1 and 64 on both CPU engines. No Windows comparison, Xbox execution or commercial-title compatibility; independent runtime rerun and maintainer acceptance pending. |
 | xbox-execution | Xbox Series X\|S | unsupported | untested | unverified | U | Game execution, proprietary guest containers and full guest execution-mask divergence are unsupported. The console launch ABI is unknown. |
 <!-- status:features:end -->
 
@@ -329,6 +330,20 @@ An original PE32+ witness passed locally on one Apple Silicon host under the
 ARM64 DBT at quanta 1 and 64 and under the x86-64 interpreter (class A,
 `CLAIM-GUEST-WINHTTP-ASYNC`). Windows and Xbox comparison, commercial-title
 evidence and independent acceptance are pending.
+
+## Guest Win64 process environment and native runtime
+
+A bounded PEB, normalized process parameters and circular mapped-image loader
+lists expose selected Windows 10 22H2 x64 metadata to original PE32+ guests.
+Native process, thread, system and virtual-memory queries, counted strings,
+version/status helpers and native loader calls share the existing guest service
+models. An explicit EXE/DLL package dynamically loads a second DLL and checks
+refcounts, both thread creation paths and TLS/DllMain notices. An isolated
+parent/child witness also checks process enumeration and environment ownership.
+Both CPU engines passed the original tests at scheduler quanta 1 and 64 on
+Apple Silicon (class A, `CLAIM-GUEST-PEB-NTDLL-ABI`). See the [supported ABI and
+limits](runtime/peb-ntdll-abi.md). Independent acceptance, Windows comparison
+and Xbox launch behavior remain unestablished.
 
 ## Remaining work
 

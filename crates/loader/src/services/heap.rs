@@ -148,7 +148,13 @@ pub(super) fn heap_create_typed(
         return state.fail(teb, ERROR_NOT_SUPPORTED, 0);
     }
     match memory.create_private_heap(initial) {
-        Some(handle) => Ok(handle),
+        Some(handle) => {
+            if let Err(error) = crate::peb::record_heap(memory, handle, true) {
+                memory.destroy_private_heap(handle);
+                return Err(ExitReason::MemoryFault(error));
+            }
+            Ok(handle)
+        }
         None => state.fail(teb, ERROR_NOT_ENOUGH_MEMORY, 0),
     }
 }
@@ -163,6 +169,7 @@ pub(super) fn heap_destroy_typed(
     if !is_public_heap(state, memory, handle) || !memory.destroy_private_heap(handle) {
         return state.fail(teb, ERROR_INVALID_HANDLE, 0);
     }
+    crate::peb::record_heap(memory, handle, false).map_err(ExitReason::MemoryFault)?;
     Ok(1)
 }
 

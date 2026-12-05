@@ -77,7 +77,7 @@ enum SliceEngine<'a> {
     Dbt(&'a mut DbtEngine),
     Interpreter {
         registry: &'a ImportRegistry,
-        state: &'a ServicesState,
+        state: Option<&'a ServicesState>,
         exit_latch: &'a Mutex<Option<u32>>,
     },
 }
@@ -104,7 +104,9 @@ impl SliceEngine<'_> {
                 exit_latch,
             } => {
                 let prior_exit = *exit_latch.lock().expect("interpreter exit latch");
-                if let Some(status) = prior_exit.or_else(|| state.exit_status()) {
+                if let Some(status) =
+                    prior_exit.or_else(|| state.and_then(ServicesState::exit_status))
+                {
                     return ExecutionResult {
                         instructions_executed: 0,
                         final_state: cpu.clone(),
@@ -167,6 +169,23 @@ impl SliceEngine<'_> {
             }
         }
     }
+}
+
+/// Execute one bounded unscheduled package initializer or shutdown callback
+/// through the same interpreter dispatch and exception path as the scheduler.
+/// Package cleanup deliberately runs even after the main process exit is latched.
+pub(crate) fn run_interpreted_callback_slice(
+    registry: &ImportRegistry,
+    cpu: &mut CpuState,
+    memory: &mut GuestMemory,
+    limit: usize,
+) -> ExecutionResult {
+    SliceEngine::Interpreter {
+        registry,
+        state: None,
+        exit_latch: &Mutex::new(None),
+    }
+    .run_slice(cpu, memory, limit)
 }
 
 /// A raw shared guest-memory pointer for the opt-in parallel runner. Every
@@ -281,7 +300,7 @@ impl Scheduler {
         self.run_with_engine(
             &mut SliceEngine::Interpreter {
                 registry,
-                state: &self.state,
+                state: Some(&self.state),
                 exit_latch: &self.interpreter_exit,
             },
             memory,

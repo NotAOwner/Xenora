@@ -268,6 +268,18 @@ limitations = "No CFB block padding, other CFB segment sizes, CCM, chained GCM, 
 test = "cargo test --locked -p xenora-loader --test runtime_bcrypt_aes --test runtime_bcrypt_pbkdf2 --test guest_cng_cipher"
 
 [[feature]]
+id = "guest-peb-ntdll-abi"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-PEB-NTDLL-ABI"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "Versioned Win64 guest PEB/TEB and normalized process parameters, mapped PE loader lists, local native process/thread/system/VM queries, RTL counted strings/version/status and shared DLL reference lifecycle"
+metal_mapping = "Not applicable; guest CPU and runtime services"
+limitations = "Windows 10 22H2 selected public-symbol offsets, bounded closed-world guest modules and local VM operations, synthetic clock/process/system state, UTF-8 ANSI codepage and partial native status mapping. Original multi-image and child witnesses passed at scheduler quanta 1 and 64 on both CPU engines. No Windows comparison, Xbox execution or commercial-title compatibility; independent runtime rerun and maintainer acceptance pending."
+test = "cargo test --locked -p xenora-loader --test guest_peb_ntdll_abi"
+
+[[feature]]
 id = "xbox-execution"
 implementation = "unsupported"
 correctness = "untested"
