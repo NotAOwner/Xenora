@@ -6,7 +6,7 @@
 //! exact frequency-domain energy measurements with a documented AAC tolerance.
 
 use std::path::Path;
-use xenora_media::native::NativeAvDecoder;
+use xenora_media::native::{NativeAvDecoder, NativeMediaError};
 
 const FIXTURE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -84,6 +84,7 @@ fn av_decoder_decodes_aac_to_exact_pcm_shape() {
     let mut total_frames = 0usize;
     let mut pcm_all = Vec::new();
     let mut first_pts = None;
+    let mut previous_end = None;
     while let Some(chunk) = decoder.next_audio().expect("decode audio") {
         assert_eq!(chunk.sample_rate, 48_000);
         assert_eq!(chunk.channels, 2);
@@ -91,7 +92,16 @@ fn av_decoder_decodes_aac_to_exact_pcm_shape() {
         if first_pts.is_none() {
             first_pts = Some(chunk.presentation_units);
         }
-        total_frames += chunk.pcm.len() / 4;
+        let frames = chunk.pcm.len() / 4;
+        assert_eq!(chunk.duration_units, frames as u64 * SECOND / 48_000);
+        if let Some(end) = previous_end {
+            assert!(
+                chunk.presentation_units.abs_diff(end) <= 1,
+                "audio timestamps must be continuous"
+            );
+        }
+        previous_end = Some(chunk.presentation_units + chunk.duration_units);
+        total_frames += frames;
         pcm_all.extend_from_slice(&chunk.pcm);
     }
     let first_pts = first_pts.expect("at least one audio chunk");
@@ -129,6 +139,16 @@ fn av_decoder_decodes_aac_to_exact_pcm_shape() {
     let left_960 = energy(0, 960.0, count);
     let right_960 = energy(1, 960.0, count);
     let right_480 = energy(1, 480.0, count);
+    // The generator amplitude is 8000. The magnitude of an ideal sine at
+    // its own frequency is half its amplitude; allow 25% for AAC and windowing.
+    assert!(
+        (3000.0..=5000.0).contains(&left_480),
+        "left magnitude {left_480}"
+    );
+    assert!(
+        (3000.0..=5000.0).contains(&right_960),
+        "right magnitude {right_960}"
+    );
     assert!(
         left_480 > 5.0 * left_960,
         "left channel dominated by 480 Hz: {left_480} vs {left_960}"
@@ -156,13 +176,35 @@ fn av_decoder_seek_repositions_both_tracks_exactly() {
         .next_audio()
         .expect("decode audio after seek")
         .expect("audio after seek");
-    assert!(
-        audio.presentation_units >= target - SECOND / 100,
-        "audio pts {} near target",
-        audio.presentation_units
+    assert_eq!(audio.presentation_units, target);
+    // Seeking past the duration preserves both current stream positions.
+    let mut control = self::decoder();
+    control.seek(target).unwrap();
+    control.next_frame().unwrap().unwrap();
+    control.next_audio().unwrap().unwrap();
+    assert_eq!(decoder.seek(SECOND), Err(NativeMediaError::SeekOutOfRange));
+    let expected_frame = control.next_frame().unwrap().unwrap();
+    let actual_frame = decoder.next_frame().unwrap().unwrap();
+    assert_eq!(
+        actual_frame.presentation_units(),
+        expected_frame.presentation_units()
     );
-    // Seeking past the duration is refused explicitly.
-    assert!(decoder.seek(SECOND).is_err());
+    let mut expected_pixels = vec![0; 32 * 32 * 4];
+    let mut actual_pixels = vec![0; 32 * 32 * 4];
+    expected_frame.copy_pixels4(&mut expected_pixels).unwrap();
+    actual_frame.copy_pixels4(&mut actual_pixels).unwrap();
+    assert_eq!(actual_pixels, expected_pixels);
+    let expected_audio = control.next_audio().unwrap().unwrap();
+    let actual_audio = decoder.next_audio().unwrap().unwrap();
+    assert_eq!(
+        actual_audio.presentation_units,
+        expected_audio.presentation_units
+    );
+    assert_eq!(actual_audio.pcm, expected_audio.pcm);
+    // At the duration, both streams are exhausted.
+    decoder.seek(SECOND / 5).unwrap();
+    assert!(decoder.next_frame().unwrap().is_none());
+    assert!(decoder.next_audio().unwrap().is_none());
     // Seeking back to zero restarts the stream.
     decoder.seek(0).expect("seek to start");
     let first = decoder
@@ -186,7 +228,8 @@ fn av_decoder_rejects_invalid_inputs() {
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/media/echo-h264-16x16-6f.mov"
     );
-    let mut decoder = NativeAvDecoder::open(Path::new(video_only)).expect("open video-only fixture");
+    let mut decoder =
+        NativeAvDecoder::open(Path::new(video_only)).expect("open video-only fixture");
     assert!(!decoder.has_audio());
     assert_eq!(decoder.audio_rate(), 0);
     assert!(decoder.next_audio().expect("audio query").is_none());
