@@ -74,6 +74,7 @@ pub(crate) mod jobs;
 mod locale;
 mod media_foundation;
 mod mf_attributes;
+mod mfreadwrite;
 pub(crate) mod modules;
 mod msvc_basic_ios;
 mod msvc_condition;
@@ -649,6 +650,9 @@ pub struct ServicesState {
     /// The COM apartment of each guest thread and the task allocator.
     com: Mutex<com::Com>,
     com_fixture: Mutex<com_fixture::Fixture>,
+    /// Process-local Media Foundation startup accounting and COM identities.
+    mf_startup_count: Mutex<u32>,
+    mf_readwrite: mfreadwrite::Shared,
     pub(crate) com_ext: Mutex<com_ext::ComExt>,
     dbghelp: Mutex<dbghelp::DebugHelpState>,
     pub(crate) oleauto: Mutex<oleauto::OleAuto>,
@@ -994,6 +998,8 @@ impl ServicesState {
             console: Mutex::default(),
             com: Mutex::default(),
             com_fixture: Mutex::default(),
+            mf_startup_count: Mutex::default(),
+            mf_readwrite: Arc::default(),
             dbghelp: Mutex::default(),
             com_ext: Mutex::default(),
             oleauto: Mutex::default(),
@@ -2306,7 +2312,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     winsock::register(registry, &state);
     winhttp::register(registry, &state);
     http_request::register(registry, &state);
-    media_foundation::register(registry, &state);
+    mfreadwrite::register(registry, &state);
     mf_attributes::register(registry, &state);
     gdk_queue::register(registry, &state);
     xasync::register(registry, &state);
@@ -2322,6 +2328,11 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
 /// Implementations behind the generated adapters. A failure the guest can
 /// observe sets its last error; `Err` stops the guest.
 pub(crate) mod handlers {
+    pub(crate) use super::media_foundation::{mf_get_system_time, mf_shutdown, mf_startup};
+    pub(crate) use super::mfreadwrite::{
+        mf_create_aligned_memory_buffer, mf_create_file, mf_create_memory_buffer, mf_create_sample,
+        mf_create_source_reader_from_byte_stream, mf_create_source_reader_from_url,
+    };
 
     pub(crate) use super::delayload::{resolve_delay_loaded_api, resolve_delay_loads_from_dll};
 

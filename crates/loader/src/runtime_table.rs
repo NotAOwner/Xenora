@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1206] = [
+pub static SERVICES: [ServiceMetadata; 1215] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -13300,6 +13300,105 @@ pub static SERVICES: [ServiceMetadata; 1206] = [
         reference: "namedpipeapi.h DisconnectNamedPipe",
         tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
     },
+    ServiceMetadata {
+        library: "mfplat.dll",
+        symbol: "MFStartup",
+        parameters: &[Parameter { name: "version", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MF_E_BAD_STARTUP_VERSION or E_INVALIDARG for unsupported version or flags",
+        reference: "mfapi.h MFStartup",
+        tests: &["guest_media_foundation::original_media_guest_on_both_cpu_engines"],
+    },
+    ServiceMetadata {
+        library: "mfplat.dll",
+        symbol: "MFShutdown",
+        parameters: &[],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MF_E_PLATFORM_NOT_INITIALIZED if the process startup count is zero",
+        reference: "mfapi.h MFShutdown",
+        tests: &["guest_media_foundation::original_media_guest_on_both_cpu_engines"],
+    },
+    ServiceMetadata {
+        library: "mfplat.dll",
+        symbol: "MFGetSystemTime",
+        parameters: &[],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "never",
+        reference: "mfapi.h MFGetSystemTime",
+        tests: &["runtime_file_types::wave5c_media_platform_lite_and_clock"],
+    },
+    ServiceMetadata {
+        library: "mfplat.dll",
+        symbol: "MFCreateMemoryBuffer",
+        parameters: &[Parameter { name: "max_length", kind: "u32" }, Parameter { name: "buffer", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_POINTER for missing result or E_INVALIDARG for unsupported extent",
+        reference: "mfapi.h MFCreateMemoryBuffer",
+        tests: &["guest_media_foundation::original_media_guest_on_both_cpu_engines"],
+    },
+    ServiceMetadata {
+        library: "mfplat.dll",
+        symbol: "MFCreateAlignedMemoryBuffer",
+        parameters: &[Parameter { name: "max_length", kind: "u32" }, Parameter { name: "alignment_mask", kind: "u32" }, Parameter { name: "buffer", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for unsupported alignment or extent",
+        reference: "mfapi.h MFCreateAlignedMemoryBuffer",
+        tests: &["guest_media_foundation::original_media_guest_on_both_cpu_engines"],
+    },
+    ServiceMetadata {
+        library: "mfplat.dll",
+        symbol: "MFCreateSample",
+        parameters: &[Parameter { name: "sample", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_POINTER for missing result",
+        reference: "mfapi.h MFCreateSample",
+        tests: &["guest_media_foundation::original_media_guest_on_both_cpu_engines"],
+    },
+    ServiceMetadata {
+        library: "mfplat.dll",
+        symbol: "MFCreateFile",
+        parameters: &[Parameter { name: "access", kind: "u32" }, Parameter { name: "open_mode", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "path", kind: "ptr" }, Parameter { name: "stream", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_NOTIMPL for unsupported modes or HRESULT for unavailable guest path",
+        reference: "mfapi.h MFCreateFile",
+        tests: &["guest_media_foundation::original_media_guest_on_both_cpu_engines"],
+    },
+    ServiceMetadata {
+        library: "mfreadwrite.dll",
+        symbol: "MFCreateSourceReaderFromURL",
+        parameters: &[Parameter { name: "url", kind: "ptr" }, Parameter { name: "attributes", kind: "ptr" }, Parameter { name: "reader", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_POINTER for missing arguments or HRESULT for unsupported media or guest path",
+        reference: "mfreadwrite.h MFCreateSourceReaderFromURL",
+        tests: &["guest_media_foundation::original_media_guest_on_both_cpu_engines"],
+    },
+    ServiceMetadata {
+        library: "mfreadwrite.dll",
+        symbol: "MFCreateSourceReaderFromByteStream",
+        parameters: &[Parameter { name: "stream", kind: "ptr" }, Parameter { name: "attributes", kind: "ptr" }, Parameter { name: "reader", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for foreign or closed byte streams or HRESULT for unsupported media",
+        reference: "mfreadwrite.h MFCreateSourceReaderFromByteStream",
+        tests: &["guest_media_foundation::original_media_guest_on_both_cpu_engines"],
+    },
 ];
 
 /// Register every generated service and its API-set aliases.
@@ -24320,6 +24419,88 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a0 = call.u64(0)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: bool = handlers::disconnect_named_pipe(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("mfplat.dll", "MFStartup", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mf_startup(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("mfplat.dll", "MFShutdown", ServiceStatus::Partial, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mf_shutdown(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("mfplat.dll", "MFGetSystemTime", ServiceStatus::Partial, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::mf_get_system_time(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("mfplat.dll", "MFCreateMemoryBuffer", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mf_create_memory_buffer(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("mfplat.dll", "MFCreateAlignedMemoryBuffer", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mf_create_aligned_memory_buffer(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("mfplat.dll", "MFCreateSample", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mf_create_sample(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("mfplat.dll", "MFCreateFile", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mf_create_file(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("mfreadwrite.dll", "MFCreateSourceReaderFromURL", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mf_create_source_reader_from_url(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("mfreadwrite.dll", "MFCreateSourceReaderFromByteStream", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mf_create_source_reader_from_byte_stream(&mut context, a0, a1, a2)?;
         Ok(result.place(cpu))
     });
     for service in &SERVICES {

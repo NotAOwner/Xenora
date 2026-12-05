@@ -2734,7 +2734,7 @@ through `ServicesState`. See the [guest audio contract](runtime/xaudio2.md)
 for supported formats, guest ABI, reproducible tests and limits. Commercial
 Xbox execution is unsupported.
 
-## Host media timestamp synchronization
+## Host media synchronization and guest source reader
 
 `xenora-media` provides a host-only synchronization primitive for decoded
 video frames. Media time uses 100-nanosecond integer units. The master clock
@@ -2758,15 +2758,25 @@ Seeking is bounded to the declared duration, clears queued frames and requires
 the caller to feed replacement frames. Finite and infinite looping restart the
 clock at zero after end of input; zero-duration streams cannot loop. The type is
 internally synchronized, cloneable, closeable and performs bounded work per
-call. The crate additionally exposes two bounded host media primitives: a
-canonical PCM16 WAV reader and a synchronous local H.264 decoder that uses
-AVFoundation sample reading plus explicit hardware-required VideoToolbox
-decode. These primitives validate original local fixtures and feed exact
-100-nanosecond timestamps into the synchronizer. They do not expose Media
-Foundation COM objects, `IMFSourceReader`, `IMFAttributes`, byte streams,
-guest codecs, compressed audio, seeking, DRM, protected content or renderer
-integration. They are original host middleware only, documented in
-[Host audio/video synchronization core](runtime/media-sync.md).
+call. The crate additionally exposes a
+canonical PCM16 WAV reader and native AVFoundation/VideoToolbox container
+input. `NativeAvDecoder` returns hardware-decoded BGRA video in presentation
+order and AAC/PCM audio as PCM16 on the edited container timeline; its bounded
+seek resets both reader outputs and trims straddling PCM chunks with rational
+arithmetic. File, index, reorder and sample bounds are documented below.
+
+Guest `mfplat.dll` and `mfreadwrite.dll` services expose bounded Win64 COM
+buffers, samples, media types, byte streams and source readers. The factories
+read only synthetic `C:` or mounted `P:` VFS data, then synchronously decode
+into a process-local bounded cache. Media-type negotiation supports RGB32,
+ARGB32, PCM16 and normalized FP32; unsupported major/subtype combinations
+fail explicitly. The reader exposes stream selection, timestamped samples,
+container duration, flush and seek. An original PE32+ witness renders the
+PCM through guest WASAPI and submits the video through DXGI, with local CPU
+and headless native Metal validation. See [Host media synchronization and
+guest Media Foundation](runtime/media-sync.md) for verification, limits and
+supported public interface methods. Windows, Xbox and commercial-title
+behavior remain unverified.
 
 ## Synthetic tiled textures
 
