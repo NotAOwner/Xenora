@@ -35,6 +35,8 @@ use crate::runtime::HResult;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 
+mod translated_mrt;
+
 const MODULE: &str = "xenora_graphics.dll";
 const ERROR_TIMEOUT: u32 = 1460;
 
@@ -1915,6 +1917,31 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
         "XenoraCreateGraphicsPipelineState",
         xenora_create_graphics_pipeline_state
     );
+    export!(
+        "XenoraCreateTranslatedDepthStencil",
+        translated_mrt::create_depth_stencil
+    );
+    export!(
+        "XenoraCreateTranslatedPipelineState",
+        translated_mrt::create_pipeline
+    );
+    export!(
+        "XenoraSetTranslatedRenderTargets",
+        translated_mrt::set_render_targets
+    );
+    export!(
+        "XenoraSetTranslatedDepthStencil",
+        translated_mrt::set_depth_stencil
+    );
+    export!(
+        "XenoraSetTranslatedStencilReference",
+        translated_mrt::set_stencil_reference
+    );
+    export!(
+        "XenoraSetTranslatedConstantBuffer",
+        translated_mrt::set_constant_buffer
+    );
+    export!("XenoraSetScissorRect", translated_mrt::set_scissor_rect);
     export!("XenoraSetPipelineState", xenora_set_pipeline_state);
     export!(
         "XenoraSetGraphicsRootConstantBufferView",

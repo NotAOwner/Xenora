@@ -34,6 +34,8 @@ use xenora_texture::{
 mod graphics_pass;
 #[path = "render.rs"]
 mod render;
+#[path = "translated_adapter.rs"]
+mod translated_adapter;
 
 pub use graphics_pass::{
     ConstantBufferBinding, GraphicsColorFormat, GraphicsColorTarget, GraphicsPass,
@@ -43,8 +45,10 @@ pub use render::{
     BlendDraw, BlendFactor, BlendOperation, BlendPass, BlendState, ColorWriteMask, DepthCompare,
     DepthDraw, DepthFill, DepthOutput, DepthPass, DepthState, IndexBuffer, IndexedDraw,
     IndexedPass, MAX_TRANSLATED_CONSTANT_BUFFER_BYTES, MAX_TRANSLATED_SCENE_HEIGHT,
-    MAX_TRANSLATED_SCENE_WIDTH, TranslatedConstantBuffer, TranslatedDepth, TranslatedIndexedOutput,
-    TranslatedIndexedScene,
+    MAX_TRANSLATED_SCENE_WIDTH, TranslatedColorAttachment, TranslatedConstantBuffer,
+    TranslatedDepth, TranslatedDepthAttachment, TranslatedIndexedOutput, TranslatedIndexedPass,
+    TranslatedIndexedPassOutput, TranslatedIndexedScene, TranslatedLoad,
+    TranslatedStencilAttachment, TranslatedStencilFace, TranslatedStencilOperation,
 };
 
 const MAX_THREADS_PER_GROUP: usize = 64;

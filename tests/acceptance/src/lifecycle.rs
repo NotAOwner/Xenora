@@ -285,9 +285,11 @@ pub fn run_v4() -> Vec<Record> {
         "xgameruntime.dll!XGameRuntimeInitialize",
         "xgameruntime.dll!XGameRuntimeUninitialize",
     ];
+    // The unsupported variant imports a Gaming Runtime title-id call that no
+    // service provides, so its package is refused while imports are bound.
     let unsupported_gaps = [
         "engine.dll!EngineLog",
-        "xenora_graphics.dll!XenoraUnsupportedV4Probe",
+        "xenora_graphics.dll!XenoraDefinitelyUnsupportedGraphicsCall",
         "xgameruntime.dll!XGameRuntimeInitialize",
         "xgameruntime.dll!XGameRuntimeUninitialize",
     ];

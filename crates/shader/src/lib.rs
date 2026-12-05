@@ -53,9 +53,20 @@ pub struct CompiledShader {
     /// Compute output memory contract. Graphics pipelines have no compute output.
     pub compute_output: Option<ComputeOutputMemory>,
     /// Required byte end of each translated graphics constant buffer
-    /// (`b0`-`b3`), or zero when the stage never loads from that slot. The
-    /// runtime must reject a missing or shorter binding before execution.
+    /// (`b0`-`b3`), taking the maximum across both stages. Zero means
+    /// neither stage loads that slot. The runtime must reject missing or short
+    /// bindings before execution.
     pub graphics_constant_buffer_bytes: [usize; 4],
+    /// Required byte ends for vertex-stage bindings.
+    pub graphics_vertex_constant_buffer_bytes: [usize; 4],
+    /// Required byte ends for fragment-stage bindings.
+    pub graphics_fragment_constant_buffer_bytes: [usize; 4],
+    /// Number of contiguous fragment color exports, or zero for compute.
+    pub graphics_color_count: usize,
+    /// Whether the fragment stage exports depth (MRTZ).
+    pub graphics_writes_depth: bool,
+    /// Whether the fragment stage uses texture and sampler slot zero.
+    pub graphics_uses_texture: bool,
 }
 
 /// Optional translation passes applied after verification.
@@ -3369,6 +3380,11 @@ pub fn compile_with(
         msl,
         compute_output: Some(output_memory),
         graphics_constant_buffer_bytes: [0; 4],
+        graphics_vertex_constant_buffer_bytes: [0; 4],
+        graphics_fragment_constant_buffer_bytes: [0; 4],
+        graphics_color_count: 0,
+        graphics_writes_depth: false,
+        graphics_uses_texture: false,
     })
 }
 

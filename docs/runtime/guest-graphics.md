@@ -52,7 +52,7 @@ before creating the object.
 | `XenoraCreateCommandList` | `device`, `allocator`, `listType`, `ppList` | Creates a recording command list. `listType` must be `0`. |
 | `XenoraCreateBuffer` | `device`, `guestAddr`, `byteLength`, `ppResource` | Creates a buffer whose contents are the `byteLength` guest bytes at `guestAddr`. |
 | `XenoraCreateRenderTarget` | `device`, `width`, `height`, `ppResource` | Creates an `R8G8B8A8_UNORM` two-dimensional render target. |
-| `XenoraCreateDepthStencil` | `device`, `width`, `height`, `ppResource` | Creates a `D32_FLOAT` depth resource with each dimension in `1..=512`. Stencil bits, stencil operations and other depth formats are not supported. |
+| `XenoraCreateDepthStencil` | `device`, `width`, `height`, `ppResource` | Creates a `D32_FLOAT` depth resource with each dimension in `1..=512`. This legacy creation call has no stencil plane. |
 | `XenoraCreateTexture2D` | `device`, `width`, `height`, `format`, `guestAddr`, `ppResource` | Creates a single-level 2D texture from tightly packed `R8G8B8A8_UNORM` texels (28) or `BC1_UNORM` blocks (71) at `guestAddr`. `guestAddr` may be `0` for a texture with no guest backing. |
 | `XenoraCreateTexture2DFromDesc` | `device`, `guestDesc`, `ppResource` | Creates a 2D texture with one to eight mip levels from an 8-byte aligned, 64-byte guest block: the Win64 `D3D12_RESOURCE_DESC` (56 bytes) followed by Xenora's extension, the `u64` guest address of the tightly packed mip chain, level 0 first (`0` for none). See [Mip chains](#mip-chains). |
 | `XenoraSetVertexBuffer` | `list`, `slot`, `resource`, `offset`, `stride` | Binds a vertex buffer at `slot`, which must be `0`. `stride` is the size of one vertex record in bytes and must be at least 16. |
@@ -81,6 +81,13 @@ before creating the object.
 | `XenoraSetDepthStencilTarget` | `list`, `resource` | Binds a `D32_FLOAT` depth target; `0` unbinds it. |
 | `XenoraClearDepthStencilView` | `list`, `resource`, `depthBits` | Clears depth to the `f32` bit pattern in `depthBits`; the value must be in `0..=1`. Stencil clearing is unsupported. |
 | `XenoraSetDepthStencilState` | `list`, `test`, `write` | Selects depth testing (`Less` when enabled, otherwise `Always`) and depth writes for translated draws. |
+| `XenoraCreateTranslatedDepthStencil` | `device`, `width`, `height`, `ppResource` | Creates a combined D32_FLOAT/S8 resource with dimensions in `1..=512`. |
+| `XenoraCreateTranslatedPipelineState` | `device`, `rootSignature`, `vsAddress`, `vsBytes`, `psAddress`, `psBytes`, `configAddress`, `ppPipeline` | Compiles the shader pair as above with the [translated pipeline configuration](#translated-attachment-abi). |
+| `XenoraSetTranslatedRenderTargets` | `list`, `bindingsAddress`, `count` | Binds one to four contiguous color targets with per-target load or clear actions. |
+| `XenoraSetTranslatedDepthStencil` | `list`, `resource`, `clearFlags`, `depthBits`, `stencil` | Binds depth and stencil with independent clear flags: bit 0 clears depth and bit 1 clears stencil. Zero flags load the existing contents; zero resource unbinds the target. |
+| `XenoraSetTranslatedStencilReference` | `list`, `reference` | Sets the shared front/back stencil reference in `0..=255`. |
+| `XenoraSetTranslatedConstantBuffer` | `list`, `stage`, `slot`, `address`, `byteLength` | Binds a constant buffer at `b0`–`b3` for vertex stage (0) or pixel stage (1). |
+| `XenoraSetScissorRect` | `list`, `left`, `top`, `right`, `bottom` | Sets the half-open scissor rectangle in integer pixel coordinates. |
 | `XenoraDestroyResource` | `resource` | Destroys a resource. |
 | `XenoraDestroyCommandList` | `list` | Destroys a command list. |
 | `XenoraDestroyCommandAllocator` | `allocator` | Destroys a command allocator. |
@@ -175,16 +182,16 @@ never selected by level of detail.
 
 ## Translated pipelines, constant buffers and depth
 
-A bounded guest path now executes one complete indexed triangle-list draw
-through RDNA2 shaders translated by `xenora-shader`, rather than the fixed
+The legacy translated pipeline ABI executes complete indexed triangle-list draws
+using RDNA2 shaders translated by `xenora-shader`, rather than the fixed
 three-position shader used by the legacy guest path. The root signature still
 needs the pixel-visible `t0` SRV and `s0` sampler tables; it may additionally
 contain one direct root CBV descriptor for `b0`, whose visibility is vertex or
 all. The pipeline creation call compiles and verifies both shader binaries
-immediately. A compiled pipeline using a nonzero byte extent in `b1`-`b3`, a
-missing root `b0` binding, a misaligned CBV address, a non-point sampler, a
-non-RGBA8 texture, a mismatched depth target or a scissor rectangle is
-rejected explicitly.
+immediately. The legacy root-binding path provides one shared vertex/pixel `b0` binding;
+additional stage-slot bindings are described below. A missing required CBV,
+a misaligned CBV address, an unsupported texture or sampler, or a mismatched
+depth target causes an explicit error.
 
 Positions are a `float4` at the start of each vertex record and translated
 vertex attributes (texture coordinates in the validated fixture) are the next
@@ -195,9 +202,141 @@ validated scene uses the RDNA2 `x9-mvp-vs` and `x9-sample-ps` fixtures, a
 constant-cache loads, a 2×2 RGBA8 texture, a 512×512 RGBA8 target and a
 512×512 `D32_FLOAT` depth attachment. The software-reference integration test
 checks every one of the 262,144 color texels and 262,144 depth words against
-independently derived analytic values. Depth is per-draw persistent inside
-the scene; multiple translated draws in one command list, stencil and arbitrary
-render-pass composition remain unsupported.
+independently derived analytic values. The reference and extended Metal
+backends preserve attachment contents across successive translated indexed draws in a command list. The original
+Rust Metal callback accepts only one cleared draw and explicitly rejects
+requests beyond that contract. Stencil requires the extended pipeline ABI.
+
+## Translated attachment ABI
+
+The extended guest pipeline is a synthetic Xenora ABI using a bounded shader
+contract and public D3D12 enumeration values. It accepts one to four contiguous
+RGBA8 pixel color exports, optional depth export, per-target blend state and
+channel write masks, D32_FLOAT depth comparison and writes, S8 stencil state,
+scissor, and independent vertex and pixel stage constant buffers. Existing
+single-target entry points remain available.
+
+The `XenoraCreateTranslatedPipelineState` configuration is 192 bytes, aligned
+to four bytes, containing 48 little-endian unsigned 32-bit words. Shader spans
+are 4–1024 bytes in whole DWORDs, as in the legacy creation call. The number of
+color targets must match the compiled shader's color export count.
+
+| Word index | Field |
+| --- | --- |
+| 0 | Color target count (1–4) |
+| 1 | Depth comparison |
+| 2 | Depth write enable |
+| 3 | Stencil enable |
+| 4–5 | Stencil read mask, write mask (each 0–255) |
+| 6 | Front counter-clockwise winding (boolean) |
+| 7 | Reserved, zero |
+| 8–39 | Four consecutive eight-word color records, one for each target |
+| 40–43 | Front stencil face |
+| 44–47 | Back stencil face |
+
+A color record contains the write mask (R=1, G=2, B=4, A=8; any combination
+0–15), blend enable, source RGB factor, destination RGB factor, RGB operation,
+source alpha factor, destination alpha factor and alpha operation, in that
+order. Unused color records must contain all zeroes. Disabled blend records
+must have zeroes in all six factor and operation fields. A stencil face record
+contains comparison, stencil-failure operation, depth-failure operation and
+pass operation. Disabled stencil requires zero masks and zero face records.
+Boolean words must be either 0 or 1.
+
+| Enumeration | Accepted values |
+| --- | --- |
+| Comparison | 1 Never, 2 Less, 3 Equal, 4 LessEqual, 5 Greater, 6 NotEqual, 7 GreaterEqual, 8 Always |
+| Blend factor | 1 Zero, 2 One, 3 SourceColor, 4 OneMinusSourceColor, 5 SourceAlpha, 6 OneMinusSourceAlpha, 7 DestinationAlpha, 8 OneMinusDestinationAlpha, 9 DestinationColor, 10 OneMinusDestinationColor |
+| Blend operation | 1 Add, 2 Subtract, 3 ReverseSubtract, 4 Min, 5 Max |
+| Stencil operation | 1 Keep, 2 Zero, 3 Replace, 4 IncrementClamp, 5 DecrementClamp, 6 Invert, 7 IncrementWrap, 8 DecrementWrap |
+
+Alpha blend factors exclude 3, 4, 9 and 10. Other enumeration values
+are rejected. The descriptor uses Xenora's own 192-byte wire layout. Its values and alpha
+factor restrictions follow the public D3D12
+[blend factors](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_blend),
+[blend operations](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_blend_op),
+[render-target blend descriptor](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ns-d3d12-d3d12_render_target_blend_desc),
+[comparison functions](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_comparison_func)
+and [stencil operations](https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_stencil_op).
+
+`XenoraSetTranslatedRenderTargets` reads `count` records from an eight-byte
+aligned address. Each record is 16 bytes, containing a resource handle (u64),
+action (u32), and packed RGBA clear value (u32, with R in the low byte).
+Action 0 loads the existing contents and requires a zero clear value.
+Action 1 clears the target to the supplied color. Target handles must be
+distinct and belong to the same device. All bound color targets and the
+optional depth/stencil target must match the viewport dimensions.
+Color targets must be in RENDER_TARGET state and depth targets in DEPTH_WRITE
+state. The vertex buffer permits COMMON or a read-only state containing
+VERTEX_AND_CONSTANT_BUFFER. The index buffer additionally permits INDEX_BUFFER
+or the VERTEX_AND_CONSTANT_BUFFER state assigned by legacy guest buffer
+creation. A sampled texture permits COMMON or a read-only state containing
+PIXEL_SHADER_RESOURCE. Compatible combined read-only flags are accepted;
+exclusive write states are rejected for draw inputs. The command queue and
+resources must belong to the command list's device.
+
+For `XenoraSetTranslatedDepthStencil`, the depth clear value is the bit
+pattern of a finite float in [0,1] and the stencil clear is an unsigned byte.
+Clear values for planes that are not cleared must be zero, and an unbind
+requires zero flags and values. A depth-only resource can still be bound,
+provided no stencil clear or enabled stencil test is requested. Enabled
+depth writes, a depth comparison other than Always, stencil testing or shader
+depth export require a depth attachment.
+
+Readback of the RGBA8 targets uses tightly packed, row-major RGBA bytes as
+before. For a combined D32_FLOAT/S8 resource with N = width × height pixels,
+`XenoraReadbackResource` exposes 5N bytes: N little-endian IEEE 754 binary32
+depth words followed by N stencil bytes in the same row-major order. There
+is no interleaving or row padding. The legacy D32_FLOAT resource still exposes
+4N depth bytes.
+
+Constant buffer bindings use nonzero addresses aligned to 256 bytes and
+lengths in 256-byte increments from 256 through 4096. For each shader-used
+slot, execution checks the guest-declared span and the shader-required extent
+rounded up to 256 bytes, then passes the required padded bytes to the backend.
+Bindings are independent between stages; unused slots need no binding.
+Changing the root signature invalidates stage-slot bindings. Changing the
+pipeline alone retains them.
+The extended stage-slot bindings are independent of the legacy root-CBV
+descriptor layout. An extended pipeline may use the legacy root CBV for
+vertex `b0` if no explicit vertex-slot binding exists. Pixel `b0` requires
+its own stage-slot binding. The legacy pipeline retains its shared vertex
+and pixel root-CBV behavior. Pixel texture sampling retains the existing pixel
+`t0`/`s0` binding contract, with a level-zero RGBA8 view and point-clamp sampler.
+
+The extended translated path records indexed triangle-list draws in API
+order. Each successful draw consumes the current load/clear actions, and subsequent
+draws retain the previous attachment contents unless a new binding requests
+a clear. Pipeline state, attachments, stage constant bindings and scissor
+can change between draws. Scissor bounds must lie inside the viewport;
+negative or inverted rectangles are rejected. An empty scissor applies loads
+and clears without covered pixels. Geometry remains in the bounded 32-byte
+minimum vertex layout; the software reference requires clip W equal to one
+and refuses covered pixel centers exactly on triangle edges. Each successful draw commits its own attachment readbacks.
+After the entire command list succeeds, the last-frame record describes the
+first color target of its last draw and the number of draws. A later draw
+error leaves previously committed attachments intact and does not publish an
+incomplete frame record. The host reference and native Metal
+attachment operations are described in
+[Graphics draw and blend contracts](../interfaces.md#graphics-draw-and-blend-contracts).
+The original two-pass PE witness has passed under both the ARM64 DBT and
+x86-64 interpreter on the software reference and native Metal on Apple M1
+Max. Each execution matches exact known answers for four 4×3 RGBA8 targets
+(192 bytes), twelve depth words (48 bytes), twelve stencil bytes and the frame
+metadata, including its backend identifier (class A,
+`CLAIM-GUEST-TRANSLATED-ATTACHMENTS`). Native host-level fixture evidence is
+recorded separately. The combined guest suite passed all ten tests with
+Metal API and shader validation enabled, including the legacy path, rejected
+write-state geometry and cross-device queue checks. Independent project
+acceptance and Xbox execution remain unverified.
+
+Host Metal attachment tests run under API and shader validation also reported
+zero process heap leaks at exit in the selected native workloads. The complete
+PE test process reports allocations from GameInput v0 service-name registration
+in both reference and native runs: 74 allocations (3,136 bytes) per registry
+registration, with no reported leak stack attributed to the translated graphics
+or Metal path in these runs. These heap observations do not establish the
+lifetime of every GPU allocation or other guest service.
 
 ## The execution path
 
@@ -216,7 +355,7 @@ guest PE32+ executable
   -> the guest inspects them and exits with a status
 ```
 
-The native path crosses the existing `BackendRenderer` closure boundary, so
+The native path crosses backend closure boundaries, so
 `crates/loader` stays free of a direct Metal dependency and the software
 reference rasteriser remains the default on hosts without a GPU.
 
@@ -238,9 +377,9 @@ reference rasteriser remains the default on hosts without a GPU.
   multi-descriptor SRV/sampler ranges, offsets and unused tables. One direct
   root CBV descriptor for vertex-or-all-visible `b0` is reachable by the
   translated pipeline path. Root constants, other root descriptors, CBV/UAV
-  ranges, upload or readback heaps and render target views are not reachable;
-  depth is reachable only as the bounded `D32_FLOAT` target described above,
-  without stencil.
+  ranges, upload or readback heaps and render target views are outside this
+  ABI. The extended translated path separately exposes stage-slot constant
+  buffers and a combined D32_FLOAT/S8 attachment.
 - Draw execution and readback are synchronous. Fences order work across guest
   queues.
 - The `x86_64` guest architecture is decoded by Xenora; the guest is not an
@@ -278,3 +417,18 @@ The two-queue fence workload is
 the checked-in PE with `fixtures/pe/build-guest-fence.sh --check`. Run the software
 reference test with `cargo test --locked -p xenora-loader --test guest_graphics_fences`.
 Add `--features gpu-tests` for the native shared-event test on Apple Silicon.
+
+The extended translated attachment witness is
+[`fixtures/pe/guest-translated-mrt.c`](../../fixtures/pe/guest-translated-mrt.c).
+Its two indexed draws change pipeline state, attachments, scissor and constant
+buffers, then read back four color targets and both depth/stencil planes.
+It also exercises invalid descriptor and binding calls and rejected draws
+whose failures must preserve the successful frame and its attachments.
+Rebuild or compare the freestanding PE with
+`fixtures/pe/build-guest-translated-mrt.sh --check`. The CPU-engine reference
+tests and opt-in native Metal tests are provided by:
+
+```sh
+cargo test --locked -p xenora-loader --test translated_guest_mrt
+MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test translated_guest_mrt -- --test-threads=1
+```
