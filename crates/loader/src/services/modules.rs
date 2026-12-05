@@ -1572,6 +1572,76 @@ pub fn get_proc_address(
     }
 }
 
+/// Start the documented `FreeLibrary` state transition for one module handle.
+///
+/// Threadpool callback finalizers use the same transition as the exported
+/// service. The returned callback start may be immediate, or it may own a
+/// runtime-unload task when detach initializers must execute as guest code.
+pub(crate) fn start_free_library(
+    catalog_handle: ModuleCatalog,
+    release_trampolines: crate::imports::DynamicTrampolines,
+    release_state: &Arc<ServicesState>,
+    module: u64,
+    teb: u64,
+    memory: &mut GuestMemory,
+) -> Result<CallbackStart, ExitReason> {
+    let modules = catalog_handle.get().expect("built-in module catalog");
+    if modules.notifying() || release_state.process_shutdown_started() {
+        return release_state.fail(teb, ERROR_NOT_SUPPORTED, CallbackStart::Return(0));
+    }
+    {
+        let mut data = modules.data.lock().expect("data module mappings");
+        if let Some(&base) = data.mappings.get(&module) {
+            if !memory.release_module_data(base) {
+                return release_state.fail(teb, ERROR_INVALID_HANDLE, CallbackStart::Return(0));
+            }
+            data.mappings.remove(&module);
+            return Ok(CallbackStart::Return(1));
+        }
+    }
+    if !modules.can_acquire_dynamic_reference(module) {
+        return release_state.fail(teb, ERROR_NOT_SUPPORTED, CallbackStart::Return(0));
+    }
+    let unload_dynamic = {
+        let mut references = modules.references.lock().expect("module references");
+        let Some(count) = references.counts.get_mut(&module) else {
+            return release_state.fail(teb, ERROR_INVALID_HANDLE, CallbackStart::Return(0));
+        };
+        *count -= 1;
+        if *count != 0 {
+            return Ok(CallbackStart::Return(1));
+        }
+        references.counts.remove(&module);
+        if references.is_loaded(memory, module) {
+            return Ok(CallbackStart::Return(1));
+        }
+        if let Some(exports) = modules.exports.get(&module) {
+            release_trampolines.revoke(exports.values().copied());
+            return Ok(CallbackStart::Return(1));
+        }
+        modules.is_dynamic_module(module)
+    };
+    if !unload_dynamic {
+        return Ok(CallbackStart::Return(1));
+    }
+    // Drive the same dependency task whether or not the root has callbacks. A
+    // zero-reference dependency releases its own edges only once its detach
+    // sequence finishes.
+    let mut task = crate::module_runtime::RuntimeUnloadTask::new(
+        module,
+        catalog_handle,
+        Arc::clone(release_state),
+    );
+    match crate::imports::CallbackTask::resume(&mut task, 0, teb, memory)? {
+        crate::imports::CallbackStep::Return(value) => Ok(CallbackStart::Return(value)),
+        crate::imports::CallbackStep::Call { entry, args } => Ok(CallbackStart::Call {
+            task: Box::new(task),
+            entry,
+            args,
+        }),
+    }
+}
+
 pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
     let modules = registry.module_catalog.clone();
     state.set_thread_module_catalog(modules.clone());
@@ -1713,74 +1783,14 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
         "FreeLibrary",
         ServiceStatus::Implemented,
         move |args, teb, memory, _scratch| {
-            let catalog_handle = release.clone();
-            let modules = release.get().expect("built-in module catalog");
-            if modules.notifying() || release_state.process_shutdown_started() {
-                return release_state.fail(teb, ERROR_NOT_SUPPORTED, CallbackStart::Return(0));
-            }
-            {
-                let mut data = modules.data.lock().expect("data module mappings");
-                if let Some(&base) = data.mappings.get(&args.rcx) {
-                    if !memory.release_module_data(base) {
-                        return release_state.fail(
-                            teb,
-                            ERROR_INVALID_HANDLE,
-                            CallbackStart::Return(0),
-                        );
-                    }
-                    data.mappings.remove(&args.rcx);
-                    return Ok(CallbackStart::Return(1));
-                }
-            }
-            if !modules.can_acquire_dynamic_reference(args.rcx) {
-                return release_state.fail(teb, ERROR_NOT_SUPPORTED, CallbackStart::Return(0));
-            }
-            let unload_dynamic = {
-                let mut references = modules.references.lock().expect("module references");
-                let Some(count) = references.counts.get_mut(&args.rcx) else {
-                    return release_state.fail(
-                        teb,
-                        ERROR_INVALID_HANDLE,
-                        crate::imports::CallbackStart::Return(0),
-                    );
-                };
-                *count -= 1;
-                if *count != 0 {
-                    return Ok(crate::imports::CallbackStart::Return(1));
-                }
-                references.counts.remove(&args.rcx);
-                if references.is_loaded(memory, args.rcx) {
-                    return Ok(crate::imports::CallbackStart::Return(1));
-                }
-                if let Some(exports) = modules.exports.get(&args.rcx) {
-                    release_trampolines.revoke(exports.values().copied());
-                    return Ok(crate::imports::CallbackStart::Return(1));
-                }
-                modules.is_dynamic_module(args.rcx)
-            };
-            if !unload_dynamic {
-                return Ok(crate::imports::CallbackStart::Return(1));
-            }
-            // Drive the same dependency task whether or not the root has
-            // callbacks. A zero-reference dependency releases its own edges
-            // only once its detach sequence finishes.
-            let mut task = crate::module_runtime::RuntimeUnloadTask::new(
+            start_free_library(
+                release.clone(),
+                release_trampolines.clone(),
+                &release_state,
                 args.rcx,
-                catalog_handle,
-                Arc::clone(&release_state),
-            );
-            match crate::imports::CallbackTask::resume(&mut task, 0, teb, memory)? {
-                crate::imports::CallbackStep::Return(value) => {
-                    Ok(crate::imports::CallbackStart::Return(value))
-                }
-                crate::imports::CallbackStep::Call { entry, args } => {
-                    Ok(crate::imports::CallbackStart::Call {
-                        task: Box::new(task),
-                        entry,
-                        args,
-                    })
-                }
-            }
+                teb,
+                memory,
+            )
         },
     );
 

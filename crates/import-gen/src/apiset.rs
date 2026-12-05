@@ -120,6 +120,8 @@ pub fn get_api_sets_for_canonical(canonical: &str) -> &'static [&'static str] {
             "api-ms-win-core-handle-l1-1-0.dll",
             "api-ms-win-core-interlocked-l1-1-0.dll",
             "api-ms-win-core-fibers-l1-1-0.dll",
+            "api-ms-win-core-threadpool-l1-1-0.dll",
+            "api-ms-win-core-threadpool-l1-2-0.dll",
             "api-ms-win-core-datetime-l1-1-1.dll",
             "api-ms-win-core-timezone-l1-1-0.dll",
             "api-ms-win-core-realtime-l1-1-0.dll",
@@ -201,6 +203,8 @@ pub fn get_compat_modules_for_canonical(canonical: &str) -> &'static [&'static s
     match canonical {
         "ucrtbase.dll" => &["msvcrt.dll"],
         "combase.dll" => &["ole32.dll"],
+        // Explicit Xenora SSPI compatibility aliases for registered TLS entries.
+        "secur32.dll" => &["schannel.dll", "sspicli.dll"],
         // kernelbase.dll is the modern implementation module: on real Windows
         // it genuinely exports the entry points kernel32 forwards, so serving
         // it with the same implementation is exact, not an approximation.
