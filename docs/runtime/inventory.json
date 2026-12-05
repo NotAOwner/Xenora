@@ -31221,6 +31221,16 @@
       "source": "manual",
       "status": "implemented",
       "status_explicit": true,
+      "symbol": "XenoraCreateBlas"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
       "symbol": "XenoraCreateBuffer"
     },
     {
@@ -31392,6 +31402,26 @@
       "status": "implemented",
       "status_explicit": true,
       "symbol": "XenoraCreateTexture2DFromDesc"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "XenoraCreateTlas"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "XenoraDestroyAccelerationStructure"
     },
     {
       "data_import": false,
@@ -31961,6 +31991,16 @@
       "source": "manual",
       "status": "implemented",
       "status_explicit": true,
+      "symbol": "XenoraRaytracingQuerySupport"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
       "symbol": "XenoraReadbackResource"
     },
     {
@@ -32072,6 +32112,26 @@
       "status": "implemented",
       "status_explicit": true,
       "symbol": "XenoraSetViewport"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "XenoraTraceRays"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_graphics.dll",
+      "source": "manual",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "XenoraUpdateTlasInstances"
     },
     {
       "data_import": false,
@@ -35537,13 +35597,13 @@
   "summary": {
     "aliases": 1239,
     "api_set_aliases": 1015,
-    "canonical_services": 2295,
+    "canonical_services": 2301,
     "data_import_services": 24,
     "duplicate_registrations": 0,
-    "implemented": 435,
+    "implemented": 441,
     "implicit_status_services": 19,
     "libraries": 71,
-    "manual_services": 1109,
+    "manual_services": 1115,
     "ordinal_aliases": 36,
     "partial": 1780,
     "structural_consistency_findings": 6,
