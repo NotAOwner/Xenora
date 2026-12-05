@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+use std::sync::Arc;
+
 use objc2_metal::{
     MTLDevice, MTLPixelFormat, MTLStorageMode, MTLTextureDescriptor, MTLTextureType,
 };
+use xenora_metal::presentation::MetalGuestPresenter;
 use xenora_metal::{MAX_PRESENT_FRAMES_IN_FLIGHT, MetalPresenter};
 
 use super::{context, native};
@@ -284,4 +287,34 @@ fn wrong_readback_extent_is_refused_and_dropped_frame_reuses_sequence() {
     let result = unsafe { MetalPresenter::read_texture_rgba8(&presented.texture, 4, 2) };
     assert_eq!(result.unwrap_err().operation, "presentation readback");
     native(presenter.flush());
+}
+
+#[test]
+fn guest_presentation_blits_exact_rgba8_across_ring_reuse_resize_and_release() {
+    let adapter = native(MetalGuestPresenter::new(Arc::new(context())));
+    for (index, (chain, width, height)) in [
+        (1, 5, 3),
+        (2, 3, 2),
+        (1, 5, 3),
+        (1, 5, 3),
+        (1, 5, 3),
+        (1, 7, 2),
+        (2, 3, 2),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let pixels: Vec<u8> = (0..width * height * 4)
+            .map(|byte| (byte * 13 + index as u32 * 37) as u8)
+            .collect();
+        let readback = native(adapter.present(chain, width, height, &pixels));
+        assert_eq!(readback, pixels);
+    }
+    assert!(adapter.present(1, 0, 2, &[]).is_err());
+    assert!(adapter.present(1, 7, 2, &[0; 4]).is_err());
+    native(adapter.release(1));
+    native(adapter.release(1));
+    native(adapter.release(2));
+    let pixels = [17, 18, 19, 20, 31, 32, 33, 34];
+    assert_eq!(native(adapter.present(1, 2, 1, &pixels)), pixels);
 }

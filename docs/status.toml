@@ -55,6 +55,19 @@ limitations = "Bounded indexed triangle lists and translated synthetic shaders. 
 test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test translated_guest_mrt --test translated_guest_path -- --test-threads=1"
 
 [[feature]]
+id = "guest-dxgi-swapchain"
+implementation = "implemented"
+correctness = "synthetic-six-image-witness-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-GUEST-DXGI-PRESENT"]
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Public DXGI factory, adapter, output and swapchain subset over synthetic USER32 windows and Xenora direct graphics queues"
+metal_mapping = "Synchronous RGBA8 upload and blit into bounded native MetalPresenter headless rings"
+limitations = "Two or three buffers, at most 512 by 512 pixels, logical RGBA8 surface aliases for RGBA8 and BGRA8 declarations, synthetic display/timing and waitable credits, bounded explicit capture history. Exact six-frame CPU and native Metal readback passed locally, with Metal API and shader validation. Independent acceptance pending. Game execution, Windows and Xbox comparison remain unsupported."
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test dxgi_swapchain_present -- --test-threads=1"
+
+[[feature]]
 id = "guest-frame-pipeline"
 implementation = "implemented"
 correctness = "guest-scene-readback-passed"

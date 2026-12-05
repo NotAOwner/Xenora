@@ -535,3 +535,13 @@ retrieved = "2026-12-03"
 architecture = "Apple M1 Max, macOS 27.2.1, native ARM64, Rust 1.100.0"
 test = "cargo test --locked -p xenora-media"
 uncertainty = "Original synthetic local media on one host only. The test verifies hardware selection, decode success, dimensions, IOSurface backing and timestamps, but not independent decoded pixel values. No Media Foundation ABI, IMFSourceReader, IMFAttributes, compressed audio, AAC, embedded MOV audio, seeking, real-time guarantee, protected content, Windows behavior, Xbox hardware behavior, commercial-title compatibility or independent acceptance is claimed."
+
+[[claim]]
+id = "CLAIM-GUEST-DXGI-PRESENT"
+class = "A"
+claim = "One original PE32+ x86-64 guest rendered and explicitly presented six images through the public DXGI subset and Xenora graphics services. The interpreter and ARM64 DBT software reference and ARM64 DBT native Metal witness matched analytically derived logical RGBA8 pixels for five 128 by 96 frames and one 160 by 120 frame after a window resize and BGRA8 descriptor change. The native path uploaded, blitted into a MetalPresenter headless ring, waited for checked completion, and read back the native texture."
+sources = ["crates/loader/tests/dxgi_swapchain_present.rs", "fixtures/pe/guest-dxgi-present.c", "crates/metal/tests/native/presentation.rs", "docs/runtime/dxgi-swapchain.md"]
+retrieved = "2026-12-05"
+architecture = "Apple M1 Max, macOS 27.2.1, ARM64 native host and x86-64 guest"
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test dxgi_swapchain_present -- --nocapture --test-threads=1"
+uncertainty = "One synthetic guest and one Apple GPU. The command queue and surface aliases use Xenora's graphics ABI; adapter identity, output and timing are synthetic. BGRA8 descriptors retain canonical logical RGBA8 resource bytes. The adapter uses CPU-visible transfer and headless texture readback. A scoped presentation-adapter leak check reported zero leaks; the whole guest native test reported 74 outstanding allocations in the pre-existing GameInput registration path and no DXGI or Metal roots. Independent static review covered claims and semantics, but independent runtime reruns and maintainer acceptance are pending. Physical display timing, other devices, Windows and Xbox compatibility, and commercial games remain unverified."

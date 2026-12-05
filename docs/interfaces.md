@@ -4347,6 +4347,21 @@ or a performance claim.
 - Scope: accelerates compute pipeline builds on `NativeCompute` (`create_binary_archive`, `open_binary_archive`, `attach_binary_archive`, `save_binary_archive`, `detach_binary_archive`, `binary_archive_stats`). Render pipelines, dynamic libraries, and unkeyed cross-validation archive sharing are outside this interface.
 
 
+### Explicit guest DXGI presentation
+
+The loader's [`dxgi.dll` subset](runtime/dxgi-swapchain.md) maps a live USER32
+window and Xenora direct queue to a bounded flip-model swapchain. The
+`IDXGISurface` guest identity returned by `GetBuffer` is a live alias of a
+swapchain-owned render target. COM references and recorded resource commands
+block replacement of a back-buffer. `GraphicsContext::dxgi_presented_frames`
+exposes the recent successful explicit presentations, and
+`dxgi_total_presented_frames` preserves the cumulative count. The native
+adapter executes an RGBA8 Metal upload and headless ring blit with checked
+completion and texture readback. Presentations with a positive interval and
+zero flags wait cooperatively for 17 milliseconds per interval on the guest
+scheduler. The synthetic window, adapter and timing model use no physical
+host display timing or Xbox ABI.
+
 ### Native bounded presentation surfaces (#2181)
 
 `xenora-metal` exposes `MetalPresenter`, an original bounded presentation

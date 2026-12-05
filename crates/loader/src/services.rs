@@ -51,6 +51,7 @@ mod d3d_root_blob;
 mod datetime;
 mod delayload;
 mod dstorage;
+mod dxgi;
 mod environment;
 mod errors;
 mod eventing;
@@ -548,6 +549,8 @@ pub struct ServicesState {
     /// The process-local DirectStorage COM objects and host queue factory.
     /// Nothing here is global or shared between two `ServicesState` values.
     pub(crate) dstorage: Mutex<dstorage::DStorage>,
+    pub(crate) dxgi: Mutex<dxgi::DxgiState>,
+    user32_windows: Arc<Mutex<user32::WindowState>>,
     pub(crate) winrt: Mutex<winrt::WinRt>,
     startup: Mutex<startup_info::StartupState>,
     synch: Mutex<synch::Synch>,
@@ -878,6 +881,8 @@ impl ServicesState {
             network: Mutex::default(),
             eventing: Mutex::default(),
             dstorage: Mutex::default(),
+            dxgi: Mutex::default(),
+            user32_windows: Arc::default(),
             winrt: Mutex::default(),
             threads: Mutex::default(),
             hooks: Arc::default(),
@@ -1652,6 +1657,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     crt_callbacks::register(registry, &state);
     errors::register(registry, &state);
     user32::register(registry, &state);
+    dxgi::register(registry, &state);
     xinput::register(registry, &state);
     iocp::register(registry, &state);
     // The legacy CRT's printf family, which the variadic calling convention
