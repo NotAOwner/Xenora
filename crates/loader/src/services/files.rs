@@ -2792,6 +2792,22 @@ impl super::ObjectState {
             .map(|data| data.lock().expect("synthetic file").len())
     }
 
+    /// Install complete bytes as one synthetic drive file, creating the
+    /// entry when missing. Harness support for witnesses that must read
+    /// fixture content strictly through the guest path grammar.
+    pub(crate) fn install_drive_file(&mut self, path: &str, bytes: &[u8]) {
+        let key = path.to_ascii_lowercase();
+        let storage = self
+            .files
+            .entry(key.clone())
+            .or_insert_with(|| Arc::new(Mutex::new(SparsePageStorage::default())))
+            .clone();
+        let mut data = storage.lock().expect("synthetic file");
+        let mut replacement = SparsePageStorage::default();
+                let _ = replacement.write_at(0, bytes);
+        *data = replacement;
+    }
+
     pub(super) fn drive_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
         if is_package_key(path) {
             return self.package_bytes(path);

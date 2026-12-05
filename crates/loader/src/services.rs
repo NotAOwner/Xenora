@@ -839,6 +839,16 @@ struct ConsoleState {
 }
 
 impl ServicesState {
+    /// Install fixture bytes as a synthetic drive file for witnesses that
+    /// load content through the guest file services.
+    pub fn install_drive_file(&self, path: &str, bytes: &[u8]) {
+        self.objects
+            .lock()
+            .expect("guest object state")
+            .install_drive_file(path, bytes);
+    }
+
+
     /// Select the host root below which local XGameSave providers persist.
     ///
     /// The root is host configuration, never a guest path. It may be changed

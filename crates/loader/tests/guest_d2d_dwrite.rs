@@ -29,11 +29,8 @@ fn services() -> Arc<ServicesState> {
     // The system font collection exposes the clean-room synthetic font;
     // the VFS carries the same bytes plus a corrupt font for negatives.
     register_session_font(&state, FONT).expect("synthetic font registers");
-    {
-        let mut objects = state.objects.lock().unwrap();
-        objects.inject_file("fonts/xenora-synth.ttf", FONT.to_vec());
-        objects.inject_file("fonts/corrupt.ttf", vec![0u8; 64]);
-    }
+    state.install_drive_file("fonts/xenora-synth.ttf", FONT);
+    state.install_drive_file("fonts/corrupt.ttf", &[0u8; 64]);
     state
 }
 
