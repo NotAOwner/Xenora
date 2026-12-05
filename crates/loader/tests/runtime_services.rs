@@ -4031,7 +4031,7 @@ fn virtual_memory_is_mapped_released_and_bounded() {
         ([0, 0, COMMIT_RESERVE, 0x04], 87),
         ([0, 4096, 0x1000, 0x04], 487),
         ([0, 4096, 0x4000, 0x04], 87),
-        ([0, 4096, COMMIT_RESERVE, 0x40], 87),
+        ([0, 4096, COMMIT_RESERVE, 0x80], 87),
         ([address, 4096, COMMIT_RESERVE, 0x04], 487),
         ([0, u64::MAX, COMMIT_RESERVE, 0x04], 87),
         ([0, 1 << 40, COMMIT_RESERVE, 0x04], 8),
@@ -4168,7 +4168,7 @@ fn virtual_memory_protect_failures_leave_memory_unchanged() {
     const COMMIT_RESERVE: u64 = 0x3000;
     const NO_ACCESS: u64 = 0x01;
     const READ_WRITE: u64 = 0x04;
-    const EXECUTE_READWRITE: u64 = 0x40;
+    const EXECUTE_WRITECOPY: u64 = 0x80;
     let address = guest.call("VirtualAlloc", &[0, 0x2000, COMMIT_RESERVE, READ_WRITE]);
     assert_ne!(address, 0);
     guest.memory.write_u8(address, 0x77).unwrap();
@@ -4177,9 +4177,9 @@ fn virtual_memory_protect_failures_leave_memory_unchanged() {
         // Zero size and a null output pointer are invalid parameters.
         ([address, 0, READ_WRITE, SCRATCH + 0x40], 87),
         ([address, 0x1000, READ_WRITE, 0], 87),
-        // Executable translations need cache invalidation and are explicitly
-        // outside this non-executable protection slice.
-        ([address, 0x1000, EXECUTE_READWRITE, SCRATCH + 0x40], 50),
+        // Copy-on-write executable ownership remains explicitly outside the
+        // implemented protection slice.
+        ([address, 0x1000, EXECUTE_WRITECOPY, SCRATCH + 0x40], 50),
         ([address, 0x1000, 0xffff, SCRATCH + 0x40], 87),
         // The second page is committed but the third page is a hole, so this
         // range is not completely committed.
