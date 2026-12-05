@@ -122,6 +122,7 @@ mod user32;
 pub mod wasapi;
 mod wincodec;
 mod winhttp;
+mod winmm;
 mod winrt;
 mod winrt_activation;
 mod winsock;
@@ -148,6 +149,7 @@ pub use files::overlay_mount::{
     PackageDriveError,
 };
 pub use startup_info::{ProcessStartupInfo, StartupInfoError};
+pub use winmm::JoystickState;
 pub use xinput::{XInputBatteryChargeState, XInputBatteryState, XInputControllerState};
 
 use crate::cpu::ExitReason;
@@ -799,6 +801,7 @@ pub struct ServicesState {
     shares_object_table: bool,
     crt_startup: Mutex<crt_startup::CrtStartup>,
     winhttp: Mutex<winhttp::WinHttpHandles>,
+    winmm: Mutex<winmm::WinmmState>,
     xinput: Mutex<xinput::Slots>,
     pub(crate) xusers: Mutex<xuser::XUsers>,
     pub(crate) xgamesaves: Mutex<xgamesave::XGameSaves>,
@@ -1036,6 +1039,7 @@ impl ServicesState {
             shares_object_table: false,
             crt_startup: Mutex::default(),
             winhttp: Mutex::default(),
+            winmm: Mutex::default(),
             xinput: Mutex::default(),
             xusers: Mutex::default(),
             xgamesaves: Mutex::default(),
@@ -2359,6 +2363,12 @@ pub(crate) mod handlers {
     pub(crate) use super::wintrust::win_verify_trust;
 
     pub(crate) use super::delayload::{resolve_delay_loaded_api, resolve_delay_loads_from_dll};
+
+    pub(crate) use super::winmm::{
+        aux_get_num_devs, joy_get_pos_ex, midi_in_get_num_devs, midi_out_get_num_devs,
+        time_begin_period, time_end_period, time_get_dev_caps, time_get_system_time, time_get_time,
+        time_kill_event, time_set_event, wave_in_get_num_devs, wave_out_get_num_devs,
+    };
 
     pub(crate) use super::modules::{
         get_module_file_name_a, get_module_file_name_w, get_module_handle_a,

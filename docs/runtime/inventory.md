@@ -12,12 +12,12 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 2853 |
-| Typed registry services | 1340 |
+| Canonical services | 2866 |
+| Typed registry services | 1353 |
 | Manual code registrations | 1513 |
-| Canonical libraries | 81 |
-| Implemented | 518 |
-| Partial | 2254 |
+| Canonical libraries | 82 |
+| Implemented | 526 |
+| Partial | 2259 |
 | Stub | 81 |
 | Data-import services | 24 |
 | Aliases of every kind | 1362 |
@@ -74,6 +74,7 @@ independent acceptance or compatibility claims.
 | <code>vcruntime140_1.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>windowscodecs.dll</code> | <code>other</code> | 2 | 2 | 0 | 0 | 0 | 2 | 0 | 0 |
 | <code>winhttp.dll</code> | <code>other</code> | 26 | 0 | 26 | 0 | 0 | 26 | 0 | 0 |
+| <code>winmm.dll</code> | <code>other</code> | 13 | 13 | 0 | 0 | 8 | 5 | 0 | 0 |
 | <code>wintrust.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>wintypes.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>ws2_32.dll</code> | <code>windows-networking</code> | 71 | 3 | 68 | 0 | 7 | 64 | 0 | 6 |

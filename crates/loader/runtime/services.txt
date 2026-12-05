@@ -11089,3 +11089,98 @@ service shell32.dll CommandLineToArgvW(arg0: ptr, arg1: ptr) -> ptr
     test runtime_shell_paths::command_line_to_argv_w_follows_the_backslash_rules
     test runtime_shell_paths::command_line_to_argv_w_rejects_null_arguments
     test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+# Multimedia time, timers, joystick snapshots and wave-device counts
+# (winmm.dll). The multimedia clock is the injected guest clock; due timer
+# callbacks run cooperatively from timeGetTime and timeGetSystemTime.
+
+callback winmm.dll timeGetTime() -> u32
+    handler time_get_time
+    status implemented
+    fails never: the injected clock always answers
+    ref timeapi.h timeGetTime
+    test winmm::clock_milliseconds_follow_the_injected_clock
+
+callback winmm.dll timeGetSystemTime(time: ptr, size: u32) -> u32
+    handler time_get_system_time
+    status implemented
+    fails TIMERR_STRUCT (129) when size is smaller than sizeof(MMTIME) (deliberately stricter than Windows and Wine, which return 0 for any size); guest fault on a time it cannot write
+    ref timeapi.h timeGetSystemTime, MMTIME
+    test winmm::system_time_and_device_caps_use_the_documented_layout
+
+service winmm.dll timeGetDevCaps(caps: ptr, size: u32) -> u32
+    handler time_get_dev_caps
+    status partial
+    fails TIMERR_NOCANDO (97) for a null caps or a size smaller than sizeof(TIMECAPS); guest fault on a caps it cannot write
+    ref timeapi.h timeGetDevCaps, TIMECAPS
+    test winmm::system_time_and_device_caps_use_the_documented_layout
+
+service winmm.dll timeBeginPeriod(period: u32) -> u32
+    handler time_begin_period
+    status partial
+    fails TIMERR_NOCANDO (97) outside the 1-to-65535 millisecond period range
+    ref timeapi.h timeBeginPeriod
+    test winmm::period_services_are_balanced_and_bounded
+
+service winmm.dll timeEndPeriod(period: u32) -> u32
+    handler time_end_period
+    status partial
+    fails TIMERR_NOCANDO (97) outside the period range or without a matching timeBeginPeriod (stricter than Windows, which documents only the range check)
+    ref timeapi.h timeEndPeriod
+    test winmm::period_services_are_balanced_and_bounded
+
+service winmm.dll timeSetEvent(delay: u32, resolution: u32, procedure: ptr, user: ptr, flags: u32) -> u32
+    handler time_set_event
+    status partial
+    fails 0 when the delay is outside 1-to-65535 milliseconds, the timer table is full, or an event-object or unknown flag is requested; an invalid callback is accepted and faults the guest when it fires
+    ref timeapi.h timeSetEvent, TimeProc
+    test winmm::multimedia_timer_calls_the_guest_callback_on_the_clock
+
+service winmm.dll timeKillEvent(id: u32) -> u32
+    handler time_kill_event
+    status implemented
+    fails MMSYSERR_INVALPARAM (11) for an identifier no live timer holds
+    ref timeapi.h timeKillEvent
+    test winmm::multimedia_timer_calls_the_guest_callback_on_the_clock
+
+service winmm.dll joyGetPosEx(id: u32, info: ptr) -> u32
+    handler joy_get_pos_ex
+    status partial
+    fails MMSYSERR_INVALPARAM (11) for a null info, a dwSize smaller than 52 or zero dwFlags, JOYERR_PARMS (165) outside the four modeled slots; JOYERR_UNPLUGGED (167) without a host snapshot; guest fault on an info it cannot write; the caller's dwFlags is preserved and unsupported members are zero
+    ref joystickapi.h joyGetPosEx, JOYINFOEX
+    test winmm::joystick_snapshots_round_trip_through_the_documented_structures
+
+service winmm.dll waveOutGetNumDevs() -> u32
+    handler wave_out_get_num_devs
+    status implemented
+    fails never: no waveform-audio output device class is modelled
+    ref mmeapi.h waveOutGetNumDevs
+    test winmm::wave_counts_report_no_devices
+
+service winmm.dll waveInGetNumDevs() -> u32
+    handler wave_in_get_num_devs
+    status implemented
+    fails never: no waveform-audio input device class is modelled
+    ref mmeapi.h waveInGetNumDevs
+    test winmm::wave_counts_report_no_devices
+
+service winmm.dll midiOutGetNumDevs() -> u32
+    handler midi_out_get_num_devs
+    status implemented
+    fails never: no MIDI output device class is modelled
+    ref mmeapi.h midiOutGetNumDevs
+    test winmm::wave_counts_report_no_devices
+
+service winmm.dll midiInGetNumDevs() -> u32
+    handler midi_in_get_num_devs
+    status implemented
+    fails never: no MIDI input device class is modelled
+    ref mmeapi.h midiInGetNumDevs
+    test winmm::wave_counts_report_no_devices
+
+service winmm.dll auxGetNumDevs() -> u32
+    handler aux_get_num_devs
+    status implemented
+    fails never: no auxiliary audio device class is modelled
+    ref mmeapi.h auxGetNumDevs
+    test winmm::wave_counts_report_no_devices
