@@ -23,6 +23,7 @@ use crate::x86_float::{FusedShape, fused_shape};
 use crate::x86_table::{FORMS, Op, lane_binary_rule};
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Instant;
 
 const MAX_BLOCK_INSTRUCTIONS: usize = 16;
@@ -615,6 +616,34 @@ impl CachedBlock {
     }
 }
 
+/// Checked access to the one guest address space. In parallel mode a mutex
+/// serializes every access; in cooperative mode the caller already owns it.
+struct MemoryAccess {
+    pointer: *mut GuestMemory,
+    shared: bool,
+}
+
+impl MemoryAccess {
+    /// Run `operation` with a short-lived mutable memory reference.
+    ///
+    /// # Safety
+    /// The raw pointer contract is the caller's responsibility. Shared mode
+    /// prevents overlapping live references through the parallel memory lock.
+    unsafe fn with<R>(&mut self, operation: impl FnOnce(&mut GuestMemory) -> R) -> R {
+        if self.shared {
+            let _guard = crate::parallel::shared_memory::PARALLEL_MEMORY_LOCK
+                .lock()
+                .expect("parallel guest memory lock");
+            // SAFETY: the lock above is the agreed exclusion boundary for the
+            // shared address space, and the guard lives until the operation ends.
+            unsafe { operation(&mut *self.pointer) }
+        } else {
+            // SAFETY: cooperative execution owns the only mutable reference.
+            unsafe { operation(&mut *self.pointer) }
+        }
+    }
+}
+
 /// Dynamic Binary Translator and native execution runtime.
 ///
 /// # Direct block linking
@@ -697,7 +726,7 @@ pub struct DbtEngine {
     native_branch_publications: usize,
     hot_profiler: HotBlockProfiler,
     services: HashMap<u64, HostServiceFn>,
-    pub import_registry: Option<crate::imports::ImportRegistry>,
+    pub import_registry: Option<Arc<crate::imports::ImportRegistry>>,
     pub metrics: DbtMetrics,
     pub link_metrics: LinkMetrics,
     pub rip_hash_metrics: RipHashMetrics,
@@ -764,6 +793,31 @@ impl DbtEngine {
                 engine.jit.capacity()
             );
         }
+        Ok(engine)
+    }
+
+    /// Create an independent worker-local engine for opt-in parallel execution.
+    /// Immutable translations are not shared: every worker owns its assembler,
+    /// JIT arena, link arena and source verification cache. Guest-memory access
+    /// is serialized at the checked memory boundary instead.
+    pub(crate) fn new_parallel_worker(&self) -> Result<Self, JitError> {
+        let mut engine = Self::new(self.jit.capacity())?;
+        engine.recycle_jit_on_exhaustion = self.recycle_jit_on_exhaustion;
+        // Native direct links and indirect-target predictions bypass the
+        // dispatcher inside one native invocation. In parallel mode a second
+        // worker can retire the guest source concurrently, so every block
+        // boundary must return to the dispatcher for a checked-memory source
+        // validation. This is the conservative cross-worker SMC boundary.
+        engine.linking = false;
+        engine.native_branch_publication = false;
+        engine.dynamic_link_prediction = false;
+        engine.return_stack_prediction = false;
+        engine.rip_hash_prediction = false;
+        engine.profiling = self.profiling;
+        engine.import_registry = self.import_registry.clone();
+        // Persistent-cache state and identity stay worker-local/disabled. Sharing
+        // one host cache file or validation stream across native workers is not
+        // part of this experimental boundary.
         Ok(engine)
     }
 
@@ -1017,13 +1071,18 @@ impl DbtEngine {
 
     /// Attach an import registry for automatic IAT trampoline dispatch.
     pub fn set_import_registry(&mut self, registry: crate::imports::ImportRegistry) {
-        self.import_registry = Some(registry);
+        self.import_registry = Some(Arc::new(registry));
     }
 
     /// Detach the import registry so a fresh engine can continue process
     /// cleanup after the guest ended its process.
     pub(crate) fn take_import_registry(&mut self) -> Option<crate::imports::ImportRegistry> {
-        self.import_registry.take()
+        self.import_registry
+            .take()
+            .map(|registry| match Arc::try_unwrap(registry) {
+                Ok(registry) => registry,
+                Err(_) => panic!("import registry still shared with a parallel worker"),
+            })
     }
 
     /// Register a host service at a synthetic guest virtual address.
@@ -1060,6 +1119,35 @@ impl DbtEngine {
         self.run_bounded(cpu, memory, max_instructions, false)
     }
 
+    /// Run one bounded slice in the opt-in parallel memory discipline. The
+    /// caller passes a raw shared address-space pointer; every checked access,
+    /// compilation probe, service dispatch and fault transition materializes a
+    /// mutable reference only while holding the conservative parallel memory
+    /// lock. Native register-only code runs outside that lock. This entry point
+    /// is crate-visible so the parallel scheduler cannot accidentally use it
+    /// as the deterministic public API.
+    pub(crate) fn run_slice_parallel(
+        &mut self,
+        cpu: &mut CpuState,
+        memory: *mut GuestMemory,
+        max_instructions: usize,
+    ) -> ExecutionResult {
+        if let Some(status) = self.exited {
+            return ExecutionResult {
+                instructions_executed: 0,
+                final_state: cpu.clone(),
+                exit_reason: ExitReason::ProcessExit(status),
+            };
+        }
+        // SAFETY: the parallel scheduler owns the shared memory allocation and
+        // every use in execute is mediated by its lock discipline.
+        let result = unsafe { self.execute_shared(cpu, memory, max_instructions) };
+        if let ExitReason::ProcessExit(status) = result.exit_reason {
+            self.exited = Some(status);
+        }
+        result
+    }
+
     /// Both entry points go through the process-exit latch: once the guest
     /// process has exited, no guest instruction runs again, whichever guest
     /// thread the caller tries to run.
@@ -1077,7 +1165,7 @@ impl DbtEngine {
                 exit_reason: ExitReason::ProcessExit(status),
             };
         }
-        let result = self.execute(cpu, memory, max_instructions, exact);
+        let result = self.execute(cpu, memory, max_instructions, exact, false);
         if let ExitReason::ProcessExit(status) = result.exit_reason {
             self.exited = Some(status);
         }
@@ -1090,8 +1178,54 @@ impl DbtEngine {
         memory: &mut GuestMemory,
         max_instructions: usize,
         exact: bool,
+        shared_memory: bool,
+    ) -> ExecutionResult {
+        // SAFETY: direct callers own the exclusive memory reference for the
+        // duration of this call. Shared callers use execute_shared instead.
+        unsafe {
+            self.execute_impl(
+                cpu,
+                memory as *mut GuestMemory,
+                max_instructions,
+                exact,
+                shared_memory,
+            )
+        }
+    }
+
+    /// Shared-memory entry. The raw pointer must remain valid for the whole
+    /// call and all accesses must follow the parallel memory lock discipline.
+    unsafe fn execute_shared(
+        &mut self,
+        cpu: &mut CpuState,
+        memory: *mut GuestMemory,
+        max_instructions: usize,
+    ) -> ExecutionResult {
+        // SAFETY: the caller guarantees the shared-memory lifetime contract.
+        unsafe { self.execute_impl(cpu, memory, max_instructions, false, true) }
+    }
+
+    /// Execute with all guest-memory uses funnelled through one access helper.
+    ///
+    /// # Safety
+    /// `memory` must be valid for the duration of the call. When
+    /// `shared_memory` is false the caller guarantees exclusive access. When it
+    /// is true every mutable reference is short-lived and protected by the
+    /// parallel memory lock, except inside native helpers which use the same
+    /// lock themselves.
+    unsafe fn execute_impl(
+        &mut self,
+        cpu: &mut CpuState,
+        memory: *mut GuestMemory,
+        max_instructions: usize,
+        exact: bool,
+        shared_memory: bool,
     ) -> ExecutionResult {
         let mut instructions_count = 0;
+        let mut memory_access = MemoryAccess {
+            pointer: memory,
+            shared: shared_memory,
+        };
         // The host may have changed guest memory since the last run, or
         // passed another address space.
         self.advance_epoch();
@@ -1107,7 +1241,9 @@ impl DbtEngine {
                 && registry.is_service_trampoline(cpu.rip)
             {
                 self.metrics.service_calls += 1;
-                let dispatched = registry.dispatch(cpu.rip, cpu, memory);
+                // SAFETY: memory_access carries this execute call's memory contract.
+                let dispatched =
+                    unsafe { memory_access.with(|memory| registry.dispatch(cpu.rip, cpu, memory)) };
                 // A service may change guest memory, its mappings and the
                 // trampolines themselves.
                 return_stack.depth = 0;
@@ -1130,7 +1266,8 @@ impl DbtEngine {
             // Check if current RIP is a registered host service
             if let Some(service) = self.services.get(&cpu.rip) {
                 self.metrics.service_calls += 1;
-                let served = service(cpu, memory);
+                // SAFETY: memory_access carries this execute call's memory contract.
+                let served = unsafe { memory_access.with(|memory| service(cpu, memory)) };
                 return_stack.depth = 0;
                 if self.rip_hash_prediction {
                     hash_targets.fill(0);
@@ -1155,7 +1292,11 @@ impl DbtEngine {
                 MAX_BLOCK_INSTRUCTIONS
             };
             let mut attempted_limit = block_limit;
-            let mut block = self.get_or_compile_block(cpu.rip, memory, attempted_limit);
+            // SAFETY: memory_access carries this execute call's memory contract.
+            let mut block = unsafe {
+                memory_access
+                    .with(|memory| self.get_or_compile_block(cpu.rip, memory, attempted_limit))
+            };
             // A decode failure can belong to a later instruction in the block.
             // Execute the current instruction alone so earlier effects retire
             // and an earlier data fault takes precedence over speculative fetch.
@@ -1168,7 +1309,11 @@ impl DbtEngine {
                 )
             {
                 attempted_limit = 1;
-                block = self.get_or_compile_block(cpu.rip, memory, attempted_limit);
+                // SAFETY: memory_access carries this execute call's memory contract.
+                block = unsafe {
+                    memory_access
+                        .with(|memory| self.get_or_compile_block(cpu.rip, memory, attempted_limit))
+                };
             }
             if self.recycle_jit_on_exhaustion
                 && matches!(block, Err(ExitReason::JitCacheExhausted))
@@ -1180,7 +1325,11 @@ impl DbtEngine {
                     hash_targets.fill(0);
                 }
                 self.recycle_jit();
-                block = self.get_or_compile_block(cpu.rip, memory, attempted_limit);
+                // SAFETY: memory_access carries this execute call's memory contract.
+                block = unsafe {
+                    memory_access
+                        .with(|memory| self.get_or_compile_block(cpu.rip, memory, attempted_limit))
+                };
             }
 
             let selected = match block {
@@ -1194,7 +1343,12 @@ impl DbtEngine {
                             cpu.rip
                         );
                     }
-                    let dispatched = crate::exceptions::dispatch_fault(reason, true, cpu, memory);
+                    // SAFETY: memory_access carries this execute call's memory contract.
+                    let dispatched = unsafe {
+                        memory_access.with(|memory| {
+                            crate::exceptions::dispatch_fault(reason, true, cpu, memory)
+                        })
+                    };
                     return_stack.depth = 0;
                     if self.rip_hash_prediction {
                         hash_targets.fill(0);
@@ -1252,7 +1406,8 @@ impl DbtEngine {
                 (true, false) => remaining - 1,
             } as u64;
             let mut ctx = BlockContext {
-                memory_ptr: memory as *mut GuestMemory,
+                memory_ptr: memory,
+                memory_shared: u64::from(shared_memory),
                 faulted: 0,
                 epoch: self.epoch,
                 headroom,
@@ -1319,7 +1474,12 @@ impl DbtEngine {
                         cpu.rip
                     );
                 }
-                let exit = match crate::exceptions::dispatch_fault(exit, false, cpu, memory) {
+                // SAFETY: memory_access carries this execute call's memory contract.
+                let dispatched_fault = unsafe {
+                    memory_access
+                        .with(|memory| crate::exceptions::dispatch_fault(exit, false, cpu, memory))
+                };
+                let exit = match dispatched_fault {
                     Ok(()) => continue,
                     Err(stop) => stop,
                 };
@@ -5228,6 +5388,9 @@ struct BlockContext {
     /// Set to 1 by a memory helper when a guest access faults. Translated code
     /// tests this word before committing any further architectural effect.
     faulted: u64,
+    /// Whether guest-memory helpers must serialize through the parallel
+    /// address-space lock. Kept as a word for the C layout.
+    memory_shared: u64,
     /// The engine's verification epoch for this call, or [`STOPPED_EPOCH`]
     /// once no further link may be followed: an exit or fault is recorded, a
     /// store may have written translated guest code, or the shared semantics
@@ -5315,6 +5478,20 @@ fn note_store(ctx: *mut BlockContext, address: u64, size: u64) {
     }
 }
 
+/// Hold the conservative shared-memory lock when this native call belongs to
+/// a parallel worker. The guard never crosses a service boundary; it covers
+/// exactly one checked guest-memory operation or fallback instruction.
+fn shared_memory_guard(ctx: *mut BlockContext) -> Option<std::sync::MutexGuard<'static, ()>> {
+    if unsafe { (*ctx).memory_shared } == 0 {
+        return None;
+    }
+    Some(
+        crate::parallel::shared_memory::PARALLEL_MEMORY_LOCK
+            .lock()
+            .expect("parallel guest memory lock"),
+    )
+}
+
 /// Count one checked guest-memory access made from translated code.
 fn note_guest_memory_call(ctx: *mut BlockContext) {
     unsafe {
@@ -5326,6 +5503,7 @@ fn note_guest_memory_call(ctx: *mut BlockContext) {
 
 extern "C" fn write_u64_helper(ctx: *mut BlockContext, addr: u64, val: u64) {
     unsafe {
+        let _memory_guard = shared_memory_guard(ctx);
         note_guest_memory_call(ctx);
         if (*ctx).exit_reason.is_some() {
             return;
@@ -5343,6 +5521,7 @@ extern "C" fn write_u64_helper(ctx: *mut BlockContext, addr: u64, val: u64) {
 
 extern "C" fn read_u64_helper(ctx: *mut BlockContext, addr: u64) -> u64 {
     unsafe {
+        let _memory_guard = shared_memory_guard(ctx);
         note_guest_memory_call(ctx);
         if (*ctx).exit_reason.is_some() {
             return 0;
@@ -5400,6 +5579,7 @@ fn record_exit(ctx: *mut BlockContext, reason: ExitReason) {
 
 /// Read 16 bytes at any alignment; returned in X0 (low) and X1 (high).
 extern "C" fn read_u128_helper(ctx: *mut BlockContext, addr: u64) -> u128 {
+    let _memory_guard = shared_memory_guard(ctx);
     note_guest_memory_call(ctx);
     if !check_guest_address(ctx, addr, 16) {
         return 0;
@@ -5422,6 +5602,7 @@ extern "C" fn read_aligned_u128_helper(ctx: *mut BlockContext, addr: u64) -> u12
 
 /// Write 16 bytes at any alignment; `value` arrives in X2 (low) and X3 (high).
 extern "C" fn write_u128_helper(ctx: *mut BlockContext, addr: u64, value: u128) {
+    let _memory_guard = shared_memory_guard(ctx);
     note_guest_memory_call(ctx);
     if !check_guest_address(ctx, addr, 16) {
         return;
@@ -5445,6 +5626,7 @@ extern "C" fn write_aligned_u128_helper(ctx: *mut BlockContext, addr: u64, value
 /// whole operand is checked and read by one access, as the shared semantics
 /// read it, so a fault names the same first bad byte and nothing is written.
 extern "C" fn read_u256_helper(ctx: *mut BlockContext, addr: u64) {
+    let _memory_guard = shared_memory_guard(ctx);
     note_guest_memory_call(ctx);
     if !check_guest_address(ctx, addr, 32) {
         return;
@@ -5469,6 +5651,7 @@ extern "C" fn read_aligned_u256_helper(ctx: *mut BlockContext, addr: u64) {
 
 /// Write [`BlockContext::vector_scratch`] as 32 bytes at any alignment.
 extern "C" fn write_u256_helper(ctx: *mut BlockContext, addr: u64) {
+    let _memory_guard = shared_memory_guard(ctx);
     note_guest_memory_call(ctx);
     if !check_guest_address(ctx, addr, 32) {
         return;
@@ -5495,6 +5678,7 @@ extern "C" fn write_aligned_u256_helper(ctx: *mut BlockContext, addr: u64) {
 /// Execute one decoded instruction through the shared semantics.
 extern "C" fn execute_helper(ctx: *mut BlockContext, cpu: *mut CpuState, insn: *const Insn) {
     unsafe {
+        let _memory_guard = shared_memory_guard(ctx);
         (*ctx).helper_instructions += 1;
         // The shared semantics may store anywhere, translated code included,
         // without passing through `note_store`.
@@ -5519,6 +5703,7 @@ extern "C" fn push_helper(ctx: *mut BlockContext, sp: u64, value: u64) -> u64 {
 
 extern "C" fn write_u16_helper(ctx: *mut BlockContext, addr: u64, val: u64) {
     unsafe {
+        let _memory_guard = shared_memory_guard(ctx);
         note_guest_memory_call(ctx);
         if (*ctx).exit_reason.is_some() {
             return;
@@ -5536,6 +5721,7 @@ extern "C" fn write_u16_helper(ctx: *mut BlockContext, addr: u64, val: u64) {
 
 extern "C" fn write_u32_helper(ctx: *mut BlockContext, addr: u64, val: u64) {
     unsafe {
+        let _memory_guard = shared_memory_guard(ctx);
         note_guest_memory_call(ctx);
         if (*ctx).exit_reason.is_some() {
             return;
@@ -5553,6 +5739,7 @@ extern "C" fn write_u32_helper(ctx: *mut BlockContext, addr: u64, val: u64) {
 
 extern "C" fn read_u32_helper(ctx: *mut BlockContext, addr: u64) -> u64 {
     unsafe {
+        let _memory_guard = shared_memory_guard(ctx);
         note_guest_memory_call(ctx);
         if (*ctx).exit_reason.is_some() {
             return 0;
@@ -5573,6 +5760,7 @@ extern "C" fn read_u32_helper(ctx: *mut BlockContext, addr: u64) -> u64 {
 
 extern "C" fn write_u8_helper(ctx: *mut BlockContext, addr: u64, val: u64) {
     unsafe {
+        let _memory_guard = shared_memory_guard(ctx);
         note_guest_memory_call(ctx);
         if (*ctx).exit_reason.is_some() {
             return;
@@ -5590,6 +5778,7 @@ extern "C" fn write_u8_helper(ctx: *mut BlockContext, addr: u64, val: u64) {
 
 extern "C" fn read_u8_helper(ctx: *mut BlockContext, addr: u64) -> u64 {
     unsafe {
+        let _memory_guard = shared_memory_guard(ctx);
         note_guest_memory_call(ctx);
         if (*ctx).exit_reason.is_some() {
             return 0;
@@ -5610,6 +5799,7 @@ extern "C" fn read_u8_helper(ctx: *mut BlockContext, addr: u64) -> u64 {
 
 extern "C" fn read_u16_helper(ctx: *mut BlockContext, addr: u64) -> u64 {
     unsafe {
+        let _memory_guard = shared_memory_guard(ctx);
         note_guest_memory_call(ctx);
         if (*ctx).exit_reason.is_some() {
             return 0;
@@ -10648,6 +10838,22 @@ mod tests {
         let second = engine.run(&mut cpu, &mut memory, 1_000);
         assert_eq!(outcome(second, &memory), expected);
         assert_eq!(engine.link_metrics.targets_retired, 1);
+    }
+
+    #[test]
+    fn parallel_workers_disable_native_branch_bypasses() {
+        let mut template = DbtEngine::new(256 * 1024).unwrap();
+        template.set_block_linking(true);
+        template.native_branch_publication = true;
+        template.dynamic_link_prediction = true;
+        template.return_stack_prediction = true;
+        template.rip_hash_prediction = true;
+        let worker = template.new_parallel_worker().unwrap();
+        assert!(!worker.links_enabled());
+        assert!(!worker.native_branch_publication);
+        assert!(!worker.dynamic_link_prediction);
+        assert!(!worker.return_stack_prediction);
+        assert!(!worker.rip_hash_prediction);
     }
 
     #[test]

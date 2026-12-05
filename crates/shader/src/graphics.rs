@@ -39,10 +39,24 @@ enum Float4Input {
     Color,
 }
 
+/// A graphics scalar value. Scalar arithmetic remains compile-time; bounded
+/// SMEM constant-buffer loads are the only runtime uniform scalar values.
+#[derive(Clone, Copy)]
+enum ScalarValue {
+    Constant(u32),
+    Runtime(Value),
+}
+
 #[derive(Clone, Copy)]
 enum Op {
     VertexInput(Float4Input, u8),
     Constant(u32),
+    /// One dword loaded from a logical constant buffer. The runtime validates
+    /// the aligned range against the bound view before execution.
+    ConstantBufferLoad {
+        slot: u8,
+        byte_offset: u32,
+    },
     Interpolate(u8, u8),
     Binary(Binary, Value, Value),
     /// A VOP1 unary operation on the raw dword bits of one value. The result
@@ -113,6 +127,8 @@ struct StageIr {
     parameters: [Option<Export>; 8],
     colors: [Option<Export>; 4],
     depth: Option<Export>,
+    /// Highest required byte end of each logical constant buffer.
+    constant_buffers: [Option<usize>; 4],
 }
 
 impl StageIr {
@@ -152,7 +168,10 @@ impl StageIr {
             }
             let mut mark = |value: Value| live[value.0] = true;
             match op {
-                Op::VertexInput(..) | Op::Constant(..) | Op::Interpolate(..) => {}
+                Op::VertexInput(..)
+                | Op::Constant(..)
+                | Op::ConstantBufferLoad { .. }
+                | Op::Interpolate(..) => {}
                 Op::Unary(_, source) | Op::SampleChannel { sample: source, .. } => mark(source),
                 Op::Binary(_, first, second) | Op::IntegerBinary(_, first, second) => {
                     mark(first);
@@ -197,6 +216,16 @@ impl StageIr {
         }
         live
     }
+}
+
+fn used_constant_buffers(stage: &StageIr) -> [bool; 4] {
+    let mut used = [false; 4];
+    for (_, op) in &stage.values {
+        if let Op::ConstantBufferLoad { slot, .. } = op {
+            used[usize::from(*slot)] = true;
+        }
+    }
+    used
 }
 
 /// Compiles a linked synthetic gfx1030 pipeline with one through four
@@ -361,8 +390,18 @@ pub fn compile_graphics(
     }
     let _ = write!(
         msl,
-        "}};\n\nvertex VertexOutput {VERTEX_ENTRY_POINT}(\n    uint vertex_id [[vertex_id]],\n    device const float4* positions [[buffer(0)]],\n    device const float4* colors [[buffer(1)]]) {{\n"
+        "}};\n\nvertex VertexOutput {VERTEX_ENTRY_POINT}(\n    uint vertex_id [[vertex_id]],\n    device const float4* positions [[buffer(0)]],\n    device const float4* colors [[buffer(1)]]"
     );
+    for (slot, used) in used_constant_buffers(&vertex).iter().enumerate() {
+        if *used {
+            let _ = write!(
+                msl,
+                ",\n    constant uint* xenora_cbv{slot} [[buffer({})]]",
+                slot + 2
+            );
+        }
+    }
+    msl.push_str(") {\n");
     emit_values(&vertex, &mut ir, &mut msl);
     msl.push_str("    VertexOutput output;\n");
     emit_export(position, "pos0", "output.position", &mut ir, &mut msl);
@@ -388,6 +427,13 @@ pub fn compile_graphics(
     if has_sampling {
         params.push("texture2d<float, access::sample> tex0 [[texture(0)]]".to_string());
         params.push("sampler samp0 [[sampler(0)]]".to_string());
+    }
+    for (slot, used) in used_constant_buffers(&pixel).iter().enumerate() {
+        if *used {
+            params.push(format!(
+                "constant uint* xenora_cbv{slot} [[buffer({slot})]]"
+            ));
+        }
     }
     let param_str = params.join(",\n    ");
     let param_decl = if params.is_empty() {
@@ -417,11 +463,20 @@ pub fn compile_graphics(
         let _ = writeln!(msl, "    output.depth = {depth_value};");
     }
     msl.push_str("    return output;\n}\n");
+    let mut graphics_constant_buffer_bytes = [0; 4];
+    for slot in 0..4 {
+        graphics_constant_buffer_bytes[slot] = vertex.constant_buffers[slot]
+            .into_iter()
+            .chain(pixel.constant_buffers[slot])
+            .max()
+            .unwrap_or(0);
+    }
     Ok(CompiledShader {
         disassembly,
         ir,
         msl,
         compute_output: None,
+        graphics_constant_buffer_bytes,
     })
 }
 
@@ -614,15 +669,45 @@ fn scalar_index(register: u8) -> Result<usize, &'static str> {
 }
 
 fn read_graphics_scalar(
-    scalars: &[Option<u32>; GRAPHICS_SGPRS],
+    scalars: &[Option<ScalarValue>; GRAPHICS_SGPRS],
     source: ScalarSource,
 ) -> Result<u32, &'static str> {
     match source {
         ScalarSource::Immediate(bits) => Ok(bits),
-        ScalarSource::Register(register) => {
-            scalars[scalar_index(register)?].ok_or("graphics scalar source is uninitialized")
-        }
+        ScalarSource::Register(register) => match scalars[scalar_index(register)?] {
+            Some(ScalarValue::Constant(bits)) => Ok(bits),
+            Some(ScalarValue::Runtime(_)) => {
+                Err("graphics scalar arithmetic on a runtime constant-buffer value is unsupported")
+            }
+            None => Err("graphics scalar source is uninitialized"),
+        },
     }
+}
+
+fn read_graphics_scalar_runtime(
+    scalars: &[Option<ScalarValue>; GRAPHICS_SGPRS],
+    register: u8,
+) -> Result<Option<Value>, &'static str> {
+    match scalars[scalar_index(register)?] {
+        Some(ScalarValue::Runtime(value)) => Ok(Some(value)),
+        Some(ScalarValue::Constant(_)) | None => Ok(None),
+    }
+}
+
+fn cbv_descriptor_slot(resource: u8) -> Option<u8> {
+    match resource {
+        28 => Some(0),
+        32 => Some(1),
+        36 => Some(2),
+        40 => Some(3),
+        _ => None,
+    }
+}
+
+fn overlaps_cbv_descriptors(dst: u8, dwords: u8) -> bool {
+    let first = u32::from(dst);
+    let end = first + u32::from(dwords);
+    (28..44).any(|descriptor| first <= descriptor && descriptor < end)
 }
 
 fn graphics_scalar_pair_indices(register: u8) -> Result<(usize, usize), &'static str> {
@@ -633,12 +718,19 @@ fn graphics_scalar_pair_indices(register: u8) -> Result<(usize, usize), &'static
 }
 
 fn read_graphics_scalar_pair(
-    scalars: &[Option<u32>; GRAPHICS_SGPRS],
+    scalars: &[Option<ScalarValue>; GRAPHICS_SGPRS],
     register: u8,
 ) -> Result<u64, &'static str> {
     let (low, high) = graphics_scalar_pair_indices(register)?;
-    let low = scalars[low].ok_or("graphics scalar source is uninitialized")?;
-    let high = scalars[high].ok_or("graphics scalar source is uninitialized")?;
+    let scalar = |value| match value {
+        Some(ScalarValue::Constant(bits)) => Ok(bits),
+        Some(ScalarValue::Runtime(_)) => {
+            Err("graphics scalar arithmetic on a runtime constant-buffer value is unsupported")
+        }
+        None => Err("graphics scalar source is uninitialized"),
+    };
+    let low = scalar(scalars[low])?;
+    let high = scalar(scalars[high])?;
     Ok(u64::from(low) | (u64::from(high) << 32))
 }
 
@@ -763,7 +855,8 @@ fn lift(
 ) -> Result<StageIr, CompileError> {
     let mut ir = StageIr::default();
     let mut registers = [None; 256];
-    let mut scalars = [None; GRAPHICS_SGPRS];
+    let mut scalars: [Option<ScalarValue>; GRAPHICS_SGPRS] = [None; GRAPHICS_SGPRS];
+    let mut pending_scalar_loads: [Option<ScalarValue>; GRAPHICS_SGPRS] = [None; GRAPHICS_SGPRS];
     let mut scc = None;
     if stage == Stage::Vertex {
         let (positions, remaining) = registers.split_at_mut(4);
@@ -800,6 +893,15 @@ fn lift(
         let read_scalar = |source| read_graphics_scalar(&scalars, source).map_err(error);
         let read_scc =
             || scc.ok_or_else(|| error("graphics scalar operation reads uninitialized SCC"));
+        let reject_pending_write = |slot: usize| {
+            if pending_scalar_loads[slot].is_some() {
+                Err(error(
+                    "scalar write overwrites an incomplete SMEM constant-buffer load",
+                ))
+            } else {
+                Ok(())
+            }
+        };
         match instruction {
             Instruction::Branch { .. } | Instruction::BranchSccZero { .. } if !exporting => {
                 let taken = matches!(instruction, Instruction::Branch { .. }) || !read_scc()?;
@@ -809,9 +911,10 @@ fn lift(
             }
             Instruction::ScalarUnary { op, dst, src } if !exporting && !op.writes_exec() => {
                 let dst = scalar_index(dst).map_err(error)?;
+                reject_pending_write(dst)?;
                 // The guard excludes every operation with implicit EXEC semantics.
                 let (value, _, flag) = op.evaluate(read_scalar(src)?, u32::MAX);
-                scalars[dst] = Some(value);
+                scalars[dst] = Some(ScalarValue::Constant(value));
                 if let Some(flag) = flag {
                     scc = Some(flag);
                 }
@@ -823,10 +926,11 @@ fn lift(
                 src1,
             } if !exporting => {
                 let dst = scalar_index(dst).map_err(error)?;
+                reject_pending_write(dst)?;
                 let (first, second) = (read_scalar(src0)?, read_scalar(src1)?);
                 let scc_in = if op.reads_scc() { read_scc()? } else { false };
                 let (value, flag) = op.evaluate(first, second, scc_in);
-                scalars[dst] = Some(value);
+                scalars[dst] = Some(ScalarValue::Constant(value));
                 if let Some(flag) = flag {
                     scc = Some(flag);
                 }
@@ -860,6 +964,7 @@ fn lift(
             }
             Instruction::ScalarImmediate { op, dst, simm16 } if !exporting => {
                 let slot = scalar_index(dst).map_err(error)?;
+                reject_pending_write(slot)?;
                 let scc_in = if op.reads_scc() { read_scc()? } else { false };
                 let old = if op.reads_dst() {
                     read_scalar(ScalarSource::Register(dst))?
@@ -868,7 +973,7 @@ fn lift(
                 };
                 let (value, flag) = op.evaluate(old, simm16, scc_in);
                 if let Some(value) = value {
-                    scalars[slot] = Some(value);
+                    scalars[slot] = Some(ScalarValue::Constant(value));
                 }
                 if let Some(flag) = flag {
                     scc = Some(flag);
@@ -1176,8 +1281,14 @@ fn lift(
                         return Err(error("graphics move requires finite FP32 bits"));
                     }
                     VectorSource::Scalar(register) => {
-                        let bits = read_scalar(ScalarSource::Register(register))?;
-                        ir.push(Some(offset), Op::Constant(bits))
+                        if let Some(value) =
+                            read_graphics_scalar_runtime(&scalars, register).map_err(error)?
+                        {
+                            value
+                        } else {
+                            let bits = read_scalar(ScalarSource::Register(register))?;
+                            ir.push(Some(offset), Op::Constant(bits))
+                        }
                     }
                     VectorSource::Dpp(_) => {
                         return Err(error("DPP-modified source is unsupported in MSL"));
@@ -1188,9 +1299,10 @@ fn lift(
             Instruction::VectorAlu {
                 op,
                 dst,
-                src0: VectorSource::Register(src0),
+                src0,
                 src1,
             } if !exporting
+                && matches!(src0, VectorSource::Register(_) | VectorSource::Scalar(_))
                 && matches!(op.lowering(), VectorLowering::Binary(operation) if operation.is_float()) =>
             {
                 if stage != Stage::Vertex {
@@ -1201,9 +1313,28 @@ fn lift(
                 let VectorLowering::Binary(operation) = op.lowering() else {
                     unreachable!("the guard selected a binary lowering");
                 };
+                let first = match src0 {
+                    VectorSource::Register(register) => read(register)?,
+                    VectorSource::Scalar(register) => {
+                        if let Some(value) =
+                            read_graphics_scalar_runtime(&scalars, register).map_err(error)?
+                        {
+                            value
+                        } else {
+                            let bits = read_scalar(ScalarSource::Register(register))?;
+                            ir.push(Some(offset), Op::Constant(bits))
+                        }
+                    }
+                    _ => unreachable!("the guard selected a VGPR or known SGPR source"),
+                };
+                let (left, right) = if op.swaps_sources() {
+                    (read(src1)?, first)
+                } else {
+                    (first, read(src1)?)
+                };
                 let value = ir.push(
                     Some(offset),
-                    Op::Binary(Binary::Vector(operation), read(src0)?, read(src1)?),
+                    Op::Binary(Binary::Vector(operation), left, right),
                 );
                 registers[usize::from(dst)] = Some(value);
             }
@@ -1258,8 +1389,14 @@ fn lift(
                 let first = match src0 {
                     VectorSource::Register(register) => read(register)?,
                     VectorSource::Scalar(register) => {
-                        let bits = read_scalar(ScalarSource::Register(register))?;
-                        ir.push(Some(offset), Op::Constant(bits))
+                        if let Some(value) =
+                            read_graphics_scalar_runtime(&scalars, register).map_err(error)?
+                        {
+                            value
+                        } else {
+                            let bits = read_scalar(ScalarSource::Register(register))?;
+                            ir.push(Some(offset), Op::Constant(bits))
+                        }
                     }
                     _ => unreachable!("the guard selected a VGPR or known SGPR source"),
                 };
@@ -1271,6 +1408,77 @@ fn lift(
                 };
                 let value = ir.push(Some(offset), Op::IntegerBinary(operation, left, right));
                 registers[usize::from(dst)] = Some(value);
+            }
+            Instruction::ScalarBufferLoad {
+                dst,
+                resource,
+                offset: immediate,
+                soffset,
+                dwords,
+            }
+            | Instruction::ScalarMemoryLoad {
+                dst,
+                resource,
+                offset: immediate,
+                soffset,
+                dwords,
+            } if !exporting => {
+                let slot = cbv_descriptor_slot(resource).ok_or_else(|| {
+                    error("SMEM resource descriptor is outside the graphics CBV ABI s[28:43]")
+                })?;
+                if overlaps_cbv_descriptors(dst, dwords) {
+                    return Err(error(
+                        "SMEM constant-buffer load overwrites a graphics CBV descriptor",
+                    ));
+                }
+                let extra = match soffset {
+                    Some(register) => read_scalar(ScalarSource::Register(register))?,
+                    None => 0,
+                };
+                let byte_offset = u64::from(immediate)
+                    .checked_add(u64::from(extra))
+                    .ok_or_else(|| error("SMEM constant-buffer offset overflows"))?;
+                if byte_offset > u32::MAX as u64 || !byte_offset.is_multiple_of(4) {
+                    return Err(error(
+                        "SMEM constant-buffer offset is not a nonnegative aligned dword offset",
+                    ));
+                }
+                let byte_end = byte_offset
+                    .checked_add(u64::from(dwords) * 4)
+                    .ok_or_else(|| error("SMEM constant-buffer range overflows"))?;
+                if byte_end > 4096 {
+                    return Err(error(
+                        "SMEM constant-buffer range exceeds the bounded 4096-byte ABI",
+                    ));
+                }
+                let required = usize::try_from(byte_end)
+                    .map_err(|_| error("SMEM constant-buffer range exceeds host usize"))?;
+                let slot_index = usize::from(slot);
+                ir.constant_buffers[slot_index] =
+                    Some(ir.constant_buffers[slot_index].map_or(required, |old| old.max(required)));
+                for component in 0..dwords {
+                    if pending_scalar_loads[usize::from(dst + component)].is_some() {
+                        return Err(error(
+                            "SMEM constant-buffer load overwrites an incomplete scalar load",
+                        ));
+                    }
+                    let value = ir.push(
+                        Some(offset),
+                        Op::ConstantBufferLoad {
+                            slot,
+                            byte_offset: byte_offset as u32 + u32::from(component) * 4,
+                        },
+                    );
+                    pending_scalar_loads[usize::from(dst + component)] =
+                        Some(ScalarValue::Runtime(value));
+                }
+            }
+            Instruction::WaitScalarLoad if !exporting => {
+                for slot in 0..GRAPHICS_SGPRS {
+                    if let Some(value) = pending_scalar_loads[slot].take() {
+                        scalars[slot] = Some(value);
+                    }
+                }
             }
             Instruction::Interpolate {
                 phase: InterpolationPhase::First,
@@ -1392,6 +1600,11 @@ fn lift(
                 exporting = true;
             }
             Instruction::EndProgram => {
+                if pending_scalar_loads.iter().any(Option::is_some) {
+                    return Err(error(
+                        "SMEM constant-buffer load is not completed by s_waitcnt lgkmcnt(0)",
+                    ));
+                }
                 if let Some(next) = decoded.get(pc) {
                     return Err(CompileError::Verify {
                         offset: next.offset,
@@ -1439,6 +1652,10 @@ fn emit_values(stage: &StageIr, ir: &mut String, msl: &mut String) {
             Op::Constant(bits) => (
                 format!("const.f32 0x{bits:08x}"),
                 format!("as_type<float>(0x{bits:08x}u)"),
+            ),
+            Op::ConstantBufferLoad { slot, byte_offset } => (
+                format!("load.cbv{slot}.u32 byte 0x{byte_offset:x}"),
+                format!("as_type<float>(xenora_cbv{slot}[{}])", byte_offset / 4),
             ),
             Op::Unary(operator, source) => (
                 format!("unary.{operator:?} {source}"),

@@ -268,11 +268,13 @@ graphics context, not a guest.
 
 ### Not covered by V5
 
-The guest command path has no constant buffers, depth, blending, compute
-dispatch, linear filtering or targets larger than 64 by 64, and draws one
-triangle at a time, so no guest scene exercises them. The host cannot count
-live graphics objects; leak evidence comes from the guest's destroy results.
-Windows presentation and the native app window are not involved.
+The V5 acceptance guests do not exercise constant buffers, depth, blending,
+compute dispatch, linear filtering or targets larger than 64 by 64; the legacy
+command path they use draws one triangle at a time. Those omissions are
+acceptance-coverage limits, not current limits of the separate bounded
+translated-RDNA2 path. The host cannot count live graphics objects; leak
+evidence comes from the guest's destroy results. Windows presentation and the
+native app window are not involved.
 
 ## V6: persistent interactive application
 
