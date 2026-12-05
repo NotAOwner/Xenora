@@ -273,6 +273,8 @@ const FRONT_SCAN: usize = 4;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AllocationKind {
     ImageOrStatic,
+    /// Process-lifetime metadata maintained by the loader.
+    ProcessMetadata,
     Virtual,
     /// Memory returned by `xmem.dll!XMemAlloc`; it shares the virtual-memory
     /// budget but has a distinct ownership domain from `VirtualAlloc`.
@@ -625,6 +627,21 @@ pub(crate) struct MemoryQueryInfo {
     pub(crate) kind: u32,
 }
 
+impl MemoryQueryInfo {
+    /// Win64 MEMORY_BASIC_INFORMATION, including PartitionId and padding.
+    pub(crate) fn to_win64_bytes(self) -> [u8; 48] {
+        let mut bytes = [0u8; 48];
+        bytes[0..8].copy_from_slice(&self.base.to_le_bytes());
+        bytes[8..16].copy_from_slice(&self.allocation_base.to_le_bytes());
+        bytes[16..20].copy_from_slice(&self.allocation_protect.to_le_bytes());
+        bytes[24..32].copy_from_slice(&self.region_size.to_le_bytes());
+        bytes[32..36].copy_from_slice(&self.state.to_le_bytes());
+        bytes[36..40].copy_from_slice(&self.protect.to_le_bytes());
+        bytes[40..44].copy_from_slice(&self.kind.to_le_bytes());
+        bytes
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct VirtualReservation {
     base: u64,
@@ -737,8 +754,11 @@ pub struct GuestMemory {
         std::collections::BTreeMap<(u64, u64), crate::imports::CallbackFrame>,
     /// The program's image, for module services.
     pub(crate) main_image: Option<MainImage>,
+    pub(crate) process_environment: Option<crate::peb::ProcessEnvironment>,
     /// Original explicit-package images for guest diagnostic services.
     pub(crate) package_debug_images: Vec<DebugImage>,
+    /// Explicit package inputs retained for later imports from resident images.
+    pub(crate) package_module_inputs: Vec<(String, Arc<[u8]>)>,
     /// Function tables of the mapped images, for exception dispatch.
     pub(crate) function_tables: Vec<crate::exceptions::FunctionTable>,
     /// Exception dispatches waiting for a guest handler, by TEB and stack slot.
@@ -831,6 +851,20 @@ impl GuestMemory {
             permissions,
             initial_data,
             AllocationKind::ImageOrStatic,
+        )
+    }
+
+    pub(crate) fn map_process_metadata(
+        &mut self,
+        base: u64,
+        size: usize,
+    ) -> Result<(), MemoryError> {
+        self.insert_region(
+            base,
+            size,
+            MemoryPermissions::READ_WRITE,
+            &[],
+            AllocationKind::ProcessMetadata,
         )
     }
 
@@ -2722,6 +2756,13 @@ impl GuestMemory {
         self.regions = rebuilt;
         self.record_job_usage();
         Ok(())
+    }
+
+    pub(crate) fn virtual_reservation_size(&self, base: u64) -> Option<u64> {
+        self.virtual_reservations
+            .iter()
+            .find(|reservation| reservation.base == base)
+            .map(|reservation| reservation.end - reservation.base)
     }
 
     pub(crate) fn virtual_release(&mut self, address: u64, size: u64) -> Result<(), VirtualError> {

@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1362 |
+| Services with a declared ABI | 1393 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1347 |
-| Unique handler implementations | 1271 |
+| Generated adapters | 1378 |
+| Unique handler implementations | 1301 |
 | Implemented | 357 |
-| Partial | 997 |
+| Partial | 1028 |
 | Stub | 8 |
-| Conformance-tested through guest dispatch | 1362 |
+| Conformance-tested through guest dispatch | 1393 |
 | API-set aliases (not services) | 1125 |
 | Independently accepted | 0 |
 
@@ -1381,3 +1381,34 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `winmm.dll!midiOutGetNumDevs` | `() -> u32` | implemented | never: no MIDI output device class is modelled |
 | `winmm.dll!midiInGetNumDevs` | `() -> u32` | implemented | never: no MIDI input device class is modelled |
 | `winmm.dll!auxGetNumDevs` | `() -> u32` | implemented | never: no auxiliary audio device class is modelled |
+| `ntdll.dll!NtQueryInformationProcess` | `(process: handle, class: u32, output: ptr, length: u32, returned: ptr) -> u32` | partial | STATUS_INVALID_HANDLE, STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; bounded current guest classes 0,7,20,26,27,29,36 |
+| `ntdll.dll!NtSetInformationProcess` | `(process: handle, class: u32, input: ptr, length: u32) -> u32` | partial | STATUS_INVALID_HANDLE, STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; class 29 is guest-local metadata |
+| `ntdll.dll!NtQueryInformationThread` | `(thread: handle, class: u32, output: ptr, length: u32, returned: ptr) -> u32` | partial | STATUS_INVALID_HANDLE, STATUS_ACCESS_DENIED, STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; classes 0 and 9 for local threads |
+| `ntdll.dll!NtQuerySystemInformation` | `(class: u32, output: ptr, length: u32, returned: ptr) -> u32` | partial | STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; synthetic classes 0,1,2,3,5 |
+| `ntdll.dll!NtQueryVirtualMemory` | `(process: handle, address: ptr, class: u32, output: ptr, length: u64, returned: ptr) -> u32` | partial | STATUS_INVALID_HANDLE, STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; section names require tracked VFS backing |
+| `ntdll.dll!NtAllocateVirtualMemory` | `(process: handle, base: ptr, zero_bits: u64, size: ptr, kind: u32, protect: u32) -> u32` | partial | NTSTATUS for invalid pointers, address, protection and allocation type; zero_bits must be zero and allocation is guest-local |
+| `ntdll.dll!NtFreeVirtualMemory` | `(process: handle, base: ptr, size: ptr, kind: u32) -> u32` | partial | NTSTATUS for invalid pointers, span or free type; only local guest memory |
+| `ntdll.dll!NtProtectVirtualMemory` | `(process: handle, base: ptr, size: ptr, protect: u32, old: ptr) -> u32` | partial | NTSTATUS for invalid pointers, spans or protection; only local guest memory |
+| `ntdll.dll!RtlGetVersion` | `(version: ptr) -> u32` | partial | STATUS_INVALID_PARAMETER for sizes other than 276 or 284, STATUS_ACCESS_VIOLATION for invalid memory |
+| `ntdll.dll!RtlVerifyVersionInfo` | `(version: ptr, types: u32, conditions: u64) -> u32` | partial | STATUS_REVISION_MISMATCH for unsatisfied comparisons, STATUS_INVALID_PARAMETER for invalid sizes or masks, STATUS_ACCESS_VIOLATION for invalid memory |
+| `ntdll.dll!RtlPcToFileHeader` | `(pc: ptr, base: ptr) -> ptr` | partial | null for an address outside every mapped guest image; invalid output may fault |
+| `ntdll.dll!RtlNtStatusToDosError` | `(status: u32) -> u32` | partial | unmapped statuses produce ERROR_MR_MID_NOT_FOUND |
+| `ntdll.dll!RtlInitUnicodeString` | `(destination: ptr, source: ptr) -> void` | partial | guest memory fault for invalid inputs; bounded counted UTF-16 descriptor |
+| `ntdll.dll!RtlInitAnsiString` | `(destination: ptr, source: ptr) -> void` | partial | guest memory fault for invalid inputs; bounded counted UTF-8 descriptor |
+| `ntdll.dll!RtlCreateUnicodeString` | `(destination: ptr, source: ptr) -> bool32` | partial | false on allocation or invalid input; memory faults for invalid descriptor writes |
+| `ntdll.dll!RtlFreeUnicodeString` | `(string: ptr) -> void` | partial | guest memory fault for invalid descriptor; releases owned RTL string allocations |
+| `ntdll.dll!RtlCompareUnicodeString` | `(left: ptr, right: ptr, insensitive: u32) -> i32` | partial | invalid counted buffers may fault; bounded code-unit case folding |
+| `ntdll.dll!RtlEqualUnicodeString` | `(left: ptr, right: ptr, insensitive: u32) -> bool32` | partial | invalid counted buffers may fault; bounded code-unit case folding |
+| `ntdll.dll!RtlUnicodeStringToAnsiString` | `(destination: ptr, source: ptr, allocate: u32) -> u32` | partial | NTSTATUS on invalid pointers, insufficient destination or failed bounded heap allocation; synthetic UTF-8 codepage |
+| `ntdll.dll!RtlFreeAnsiString` | `(string: ptr) -> void` | partial | invalid descriptor may fault; releases owned RTL string allocations |
+| `ntdll.dll!LdrLoadDll` | `(path: ptr, flags: ptr, name: ptr, module: ptr) -> u32` | partial | NTSTATUS for invalid input, unavailable module, failed initialization or unsupported flags; provisioned PE images only |
+| `ntdll.dll!LdrUnloadDll` | `(module: handle) -> u32` | partial | STATUS_INVALID_HANDLE for an unknown handle; local reference-counted unload and detach |
+| `ntdll.dll!LdrGetDllHandle` | `(path: ptr, flags: ptr, name: ptr, module: ptr) -> u32` | partial | STATUS_DLL_NOT_FOUND, STATUS_ACCESS_VIOLATION or unsupported search options |
+| `ntdll.dll!LdrGetProcedureAddress` | `(module: handle, name: ptr, ordinal: u32, output: ptr) -> u32` | partial | STATUS_PROCEDURE_NOT_FOUND, STATUS_INVALID_HANDLE or STATUS_ACCESS_VIOLATION |
+| `ntdll.dll!LdrAddRefDll` | `(flags: u32, module: handle) -> u32` | partial | NTSTATUS for unsupported flags, unavailable module or exhausted reference count |
+| `kernel32.dll!CheckRemoteDebuggerPresent` | `(process: handle, output: ptr) -> bool32` | partial | false with ERROR_INVALID_HANDLE or ERROR_NOACCESS; synthetic owned process handles only |
+| `kernel32.dll!DisableThreadLibraryCalls` | `(module: handle) -> bool32` | partial | false for invalid or static-TLS module; local PE thread notifications only |
+| `kernel32.dll!GetCurrentDirectoryA` | `(capacity: u32, buffer: ptr) -> u32` | partial | zero on invalid output; required size including NUL when undersized; synthetic VFS only |
+| `kernel32.dll!GetCurrentDirectoryW` | `(capacity: u32, buffer: ptr) -> u32` | partial | zero on invalid output; required size including NUL when undersized; synthetic VFS only |
+| `kernel32.dll!SetCurrentDirectoryA` | `(path: ptr) -> bool32` | partial | false for inaccessible or invalid directory within the synthetic VFS |
+| `kernel32.dll!SetCurrentDirectoryW` | `(path: ptr) -> bool32` | partial | false for inaccessible or invalid directory within the synthetic VFS |

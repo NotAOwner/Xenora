@@ -56,6 +56,9 @@ pub(super) enum Waitable {
     Thread {
         id: u32,
         exit_code: Option<u32>,
+        /// The original guest entry address remains valid as metadata until
+        /// the last handle closes, after the thread's stack and TEB retire.
+        start_address: u64,
     },
 }
 

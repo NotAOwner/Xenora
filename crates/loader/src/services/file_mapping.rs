@@ -63,6 +63,7 @@ pub(super) struct NamedMapping {
     size: u64,
     backing: Backing,
     protection: u32,
+    path: Option<Arc<str>>,
 }
 
 impl NamedMapping {
@@ -73,6 +74,7 @@ impl NamedMapping {
             protection: self.protection,
             access,
             section: Some(Arc::clone(self)),
+            path: self.path.clone(),
         }
     }
 }
@@ -176,7 +178,7 @@ pub(super) fn create_file_mapping_typed(
     {
         return state.fail(teb, error, 0);
     }
-    let (size, backing) = if file == INVALID_HANDLE_VALUE_FILE {
+    let (size, backing, path) = if file == INVALID_HANDLE_VALUE_FILE {
         if requested_size == 0 {
             return state.fail(teb, ERROR_FILE_INVALID, 0);
         }
@@ -192,7 +194,7 @@ pub(super) fn create_file_mapping_typed(
         else {
             return state.fail(teb, ERROR_NOT_ENOUGH_MEMORY, 0);
         };
-        (requested_size, backing)
+        (requested_size, backing, None)
     } else {
         let open_file = match objects.owned_handle(file, state.process_id) {
             Some(GuestObject::File(open_file)) => open_file.clone(),
@@ -235,13 +237,21 @@ pub(super) fn create_file_mapping_typed(
             }
             size
         };
-        (size, backing)
+        // File objects store canonical VFS keys, retaining the drive only
+        // for package files. Capture that guest path at section creation.
+        let path = if super::files::overlay_mount::is_package_key(&open_file.path) {
+            open_file.path
+        } else {
+            format!("c:\\{}", open_file.path)
+        };
+        (size, backing, Some(Arc::<str>::from(path)))
     };
     let object = if let Some(name) = name {
         let section = Arc::new(NamedMapping {
             size,
             backing,
             protection: protect,
+            path,
         });
         if let Err(error) = names.insert(name, NamedObject::Mapping(Arc::downgrade(&section))) {
             return state.fail(teb, error, 0);
@@ -255,6 +265,7 @@ pub(super) fn create_file_mapping_typed(
             protection: protect,
             access: FILE_MAP_ALL_ACCESS,
             section: None,
+            path,
         }
     };
     objects.insert_handle(handle, object);
@@ -319,13 +330,18 @@ pub(super) fn map_view_of_file_typed(
         protection,
         access: granted,
         section,
-        ..
+        path,
     }) = objects.owned_handle(object, state.process_id)
     else {
         return state.fail(teb, ERROR_INVALID_HANDLE, 0);
     };
-    let (size, backing, protection, section) =
-        (*size, Arc::clone(backing), *protection, section.clone());
+    let (size, backing, protection, section, path) = (
+        *size,
+        Arc::clone(backing),
+        *protection,
+        section.clone(),
+        path.clone(),
+    );
     // FILE_MAP_WRITE also allows a read view; FILE_MAP_COPY only allows a
     // private writable or read-only view.
     let permitted = match *granted {
@@ -402,6 +418,7 @@ pub(super) fn map_view_of_file_typed(
                 length,
                 _backing: backing,
                 _section: section,
+                path,
             },
         );
     Ok(address)
@@ -486,6 +503,7 @@ mod tests {
                     protection: 4,
                     access: FILE_MAP_ALL_ACCESS,
                     section: None,
+                    path: None,
                 },
             );
         }
@@ -493,6 +511,7 @@ mod tests {
             length: 4096,
             _backing: Arc::clone(&backing),
             _section: None,
+            path: None,
         };
         assert_eq!(reservations.capacity(), 4096);
         assert!(reservations.reserve(4097, budget).is_none());
@@ -558,6 +577,7 @@ mod tests {
                     length: 4096,
                     _backing: backing,
                     _section: None,
+                    path: None,
                 },
             );
             assert_eq!(reservations.capacity(), 4096);
@@ -605,6 +625,7 @@ mod tests {
                                 protection: 4,
                                 access: FILE_MAP_ALL_ACCESS,
                                 section: None,
+                                path: None,
                             },
                         );
                         true
