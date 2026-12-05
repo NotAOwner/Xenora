@@ -114,13 +114,16 @@ mod winsock;
 mod xapu_queue;
 mod xasync;
 pub mod xaudio2;
+mod xaudio2_effects;
 mod xaudio2_engine;
 mod xaudio2_source;
 mod xaudio2_voice;
 mod xg_linear;
 mod xg_linear_computer;
+mod xgamesave;
 mod xinput;
 mod xnetworking;
+mod xuser;
 
 use crate::runtime::HResult;
 pub use crt_arguments::{MAX_PROGRAM_ARGUMENT_BYTES, ProgramArgumentsError};
@@ -195,6 +198,14 @@ pub trait Clock: Send + Sync {
             intervals.saturating_mul(100),
         ));
     }
+
+    /// Advance deterministic time by host-elapsed intervals in opt-in parallel
+    /// execution. Clocks whose performance count already tracks host time
+    /// override this as a no-op; deterministic test clocks normally advance by
+    /// the same amount through their `sleep` implementation.
+    fn advance_parallel(&self, intervals: u64) {
+        self.sleep(intervals);
+    }
 }
 
 /// Deterministic test clock.
@@ -246,6 +257,10 @@ impl Clock for MockClock {
 pub struct SystemClock;
 
 impl Clock for SystemClock {
+    fn advance_parallel(&self, _intervals: u64) {
+        // SystemClock::performance_count already tracks host elapsed time.
+    }
+
     fn now_filetime(&self) -> u64 {
         // Windows FILETIME epoch is 1601-01-01 00:00:00 UTC.
         // Unix epoch is 1970-01-01 00:00:00 UTC (difference = 11,644,473,600 seconds).
@@ -482,6 +497,14 @@ pub(crate) struct PendingChild {
     pub environment: Option<Vec<(String, String)>>,
 }
 
+#[derive(Default)]
+pub(crate) struct GameInputVirtual {
+    keyboard_device: Option<xenora_gameinput::DeviceId>,
+    mouse_device: Option<xenora_gameinput::DeviceId>,
+    keyboard: xenora_gameinput::KeyboardState,
+    mouse: xenora_gameinput::MouseState,
+}
+
 pub struct ServicesState {
     pub clock: Arc<dyn Clock>,
     clock_origin: u64,
@@ -638,7 +661,14 @@ pub struct ServicesState {
     crt_startup: Mutex<crt_startup::CrtStartup>,
     winhttp: Mutex<winhttp::WinHttpHandles>,
     xinput: Mutex<xinput::Slots>,
+    pub(crate) xusers: Mutex<xuser::XUsers>,
+    pub(crate) xgamesaves: Mutex<xgamesave::XGameSaves>,
     xinput_enabled: AtomicBool,
+    /// Deterministic GameInput-style host device/reading model shared by the
+    /// guest v0 ABI. The four XInput slots mirror into it through stable IDs.
+    pub(crate) gameinput: xenora_gameinput::GameInputHost,
+    gameinput_xinput: Mutex<[Option<xenora_gameinput::DeviceId>; 4]>,
+    gameinput_virtual: Mutex<GameInputVirtual>,
     winsock: Mutex<winsock::Winsock>,
     task_fixture: Mutex<task_fixture::TaskFixture>,
     platform_fixture: Mutex<platform_fixture::PlatformFixture>,
@@ -677,6 +707,20 @@ struct ConsoleState {
 }
 
 impl ServicesState {
+    /// Select the host root below which local XGameSave providers persist.
+    ///
+    /// The root is host configuration, never a guest path. It may be changed
+    /// only before any save provider, container or update exists. Returns
+    /// whether the root was installed.
+    pub fn set_save_root(&self, root: impl Into<std::path::PathBuf>) -> bool {
+        let mut saves = self.xgamesaves.lock().expect("XGameSave state");
+        if saves.has_open_objects() {
+            return false;
+        }
+        saves.root = root.into();
+        true
+    }
+
     pub(crate) fn threadpool(&self) -> &Mutex<threadpool::ThreadpoolState> {
         &self.threadpool
     }
@@ -833,7 +877,12 @@ impl ServicesState {
             crt_startup: Mutex::default(),
             winhttp: Mutex::default(),
             xinput: Mutex::default(),
+            xusers: Mutex::default(),
+            xgamesaves: Mutex::default(),
             xinput_enabled: AtomicBool::new(true),
+            gameinput: xenora_gameinput::GameInputHost::new(),
+            gameinput_xinput: Mutex::default(),
+            gameinput_virtual: Mutex::default(),
             winsock: Mutex::default(),
             task_fixture: Mutex::default(),
             platform_fixture: Mutex::default(),
@@ -1385,6 +1434,8 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     msvc_exception_data::register(registry);
     msvc_rtti::register(registry);
     crate::runtime_table::register(registry, &state);
+    xuser::register(registry, &state);
+    xgamesave::register(registry, &state);
     com_ext::register_object_methods(registry, &state);
     xaudio2::register(registry, &state);
     wasapi::register(registry, &state);
@@ -6204,6 +6255,28 @@ pub(crate) mod handlers {
             flags,
             processor,
             version,
+        );
+        Ok(result as i32)
+    }
+
+    /// CreateAudioVolumeMeter: the export behind XAudio2CreateVolumeMeter.
+    pub fn create_audio_volume_meter(context: &mut ServiceContext<'_>, apo: u64) -> Outcome<i32> {
+        let result = super::xaudio2_effects::create_effect(
+            context.state,
+            context.memory,
+            apo,
+            xenora_xaudio2::EffectKind::VolumeMeter,
+        );
+        Ok(result as i32)
+    }
+
+    /// CreateAudioReverb: the export behind XAudio2CreateReverb.
+    pub fn create_audio_reverb(context: &mut ServiceContext<'_>, apo: u64) -> Outcome<i32> {
+        let result = super::xaudio2_effects::create_effect(
+            context.state,
+            context.memory,
+            apo,
+            xenora_xaudio2::EffectKind::Reverb,
         );
         Ok(result as i32)
     }

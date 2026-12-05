@@ -54,11 +54,15 @@ pub fn register_synthetic_lifecycle(registry: &mut ImportRegistry, state: Arc<Se
             let queue_resources = { state.gdk_queues.lock().unwrap().active_runtime_resources() };
 
             let async_resources = { state.xasync_ops.lock().unwrap().active_runtime_resources() };
+            let user_resources = { state.xusers.lock().unwrap().active_runtime_resources() };
+            let save_resources = { state.xgamesaves.lock().unwrap().active_runtime_resources() };
 
-            lifecycle
-                .lock()
-                .unwrap()
-                .uninitialize(queue_resources.saturating_add(async_resources));
+            lifecycle.lock().unwrap().uninitialize(
+                queue_resources
+                    .saturating_add(async_resources)
+                    .saturating_add(user_resources)
+                    .saturating_add(save_resources),
+            );
             Ok(0)
         },
     );

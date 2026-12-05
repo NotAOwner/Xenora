@@ -18,8 +18,8 @@ pub const GUEST: &[u8] =
     include_bytes!("../../../fixtures/pe/acceptance-scene/acceptance-scene.exe");
 const FIXTURE: &str = "fixtures/pe/acceptance-scene/acceptance-scene.exe";
 const EXPORT: &str = r"C:\scene.bin";
-const LIMITATIONS: &str = "One 64x64 target, one triangle per draw, point sampling. Constant \
-     buffers, depth, blending and compute are not reachable from a guest.";
+const LIMITATIONS: &str = "The V5 scene uses one 64x64 target, one triangle per draw and point \
+     sampling; it does not exercise constant buffers, depth, blending or compute.";
 
 const FRAMES: usize = 6;
 const NEGATIVES: usize = 14;
@@ -39,7 +39,7 @@ pub const DEVICE_ISSUE: &str = "https://github.com/ranveersoni98/Xenora/issues/1
 /// `None` accepts any failure where the contract names no code.
 const CONTROLS: [(&str, Option<u32>); NEGATIVES] = [
     ("invalid resource handle", Some(E_INVALIDARG)),
-    ("65-pixel render target", None),
+    ("513-pixel render target", None),
     ("unsupported texture format", None),
     ("linear sampler", Some(E_INVALIDARG)),
     ("unsupported index format", None),

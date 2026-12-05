@@ -2728,6 +2728,20 @@ service xaudio2_9.dll XAudio2Create(ppv: ptr, flags: u32, processor: u32) -> i32
     ref xaudio2.h XAudio2Create; Microsoft Learn, XAudio2Create function
     test xaudio2_create_reports_pointer_and_flag_failures
 
+service xaudio2_9.dll CreateAudioVolumeMeter(apo: ptr) -> i32
+    handler create_audio_volume_meter
+    status partial
+    fails E_POINTER for a null or an unwritable out pointer; E_OUTOFMEMORY at the effect limit; the out pointer is set to null before a call that fails
+    ref xaudio2fx.h CreateAudioVolumeMeter, called by the inline XAudio2CreateVolumeMeter; Microsoft Learn, XAudio2CreateVolumeMeter function
+    test guest_xaudio2_effects::guest_effects_render_identically_under_both_engines
+
+service xaudio2_9.dll CreateAudioReverb(apo: ptr) -> i32
+    handler create_audio_reverb
+    status partial
+    fails E_POINTER for a null or an unwritable out pointer; E_OUTOFMEMORY at the effect limit; the out pointer is set to null before a call that fails
+    ref xaudio2fx.h CreateAudioReverb, called by the inline XAudio2CreateReverb; Microsoft Learn, XAudio2CreateReverb function
+    test guest_xaudio2_effects::guest_effects_render_identically_under_both_engines
+
 service xaudio2_9.dll XAudio2CreateWithVersionInfo(ppv: ptr, flags: u32, processor: u32, version: u32) -> i32
     handler xaudio2_create_with_version_info
     status partial

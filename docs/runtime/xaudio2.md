@@ -25,7 +25,8 @@ The guest imports `XAudio2Create` or `XAudio2CreateWithVersionInfo` from
 `xaudio2_9.dll`. The loader creates objects and their vtables in the guest
 address space, resolves the handles with generation checks, and retains
 voice tombstones until the engine is released. `IUnknown` methods belong
-only to the engine. The public vtable sizes are 13 entries for `IXAudio2`,
+only to the engine and to the [built-in effect objects](#built-in-effects).
+The public vtable sizes are 13 entries for `IXAudio2`,
 19 for `IXAudio2Voice` and `IXAudio2SubmixVoice`, 29 for
 `IXAudio2SourceVoice`, and 20 for `IXAudio2MasteringVoice`.
 
@@ -56,8 +57,9 @@ reads these Windows x64 layouts with checked guest-memory accesses.
 
 `XAUDIO2_VOICE_SENDS` and `XAUDIO2_SEND_DESCRIPTOR` are each 12 bytes, with a
 32-bit count or flag followed by an 8-byte guest pointer. A null send list
-selects the mastering voice and an empty list disconnects output. Descriptors,
-matrices and channel gains are copied only after pointer and count validation.
+selects the mastering voice and an empty list disconnects output. The only
+send flag accepted is `XAUDIO2_SEND_USEFILTER`. Descriptors, matrices and
+channel gains are copied only after pointer and count validation.
 
 Public sources: [buffer layout](https://learn.microsoft.com/en-us/windows/win32/api/xaudio2/ns-xaudio2-xaudio2_buffer),
 [voice state](https://learn.microsoft.com/en-us/windows/win32/api/xaudio2/ns-xaudio2-xaudio2_voice_state),
@@ -74,7 +76,8 @@ Xenora bounds an engine to 256 sources, 64 submixes and 32 sends per voice.
 Sources can send to submixes or the mastering voice. Submix sends must point
 to a later processing stage or the mastering voice. All destinations of a
 voice must belong to its engine and have the same input sample rate. Active
-sends keep their destination alive. Effects and send filters are unsupported.
+sends keep their destination alive. See [filters](#filters) and
+[built-in effects](#built-in-effects) for per-voice processing.
 
 Xenora validates the finite global gain, channel gain and destination-major
 matrix coefficients against the documented amplitude bounds. Each matrix
@@ -103,6 +106,132 @@ Public sources: [operation sets](https://learn.microsoft.com/en-us/windows/win32
 [channel gains](https://learn.microsoft.com/en-us/windows/win32/api/xaudio2/nf-xaudio2-ixaudio2voice-setchannelvolumes),
 [matrix indexing](https://learn.microsoft.com/en-us/windows/win32/api/xaudio2/nf-xaudio2-ixaudio2voice-setoutputmatrix),
 [default channel mapping](https://learn.microsoft.com/en-us/windows/win32/xaudio2/xaudio2-default-channel-mapping).
+
+## Filters
+
+Source and submix voices created with `XAUDIO2_VOICE_USEFILTER` have a voice
+filter, and a send created with `XAUDIO2_SEND_USEFILTER` has its own filter.
+`SetFilterParameters`, `GetFilterParameters`, `SetOutputFilterParameters` and
+`GetOutputFilterParameters` use the 12-byte packed
+`XAUDIO2_FILTER_PARAMETERS` structure. The type must be one of the six public
+values, `Frequency` must be in 0 to 1 and `OneOverQ` above 0 and at most 1.5.
+Microsoft Learn allows a frequency of zero, which holds the filter state, so
+Xenora accepts it. Values outside these ranges, NaN and infinities report
+`E_INVALIDARG`. A filter call on a voice or send without a filter reports
+`XAUDIO2_E_INVALID_CALL`. A null destination in the output filter calls
+selects the only send.
+
+The low-pass, band-pass, high-pass and notch responses use the state variable
+recurrence published for `XAUDIO2_FILTER_PARAMETERS`, evaluated in the listed
+order, so the low output reads the previous band sample. The following are
+Xenora choices, not documented Windows behaviour:
+
+- The default settings (low-pass, frequency 1, damping 1) are documented as
+  equivalent to a bypass. Xenora passes the signal through unchanged and
+  still updates the filter state.
+- Microsoft publishes no recurrence for the one-pole types. Xenora uses
+  `y(n) = F * x(n) + (1 - F) * y(n-1)` for the low-pass and `x(n) - y(n)` for
+  the high-pass, and ignores `OneOverQ`.
+- The frequency 1 and damping 1.5 corner is marginally stable. A filter that
+  stops producing finite samples fails the render of that voice.
+
+Processing runs in single precision, in the voice order of the public voice
+documentation: a source voice converts to its destination rate, applies its
+filter, its volume and its effect chain, then its channel volumes and output
+matrix. A send filter applies to the routed signal of that send, in the
+channels of the destination.
+
+## Built-in effects
+
+`CreateAudioVolumeMeter` and `CreateAudioReverb` are the `xaudio2_9.dll`
+exports behind the inline `XAudio2CreateVolumeMeter` and `XAudio2CreateReverb`
+functions. Each returns an object with the `IUnknown` methods only. A chain
+holds a reference to its effects, so the guest can release its own reference
+after `SetEffectChain`. Only these objects are accepted in a chain: any other
+readable object, which would be an XAPO implemented by the guest, reports
+`E_NOTIMPL`, a null effect reports `E_INVALIDARG` and an unreadable pointer
+reports `E_POINTER`.
+
+Source, submix and mastering voices take a chain at creation or through
+`SetEffectChain`, and the packed `XAUDIO2_EFFECT_CHAIN` (12 bytes) and
+`XAUDIO2_EFFECT_DESCRIPTOR` (16 bytes) layouts are read. Xenora limits a
+chain to 16 effects and a runtime to 128 effect objects. An instance processes
+one voice at a time. The channel count a chain produces is fixed when the voice
+is created, a mastering chain keeps the channel count, and a disabled effect
+must not change it. A refused chain leaves the previous chain in place.
+`SetEffectChain` is refused inside a voice callback and while an effect
+operation is pending for the voice.
+
+`EnableEffect`, `DisableEffect`, `GetEffectState`, `SetEffectParameters` and
+`GetEffectParameters` address effects by their index. Enabling, disabling,
+reverb settings and filter settings take operation sets. Effect enabling and
+effect settings applied with `XAUDIO2_COMMIT_NOW` inside a callback affect the
+current pass. These getters report committed values, unlike the volume and
+matrix getters above.
+
+### Volume meter
+
+The meter passes its input through and reports the peak and root mean square
+level of every channel over the latest processing pass, measured at its
+position in the chain. `GetEffectParameters` takes the 20-byte packed
+`XAUDIO2FX_VOLUMEMETER_LEVELS`: either array pointer may be null, not both,
+and `ChannelCount` must match. Both arrays are checked before either is
+written. The meter has no settings, so `SetEffectParameters` reports
+`E_NOTIMPL`.
+
+### Reverb
+
+The reverb accepts the 57-byte packed `XAUDIO2FX_REVERB_PARAMETERS`, validated
+against the published ranges, on the layouts 1 to 1, 1 to 6, 2 to 2 and 2 to 6
+channels at processing rates from 20,000 to 48,000 Hz. As the public
+documentation describes, time settings are relative to 48 kHz: 300 ms of
+reflections delay is 150 ms on a 24 kHz voice. Xenora applies the same scaling
+to the decay time and computes the room filter corner against 48 kHz.
+
+The delay network is an original Xenora design and does not reproduce the
+output of the Windows reverb. A room filter feeds one delay line per input.
+Each output takes a diffused early reflection after the reflections delay and,
+after the further reverb delay, four feedback combs with shelving filters in
+their loops followed by two all-pass sections. Density sets the weight of
+three of the four combs, room size scales the comb lengths, and the equalizer
+gains lengthen or shorten the decay below and above their corners. The center
+and low-frequency channels of a 5.1 output are silent, and the rear channels
+take the rear delay and no direct signal. The listener position,
+position matrix and side delay settings are validated and stored but have no
+audible effect. An infinite decay time is refused.
+
+The public pages disagree in two places. The prose for `HighEQGain` says zero
+keeps the same decay, while its table maps 8 to 0 dB; Xenora follows the
+table. The published Rust metadata gives a minimum room size of 0, while
+Microsoft Learn gives 1; Xenora follows Learn.
+
+### State, tails and rendering
+
+Filter and effect memory carries across render calls. `Stop` without
+`XAUDIO2_PLAY_TAILS` discards it, and with that flag the source stops
+consuming buffers and keeps processing silence. `DisableEffect` resets the
+memory of that effect, flushing buffers keeps it, and a failed render of a
+voice resets it. A running engine keeps rendering while silence would still
+change a filter state, a reverb tail or a meter level. A failed render commits
+no filter or effect state.
+
+Public sources: [filter parameters](https://learn.microsoft.com/en-us/windows/win32/api/xaudio2/ns-xaudio2-xaudio2_filter_parameters),
+[filter types](https://learn.microsoft.com/en-us/windows/win32/api/xaudio2/ne-xaudio2-xaudio2_filter_type),
+[voice processing order](https://learn.microsoft.com/en-us/windows/win32/xaudio2/xaudio2-voices),
+[voice filters](https://learn.microsoft.com/en-us/windows/win32/api/xaudio2/nf-xaudio2-ixaudio2voice-setfilterparameters),
+[output filters](https://learn.microsoft.com/en-us/windows/win32/api/xaudio2/nf-xaudio2-ixaudio2voice-setoutputfilterparameters),
+[send descriptor](https://learn.microsoft.com/en-us/windows/win32/api/xaudio2/ns-xaudio2-xaudio2_send_descriptor),
+[effect chain](https://learn.microsoft.com/en-us/windows/win32/api/xaudio2/ns-xaudio2-xaudio2_effect_chain),
+[effect descriptor](https://learn.microsoft.com/en-us/windows/win32/api/xaudio2/ns-xaudio2-xaudio2_effect_descriptor),
+[setting a chain](https://learn.microsoft.com/en-us/windows/win32/api/xaudio2/nf-xaudio2-ixaudio2voice-seteffectchain),
+[effect parameters](https://learn.microsoft.com/en-us/windows/win32/api/xaudio2/nf-xaudio2-ixaudio2voice-seteffectparameters),
+[enabling effects](https://learn.microsoft.com/en-us/windows/win32/api/xaudio2/nf-xaudio2-ixaudio2voice-enableeffect),
+[stopping a source](https://learn.microsoft.com/en-us/windows/win32/api/xaudio2/nf-xaudio2-ixaudio2sourcevoice-stop),
+[creating a reverb](https://learn.microsoft.com/en-us/windows/win32/api/xaudio2fx/nf-xaudio2fx-xaudio2createreverb),
+[creating a volume meter](https://learn.microsoft.com/en-us/windows/win32/api/xaudio2fx/nf-xaudio2fx-xaudio2createvolumemeter),
+[reverb parameters](https://learn.microsoft.com/en-us/windows/win32/api/xaudio2fx/ns-xaudio2fx-xaudio2fx_reverb_parameters),
+[volume meter levels](https://learn.microsoft.com/en-us/windows/win32/api/xaudio2fx/ns-xaudio2fx-xaudio2fx_volumemeter_levels),
+[published room size constant](https://microsoft.github.io/windows-docs-rs/doc/windows/Win32/Media/Audio/XAudio2/constant.XAUDIO2FX_REVERB_MIN_ROOM_SIZE.html).
 
 ## Formats and queued buffers
 
@@ -171,7 +300,9 @@ This bounds catch-up work and avoids a burst of overdue renders. The worker disp
 callback task ABI. The CoreAudio pull callback touches only the lock-free
 PCM ring. It never executes guest code or accesses guest memory. For older
 unscheduled test entry points, a valid `GetState` renders one quantum; in a
-scheduled guest it reads state without causing playback to advance.
+scheduled guest it reads state without causing playback to advance. Such a
+query also renders a quantum while a filter, an effect tail or a meter level
+is still changing.
 
 When a callback is registered, source playback is segmented at buffer and
 loop boundaries. `OnBufferStart` runs before the source bytes are read,
@@ -242,7 +373,12 @@ The local CPU tests check hand-derived PCM vectors, deferred operations, graph
 matrix orientation, mono/stereo/5.1 routing, fractional progress, sample-rate
 conversion, loop seams, clipping and inaccessible guest-memory boundaries.
 The guest integration tests compile original PE32+ code and exercise the
-runtime through the ARM64 dynamic binary translation scheduler. The native
+runtime through the ARM64 dynamic binary translation scheduler. The filter
+tests compare rendered sine levels with the transfer function of the published
+recurrence, and the effect tests check meter levels, reflection delays, decay,
+tails and refused chains. The original program `fixtures/pe/xaudio2-effects`
+runs under the interpreter and under the translator; its sixteen rendered
+quanta must be bit-identical between the two. The native
 AudioUnit tests are explicit opt-ins separate from the headless suite. On an
 Apple M1 Max running macOS 27.2.1, the scheduled guest test compared nonzero
 PCM from the original callback fixture and confirmed that the CoreAudio
@@ -262,14 +398,17 @@ Reproduce the focused tests with:
 
 ```sh
 cargo test --locked -j 4 -p xenora-xaudio2 -p xenora-audio
-cargo test --locked -j 4 -p xenora-loader --test guest_xaudio2 --test guest_xaudio2_callbacks --test guest_xaudio2_fractional_clock --test guest_xaudio2_pcm_prefix --test xaudio2_services --test guest_wasapi --test wasapi_services --test guest_audio_stream
+cargo test --locked -j 4 -p xenora-loader --test guest_xaudio2 --test guest_xaudio2_effects --test guest_xaudio2_callbacks --test guest_xaudio2_fractional_clock --test guest_xaudio2_pcm_prefix --test xaudio2_services --test guest_wasapi --test wasapi_services --test guest_audio_stream
 XENORA_AUDIO_OUTPUT=coreaudio cargo test --locked -j 4 -p xenora-loader --test guest_xaudio2_callbacks guest_xaudio2_samples_reach_native_output -- --ignored
 XENORA_AUDIO_OUTPUT=coreaudio cargo test --locked -j 4 -p xenora-loader --test guest_audio_stream guest_sustains_both_audio_apis_on_native_output -- --ignored
 cargo test --locked -j 4 -p xenora-audio --test output native_finish_drains_a_paused_queue_and_disposes_the_owner -- --ignored
 ```
 
-Engine flags, effects, filters, WMA, XMA decoding, engine callback registration,
-spatial audio, capture and commercial Xbox execution remain unsupported.
+Engine flags, XAPOs implemented by a guest, other effect libraries such as
+FXAPO or HRTF, `xaudio2_8.dll`, WMA, XMA decoding, engine callback
+registration, spatial audio, capture and commercial Xbox execution remain
+unsupported. No filter or reverb output has been compared with Windows or Xbox
+audio, and independent acceptance of the filters and effects is pending.
 The real-time path has bounded processing and buffering, and the reported
 underrun and reject counters describe the actual output. No general latency
 or zero-xrun guarantee is made.

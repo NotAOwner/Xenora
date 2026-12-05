@@ -4,19 +4,19 @@
 //!
 //! The crate models the part of XAudio2 a guest program can observe: the
 //! lifetime of engines and voices, the buffer queue of a source voice, the
-//! fixed sample clock, the voice state and the result codes the API reports.
-//! Every rule it applies is recorded in docs/runtime/xaudio2.md, together
-//! with the rules that come from the public XAudio2 documentation and the
-//! rules that are Xenora choices.
+//! sample clock, the voice state and the result codes the API reports. It
+//! renders the voice graph, with its filters and built-in effects, to samples
+//! in memory. Every rule it applies is recorded in docs/runtime/xaudio2.md,
+//! together with the rules that come from the public XAudio2 documentation and
+//! the rules that are Xenora choices.
 //!
-//! The model stops at the boundary of the guest address space. Audio data is
-//! named by a guest address and a byte count; the crate never reads, copies,
-//! mixes or resamples samples, and it loads no guest code. Mixing belongs to
-//! the audio crate that another contributor owns.
+//! The model never touches guest memory itself: audio data is named by a
+//! guest address and a byte count, and the caller of the renderer supplies the
+//! read. It loads no guest code, so effects that a guest implements are
+//! refused.
 //!
-//! Nothing here is audible and nothing here runs guest code. The evidence for
-//! this crate is the local test suite of the crate and the acceptance test in
-//! crates/xaudio2/tests/boundary.rs.
+//! Nothing here plays through a device and nothing here runs guest code. The
+//! evidence for this crate is its local test suite.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -24,7 +24,9 @@
 pub mod buffer;
 pub mod clock;
 pub mod consts;
+mod effects;
 pub mod engine;
+mod filter;
 pub mod format;
 pub mod hresult;
 pub mod mixer;
@@ -34,9 +36,15 @@ pub mod runtime;
 pub mod voice;
 
 pub use buffer::{BufferDesc, Event, VoiceState};
+pub use effects::{
+    EffectDescriptor, EffectId, EffectKind, EffectReadout, MAX_EFFECT_INSTANCES,
+    MAX_EFFECTS_PER_VOICE, MeterLevels, ReverbParameters,
+};
 pub use engine::EngineId;
+pub use filter::{FilterParameters, FilterType};
 pub use format::{SampleFormat, WaveFormat};
 pub use hresult::Error;
+pub use routing::SendDescriptor;
 pub use runtime::{Diagnostics, Runtime};
 pub use voice::VoiceId;
 

@@ -261,7 +261,7 @@ static void negatives(void) {
 
     struct recording r = begin(CLEAR(0, 0, 0));
     n[0] = XenoraSetVertexBuffer(r.list, 0, 0x1234567, 0, 16);
-    n[1] = XenoraCreateRenderTarget(device, 65, 64, &scratch);
+    n[1] = XenoraCreateRenderTarget(device, 513, 64, &scratch);
     n[2] = XenoraCreateTexture2D(device, 4, 4, 87, texels, &scratch);
     n[3] = XenoraCreateSampler(device, sampler_heap, 0, 0x15, 3, 3, 3);
     n[4] = XenoraSetIndexBuffer(r.list, index32_buffer, 0, 10);

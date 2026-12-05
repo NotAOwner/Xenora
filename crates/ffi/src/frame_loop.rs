@@ -335,6 +335,48 @@ impl FrameLoop {
             )
     }
 
+    /// Publish the raw host keyboard and mouse snapshot that the session
+    /// input router observed. The snapshot is independent from the routed
+    /// XInput pads so GameInput guests can distinguish keyboard/mouse input.
+    pub fn publish_gameinput_host_input(
+        &self,
+        keys: [u64; 4],
+        mouse_x: i32,
+        mouse_y: i32,
+        mouse_buttons: u8,
+        time_ms: u64,
+    ) -> bool {
+        let timestamp_us = time_ms.saturating_mul(1000).max(1);
+        self.services
+            .publish_gameinput_keyboard_state(keys, timestamp_us)
+            && self.services.publish_gameinput_mouse_state(
+                mouse_x,
+                mouse_y,
+                0,
+                mouse_buttons,
+                timestamp_us,
+            )
+    }
+
+    /// Test-only view of the mirrored raw keyboard and mouse GameInput state.
+    #[cfg(test)]
+    pub(crate) fn gameinput_keyboard_mouse_snapshot(&self) -> Option<([u64; 4], i32, i32, u8)> {
+        use xenora_gameinput::{DeviceFilter, DeviceKind, InputState};
+        let host = self.services.gameinput_host();
+        let keyboard = host
+            .current_reading(DeviceFilter::Kind(DeviceKind::Keyboard))
+            .ok()??
+            .state;
+        let mouse = host
+            .current_reading(DeviceFilter::Kind(DeviceKind::Mouse))
+            .ok()??
+            .state;
+        let (InputState::Keyboard(keys), InputState::Mouse(mouse)) = (keyboard, mouse) else {
+            return None;
+        };
+        Some((keys.keys, mouse.x, mouse.y, mouse.buttons))
+    }
+
     /// Read the latest vibration command without consuming it. Disconnected
     /// slots report a neutral zeroed command so hosts can stop actuators.
     pub fn xinput_vibration(&self, user_index: u32) -> Option<XInputVibration> {
