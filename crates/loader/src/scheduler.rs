@@ -644,13 +644,13 @@ impl Scheduler {
     ) -> Result<ScheduleReport, ExitReason> {
         let pid = self.state.process_id;
         let session = &self.state.session_schedule;
-        if !session.register(pid) {
+        let Some(owns_session_registration) = session.register_with_ownership(pid) else {
             return Err(ExitReason::ServiceAbiViolation);
-        }
+        };
         session.claim(pid);
         self.state.activate_process();
         if !self.state.attach_job_memory(memory) {
-            if !self.state.managed_child {
+            if !self.state.managed_child && owns_session_registration {
                 session.leave(pid);
             }
             return Err(ExitReason::MemoryFault(
@@ -660,7 +660,7 @@ impl Scheduler {
         let main_id = match self.state.attach_scheduler(main, memory) {
             Ok(id) => id,
             Err(reason) => {
-                if !self.state.managed_child {
+                if !self.state.managed_child && owns_session_registration {
                     session.leave(pid);
                 }
                 return Err(reason);
@@ -740,7 +740,9 @@ impl Scheduler {
             {
                 self.state.cancel_session_children();
             }
-            session.leave(pid);
+            if owns_session_registration {
+                session.leave(pid);
+            }
             if root {
                 session.wait_empty();
                 self.state.activate_process();
