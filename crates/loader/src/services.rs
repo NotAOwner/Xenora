@@ -72,6 +72,7 @@ mod http_request;
 mod iocp;
 mod locale;
 mod media_foundation;
+mod mfreadwrite;
 mod mf_attributes;
 pub(crate) mod modules;
 mod msvc_basic_ios;
@@ -1998,6 +1999,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     winhttp::register(registry, &state);
     http_request::register(registry, &state);
     media_foundation::register(registry, &state);
+    mfreadwrite::register(registry, &state);
     mf_attributes::register(registry, &state);
     gdk_queue::register(registry, &state);
     xasync::register(registry, &state);

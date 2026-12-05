@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Limited Media Foundation platform reference accounting and clock.
-//! No media objects, decoding, work queues or MF networking are implemented.
+//! Media Foundation platform reference accounting and clock. FULL and
+//! NOSOCKET startup are admitted with reference counting; media objects and
+//! the source reader live in the mfreadwrite module. No MF networking, work
+//! queues or protected-content pipeline is implemented.
 use super::ServicesState;
 use crate::cpu::ExitReason;
 use crate::imports::{ImportRegistry, ServiceStatus};
@@ -26,11 +28,8 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
             if args.rdx as u32 > 1 {
                 return Ok(INVALID_ARG);
             }
-            // Only LITE/NOSOCKET is supported in this partial slice; FULL
-            // would require additional platform facilities.
-            if args.rdx as u32 == 0 {
-                return Err(LIMIT);
-            }
+            // FULL and NOSOCKET are both admitted with process reference
+            // counting; MF networking remains unimplemented in either mode.
             let mut depth = start_count.lock().expect("MF startup count");
             *depth = depth.checked_add(1).ok_or(LIMIT)?;
             Ok(0)

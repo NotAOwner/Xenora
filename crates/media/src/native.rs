@@ -201,7 +201,7 @@ impl NativeVideoFrame {
     /// `width * height * 4` bytes; partial copies are never produced: either
     /// the whole frame is copied or an error is returned.
     pub fn copy_pixels4(&self, out: &mut [u8]) -> Result<(), NativeMediaError> {
-        if self.pixel_format() != kCVPixelFormatType_32BGRA as u32 {
+        if self.pixel_format() != kCVPixelFormatType_32BGRA {
             return Err(NativeMediaError::Unsupported(
                 "pixel copy requires a four-byte pixel format",
             ));
@@ -910,7 +910,7 @@ impl NativeAvDecoder {
                 "decoded dimensions do not match format",
             ));
         }
-        if frame.pixel_format() != kCVPixelFormatType_32BGRA as u32 {
+        if frame.pixel_format() != kCVPixelFormatType_32BGRA {
             return Err(NativeMediaError::Unsupported(
                 "decoded frame is not 32-bit BGRA",
             ));
