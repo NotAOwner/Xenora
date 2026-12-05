@@ -84,7 +84,9 @@ runtime-loaded libraries. Cleanup-group close waits for running or outstanding
 members, optionally cancels callbacks that have not started, invokes cleanup
 destructor callbacks for current explicit members and canceled pending simple
 submissions, and releases member objects before returning; the `Ex` forms
-report documented pending-callback recall results. Ready callbacks
+report documented pending-callback recall results. Disassociation releases
+object-level waits without ending the callback's cleanup-group association.
+Ready callbacks
 advance at explicit threadpool waits and at cooperative service wait/yield
 boundaries, so a callback can signal an event that the submitting thread is
 already waiting on; timer and finite wait deadlines participate in scheduler

@@ -138,6 +138,7 @@ pub(crate) struct Invocation {
     pub(crate) context: u64,
     pub(crate) wait_result: u32,
     pub(crate) long_function: bool,
+    pub(crate) cleanup_group: u64,
 }
 
 #[derive(Default)]
@@ -146,6 +147,7 @@ pub(crate) struct ThreadpoolState {
     pools: BTreeMap<u64, PoolObject>,
     cleanup_groups: BTreeMap<u64, CleanupGroupObject>,
     cleanup_cancellations: BTreeMap<u64, VecDeque<(u64, u64)>>,
+    cleanup_active: BTreeMap<u64, u64>,
     works: BTreeMap<u64, WorkObject>,
     queue: VecDeque<(u64, u64)>,
     simple_queue: VecDeque<SimpleObject>,
@@ -248,7 +250,7 @@ impl ThreadpoolState {
         }
     }
 
-    fn pop_work(&mut self, target: u64) -> Option<(u64, u64, u64, bool)> {
+    fn pop_work(&mut self, target: u64) -> Option<(u64, u64, u64, bool, u64)> {
         let index = self.queue.iter().position(|(id, _)| *id == target)?;
         let (id, count) = *self.queue.get(index)?;
         if count == 1 {
@@ -264,6 +266,7 @@ impl ThreadpoolState {
             work.callback,
             work.context,
             work.environment.long_function,
+            work.environment.cleanup_group,
         ))
     }
 
@@ -360,7 +363,7 @@ impl ThreadpoolState {
         Some(timer.due.unwrap_or(now).max(now))
     }
 
-    fn pop_timer(&mut self, target: u64, now: u64) -> Option<(u64, u64, u64, bool)> {
+    fn pop_timer(&mut self, target: u64, now: u64) -> Option<(u64, u64, u64, bool, u64)> {
         let index = self.timer_queue.iter().position(|id| {
             *id == target
                 && self.timers.get(id).is_some_and(|timer| {
@@ -376,6 +379,7 @@ impl ThreadpoolState {
             timer.callback,
             timer.context,
             timer.environment.long_function,
+            timer.environment.cleanup_group,
         ))
     }
 
@@ -487,7 +491,7 @@ impl ThreadpoolState {
         state: &ServicesState,
         teb: u64,
         now: u64,
-    ) -> Option<(u64, u64, u64, u32, bool)> {
+    ) -> Option<(u64, u64, u64, u32, bool, u64)> {
         let index = self.wait_queue.iter().position(|id| *id == target)?;
         let id = *self.wait_queue.get(index)?;
         let wait = *self.waits.get(&id)?;
@@ -517,6 +521,7 @@ impl ThreadpoolState {
             wait_mut.context,
             wait_result as u32,
             wait_mut.environment.long_function,
+            wait_mut.environment.cleanup_group,
         ))
     }
 
@@ -613,6 +618,7 @@ impl ThreadpoolState {
             context: work.context,
             wait_result: 0,
             long_function: work.environment.long_function,
+            cleanup_group: work.environment.cleanup_group,
         })
     }
 
@@ -645,6 +651,7 @@ impl ThreadpoolState {
             context: timer.context,
             wait_result: 0,
             long_function: timer.environment.long_function,
+            cleanup_group: timer.environment.cleanup_group,
         })
     }
 
@@ -681,6 +688,7 @@ impl ThreadpoolState {
                 context: wait_mut.context,
                 wait_result: wait_result as u32,
                 long_function: wait_mut.environment.long_function,
+                cleanup_group: wait_mut.environment.cleanup_group,
             });
         }
         None
@@ -731,6 +739,7 @@ impl ThreadpoolState {
                 context: simple.context,
                 wait_result: 0,
                 long_function: simple.environment.long_function,
+                cleanup_group: simple.environment.cleanup_group,
             });
         }
         self.pop_first_work()
@@ -769,6 +778,24 @@ impl ThreadpoolState {
             InvocationKind::Timer => self.finish_timer(invocation.object, now),
             InvocationKind::Wait => self.finish_wait(invocation.object),
             InvocationKind::Simple => {}
+        }
+    }
+
+    fn start_cleanup_activity(&mut self, group: u64) {
+        if group != 0 {
+            *self.cleanup_active.entry(group).or_insert(0) += 1;
+        }
+    }
+
+    fn finish_cleanup_activity(&mut self, group: u64) {
+        if group == 0 {
+            return;
+        }
+        if let Some(count) = self.cleanup_active.get_mut(&group) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.cleanup_active.remove(&group);
+            }
         }
     }
 
@@ -948,9 +975,11 @@ fn validate_environment(tp: &ThreadpoolState, environment: &Environment) -> bool
 /// pending or running callback work. The environment is copied at object
 /// creation, matching the Win32 cleanup-group membership rule.
 fn cleanup_group_busy(tp: &ThreadpoolState, group: u64) -> bool {
-    tp.simple_queue
-        .iter()
-        .any(|simple| simple.environment.cleanup_group == group)
+    tp.cleanup_active.contains_key(&group)
+        || tp
+            .simple_queue
+            .iter()
+            .any(|simple| simple.environment.cleanup_group == group)
         || tp.works.values().any(|work| {
             work.environment.cleanup_group == group && (work.pending > 0 || work.running > 0)
         })
@@ -1003,7 +1032,9 @@ enum Drain {
     Wait(u64),
 }
 
-fn work_invocation((id, callback, context, long_function): (u64, u64, u64, bool)) -> Invocation {
+fn work_invocation(
+    (id, callback, context, long_function, cleanup_group): (u64, u64, u64, bool, u64),
+) -> Invocation {
     Invocation {
         kind: InvocationKind::Work,
         object: id,
@@ -1011,10 +1042,13 @@ fn work_invocation((id, callback, context, long_function): (u64, u64, u64, bool)
         context,
         wait_result: 0,
         long_function,
+        cleanup_group,
     }
 }
 
-fn timer_invocation((id, callback, context, long_function): (u64, u64, u64, bool)) -> Invocation {
+fn timer_invocation(
+    (id, callback, context, long_function, cleanup_group): (u64, u64, u64, bool, u64),
+) -> Invocation {
     Invocation {
         kind: InvocationKind::Timer,
         object: id,
@@ -1022,11 +1056,19 @@ fn timer_invocation((id, callback, context, long_function): (u64, u64, u64, bool
         context,
         wait_result: 0,
         long_function,
+        cleanup_group,
     }
 }
 
 fn wait_invocation(
-    (id, callback, context, wait_result, long_function): (u64, u64, u64, u32, bool),
+    (id, callback, context, wait_result, long_function, cleanup_group): (
+        u64,
+        u64,
+        u64,
+        u32,
+        bool,
+        u64,
+    ),
 ) -> Invocation {
     Invocation {
         kind: InvocationKind::Wait,
@@ -1035,6 +1077,7 @@ fn wait_invocation(
         context,
         wait_result,
         long_function,
+        cleanup_group,
     }
 }
 
@@ -1075,6 +1118,10 @@ fn start_invocation(
         tp.finish_invocation(invocation, now);
         return Ok(CallbackStart::Return(0));
     };
+    {
+        let mut tp = state.threadpool().lock().expect("threadpool state");
+        tp.start_cleanup_activity(invocation.cleanup_group);
+    }
     let args = invocation_args(instance, invocation);
     Ok(CallbackStart::Call {
         task: Box::new(PumpTask {
@@ -1082,6 +1129,7 @@ fn start_invocation(
             drain,
             active: Some((invocation, instance)),
             finishing: None,
+            cleanup_pending: None,
             finalizers: VecDeque::new(),
             nested: None,
         }),
@@ -1099,6 +1147,7 @@ struct PumpTask {
     drain: Drain,
     active: Option<(Invocation, u64)>,
     finishing: Option<Invocation>,
+    cleanup_pending: Option<u64>,
     finalizers: VecDeque<Finalizer>,
     nested: Option<Box<dyn CallbackTask>>,
 }
@@ -1168,12 +1217,14 @@ impl PumpTask {
             };
             self.finalizers.extend(finalizers);
             if disassociated {
-                // Microsoft documents disassociation as the point at which the
-                // object no longer waits for this callback. Finalizers still
-                // belong to the callback instance and run before it returns.
+                // Object waits stop tracking the callback here, but Microsoft
+                // explicitly keeps the thread associated with the object's
+                // cleanup group until the callback returns. Keep a separate
+                // cleanup activity count for that longer lifetime.
                 let now = self.state.clock.performance_count();
                 let mut tp = self.state.threadpool().lock().expect("threadpool state");
                 tp.finish_invocation(invocation, now);
+                self.cleanup_pending = Some(invocation.cleanup_group);
             } else {
                 self.finishing = Some(invocation);
             }
@@ -1181,10 +1232,14 @@ impl PumpTask {
     }
 
     fn finish_invocation(&mut self) {
+        let mut tp = self.state.threadpool().lock().expect("threadpool state");
         if let Some(invocation) = self.finishing.take() {
             let now = self.state.clock.performance_count();
-            let mut tp = self.state.threadpool().lock().expect("threadpool state");
             tp.finish_invocation(invocation, now);
+            tp.finish_cleanup_activity(invocation.cleanup_group);
+        }
+        if let Some(group) = self.cleanup_pending.take() {
+            tp.finish_cleanup_activity(group);
         }
     }
 }
@@ -1231,6 +1286,10 @@ impl CallbackTask for PumpTask {
                 tp.finish_invocation(next, now);
                 continue;
             };
+            {
+                let mut tp = self.state.threadpool().lock().expect("threadpool state");
+                tp.start_cleanup_activity(next.cleanup_group);
+            }
             let args = invocation_args(instance, next);
             self.active = Some((next, instance));
             return Ok(CallbackStep::Call {

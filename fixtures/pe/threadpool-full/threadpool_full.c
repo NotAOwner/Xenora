@@ -70,6 +70,7 @@ IMPORT void EnterCriticalSection(void *);
 IMPORT void LeaveCriticalSection(void *);
 IMPORT void DeleteCriticalSection(void *);
 IMPORT u32 WaitForSingleObject(void *, u32);
+IMPORT void *CreateThread(void *, u64, u32 (*)(void *), void *, u32, void *);
 IMPORT void Sleep(u32);
 IMPORT void *LoadLibraryA(const char *);
 IMPORT u32 FreeLibrary(void *);
@@ -155,6 +156,10 @@ static volatile u64 wait_seen;
 static volatile u64 cancel_seen;
 static volatile u64 cancel_context_sum;
 static volatile u64 unload_cancel_seen;
+static volatile u64 active_started;
+static volatile u64 active_finished;
+static volatile void *active_never;
+static volatile void *worker_release;
 static volatile void *event_simple;
 static volatile void *event_timer_done;
 static volatile void *event_wait_done;
@@ -167,6 +172,9 @@ static void cleanup_cancel_callback(void *object_context, void *cleanup_context)
     cancel_seen++;
     cancel_context_sum += (u64)object_context;
     cancel_context_sum += (u64)cleanup_context;
+    if (object_context == (void *)0xac71) {
+        need(active_finished == 1, 143);
+    }
     note(0xc1ea4000u + cancel_seen);
 }
 
@@ -241,6 +249,26 @@ static void drain_timer_callback(void *instance, void *context, void *timer) {
     need(timer != 0, 134);
     need(context == (void *)0xd4a2, 135);
     simple_seen++;
+}
+
+static void active_group_callback(void *instance, void *context, void *work) {
+    need(instance != 0, 144);
+    need(context == (void *)0xac71, 145);
+    need(work != 0, 146);
+    /* Object-level waits may be released here, but the cleanup group must keep
+       this running callback associated until it returns. */
+    DisassociateCurrentThreadFromCallback(instance);
+    active_started = 1;
+    need(WaitForSingleObject((void *)active_never, 20) == WAIT_TIMEOUT, 147);
+    active_finished = 1;
+}
+
+static u32 active_worker(void *parameter) {
+    need(parameter == (void *)0xac70, 148);
+    /* Reaching this object wait gives the cooperative scheduler a service
+       boundary on the worker thread, where the submitted callback is injected. */
+    WaitForSingleObject((void *)worker_release, 2000);
+    return 0;
 }
 
 static void unload_callback(void *instance, void *context) {
@@ -427,6 +455,32 @@ void entry(void) {
     need(IsThreadpoolTimerSet(drain_timer) == 0, 141);
     need(GetLastError() == ERROR_INVALID_PARAMETER, 142);
     CloseThreadpoolCleanupGroup(drain_timer_group);
+
+    /* A running disassociated callback remains cleanup-group work until it
+       returns. The main thread spins without a service boundary, so the worker
+       thread is the one that reaches a wait and receives the injected callback. */
+    void *active_group = CreateThreadpoolCleanupGroup();
+    need(active_group != 0, 149);
+    SetThreadpoolCallbackCleanupGroup(&environment, active_group, cleanup_cancel_callback);
+    active_never = CreateEventA(0, 1, 0, 0);
+    worker_release = CreateEventA(0, 1, 0, 0);
+    void *active_work = CreateThreadpoolWork(active_group_callback, (void *)0xac71, &environment);
+    need(active_never != 0 && worker_release != 0 && active_work != 0, 150);
+    active_started = 0;
+    active_finished = 0;
+    SubmitThreadpoolWork(active_work);
+    void *worker = CreateThread(0, 0, active_worker, (void *)0xac70, 0, 0);
+    need(worker != 0, 151);
+    while (active_started == 0) {
+    }
+    CloseThreadpoolCleanupGroupMembers(active_group, 0, 0);
+    need(active_finished == 1, 152);
+    CloseThreadpoolCleanupGroup(active_group);
+    need(SetEvent((void *)worker_release) != 0, 153);
+    need(WaitForSingleObject(worker, 5000) == WAIT_OBJECT_0, 154);
+    CloseHandle(worker);
+    CloseHandle((void *)worker_release);
+    CloseHandle((void *)active_never);
 
     /* Cleanup-group cancellation is deterministic and invokes the cancel callback. */
     initialize_environment(&cancel_environment);
