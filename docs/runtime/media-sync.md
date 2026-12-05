@@ -223,3 +223,9 @@ converted to float32 and written through a WASAPI render client in bounded
 pieces. Composition validates call ordering and presentation counts; the
 pixel-exactness proof lives in the decode verification itself. There is no
 network streaming, no transforms and no protected content.
+
+Open question: in this usage the non-indexed `XenoraDraw` export rejects the
+fullscreen triangle with an invalid-argument-mapped HRESULT, so the witness
+draws through `XenoraDrawIndexed` with an explicit three-vertex index list.
+Whether the non-indexed path carries a latent validation defect is
+undiagnosed and tracked here rather than hidden.
