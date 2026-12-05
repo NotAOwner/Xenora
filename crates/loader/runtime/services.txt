@@ -9978,6 +9978,83 @@ service kernel32.dll DisconnectNamedPipe(handle: handle) -> bool32
     ref namedpipeapi.h DisconnectNamedPipe
     test guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines
 
+service windowscodecs.dll WICCreateImagingFactory_Proxy(sdk_version: u32, output: ptr) -> i32
+    handler wic_create_imaging_factory
+    status partial
+    fails HRESULT for invalid SDK version or output pointer
+    ref wincodec.h WICCreateImagingFactory_Proxy
+    test guest_wincodec::wic_guest_pipeline
+
+service windowscodecs.dll WICConvertBitmapSource(format: ptr, input: ptr, output: ptr) -> i32
+    handler wic_convert_bitmap_source
+    status partial
+    fails HRESULT for invalid object, unsupported format or output pointer
+    ref wincodec.h WICConvertBitmapSource
+    test guest_wincodec::wic_guest_pipeline
+
+service mfplat.dll MFStartup(version: u32, flags: u32) -> u32
+    handler mf_startup
+    status partial
+    fails MF_E_BAD_STARTUP_VERSION or E_INVALIDARG for unsupported version or flags
+    ref mfapi.h MFStartup
+    test guest_media_foundation::original_media_guest_on_both_cpu_engines
+
+service mfplat.dll MFShutdown() -> u32
+    handler mf_shutdown
+    status partial
+    fails MF_E_PLATFORM_NOT_INITIALIZED if the process startup count is zero
+    ref mfapi.h MFShutdown
+    test guest_media_foundation::original_media_guest_on_both_cpu_engines
+
+service mfplat.dll MFGetSystemTime() -> u64
+    handler mf_get_system_time
+    status partial
+    fails never
+    ref mfapi.h MFGetSystemTime
+    test runtime_file_types::wave5c_media_platform_lite_and_clock
+
+service mfplat.dll MFCreateMemoryBuffer(max_length: u32, buffer: ptr) -> u32
+    handler mf_create_memory_buffer
+    status partial
+    fails E_POINTER for missing result or E_INVALIDARG for unsupported extent
+    ref mfapi.h MFCreateMemoryBuffer
+    test guest_media_foundation::original_media_guest_on_both_cpu_engines
+
+service mfplat.dll MFCreateAlignedMemoryBuffer(max_length: u32, alignment_mask: u32, buffer: ptr) -> u32
+    handler mf_create_aligned_memory_buffer
+    status partial
+    fails E_INVALIDARG for unsupported alignment or extent
+    ref mfapi.h MFCreateAlignedMemoryBuffer
+    test guest_media_foundation::original_media_guest_on_both_cpu_engines
+
+service mfplat.dll MFCreateSample(sample: ptr) -> u32
+    handler mf_create_sample
+    status partial
+    fails E_POINTER for missing result
+    ref mfapi.h MFCreateSample
+    test guest_media_foundation::original_media_guest_on_both_cpu_engines
+
+service mfplat.dll MFCreateFile(access: u32, open_mode: u32, flags: u32, path: ptr, stream: ptr) -> u32
+    handler mf_create_file
+    status partial
+    fails E_NOTIMPL for unsupported modes or HRESULT for unavailable guest path
+    ref mfapi.h MFCreateFile
+    test guest_media_foundation::original_media_guest_on_both_cpu_engines
+
+service mfreadwrite.dll MFCreateSourceReaderFromURL(url: ptr, attributes: ptr, reader: ptr) -> u32
+    handler mf_create_source_reader_from_url
+    status partial
+    fails E_POINTER for missing arguments or HRESULT for unsupported media or guest path
+    ref mfreadwrite.h MFCreateSourceReaderFromURL
+    test guest_media_foundation::original_media_guest_on_both_cpu_engines
+
+service mfreadwrite.dll MFCreateSourceReaderFromByteStream(stream: ptr, attributes: ptr, reader: ptr) -> u32
+    handler mf_create_source_reader_from_byte_stream
+    status partial
+    fails E_INVALIDARG for foreign or closed byte streams or HRESULT for unsupported media
+    ref mfreadwrite.h MFCreateSourceReaderFromByteStream
+    test guest_media_foundation::original_media_guest_on_both_cpu_engines
+
 service crypt32.dll CertGetCertificateChain(engine: handle, cert: ptr, time: ptr, additional: handle, para: ptr, flags: u32, reserved: ptr, out: ptr) -> bool32
     handler cert_get_certificate_chain
     status partial

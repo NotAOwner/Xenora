@@ -74,6 +74,7 @@ pub(crate) mod jobs;
 mod locale;
 mod media_foundation;
 mod mf_attributes;
+mod mfreadwrite;
 pub(crate) mod modules;
 mod msvc_basic_ios;
 mod msvc_condition;
@@ -118,6 +119,7 @@ mod threadpool;
 pub(crate) mod threads;
 mod user32;
 pub mod wasapi;
+mod wincodec;
 mod winhttp;
 mod winrt;
 mod winrt_activation;
@@ -651,6 +653,9 @@ pub struct ServicesState {
     /// The COM apartment of each guest thread and the task allocator.
     com: Mutex<com::Com>,
     com_fixture: Mutex<com_fixture::Fixture>,
+    /// Process-local Media Foundation startup accounting and COM identities.
+    mf_startup_count: Mutex<u32>,
+    mf_readwrite: mfreadwrite::Shared,
     pub(crate) com_ext: Mutex<com_ext::ComExt>,
     dbghelp: Mutex<dbghelp::DebugHelpState>,
     pub(crate) oleauto: Mutex<oleauto::OleAuto>,
@@ -660,6 +665,7 @@ pub struct ServicesState {
     /// Nothing here is global or shared between two `ServicesState` values.
     pub(crate) dstorage: Mutex<dstorage::DStorage>,
     pub(crate) dxgi: Mutex<dxgi::DxgiState>,
+    pub(crate) wic: Mutex<wincodec::WicState>,
     user32_windows: Arc<Mutex<user32::WindowState>>,
     pub(crate) winrt: Mutex<winrt::WinRt>,
     startup: Mutex<startup_info::StartupState>,
@@ -1000,6 +1006,8 @@ impl ServicesState {
             console: Mutex::default(),
             com: Mutex::default(),
             com_fixture: Mutex::default(),
+            mf_startup_count: Mutex::default(),
+            mf_readwrite: Arc::default(),
             dbghelp: Mutex::default(),
             com_ext: Mutex::default(),
             oleauto: Mutex::default(),
@@ -1007,6 +1015,7 @@ impl ServicesState {
             eventing: Mutex::default(),
             dstorage: Mutex::default(),
             dxgi: Mutex::default(),
+            wic: Mutex::default(),
             user32_windows: Arc::default(),
             winrt: Mutex::default(),
             threads: Mutex::default(),
@@ -1978,6 +1987,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     errors::register(registry, &state);
     user32::register(registry, &state);
     dxgi::register(registry, &state);
+    wincodec::register(registry, &state);
     xinput::register(registry, &state);
     iocp::register(registry, &state);
     // The legacy CRT's printf family, which the variadic calling convention
@@ -2312,7 +2322,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     winsock::register(registry, &state);
     winhttp::register(registry, &state);
     http_request::register(registry, &state);
-    media_foundation::register(registry, &state);
+    mfreadwrite::register(registry, &state);
     mf_attributes::register(registry, &state);
     gdk_queue::register(registry, &state);
     xasync::register(registry, &state);
@@ -2333,6 +2343,11 @@ pub(crate) mod handlers {
         cert_get_name_string_w, cert_verify_certificate_chain_policy,
         crypt_verify_detached_message_signature, crypt_verify_message_signature,
         xenora_attach_tls_private_key,
+    };
+    pub(crate) use super::media_foundation::{mf_get_system_time, mf_shutdown, mf_startup};
+    pub(crate) use super::mfreadwrite::{
+        mf_create_aligned_memory_buffer, mf_create_file, mf_create_memory_buffer, mf_create_sample,
+        mf_create_source_reader_from_byte_stream, mf_create_source_reader_from_url,
     };
     pub(crate) use super::secur32::{
         accept_security_context, acquire_credentials_handle_a, acquire_credentials_handle_w,
@@ -3162,6 +3177,8 @@ pub(crate) mod handlers {
         co_task_mem_realloc, co_uninitialize, iid_from_string, prop_variant_clear,
         string_from_guid2,
     };
+
+    pub(crate) use super::wincodec::{wic_convert_bitmap_source, wic_create_imaging_factory};
 
     // Event tracing and UUID services.
     pub(crate) use super::eventing::{

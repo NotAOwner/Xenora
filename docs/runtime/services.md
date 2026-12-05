@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1228 |
+| Services with a declared ABI | 1239 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1213 |
-| Unique handler implementations | 1137 |
+| Generated adapters | 1224 |
+| Unique handler implementations | 1148 |
 | Implemented | 299 |
-| Partial | 923 |
+| Partial | 934 |
 | Stub | 6 |
-| Conformance-tested through guest dispatch | 1228 |
+| Conformance-tested through guest dispatch | 1239 |
 | API-set aliases (not services) | 1005 |
 | Independently accepted | 0 |
 
@@ -1225,6 +1225,17 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!WaitNamedPipeA` | `(name: ptr, timeout: u32) -> bool32` | partial | 0 when a pipe is unavailable or a timeout expires |
 | `kernel32.dll!ConnectNamedPipe` | `(handle: handle, overlapped: ptr) -> bool32` | partial | 0 with a documented invalid handle, already connected, disconnected or unsupported overlapped error |
 | `kernel32.dll!DisconnectNamedPipe` | `(handle: handle) -> bool32` | partial | 0 with ERROR_INVALID_HANDLE or ERROR_PIPE_NOT_CONNECTED |
+| `windowscodecs.dll!WICCreateImagingFactory_Proxy` | `(sdk_version: u32, output: ptr) -> i32` | partial | HRESULT for invalid SDK version or output pointer |
+| `windowscodecs.dll!WICConvertBitmapSource` | `(format: ptr, input: ptr, output: ptr) -> i32` | partial | HRESULT for invalid object, unsupported format or output pointer |
+| `mfplat.dll!MFStartup` | `(version: u32, flags: u32) -> u32` | partial | MF_E_BAD_STARTUP_VERSION or E_INVALIDARG for unsupported version or flags |
+| `mfplat.dll!MFShutdown` | `() -> u32` | partial | MF_E_PLATFORM_NOT_INITIALIZED if the process startup count is zero |
+| `mfplat.dll!MFGetSystemTime` | `() -> u64` | partial | never |
+| `mfplat.dll!MFCreateMemoryBuffer` | `(max_length: u32, buffer: ptr) -> u32` | partial | E_POINTER for missing result or E_INVALIDARG for unsupported extent |
+| `mfplat.dll!MFCreateAlignedMemoryBuffer` | `(max_length: u32, alignment_mask: u32, buffer: ptr) -> u32` | partial | E_INVALIDARG for unsupported alignment or extent |
+| `mfplat.dll!MFCreateSample` | `(sample: ptr) -> u32` | partial | E_POINTER for missing result |
+| `mfplat.dll!MFCreateFile` | `(access: u32, open_mode: u32, flags: u32, path: ptr, stream: ptr) -> u32` | partial | E_NOTIMPL for unsupported modes or HRESULT for unavailable guest path |
+| `mfreadwrite.dll!MFCreateSourceReaderFromURL` | `(url: ptr, attributes: ptr, reader: ptr) -> u32` | partial | E_POINTER for missing arguments or HRESULT for unsupported media or guest path |
+| `mfreadwrite.dll!MFCreateSourceReaderFromByteStream` | `(stream: ptr, attributes: ptr, reader: ptr) -> u32` | partial | E_INVALIDARG for foreign or closed byte streams or HRESULT for unsupported media |
 | `crypt32.dll!CertGetCertificateChain` | `(engine: handle, cert: ptr, time: ptr, additional: handle, para: ptr, flags: u32, reserved: ptr, out: ptr) -> bool32` | partial | FALSE on invalid arguments or allocation failure; trust failures are recorded in the chain context |
 | `crypt32.dll!CertFreeCertificateChain` | `(chain: ptr) -> void` | partial | invalid chain pointer sets ERROR_INVALID_PARAMETER |
 | `crypt32.dll!CertVerifyCertificateChainPolicy` | `(policy: ptr, chain: ptr, para: ptr, out: ptr) -> bool32` | partial | FALSE on unsupported policy or invalid arguments; policy HRESULT stored in status |

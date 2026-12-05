@@ -68,6 +68,7 @@ retired prototype's fixture and coverage record is in
 - [Guest process sessions and named IPC](runtime/session-ipc.md) — Session namespaces, shared sections, named waitable objects, job limits, pipe endpoint lifetime and deterministic child scheduling.
 - [USER32 windows and posted messages](runtime/thread-messages.md) — Headless guest windows, procedure callbacks, per-thread queues and lifecycle limits.
 - [Guest graphics command path](runtime/guest-graphics.md) — The guest-callable graphics ABI, translated instancing and mip sampling, indexed indirect commands, attachment readback and ordered resource destruction.
+- [Guest Windows Imaging Component (WIC)](runtime/wincodec.md) — CPU PNG, JPEG, BMP and DDS decoding, guest COM pixel conversion, scaling and bitmap lock contracts.
 - [Guest DXGI swapchains](runtime/dxgi-swapchain.md) — The partial public DXGI COM interfaces, headless window swapchains, resource lifetimes, latency credits and explicit reference/Metal presentation.
 - [Guest frame pipeline](runtime/guest-frame.md) — A synthetic Direct3D 12-shaped ABI with upload, default and readback heaps, constant buffer views and command lists, on the software reference and native Metal.
 - [Guest compute dispatch](runtime/guest-compute.md) — Synthetic Win64 compute pipelines, nine word-buffer views, three-dimensional threadgroups, LDS, barriers, integer atomics and CPU/Metal readback.
@@ -95,7 +96,7 @@ retired prototype's fixture and coverage record is in
 - [Middleware compatibility coverage](middleware/coverage.md) — Implemented, partial, unsupported and research-only networking, upscaling, acceleration-structure and media surfaces.
 - [Native video playback foundation](video-playback.md) — AVFoundation-backed lifecycle, frame timing, seeking, ownership and explicit codec/Bink limitations.
 - [Host GameInput-style input model](runtime/gameinput-host.md) — Deterministic synthetic devices, timestamped snapshots, callback dispatch, bounds and explicit ABI/HID limits.
-- [Host audio/video synchronization core](runtime/media-sync.md) — Bounded timestamp queues, exact sample-clock conversion, original PCM input, hardware VideoToolbox evidence and frame-exact host synchronization without a guest Media Foundation ABI.
+- [Host media synchronization and guest Media Foundation](runtime/media-sync.md) — Exact sample-clock conversion, bounded native H.264 and AAC/PCM decoding with presentation ordering and seek, synthetic-VFS source readers, and guest WASAPI/DXGI playback evidence.
 
 ## Testing, validation, and benchmarks
 
