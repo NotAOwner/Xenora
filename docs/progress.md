@@ -31,8 +31,21 @@ reproducible tests, not by estimated game compatibility percentages.
 | host-streaming | arm64 macOS | implemented | native-gpu-batch-suite-passed | verified on Apple M1 Max | A | Host middleware. The separate guest-dstorage-com row covers the memory-destination COM adapter; this row does not claim an authentic Xbox ABI, GPU-private or texture destination, LZ4-frame/GDeflate GPU decoding, recall of dispatched GPU work or commercial-title evidence. Independent acceptance remains pending. |
 | guest-dstorage-com | arm64 macOS | implemented | local-dbt-interpreter-and-metal-witness-passed | not-applicable |  | Public Windows DirectStorage layouts and identifiers only; memory and xenora_graphics.dll buffer/texture-region/multiple-subresources destinations through opaque graphics handles; source types memory and synthetic-VFS file; uncompressed, public GDeflate, zlib and raw LZ4 block plus LZ4 frame through Xenora custom-format slots; no TILES destination, Zstandard, GPU-private destinations, authentic Xbox IDStorage*X ABI, asynchronous worker scheduling, real title assets or commercial-title compatibility. xcrdapi.dll!DStorageGetFactory is an explicit E_NOTIMPL stub. Independent acceptance remains pending. |
 | host-media-av | arm64 macOS | implemented | native-hardware-av-sync-passed | verified on Apple M1 Max | A | Host-only original MOV/MP4/M4V and WAV fixtures. One H.264 video track, one frame per compressed sample, no independent pixel-value comparison, compressed audio, AAC, embedded MOV audio, seek, network input, Media Foundation ABI, guest registration, renderer integration, real-time guarantee, protected content, Windows or Xbox behavior. Independent acceptance remains pending. |
+| guest-process-ipc | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable |  | Bounded synthetic session with up to 64 concurrent scheduled processes and 1,024 lifetime child launches, one job per member, and no arbitrary executable launch, cross-session global namespace, remote pipes or Windows commit-charge accounting. Original PE32+ witness passed locally at quanta 1 and 64 under both CPU engines. Independent acceptance pending. Xbox and game execution unsupported. |
+| guest-cng-aes-pbkdf2 | arm64 macOS | implemented | local-dbt-and-interpreter-witness-passed | not-applicable |  | No CFB block padding, other CFB segment sizes, CCM, chained GCM, HMAC-MD5 PBKDF2, key import/export or algorithm pseudo-handles for these paths. PBKDF2 is bounded to 2^24 iteration-blocks per call. Padding failure status, padded-decrypt size queries and updated IV bytes are not compared with Windows. Cipher round keys and HMAC states are not wiped, and no side-channel claim is made. Independent acceptance remains pending. |
 | xbox-execution | Xbox Series X\|S | unsupported | untested | unverified | U | Game execution, proprietary guest containers and full guest execution-mask divergence are unsupported. The console launch ABI is unknown. |
 <!-- status:features:end -->
+
+## Guest process sessions and named IPC
+
+The [synthetic session runtime](runtime/session-ipc.md) extends same-image
+child creation with separate guest address spaces, deterministic process turns,
+shared named waitable objects and memory sections, local named pipes and job
+objects with assignment, accounting, memory and active-process limits.
+Termination and endpoint cleanup connect process exit to pipe errors and EOF.
+The original PE32+ witness passed locally under both execution engines at
+quanta 1 and 64, including a CRT `P_NOWAIT` producer/consumer pipeline and
+job memory caps. Independent acceptance is pending.
 
 ## Guest vectored exceptions and guard pages
 
@@ -274,6 +287,18 @@ the DBT (class A, `CLAIM-GUEST-DBGHELP`). No PDB/DWARF or host-process access,
 Windows or Xbox comparison, or commercial game execution is supported.
 Independent maintainer acceptance remains pending. See
 [Guest DbgHelp diagnostics](runtime/dbghelp.md).
+
+## Guest CNG block ciphers and key derivation
+
+Guest programs can encrypt and decrypt with AES in ECB, CBC, CFB8 and CFB128,
+use PKCS#7 block padding in ECB and CBC, and derive keys with PBKDF2 over
+HMAC-SHA1, SHA256, SHA384 or SHA512 (#2916). Expected values are published NIST
+SP 800-38A and RFC 6070 and 7914 answers; padded, empty-input and wide-digest
+cases use values computed by LibreSSL and Python's `hashlib`. An original
+x86-64 PE program passed on the interpreter and the ARM64 translator in local
+runs on Apple Silicon. The [documented choices](interfaces.md#cng-aes-block-modes-and-pbkdf2)
+have not been compared with Windows or Xbox, and independent acceptance is
+pending.
 
 ## Remaining work
 

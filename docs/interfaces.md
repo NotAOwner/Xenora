@@ -3923,12 +3923,11 @@ handle lifetime and fresh-session isolation locally on Apple Silicon.
 
 ### Memory mappings
 
-`CreateFileMappingA/W` support paging-file-backed shared memory only:
-`INVALID_HANDLE_VALUE` creates an object tracked in the central handle
-table, a real file fails honestly with ERROR_NOT_SUPPORTED rather than
-serving content writes could not reach. `MapViewOfFile` allocates the
-zero-filled view fresh pages document; views from offsets or at chosen
-addresses are not modelled. `UnmapViewOfFile` releases the view.
+`CreateFileMappingA/W` and `OpenFileMappingA/W` support session-local named
+sections backed by shared sparse page storage. `MapViewOfFile` and
+`MapViewOfFileEx` create shared writable, read-only or private copy-on-write
+views. The paging-file and synthetic-file-backed mapping limits and the name
+and access contracts are described in [guest process sessions and named IPC](runtime/session-ipc.md).
 
 ### Host archive streaming
 
@@ -4145,10 +4144,10 @@ execution or host file-system access.
 must name the retained root executable; another image fails honestly rather
 than inventing a second program. The call captures the command line, selected
 standard handles and environment, returns process and thread handles, and
-does not run the child immediately. Execution is deferred until the parent
-waits on the child or consumes a pipe it feeds. `STARTF_USESTDHANDLES`
-selects redirected standard handles; otherwise the parent's defaults are
-used. `CREATE_UNICODE_ENVIRONMENT` selects UTF-16 for an explicit
+runs the child in a separate guest address space. Scheduled parent and child
+workers take deterministic session turns, allowing IPC in either direction.
+`STARTF_USESTDHANDLES` selects redirected standard handles; otherwise the
+parent's defaults are used. `CREATE_UNICODE_ENVIRONMENT` selects UTF-16 for an explicit
 environment block independently of the narrow or wide entry point, while a
 narrow block is used when the flag is clear. An explicit block replaces the
 child's inherited environment; a null block pointer preserves inheritance.
@@ -4156,9 +4155,12 @@ Xenora reads at most 32,768 bytes of that block, including terminators, and
 rejects an unterminated or oversized block. The original portable guests in
 `crates/loader/tests/guest_createprocess.rs` and
 `crates/xtre/tests/self_spawn.rs` verify redirected pipes, child status,
-explicit environment selection and null-block inheritance. This remains a
-synthetic process model, not general Windows process creation. Nothing here
-was compared with Windows or with an Xbox console.
+explicit environment selection and null-block inheritance. The
+[guest process session](runtime/session-ipc.md) also provides shared named
+synchronization objects and sections, named pipes, bounded job assignment and
+child termination. Scheduled CRT `P_NOWAIT` spawning and `_cwait` also support
+redirected producer/consumer pipelines. General Windows process creation remains
+unsupported. Nothing here was compared with Windows or an Xbox console.
 
 ## Winsock overlapped loopback I/O and completion ports
 
@@ -4220,6 +4222,94 @@ reference-counted through `CertDuplicateCertificateContext`/
 `CERT_CLOSE_STORE_CHECK_FLAG`/`CRYPT_E_PENDING_CLOSE`/`CERT_CLOSE_STORE_FORCE_FLAG`
 contract. No chain validation, revocation checking, network access or trust
 decision exists.
+
+## CNG AES block modes and PBKDF2
+
+`bcrypt.dll` offers AES-ECB, AES-CBC and AES-CFB beside the one-shot AES-GCM
+path, and `BCryptDeriveKeyPBKDF2` (#2916). The behaviour below follows the
+public Microsoft Learn pages and published NIST and RFC definitions. Where
+those pages do not settle a case, the choice made by Xenora is named as such.
+None of it has been compared with Windows or Xbox.
+
+### Keys and properties
+
+`BCryptGenerateSymmetricKey` creates 16-, 24- or 32-byte AES keys in the
+provider's chaining mode. A new `AES` provider starts in `ChainingModeCBC`.
+`BCryptSetProperty` accepts `ChainingModeCBC`, `ChainingModeECB`,
+`ChainingModeCFB` and `ChainingModeGCM` on an AES provider or on a key; any
+other chaining mode value fails with `STATUS_INVALID_PARAMETER`.
+`BlockLength` is 16 and the provider's `ObjectLength` is 512. A key reports
+`KeyLength` and `KeyStrength` in bits (128, 192 or 256), because Microsoft
+Learn defines key length in bits.
+
+CFB feedback is set by `MessageBlockLength` on a CFB key. The CNG property
+identifiers page states that the default is 1 byte (CFB8) and that the block
+size, 16, selects full-block feedback (CFB128). Other values, and setting the property on a
+provider or on a key in another mode, fail with `STATUS_NOT_SUPPORTED`.
+
+### `BCryptEncrypt` and `BCryptDecrypt` in ECB, CBC and CFB
+
+- The only accepted flag is `BCRYPT_BLOCK_PADDING` (`0x1`). `pPaddingInfo`
+  must be null.
+- Without padding, the input length must be a multiple of 16 in ECB and CBC
+  and of `MessageBlockLength` in CFB, otherwise the call fails with
+  `STATUS_INVALID_BUFFER_SIZE`.
+- `BCRYPT_BLOCK_PADDING` applies to ECB and CBC. Encryption adds PKCS#7
+  padding, from 1 to 16 bytes. Decryption requires a non-empty multiple of 16
+  and checks all sixteen candidate positions in one pass; invalid padding fails
+  with `STATUS_DATA_ERROR` and writes nothing. Microsoft Learn does not list the
+  status Windows returns here, so this code is Xenora's choice. The check is not
+  a side-channel or constant-time claim for the whole call. CFB with block
+  padding fails with `STATUS_NOT_SUPPORTED` because the public pages do not
+  define it.
+- ECB takes no IV: a non-null `pbIV` or a non-zero `cbIV` fails with
+  `STATUS_INVALID_PARAMETER`. CBC and CFB take a 16-byte IV; any other `cbIV`
+  fails the same way. A CBC or CFB operation without an IV is refused: Xenora
+  does not assume a zero IV for a null `pbIV`, and what Windows does there is
+  not verified. A successful call replaces `pbIV` with the SP 800-38A
+  chaining value (the last ciphertext block in CBC, the shift register in CFB),
+  so that consecutive calls continue one stream. That this equals the bytes
+  Windows leaves there is not verified.
+- A null `pbOutput` is a size query. It returns the padded length for padded
+  encryption and the input length otherwise, and needs no IV. For padded
+  decryption Xenora decrypts to answer with the exact plaintext length, so a
+  CBC query needs the IV and corrupted padding fails already at the query.
+  A short output buffer fails with `STATUS_BUFFER_TOO_SMALL`.
+- Output, `pbIV` and `pcbResult` are written only when the whole operation
+  succeeds. A size query and a failed call leave `pbIV` unchanged.
+- One call processes at most 16 MiB and fails with `STATUS_INVALID_PARAMETER`
+  beyond that. Input and output may be the same buffer.
+
+AES-GCM keeps its earlier one-shot contract. A GCM key still refuses calls
+without authenticated cipher mode information.
+
+### `BCryptDeriveKeyPBKDF2`
+
+PBKDF2 follows RFC 8018 section 5.2 with HMAC-SHA1, SHA256, SHA384 or SHA512.
+`hPrf` must be an algorithm provider opened with
+`BCRYPT_ALG_HANDLE_HMAC_FLAG`; a handle without it, or an unknown handle,
+including the predefined algorithm pseudo-handles, fails with
+`STATUS_INVALID_HANDLE`. An HMAC-MD5 provider fails with
+`STATUS_NOT_SUPPORTED`. `dwFlags` must be zero, `cIterations` at least 1 and
+`cbDerivedKey` at least 1. A password or salt may be empty, with either a null
+pointer or a readable one.
+
+Xenora adds three bounds, each failing with `STATUS_INVALID_PARAMETER`: 65,536
+bytes each for password and salt, 65,536 bytes of derived key, and 2^24 for the
+iteration count multiplied by the number of output blocks. The last one limits
+the host time of a single call. It admits the largest RFC 6070 case, 16,777,216
+iterations of one block, and is not a Windows limit.
+
+### Secret memory
+
+Xenora's copies of AES keys, the working buffers of the ECB, CBC and CFB paths,
+and the PBKDF2 password, salt, output and intermediate blocks are overwritten
+when released. `BCryptDestroyKey` also clears the caller's key object. This does
+not cover the round keys and HMAC states inside the RustCrypto types, copies
+held on the stack, the temporary buffers of the GCM path, or the HMAC secret
+kept by a CNG hash object. Guest memory owned by the caller is left alone.
+
+Sources: [BCryptEncrypt](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptencrypt), [BCryptDecrypt](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptdecrypt), [BCryptDeriveKeyPBKDF2](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptderivekeypbkdf2), [CNG property identifiers](https://learn.microsoft.com/en-us/windows/win32/seccng/cng-property-identifiers), [NIST SP 800-38A](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-38a.pdf), [RFC 8018](https://www.rfc-editor.org/rfc/rfc8018), [RFC 6070](https://www.rfc-editor.org/rfc/rfc6070) and [RFC 7914](https://www.rfc-editor.org/rfc/rfc7914).
 
 ## XNetworking connectivity, statistics, configuration and preferred-port queries
 
