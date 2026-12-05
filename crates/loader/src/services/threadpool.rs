@@ -903,6 +903,9 @@ impl ThreadpoolState {
         self.queue.retain(|(id, _)| !work_ids.contains(id));
         self.timer_queue.retain(|id| !timer_ids.contains(id));
         self.wait_queue.retain(|id| !wait_ids.contains(id));
+        if let Some(group_state) = self.cleanup_groups.get_mut(&group) {
+            group_state.closing = false;
+        }
     }
 
     fn module_tools(
