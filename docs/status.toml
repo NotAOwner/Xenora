@@ -81,6 +81,19 @@ limitations = "Synthetic ABI, 512x512 guest targets/textures, 1-8 mips, 1,024 ve
 test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test translated_guest_instancing -- --test-threads=1; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-metal --features gpu-tests --test native_compute translated_render::compiled_ -- --test-threads=1"
 
 [[feature]]
+id = "translated-shadow-multipass"
+implementation = "implemented"
+correctness = "guest-cpu-metal-parity-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-GUEST-TRANSLATED-SHADOW-MULTIPASS-METAL"]
+architecture = "arm64 macOS, synthetic gfx1030 and x86-64 PE32+ guest"
+semantics = "Depth-only draws, comparison samples, stage-specific SRVs, layered and cube textures, R32_FLOAT targets, raster state, discard and attachment-to-SRV barriers"
+metal_mapping = "Native Metal indexed rendering, typed color/depth sampling and bounded retained texture reuse across synchronous submissions"
+limitations = "Synthetic 8x8 known-answer PE; report matched all 1,856 bytes on both reference CPU engines and native Metal. Four logical slots per stage, 16 array layers, eight mips, terminal discard only, synthetic cube direction vectors, implicit comparison sampling restricted to one mip and matching min/mag filters. General geometry precision, asynchronous synchronization, game execution, Xbox verification and independent acceptance remain unestablished."
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test translated_guest_shadow_multipass -- --test-threads=1"
+
+[[feature]]
 id = "guest-wic"
 implementation = "implemented"
 correctness = "local-dbt-and-interpreter-witness-passed"
@@ -266,6 +279,18 @@ semantics = "Guest bcrypt.dll AES keys in ECB, CBC, CFB8 and CFB128 with chained
 metal_mapping = "Not applicable; computed on the CPU"
 limitations = "No CFB block padding, other CFB segment sizes, CCM, chained GCM, HMAC-MD5 PBKDF2, key import/export or algorithm pseudo-handles for these paths. PBKDF2 is bounded to 2^24 iteration-blocks per call. Padding failure status, padded-decrypt size queries and updated IV bytes are not compared with Windows. Cipher round keys and HMAC states are not wiped, and no side-channel claim is made. Independent acceptance remains pending."
 test = "cargo test --locked -p xenora-loader --test runtime_bcrypt_aes --test runtime_bcrypt_pbkdf2 --test guest_cng_cipher"
+
+[[feature]]
+id = "guest-shell-paths"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-SHELL-PATHS"]
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Documented shlwapi.dll path string helpers, kernelbase.dll PathCch canonicalization and buffer contracts, and the shell32.dll known-folder, directory-creation and CommandLineToArgvW subset over the synthetic C: and P: drives, exercised by an original PE32+ witness on both CPU engines"
+metal_mapping = "Not applicable; guest CPU runtime services"
+limitations = "MAX_PATH semantics only for the shlwapi subset; the PathCch flags other than PATHCCH_ALLOW_LONG_PATHS, PATHCCH_DO_NOT_NORMALIZE_SEGMENTS, PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH and PATHCCH_ENSURE_TRAILING_SLASH are accepted and ignored; known folders are a fixed public table for the synthetic profile and no host directory is created. Case folding is ASCII-only, PathIsDirectoryEmpty is deliberately absent, and no Windows or Xbox comparison, real package mount or commercial-title compatibility is claimed. Independent acceptance remains pending."
+test = "cargo test --locked -p xenora-loader --test runtime_shell_paths --test guest_shell_paths"
 
 [[feature]]
 id = "xbox-execution"
@@ -4980,6 +5005,102 @@ gpu = "fixture verified"
 recognized = true
 decoded = true
 llvm = "three-way passed"
+
+[[instruction]]
+form = "image_sample_c"
+encoding = "MIMG, non-NSA, graphics DIM 1, 3 or 5, DMASK 1, comparison reference then coordinates; implicit level restricted to a single visible mip and matching min/mag filter"
+representation = "8 B"
+lowering = "MSL typed depth texture sample_compare in the synthetic pixel stage"
+reference = "implemented"
+cpu = "implemented"
+gpu = "acceptance pending"
+recognized = true
+decoded = true
+llvm = "encoding checked"
+
+[[instruction]]
+form = "image_sample_c_lz"
+encoding = "MIMG, non-NSA, graphics DIM 1, 3 or 5, DMASK 1, comparison reference then coordinates; explicit level zero"
+representation = "8 B"
+lowering = "MSL typed depth texture sample_compare in the synthetic pixel stage"
+reference = "implemented"
+cpu = "local known-answer test passed"
+gpu = "local Apple M1 Max readback passed; acceptance pending"
+recognized = true
+decoded = true
+llvm = "encoding checked"
+
+[[instruction]]
+form = "image_sample_c_l"
+encoding = "MIMG, non-NSA, graphics DIM 1, 3 or 5, DMASK 1, comparison reference then coordinates; explicit LOD following coordinates"
+representation = "8 B"
+lowering = "MSL typed depth texture sample_compare in the synthetic pixel stage"
+reference = "implemented"
+cpu = "implemented"
+gpu = "acceptance pending"
+recognized = true
+decoded = true
+llvm = "encoding checked"
+
+[[instruction]]
+form = "v_cmpx_lt_f32_e32"
+encoding = "VOPC, two VGPRs, ordered binary32 comparison; terminal synthetic pixel predicate permanently disables failed fragments; compute unsupported"
+representation = "4 B"
+lowering = "MSL conditional discard_fragment in pixel stage"
+reference = "implemented"
+cpu = "implemented"
+gpu = "acceptance pending"
+recognized = true
+decoded = true
+llvm = "not checked"
+
+[[instruction]]
+form = "v_cmpx_eq_f32_e32"
+encoding = "VOPC, two VGPRs, ordered binary32 comparison; terminal synthetic pixel predicate permanently disables failed fragments; compute unsupported"
+representation = "4 B"
+lowering = "MSL conditional discard_fragment in pixel stage"
+reference = "implemented"
+cpu = "implemented"
+gpu = "acceptance pending"
+recognized = true
+decoded = true
+llvm = "not checked"
+
+[[instruction]]
+form = "v_cmpx_le_f32_e32"
+encoding = "VOPC, two VGPRs, ordered binary32 comparison; terminal synthetic pixel predicate permanently disables failed fragments; compute unsupported"
+representation = "4 B"
+lowering = "MSL conditional discard_fragment in pixel stage"
+reference = "implemented"
+cpu = "implemented"
+gpu = "acceptance pending"
+recognized = true
+decoded = true
+llvm = "not checked"
+
+[[instruction]]
+form = "v_cmpx_gt_f32_e32"
+encoding = "VOPC, two VGPRs, ordered binary32 comparison; terminal synthetic pixel predicate permanently disables failed fragments; compute unsupported"
+representation = "4 B"
+lowering = "MSL conditional discard_fragment in pixel stage"
+reference = "implemented"
+cpu = "implemented"
+gpu = "acceptance pending"
+recognized = true
+decoded = true
+llvm = "not checked"
+
+[[instruction]]
+form = "v_cmpx_ge_f32_e32"
+encoding = "VOPC, two VGPRs, ordered binary32 comparison; terminal synthetic pixel predicate permanently disables failed fragments; compute unsupported"
+representation = "4 B"
+lowering = "MSL conditional discard_fragment in pixel stage"
+reference = "implemented"
+cpu = "local known-answer test passed"
+gpu = "local Apple M1 Max readback passed; acceptance pending"
+recognized = true
+decoded = true
+llvm = "encoding checked"
 
 [[instruction]]
 form = "v_pk_mad_i16"

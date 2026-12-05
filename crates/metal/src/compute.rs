@@ -36,6 +36,9 @@ mod graphics_pass;
 mod render;
 #[path = "translated_adapter.rs"]
 mod translated_adapter;
+pub use translated_adapter::{
+    TranslatedSurfaceBindings, TranslatedSurfaceCache, TranslatedSurfaceCacheStats,
+};
 
 pub use graphics_pass::{
     ConstantBufferBinding, GraphicsColorFormat, GraphicsColorTarget, GraphicsPass,
