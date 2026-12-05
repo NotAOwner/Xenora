@@ -50,7 +50,7 @@ mod d3d12_xs_fixture;
 mod d3d_root_blob;
 mod datetime;
 mod delayload;
-mod dstorage_identity;
+mod dstorage;
 mod environment;
 mod errors;
 mod eventing;
@@ -538,6 +538,9 @@ pub struct ServicesState {
     pub(crate) oleauto: Mutex<oleauto::OleAuto>,
     pub(crate) network: Mutex<network::Network>,
     pub(crate) eventing: Mutex<eventing::Eventing>,
+    /// The process-local DirectStorage COM objects and host queue factory.
+    /// Nothing here is global or shared between two `ServicesState` values.
+    pub(crate) dstorage: Mutex<dstorage::DStorage>,
     pub(crate) winrt: Mutex<winrt::WinRt>,
     startup: Mutex<startup_info::StartupState>,
     synch: Mutex<synch::Synch>,
@@ -867,6 +870,7 @@ impl ServicesState {
             oleauto: Mutex::default(),
             network: Mutex::default(),
             eventing: Mutex::default(),
+            dstorage: Mutex::default(),
             winrt: Mutex::default(),
             threads: Mutex::default(),
             hooks: Arc::default(),
@@ -1618,7 +1622,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     graphics::register(registry, &state);
     graphics_frame::register(registry, &state);
     ffx_loader_public::register(registry);
-    dstorage_identity::register(registry);
+    dstorage::register(registry, &state);
     xg_linear::register(registry);
     texture_layout_fixture::register(registry);
     msvc_stl::register_vcruntime_memory(registry);
