@@ -176,7 +176,7 @@ struct SharedMemoryPtr {
 }
 
 // SAFETY: the pointer is only an opaque capability. Parallel code materializes
-// references solely while holding PARALLEL_MEMORY_LOCK.
+// references solely while holding the structural write side of the page-lock table.
 unsafe impl Send for SharedMemoryPtr {}
 // SAFETY: as for Send; shared ownership of the capability does not itself
 // permit unsynchronized access.
@@ -186,9 +186,7 @@ fn with_parallel_memory<R>(
     memory: SharedMemoryPtr,
     operation: impl FnOnce(&mut GuestMemory) -> R,
 ) -> R {
-    let _guard = crate::parallel::shared_memory::PARALLEL_MEMORY_LOCK
-        .lock()
-        .expect("parallel guest memory lock");
+    let _guard = crate::parallel::page_locks::PARALLEL_PAGE_LOCKS.structural();
     // SAFETY: the guard above is the shared-memory exclusion boundary and the
     // scheduler keeps the addressed GuestMemory alive for the scoped run.
     unsafe { operation(&mut *memory.pointer) }
@@ -927,10 +925,9 @@ impl Scheduler {
             // Memory is the outermost lock in parallel mode. Service dispatch
             // already uses memory -> thread-table order; taking the table first
             // here would deadlock against a concurrent service call.
-            let _memory_guard = crate::parallel::shared_memory::PARALLEL_MEMORY_LOCK
-                .lock()
-                .expect("parallel guest memory lock");
-            // SAFETY: the guard above is the shared-memory exclusion boundary.
+            let _memory_guard = crate::parallel::page_locks::PARALLEL_PAGE_LOCKS.structural();
+            // SAFETY: the structural write side above is the shared-memory
+            // exclusion boundary for every participant.
             let memory = unsafe { &mut *memory.pointer };
             let mut table = self.state.threads.lock().expect("guest thread table");
             let Some(thread) = table.threads.get_mut(&id) else {
