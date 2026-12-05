@@ -954,7 +954,7 @@ fn run_package_startup_impl(
         let result = if let Some((state, quantum)) = scheduler {
             let scheduler = crate::scheduler::Scheduler::new(state, quantum);
             let scheduled = if let Some(workers) = parallel_workers {
-                scheduler.run_parallel(&mut engine, &mut memory, &entry_cpu, entry_budget, workers)
+                scheduler.run_parallel(&engine, &mut memory, &entry_cpu, entry_budget, workers)
             } else {
                 scheduler.run(&mut engine, &mut memory, &entry_cpu, entry_budget)
             };

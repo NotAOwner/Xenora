@@ -121,8 +121,12 @@ Xbox behaviour, and independent acceptance is pending (#2868).
   structural boundary, and locked fallback instructions hold every stripe
   because their operand is decoded inside the interpreter. Before it can be
   treated as a production multicore runtime it still needs a realtime in-block
-  executable-memory mutation retirement gate, reactive wakeups, audio
-  integration, package startup support, priority/affinity modeling and
-  independent validation.
+  executable-memory mutation retirement gate with direct-link re-enablement,
+  service-side per-thread priority/affinity recording (the dispatch layer
+  already honors both), and independent validation. Workers now park
+  reactively on the dispatch condition variable instead of polling, the audio
+  pump is integrated through deadline-tightened parking, package startup
+  accepts `--parallel-workers`, and an adversarial cross-thread code-patching
+  witness passes with two and four workers.
 
 See the [current limitations](../README.md#current-limitations) for the outstanding items. The active research steps are: finish the remaining RDNA2 wave execution and mesh stages, translated texture sampling, broader resource binding and synchronization. Close independent claims, status, history and review findings against the current candidates, and verify the [runtime redistribution blockers](licenses.md#runtime-redistribution-review) before closing the redistribution gate (G11).
