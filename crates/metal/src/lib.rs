@@ -38,7 +38,7 @@ pub use compute::{
     MetalError, NativeCompute, PipelineCacheStats, RunProfile, Submission, SubmissionGate,
     TranslatedColorAttachment, TranslatedConstantBuffer, TranslatedDepth,
     TranslatedDepthAttachment, TranslatedIndexedOutput, TranslatedIndexedPass,
-    TranslatedIndexedPassOutput, TranslatedIndexedScene, TranslatedLoad,
+    TranslatedIndexedPassOutput, TranslatedIndexedScene, TranslatedLoad, TranslatedSampledTexture,
     TranslatedStencilAttachment, TranslatedStencilFace, TranslatedStencilOperation,
     validate_msl_source,
 };

@@ -3120,6 +3120,23 @@ renderers have exact known-answer tests for the four color targets, combined
 depth and stencil, and independent stage bindings. This evidence is local to
 Apple M1 Max (class A, `CLAIM-TRANSLATED-ATTACHMENT-METAL`).
 
+The translated indexed draw input now also carries an absolute start instance,
+instance count, optional float4 instance stream and up to four sampled texture
+views. Metal issues `drawIndexedPrimitives` with its instance count and base
+instance and binds the compiler's instance stream only when required. Each
+view has one through eight packed RGBA8 or BC1 mips. The native adapter
+uploads the view-relative chain and binds the point/linear sampler. BC1
+palettes whose compressed native values are deterministically representable
+use the native compressed format; other palettes are decoded to canonical
+RGBA8 before native upload to preserve exact texels. The CPU reference
+separately implements addressing, level selection and BC1 palette rules. The bounded translated shader samples explicit levels or
+explicit derivatives, gathers view mip zero and queries view dimensions.
+Binding reflection checks used textures, samplers, stage constants, instance
+and diagnostic fault slots. A nonfinite sampling fault rejects the native
+output before the guest's attachment commit. See the
+[translated instancing and sampling ABI](runtime/guest-graphics.md#translated-instancing-mip-sampling-and-indexed-indirect-draws)
+for the guest layout, resource states and atomic indirect batch boundary.
+
 These passes are checked on the GPU with Metal validation against expectations
 derived independently from the public semantics; synthetic fixtures only.
 
@@ -3426,45 +3443,49 @@ DMASK, NSA and cache/modifier bits are unsupported.
 
 `XenoraCreateTexture2D` and `XenoraCreateShaderResourceView` accept RGBA8
 (`R8G8B8A8_UNORM`, 28) and BC1 (`BC1_UNORM`, 71). The view must match the
-resource format. Guest textures have one layer, at most 512 by 512 texels. Every
-BC1 level must have dimensions that are multiples of four. Each 4×4 block uses
-eight bytes, in row-major block order without padding. Native BC1 drawing
-requires a device with BC texture support; render targets remain RGBA8.
+resource format. Guest textures have one layer, at most 512 by 512 texels. BC1
+base dimensions must be multiples of four. Each mip uses rounded 4×4 blocks of
+eight bytes in row-major block order without padding. Native compressed BC1
+requires a device with BC texture support. Render targets remain RGBA8.
 
 `XenoraCreateTexture2DFromDesc` and `XenoraCreateShaderResourceViewFromDesc`
 add mip chains of up to eight levels, packed level 0 first, and views that start
-at a chosen level. A textured draw samples the view's most detailed level at
-level zero. See the
+at a chosen level. An authored textured draw samples the view's most detailed
+level. Translated sampling can select all levels inside the view. See the
 [guest service reference](runtime/guest-graphics.md#mip-chains) for the accepted
 fields.
 
-`GraphicsContext` supports sampling one texture in the pixel stage through a
-D3D12-shaped binding. Its host API supports the sampler modes described below.
+`GraphicsContext` supports one pixel texture binding for authored draws and up
+to four paired slots for translated draws. Its host API supports the sampler
+modes described below.
 The guest `XenoraCreateSampler` export accepts point filtering with clamp, mirror or
 mirror-once on U and V; W must be clamp. The legacy guest code `1` still means
 clamp, not wrap. The export has no border-colour argument. Its descriptor-based
 counterpart, `XenoraCreateSamplerFromDesc`, uses the public Win64 `D3D12_SAMPLER_DESC`
-layout and native address codes, including wrap and border on U/V. See the
+layout and native address codes, including wrap and border on U/V. Translated
+samplers also support point/linear min/mag/mip filters and bounded LOD bias
+and clamps. See the
 [guest service reference](runtime/guest-graphics.md) for the accepted fields. Draws accumulate into the bound render
 target: a draw contributes only the pixels its triangle covers, so earlier
 draws remain visible until the next `SetRenderTargets` clears the target. This
 applies to flat and textured draws. A draw samples only if a root signature
 is bound. Draws without one keep the flat-colour path. The supported subset
 is fixed. Anything outside it fails with `GraphicsError::Unsupported` when the
-object is created, or with an error at execution. A rejected draw never
-reaches the backend. Draws recorded before it in the same list have already
-run.
+object is created, or with an error at execution. Invalid resource and
+binding states fail before rendering. A backend or shader sampling fault
+prevents attachment publication. Earlier successful draws in the same list
+are retained, and a failed indirect batch restores its own preceding state.
 
 | Object | Supported |
 | --- | --- |
 | `create_descriptor_heap` | Shader-visible `CBV_SRV_UAV` (0) or `SAMPLER` (1) heaps of 1–64 descriptors. RTV, DSV and CPU-only heaps are unsupported. |
 | `create_committed_texture2d` | One level of `R8G8B8A8_UNORM` (28) or `BC1_UNORM` (71), 1–512 texels per side. BC1 sizes must be multiples of four. Rows are linear: 4 bytes per texel, or 8 bytes per 4×4 block. Xbox tiling is not handled. |
-| `create_shader_resource_view` | A `Texture2D` view of mip 0 of a single-level, single-slice 2D texture, in the resource's own format. |
-| `create_sampler` | Point filtering (`MIN_MAG_MIP_POINT`), wrap, mirror, clamp, border or mirror-once addressing on U, V and W, no LOD bias and a minimum LOD of 0. Every other address mode is refused. A border address mode is accepted only with one of the three border colours a native Metal sampler can hold: transparent black (`0, 0, 0, 0`), opaque black (`0, 0, 0, 1`) or opaque white (`1, 1, 1, 1`). Any other colour, including one with a NaN component, is refused. The border colour is ignored when no axis uses border addressing, as in D3D12. |
-| `create_root_signature` | Builds the same validated RTS0-shaped runtime model as the standalone payload path. The current executable shader ABI requires unambiguous pixel-visible SRV `t0` and sampler `s0` bindings in space 0. Tables may contain bounded multi-descriptor SRV or sampler ranges with explicit or `APPEND` offsets, and may include unused tables for other stages. Every range must fit within the 64-descriptor heap bound. Root constants, root descriptors other than one direct vertex-or-all-visible b0 CBV, CBV/UAV ranges, static samplers, root flags and range flags remain unsupported. |
+| `create_shader_resource_view` | A `Texture2D` view of a positive bounded mip range in a single-slice 2D texture, in the resource's format. |
+| `create_sampler` | Standard point/linear minification, magnification and mip-filter combinations, wrap, mirror, clamp, border or mirror-once addressing, bounded finite LOD bias and ordered nonnegative LOD clamps. The authored draw path accepts point filtering and zero bias/minimum LOD. Border addressing accepts transparent black, opaque black or opaque white. Without border addressing the border color is ignored. |
+| `create_root_signature` | Builds the same validated RTS0-shaped runtime model as the standalone payload path. The current executable shader ABI requires unambiguous pixel-visible SRV `t0` and sampler `s0` bindings in space 0 and supports additional translated slots 1–3. Tables may contain bounded multi-descriptor SRV or sampler ranges with explicit or `APPEND` offsets, and may include unused tables for other stages. Every range must fit within the 64-descriptor heap bound. Root constants, root descriptors other than one direct vertex-or-all-visible b0 CBV, CBV/UAV ranges, static samplers, root flags and range flags remain unsupported. |
 | `create_root_signature_rts0` | Decodes and structurally revalidates a standalone RTS0 payload, rejecting trailing, gap or overlapping payload bytes. The live runtime enforces the same generalized bounded table contract as `create_root_signature`: unambiguous pixel `t0`/`s0` resolution, multi-descriptor SRV/sampler ranges, explicit/`APPEND` offsets, unused non-pixel tables and the 64-descriptor capacity bound. Root constants, root descriptors other than one direct vertex-or-all-visible b0 CBV, CBV/UAV ranges, static samplers, nonzero root flags and descriptor-range flags fail explicitly. The 64 KiB payload cap, parameter/range bounds, root-cost accounting and lifetime ownership are enforced by the shared codec/runtime path. |
 | `cmd_set_descriptor_heaps` | At most one heap of each type. |
-| `cmd_set_graphics_root_descriptor_table` | The base must be a GPU handle to a slot of the bound heap of the table's type, on the command list's device. The whole declared table, after explicit/`APPEND` range offsets are resolved, must fit in that heap from the base slot. The descriptor selected for register zero must be filled when a draw reads it. Changing the heaps or binding a different root signature clears every table. Setting the same heaps or the same root signature again keeps them. |
+| `cmd_set_graphics_root_descriptor_table` | The base must be a GPU handle to a slot of the bound heap of the table's type, on the command list's device. The whole declared table, after explicit/`APPEND` range offsets are resolved, must fit in that heap from the base slot. Every shader-required descriptor selected from the table must be filled when a draw reads it. Changing the heaps or binding a different root signature clears every table. Setting the same heaps or the same root signature again keeps them. |
 
 Descriptor handles follow D3D12 pointer arithmetic: the heap start plus
 `index × GetDescriptorHandleIncrementSize` (32 here; guests must query the
@@ -3483,7 +3504,7 @@ bind it to fragment texture 0 and sampler 0, which are the `tex0` and `samp0` ar
 the translated `image_sample_lz` pixel stage. The shared hosted Metal adapter
 installs that renderer for both the CLI and XTRE: it uploads RGBA8 levels with
 `NativeCompute::render_rgba8_sampled` and BC1 levels with
-`NativeCompute::render_rgba8_sampled_bc1`, using the host command context's point-sampler address modes (clamp, wrap, mirror, border or mirror-once). Both textured entry points create their render pipeline with Metal binding reflection. Before encoding, used vertex bindings must stay inside the fixed positions/colors buffer contract and used fragment bindings must stay inside texture/sampler slot zero when a texture is bound; an unbound sampled texture or any other resource is rejected explicitly. This validates the translated shader against the backend binding contract, but it does not yet reflectively compare arbitrary guest root-signature layouts. The software reference has no
+`NativeCompute::render_rgba8_sampled_bc1`, using the host command context's point-sampler address modes (clamp, wrap, mirror, border or mirror-once). Both textured entry points create their render pipeline with Metal binding reflection. Before encoding, used vertex bindings must stay inside the fixed positions/colors buffer contract and used fragment bindings must stay inside texture/sampler slot zero and the validated translated system bindings. Unbound sampled resources and other bindings are rejected explicitly. The extended indexed pass separately supports instance data, stage constants and up to four texture/sampler slots. This validates the translated shader against the backend binding contract, but it does not yet reflectively compare arbitrary guest root-signature layouts. The software reference has no
 clipping or depth test. A pixel is covered when its centre lies inside or on
 an edge of the triangle. The texture coordinate is interpolated affinely, so
 `w = 1` is required, and point sampled with the sampler's address mode applied
@@ -3597,20 +3618,22 @@ that every backend performs every check in the same place.
   refuse an input aliased with the target, and require the input resources
   to belong to the command list and queue device. Indexed draws also
   preflight the complete index range.
-  Indexed draws with fewer than three indices or zero instances draw
-  nothing after rejecting an instance count above one or nonzero start
-  instance. Each
+  Authored indexed draws with fewer than three indices or zero instances
+  draw nothing after rejecting a count above one or nonzero start instance.
+  Translated indexed draws admit bounded instancing with a separate per-instance
+  stream and explicit absolute start instance. Each
   vertex holds a `float4` position plus, for a textured draw, a `float4`
   texture coordinate; sampling is point filtering with clamp addressing.
   Render targets are `R8G8B8A8_UNORM`;
   sampled textures are `R8G8B8A8_UNORM` or `BC1_UNORM`. Both are at most 512
-  texels per side, and BC1 dimensions must be multiples of four. Viewports
+  texels per side, and BC1 base dimensions must be multiples of four. Viewports
   accept dimensions from 1 through 4096. Shader-visible descriptor heaps hold
   1 through 64 descriptors, with a 32-byte handle increment. The legacy
   positional root-signature helper builds exactly one shader-resource-view
   table at `t0` and one sampler table at `s0`; the RTS0 path admits bounded
   multi-descriptor SRV/sampler tables and unused non-pixel tables while the
-  executable ABI still resolves pixel-stage `t0` and `s0`. A bounded
+  authored ABI resolves pixel-stage `t0` and `s0`; translated draws resolve
+  up to four paired texture/sampler slots. A bounded
   translated-RDNA2 pipeline path additionally exposes one direct root `b0`
   constant-buffer view and one `D32_FLOAT` depth target for one complete
   indexed draw in the legacy single-target ABI, with successive indexed draws
@@ -3624,7 +3647,9 @@ that every backend performs every check in the same place.
   signature changes. Combined depth/stencil readback is
   tightly packed depth words followed by stencil bytes. See the
   [guest attachment ABI](runtime/guest-graphics.md#translated-attachment-abi)
-  for the wire layout. Arbitrary root descriptors, unordered-access views,
+  for the wire layout. The translated instancing extension also exposes
+  a fixed 20-byte indexed command signature and bounded count-buffer batches.
+  Arbitrary root descriptors, unordered-access views,
   render-target views, upload heaps and readback heaps are outside this ABI.
 - At most 16 timeline fences are live in one graphics context and eight
   distinct fences may be pending on one queue. A host wait is bounded to one

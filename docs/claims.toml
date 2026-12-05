@@ -304,6 +304,26 @@ test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-
 uncertainty = "One original synthetic PE scene and one Apple GPU. The fixture exercises two draws, contiguous RGBA8 exports, a texture sample, eight stage constant-buffer slots, per-target masks and blending, scissor, depth export and stencil operations; it does not establish arbitrary shader semantics or compatibility with Windows, Xbox hardware or commercial games. Process heap leak measurements cover selected native tests; the full guest registry has pre-existing GameInput v0 service-name allocations in both reference and native runs. Independent project acceptance is pending."
 
 [[claim]]
+id = "CLAIM-GUEST-TRANSLATED-INSTANCING-METAL"
+class = "A"
+claim = "An original 8 by 3 PE32+ witness rendered four instanced translated RDNA2 stages through xenora_graphics.dll on both guest CPU engines using the software reference, and through the ARM64 DBT using native Metal on Apple M1 Max. The witness checked the declared input layout, b0/b1 transform, absolute instance IDs, a live count-buffer batch, a no-count indirect draw, RGBA8/BC1 mip views, explicit-gradient sampling, gather, resource queries, MRT, depth and stencil, and rejection/rollback. All point, BC1, depth, stencil, gather, query and metadata values matched the independent analytic oracle exactly. The full 1,696-byte native report matched the reference with zero differing bytes after normalizing the backend identifier, although the linear/trilinear RGB comparison permits one UNORM8 LSB."
+sources = ["crates/loader/tests/translated_guest_instancing.rs", "fixtures/pe/guest-translated-instancing.c", "fixtures/rdna2/x9-instanced-vs.s", "fixtures/rdna2/x9-multi-sample-ps.s", "fixtures/rdna2/x9-sample-d-gather-resinfo-ps.s", "docs/runtime/guest-graphics.md"]
+retrieved = "2026-12-05"
+architecture = "Apple M1 Max, macOS 27.2.1, native aarch64-apple-darwin, Rust 1.100.0, LLVM 23.1.6"
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test translated_guest_instancing -- --test-threads=1"
+uncertainty = "One original bounded scene and local GPU. The shader and guest ABIs are synthetic. Native compressed BC1 uses exact endpoint/transparent palettes; other BC1 views are canonically expanded to RGBA8 before native upload because Apple hardware interpolation differed by one LSB. Derivative LOD uses the existing synthetic explicit-gradient max-component rule. General texel boundaries, implicit shader derivatives, arbitrary shaders, Windows/Xbox comparison, game execution and maintainer acceptance remain unverified."
+
+[[claim]]
+id = "CLAIM-TRANSLATED-MIP-INSTANCE-METAL"
+class = "A"
+claim = "Four focused native Metal tests passed with API and shader validation: compiled instancing with an RGBA8 mip chain and a compressed BC1 2 by 2 view, differing explicit-gradient and gather mip rules over varying UVs, canonical BC1 interpolated palette and transparency with exact native readback, and rejection of a computed nonfinite texture coordinate before outputs are returned. The latter is also refused by the CPU reference."
+sources = ["crates/metal/tests/native/translated_render.rs", "crates/metal/src/translated_adapter.rs", "crates/ref/src/texture_sampling.rs", "fixtures/rdna2/x9-invalid-sample-ps.s"]
+retrieved = "2026-12-05"
+architecture = "Apple M1 Max, macOS 27.2.1, native ARM64"
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-metal --features gpu-tests --test native_compute translated_render::compiled_ -- --test-threads=1"
+uncertainty = "Original known-answer and reference-comparison fixtures on one native Apple GPU. The exact canonical palette is separate from uncorrected compressed-hardware interpolation. General sampling precision, other Apple GPUs and console behavior are outside this evidence. Independent maintainer acceptance is pending."
+
+[[claim]]
 id = "CLAIM-GUEST-FRAME-METAL"
 class = "A"
 claim = "An original guest PE32+ program rendered three animated frames of a shadowed, instanced, mipmapped three-pass scene at 1280 by 720 through the synthetic frame pipeline, collected them with a timeline fence, and every pixel an independent ray caster could decide matched the native Metal readback within one step of 1/255."
