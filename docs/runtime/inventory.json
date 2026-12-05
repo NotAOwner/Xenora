@@ -944,6 +944,196 @@
       "api_set": true,
       "canonical_kind": "name",
       "canonical_library": "kernel32.dll",
+      "canonical_symbol": "FlsAlloc",
+      "kind": "name",
+      "library": "api-ms-win-core-fibers-l1-1-1.dll",
+      "status": "partial",
+      "symbol": "FlsAlloc"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "FlsFree",
+      "kind": "name",
+      "library": "api-ms-win-core-fibers-l1-1-1.dll",
+      "status": "partial",
+      "symbol": "FlsFree"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "FlsGetValue",
+      "kind": "name",
+      "library": "api-ms-win-core-fibers-l1-1-1.dll",
+      "status": "partial",
+      "symbol": "FlsGetValue"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "FlsSetValue",
+      "kind": "name",
+      "library": "api-ms-win-core-fibers-l1-1-1.dll",
+      "status": "partial",
+      "symbol": "FlsSetValue"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "IsThreadAFiber",
+      "kind": "name",
+      "library": "api-ms-win-core-fibers-l1-1-1.dll",
+      "status": "partial",
+      "symbol": "IsThreadAFiber"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "ConvertFiberToThread",
+      "kind": "name",
+      "library": "api-ms-win-core-fibers-l2-1-0.dll",
+      "status": "partial",
+      "symbol": "ConvertFiberToThread"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "ConvertThreadToFiber",
+      "kind": "name",
+      "library": "api-ms-win-core-fibers-l2-1-0.dll",
+      "status": "partial",
+      "symbol": "ConvertThreadToFiber"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "ConvertThreadToFiberEx",
+      "kind": "name",
+      "library": "api-ms-win-core-fibers-l2-1-0.dll",
+      "status": "partial",
+      "symbol": "ConvertThreadToFiberEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "CreateFiber",
+      "kind": "name",
+      "library": "api-ms-win-core-fibers-l2-1-0.dll",
+      "status": "partial",
+      "symbol": "CreateFiber"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "CreateFiberEx",
+      "kind": "name",
+      "library": "api-ms-win-core-fibers-l2-1-0.dll",
+      "status": "partial",
+      "symbol": "CreateFiberEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "DeleteFiber",
+      "kind": "name",
+      "library": "api-ms-win-core-fibers-l2-1-0.dll",
+      "status": "partial",
+      "symbol": "DeleteFiber"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "SwitchToFiber",
+      "kind": "name",
+      "library": "api-ms-win-core-fibers-l2-1-0.dll",
+      "status": "partial",
+      "symbol": "SwitchToFiber"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "ConvertFiberToThread",
+      "kind": "name",
+      "library": "api-ms-win-core-fibers-l2-1-1.dll",
+      "status": "partial",
+      "symbol": "ConvertFiberToThread"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "ConvertThreadToFiber",
+      "kind": "name",
+      "library": "api-ms-win-core-fibers-l2-1-1.dll",
+      "status": "partial",
+      "symbol": "ConvertThreadToFiber"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "ConvertThreadToFiberEx",
+      "kind": "name",
+      "library": "api-ms-win-core-fibers-l2-1-1.dll",
+      "status": "partial",
+      "symbol": "ConvertThreadToFiberEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "CreateFiber",
+      "kind": "name",
+      "library": "api-ms-win-core-fibers-l2-1-1.dll",
+      "status": "partial",
+      "symbol": "CreateFiber"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "CreateFiberEx",
+      "kind": "name",
+      "library": "api-ms-win-core-fibers-l2-1-1.dll",
+      "status": "partial",
+      "symbol": "CreateFiberEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "DeleteFiber",
+      "kind": "name",
+      "library": "api-ms-win-core-fibers-l2-1-1.dll",
+      "status": "partial",
+      "symbol": "DeleteFiber"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "SwitchToFiber",
+      "kind": "name",
+      "library": "api-ms-win-core-fibers-l2-1-1.dll",
+      "status": "partial",
+      "symbol": "SwitchToFiber"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
       "canonical_symbol": "AreFileApisANSI",
       "kind": "name",
       "library": "api-ms-win-core-file-l1-1-0.dll",
@@ -14528,6 +14718,36 @@
       "family": "windows-system",
       "kind": "name",
       "library": "kernel32.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ConvertFiberToThread"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ConvertThreadToFiber"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ConvertThreadToFiberEx"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
@@ -14612,6 +14832,26 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "CreateEventW"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CreateFiber"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CreateFiberEx"
     },
     {
       "data_import": false,
@@ -14912,6 +15152,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "DeleteCriticalSection"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "DeleteFiber"
     },
     {
       "data_import": false,
@@ -16608,6 +16858,16 @@
       "family": "windows-system",
       "kind": "name",
       "library": "kernel32.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "IsThreadAFiber"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
@@ -17742,6 +18002,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "SuspendThread"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "SwitchToFiber"
     },
     {
       "data_import": false,
@@ -34945,17 +35215,17 @@
     }
   ],
   "summary": {
-    "aliases": 1218,
-    "api_set_aliases": 996,
-    "canonical_services": 2257,
+    "aliases": 1237,
+    "api_set_aliases": 1015,
+    "canonical_services": 2265,
     "data_import_services": 24,
     "duplicate_registrations": 0,
     "implemented": 435,
     "implicit_status_services": 19,
     "libraries": 70,
-    "manual_services": 1071,
+    "manual_services": 1079,
     "ordinal_aliases": 36,
-    "partial": 1743,
+    "partial": 1751,
     "structural_consistency_findings": 6,
     "stub": 79,
     "typed_registry_entries": 1186,
