@@ -77,8 +77,10 @@ The Win32 threadpool model now includes bounded pool handles and metadata,
 strict `TP_CALLBACK_ENVIRON_V3` memory validation, cleanup groups, simple
 submissions, timer and wait extension forms, transient callback instances and
 return finalizers for events, mutexes, semaphores, critical sections and
-runtime-loaded libraries. Cleanup-group close can drain queued members or
-cancel them deterministically with their cancellation callbacks; the `Ex` forms
+runtime-loaded libraries. Cleanup-group close waits for running or outstanding
+members, optionally cancels callbacks that have not started, invokes cleanup
+destructor callbacks for current explicit members and canceled pending simple
+submissions, and releases member objects before returning; the `Ex` forms
 report documented pending-callback recall results. Ready callbacks
 advance at explicit threadpool waits and at cooperative service wait/yield
 boundaries, so a callback can signal an event that the submitting thread is

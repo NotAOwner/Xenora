@@ -236,6 +236,13 @@ static void drain_once_callback(void *instance, void *context, void *work) {
     simple_seen++;
 }
 
+static void drain_timer_callback(void *instance, void *context, void *timer) {
+    (void)instance;
+    need(timer != 0, 134);
+    need(context == (void *)0xd4a2, 135);
+    simple_seen++;
+}
+
 static void unload_callback(void *instance, void *context) {
     need(context == (void *)0x4f12345, 51);
     need(instance != 0, 52);
@@ -390,12 +397,36 @@ void entry(void) {
     void *drain_work = CreateThreadpoolWork(drain_once_callback, (void *)0xd4a1, &environment);
     need(drain_work != 0, 131);
     u64 drain_before = simple_seen;
+    u64 cleanup_before = cancel_seen;
     SubmitThreadpoolWork(drain_work);
     CloseThreadpoolCleanupGroupMembers(drain_group, 0, 0);
     need(simple_seen == drain_before + 1, 132);
-    need(cancel_seen == 0, 133);
-    CloseThreadpoolWork(drain_work);
+    /* Even though the work callback executed, the explicit work object is
+       still a current member and receives its cleanup destructor callback. */
+    need(cancel_seen == cleanup_before + 1, 133);
     CloseThreadpoolCleanupGroup(drain_group);
+
+    /* The same non-cancelling close waits for a member timer whose deadline
+       has not matured yet. The service must remain blocked until the timer is
+       injected and completes; returning early makes this count check fail. */
+    void *drain_timer_group = CreateThreadpoolCleanupGroup();
+    need(drain_timer_group != 0, 136);
+    SetThreadpoolCallbackCleanupGroup(&environment, drain_timer_group, cleanup_cancel_callback);
+    void *drain_timer = CreateThreadpoolTimer(drain_timer_callback, (void *)0xd4a2, &environment);
+    need(drain_timer != 0, 137);
+    put_filetime_relative_100ns(&due, TICKS_PER_MILLI);
+    need(SetThreadpoolTimerEx(drain_timer, &due, 0, 0) == 0, 138);
+    drain_before = simple_seen;
+    cleanup_before = cancel_seen;
+    CloseThreadpoolCleanupGroupMembers(drain_timer_group, 0, 0);
+    need(simple_seen == drain_before + 1, 139);
+    need(cancel_seen == cleanup_before + 1, 140);
+    /* This probe is intentionally invalid Windows usage after member release:
+       Xenora must fail the stale handle cleanly rather than retain it. */
+    SetLastError(0);
+    need(IsThreadpoolTimerSet(drain_timer) == 0, 141);
+    need(GetLastError() == ERROR_INVALID_PARAMETER, 142);
+    CloseThreadpoolCleanupGroup(drain_timer_group);
 
     /* Cleanup-group cancellation is deterministic and invokes the cancel callback. */
     initialize_environment(&cancel_environment);
@@ -410,7 +441,6 @@ void entry(void) {
     CloseThreadpoolCleanupGroupMembers(cancel_group, 1, (void *)0x3000);
     need(cancel_seen == before + 2, 83);
     need(cancel_context_sum != 0, 84);
-    CloseThreadpoolWork(cancel_work);
     CloseThreadpoolCleanupGroup(cancel_group);
 
     /* Negative and idempotence-adjacent cases must not fault the guest. */
