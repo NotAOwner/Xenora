@@ -898,6 +898,57 @@ fn bad_bindings_fail_and_never_draw() {
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 
+/// Linear filtering, LOD bias and MinLOD are legal descriptors because
+/// translated draws implement them. The authored draw point-samples one level,
+/// so it must refuse the list instead of ignoring them.
+#[test]
+fn a_textured_draw_refuses_an_advanced_sampler() {
+    let mut rig = rig();
+    let slot_0 = rig
+        .ctx
+        .cpu_descriptor_handle_for_heap_start(rig.sampler_heap)
+        .unwrap();
+    let point = SamplerDesc::point_clamp();
+    for (desc, case) in [
+        (
+            SamplerDesc {
+                filter: 0x15,
+                ..point
+            },
+            "linear filter",
+        ),
+        (
+            SamplerDesc {
+                mip_lod_bias: 1.0,
+                ..point
+            },
+            "LOD bias",
+        ),
+        (
+            SamplerDesc {
+                min_lod: 1.0,
+                ..point
+            },
+            "nonzero MinLOD",
+        ),
+    ] {
+        rig.ctx.create_sampler(&desc, slot_0).expect(case);
+        assert_eq!(
+            run(&mut rig, SLOT_0),
+            Err(GraphicsError::Unsupported(
+                "advanced sampler on legacy draw"
+            )),
+            "{case}"
+        );
+    }
+    // The same rig draws once the sampler is a point sampler again.
+    rig.ctx.create_sampler(&point, slot_0).unwrap();
+    assert_eq!(
+        run(&mut rig, SLOT_0).expect("point draw").pixels,
+        texture_a()
+    );
+}
+
 /// Off-centre and out-of-range coordinates: point sampling with clamping
 /// gives pixel `(x, y)` texel `(CLAMPED_TEXEL[x], CLAMPED_TEXEL[y])`. The
 /// draw starts at vertex record 3.
@@ -1667,6 +1718,11 @@ fn native_metal_textured_draw_matches_references() {
                     &upload,
                     &sampler,
                 )
+            }
+            _ => {
+                return Err(GraphicsError::Unsupported(
+                    "texture format on legacy authored draw",
+                ));
             }
         }
         .map_err(metal_error)

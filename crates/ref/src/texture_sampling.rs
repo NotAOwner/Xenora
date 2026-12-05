@@ -1276,12 +1276,37 @@ mod tests {
 pub enum RefGraphicsTextureFormat {
     Rgba8Unorm,
     Bc1Unorm,
+    Bc2Unorm,
+    Bc3Unorm,
+    Bc4Unorm,
+    Bc5Unorm,
+    Bc7Unorm,
+    R32Float,
+    D32Float,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RefTextureDimension {
+    D2,
+    Array { layers: u32 },
+    Cube,
+}
+
+impl RefTextureDimension {
+    fn layers(self) -> u32 {
+        match self {
+            Self::D2 => 1,
+            Self::Array { layers } => layers,
+            Self::Cube => 6,
+        }
+    }
 }
 
 /// Public D3D12 sampler fields used by the bounded graphics reference.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RefGraphicsSampler {
     pub filter: u32,
+    pub comparison: Option<crate::depth::CompareFunction>,
     pub address_u: u32,
     pub address_v: u32,
     pub mip_lod_bias: f32,
@@ -1294,6 +1319,7 @@ impl RefGraphicsSampler {
     pub const fn point_clamp() -> Self {
         Self {
             filter: 0,
+            comparison: None,
             address_u: 3,
             address_v: 3,
             mip_lod_bias: 0.0,
@@ -1324,6 +1350,7 @@ impl RefGraphicsSampler {
 #[derive(Clone, Copy, Debug)]
 pub struct RefGraphicsTexture<'a> {
     pub slot: u8,
+    pub dimension: RefTextureDimension,
     pub format: RefGraphicsTextureFormat,
     pub width: usize,
     pub height: usize,
@@ -1335,6 +1362,7 @@ pub struct RefGraphicsTexture<'a> {
 pub(crate) struct GraphicsTexture<'a> {
     view: RefGraphicsTexture<'a>,
     levels: Vec<MipLayout>,
+    layer_bytes: usize,
 }
 
 impl<'a> GraphicsTexture<'a> {
@@ -1345,7 +1373,15 @@ impl<'a> GraphicsTexture<'a> {
         if view.mips == 0 || view.mips > 8 || view.mips > max_mip_levels(view.width, view.height)? {
             return Err(SamplingError::InvalidMipCount);
         }
-        if !view.sampler.valid() {
+        if view.dimension.layers() == 0
+            || (view.dimension == RefTextureDimension::Cube && view.width != view.height)
+        {
+            return Err(SamplingError::InvalidDimensions);
+        }
+        if !view.sampler.valid()
+            || view.sampler.comparison.is_some()
+                != (view.format == RefGraphicsTextureFormat::D32Float)
+        {
             return Err(SamplingError::SamplerLodRange);
         }
         let mut offset = 0;
@@ -1354,8 +1390,13 @@ impl<'a> GraphicsTexture<'a> {
             let width = (view.width >> mip).max(1);
             let height = (view.height >> mip).max(1);
             let (row_pitch, rows) = match view.format {
-                RefGraphicsTextureFormat::Rgba8Unorm => (width * 4, height),
-                RefGraphicsTextureFormat::Bc1Unorm => (width.div_ceil(4) * 8, height.div_ceil(4)),
+                RefGraphicsTextureFormat::Rgba8Unorm
+                | RefGraphicsTextureFormat::R32Float
+                | RefGraphicsTextureFormat::D32Float => (width * 4, height),
+                RefGraphicsTextureFormat::Bc1Unorm | RefGraphicsTextureFormat::Bc4Unorm => {
+                    (width.div_ceil(4) * 8, height.div_ceil(4))
+                }
+                _ => (width.div_ceil(4) * 16, height.div_ceil(4)),
             };
             levels.push(MipLayout {
                 width,
@@ -1365,15 +1406,37 @@ impl<'a> GraphicsTexture<'a> {
             });
             offset += row_pitch * rows;
         }
-        if view.bytes.len() != offset {
+        if offset.checked_mul(view.dimension.layers() as usize) != Some(view.bytes.len()) {
             return Err(SamplingError::BufferTooSmall);
         }
-        Ok(Self { view, levels })
+        if view.format == RefGraphicsTextureFormat::D32Float
+            && view
+                .bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|bytes| !(0.0..=1.0).contains(&f32::from_le_bytes(*bytes)))
+        {
+            return Err(SamplingError::InvalidResourceFormat);
+        }
+        Ok(Self {
+            view,
+            levels,
+            layer_bytes: offset,
+        })
     }
 
     pub(crate) fn resinfo(&self, mip: u32) -> [u32; 4] {
         self.levels.get(mip as usize).map_or([0; 4], |level| {
-            [level.width as u32, level.height as u32, 1, self.view.mips]
+            [
+                level.width as u32,
+                level.height as u32,
+                match self.view.dimension {
+                    RefTextureDimension::Array { layers } => layers,
+                    _ => 1,
+                },
+                self.view.mips,
+            ]
         })
     }
 
@@ -1398,13 +1461,17 @@ impl<'a> GraphicsTexture<'a> {
     }
 
     fn tap(&self, level: MipLayout, x: i64, y: i64) -> [f32; 4] {
-        let Some(x) = address_texel(x, level.width, self.view.sampler.address_u) else {
+        let cube = self.view.dimension == RefTextureDimension::Cube;
+        let address_u = if cube { 3 } else { self.view.sampler.address_u };
+        let address_v = if cube { 3 } else { self.view.sampler.address_v };
+        let Some(x) = address_texel(x, level.width, address_u) else {
             return self.view.sampler.border_color;
         };
-        let Some(y) = address_texel(y, level.height, self.view.sampler.address_v) else {
+        let Some(y) = address_texel(y, level.height, address_v) else {
             return self.view.sampler.border_color;
         };
         let bytes = self.view.bytes;
+        let index = y % 4 * 4 + x % 4;
         let color = match self.view.format {
             RefGraphicsTextureFormat::Rgba8Unorm => {
                 let offset = level.offset + y * level.row_pitch + x * 4;
@@ -1414,40 +1481,187 @@ impl<'a> GraphicsTexture<'a> {
                 let offset = level.offset + y / 4 * level.row_pitch + x / 4 * 8;
                 bc1_texel(bytes[offset..offset + 8].try_into().unwrap(), x % 4, y % 4)
             }
+            RefGraphicsTextureFormat::R32Float | RefGraphicsTextureFormat::D32Float => {
+                let offset = level.offset + y * level.row_pitch + x * 4;
+                return [
+                    f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()),
+                    0.0,
+                    0.0,
+                    1.0,
+                ];
+            }
+            RefGraphicsTextureFormat::Bc4Unorm => {
+                let offset = level.offset + y / 4 * level.row_pitch + x / 4 * 8;
+                [
+                    xenora_block_codec::decode_bc4_unorm(
+                        bytes[offset..offset + 8].try_into().unwrap(),
+                    )[index],
+                    0,
+                    0,
+                    255,
+                ]
+            }
+            format => {
+                let offset = level.offset + y / 4 * level.row_pitch + x / 4 * 16;
+                let block = bytes[offset..offset + 16].try_into().unwrap();
+                match format {
+                    RefGraphicsTextureFormat::Bc2Unorm => {
+                        xenora_block_codec::decode_bc2(block)[index]
+                    }
+                    RefGraphicsTextureFormat::Bc3Unorm => {
+                        xenora_block_codec::decode_bc3(block)[index]
+                    }
+                    RefGraphicsTextureFormat::Bc5Unorm => {
+                        let [r, g] = xenora_block_codec::decode_bc5_unorm(block)[index];
+                        [r, g, 0, 255]
+                    }
+                    RefGraphicsTextureFormat::Bc7Unorm => {
+                        xenora_block_codec::decode_bc7(block)[index]
+                    }
+                    _ => unreachable!(),
+                }
+            }
         };
         color.map(|component| f32::from(component) / 255.0)
     }
 
+    // Linear/gather taps that leave a cube face cross onto a neighboring
+    // face. Project the overhanging texel center through the inverse face
+    // transform rather than applying ordinary 2D sampler addressing.
+    fn footprint_tap(&self, mut level: MipLayout, x: i64, y: i64) -> [f32; 4] {
+        if self.view.dimension != RefTextureDimension::Cube
+            || ((0..level.width as i64).contains(&x) && (0..level.height as i64).contains(&y))
+        {
+            return self.tap(level, x, y);
+        }
+        let face = level.offset / self.layer_bytes;
+        let sc = 2.0 * (x as f32 + 0.5) / level.width as f32 - 1.0;
+        let tc = 2.0 * (y as f32 + 0.5) / level.height as f32 - 1.0;
+        let direction = match face {
+            0 => [1.0, -tc, -sc],
+            1 => [-1.0, -tc, sc],
+            2 => [sc, 1.0, tc],
+            3 => [sc, -1.0, -tc],
+            4 => [sc, -tc, 1.0],
+            5 => [-sc, -tc, -1.0],
+            _ => unreachable!(),
+        };
+        let (neighbor, u, v) = cube_coordinates(direction).expect("nonzero face direction");
+        level.offset = level.offset % self.layer_bytes + self.layer_bytes * neighbor;
+        self.tap(
+            level,
+            (u * level.width as f32).floor() as i64,
+            (v * level.height as f32).floor() as i64,
+        )
+    }
+
     fn coordinates(&self, level: MipLayout, u: f32, v: f32) -> [f64; 2] {
+        if self.view.dimension == RefTextureDimension::Cube {
+            return [
+                f64::from(u) * level.width as f64,
+                f64::from(v) * level.height as f64,
+            ];
+        }
         [
             normalized_coordinate(u, self.view.sampler.address_u) * level.width as f64,
             normalized_coordinate(v, self.view.sampler.address_v) * level.height as f64,
         ]
     }
 
-    fn sample_level(&self, mip: usize, u: f32, v: f32, linear: bool) -> [f32; 4] {
-        let level = self.levels[mip];
+    #[allow(clippy::too_many_arguments)]
+    fn sample_level(
+        &self,
+        mip: usize,
+        layer: usize,
+        u: f32,
+        v: f32,
+        linear: bool,
+        reference: Option<f32>,
+    ) -> [f32; 4] {
+        let mut level = self.levels[mip];
+        level.offset += self.layer_bytes * layer;
+        let tap = |x, y| {
+            let color = if linear {
+                self.footprint_tap(level, x, y)
+            } else {
+                self.tap(level, x, y)
+            };
+            if let Some(reference) = reference {
+                [f32::from(u8::from(
+                    self.view
+                        .sampler
+                        .comparison
+                        .unwrap()
+                        .passes(reference, color[0]),
+                )); 4]
+            } else {
+                color
+            }
+        };
         let [x, y] = self.coordinates(level, u, v);
         if !linear {
-            return self.tap(level, x.floor() as i64, y.floor() as i64);
+            return tap(x.floor() as i64, y.floor() as i64);
         }
         let x = x - 0.5;
         let y = y - 0.5;
         let (ix, iy) = (x.floor() as i64, y.floor() as i64);
         let fx = (x - x.floor()) as f32;
         let fy = (y - y.floor()) as f32;
-        let top = mix(self.tap(level, ix, iy), self.tap(level, ix + 1, iy), fx);
-        let bottom = mix(
-            self.tap(level, ix, iy + 1),
-            self.tap(level, ix + 1, iy + 1),
-            fx,
-        );
+        let top = mix(tap(ix, iy), tap(ix + 1, iy), fx);
+        let bottom = mix(tap(ix, iy + 1), tap(ix + 1, iy + 1), fx);
         mix(top, bottom, fy)
     }
 
     pub(crate) fn sample(&self, u: f32, v: f32, lod: f32) -> Result<[f32; 4], SamplingError> {
-        if !u.is_finite() || !v.is_finite() {
+        self.sample_coordinates(RefTextureDimension::D2, [u, v, 0.0], lod, None)
+    }
+
+    pub(crate) fn supports_implicit_comparison(&self) -> bool {
+        let filter = self.view.sampler.filter;
+        self.view.mips == 1 && ((filter & 4 != 0) == (filter & 16 != 0))
+    }
+
+    pub(crate) fn is_comparison(&self) -> bool {
+        self.view.sampler.comparison.is_some()
+    }
+
+    pub(crate) fn dimension(&self) -> RefTextureDimension {
+        self.view.dimension
+    }
+
+    fn project(
+        &self,
+        dimension: RefTextureDimension,
+        coordinates: [f32; 3],
+    ) -> Result<(usize, f32, f32), SamplingError> {
+        if self.view.dimension != dimension || coordinates.iter().any(|value| !value.is_finite()) {
             return Err(SamplingError::NonFiniteCoordinates);
+        }
+        let [u, v, w] = coordinates;
+        match dimension {
+            RefTextureDimension::D2 => Ok((0, u, v)),
+            RefTextureDimension::Array { layers } => {
+                if w < 0.0 || w.fract() != 0.0 || w >= layers as f32 {
+                    return Err(SamplingError::InvalidDimensions);
+                }
+                Ok((w as usize, u, v))
+            }
+            RefTextureDimension::Cube => cube_coordinates(coordinates),
+        }
+    }
+
+    pub(crate) fn sample_coordinates(
+        &self,
+        dimension: RefTextureDimension,
+        coordinates: [f32; 3],
+        lod: f32,
+        reference: Option<f32>,
+    ) -> Result<[f32; 4], SamplingError> {
+        let (layer, u, v) = self.project(dimension, coordinates)?;
+        if self.view.sampler.comparison.is_some() != reference.is_some()
+            || reference.is_some_and(|value| !value.is_finite())
+        {
+            return Err(SamplingError::SamplerFilter);
         }
         if !lod.is_finite() {
             return Err(SamplingError::InvalidLod);
@@ -1458,13 +1672,13 @@ impl<'a> GraphicsTexture<'a> {
         let linear = sampler.filter & if bounded <= 0.0 { 4 } else { 16 } != 0;
         let lod = bounded.clamp(0.0, (self.view.mips - 1) as f32);
         if sampler.filter & 1 == 0 {
-            return Ok(self.sample_level(lod.round() as usize, u, v, linear));
+            return Ok(self.sample_level(lod.round() as usize, layer, u, v, linear, reference));
         }
         let lower = lod.floor() as usize;
         let upper = lod.ceil() as usize;
         Ok(mix(
-            self.sample_level(lower, u, v, linear),
-            self.sample_level(upper, u, v, linear),
+            self.sample_level(lower, layer, u, v, linear, reference),
+            self.sample_level(upper, layer, u, v, linear, reference),
             lod.fract(),
         ))
     }
@@ -1475,15 +1689,53 @@ impl<'a> GraphicsTexture<'a> {
         v: f32,
         component: usize,
     ) -> Result<[f32; 4], SamplingError> {
-        if !u.is_finite() || !v.is_finite() {
-            return Err(SamplingError::NonFiniteCoordinates);
+        self.gather_coordinates(RefTextureDimension::D2, [u, v, 0.0], component)
+    }
+
+    pub(crate) fn gather_coordinates(
+        &self,
+        dimension: RefTextureDimension,
+        coordinates: [f32; 3],
+        component: usize,
+    ) -> Result<[f32; 4], SamplingError> {
+        let (layer, u, v) = self.project(dimension, coordinates)?;
+        if self.view.sampler.comparison.is_some() {
+            return Err(SamplingError::SamplerFilter);
         }
-        let level = self.levels[0];
+        let mut level = self.levels[0];
+        level.offset += self.layer_bytes * layer;
         let [x, y] = self.coordinates(level, u, v);
         let (x, y) = ((x - 0.5).floor() as i64, (y - 0.5).floor() as i64);
         Ok([(x, y + 1), (x + 1, y + 1), (x + 1, y), (x, y)]
-            .map(|(x, y)| self.tap(level, x, y)[component]))
+            .map(|(x, y)| self.footprint_tap(level, x, y)[component]))
     }
+}
+
+// Cube face order and projection from the public OpenGL 4.6 spec,
+// section 8.13, table 8.19, also used by the synthetic D3D12 resource contract.
+fn cube_coordinates([x, y, z]: [f32; 3]) -> Result<(usize, f32, f32), SamplingError> {
+    let [ax, ay, az] = [x.abs(), y.abs(), z.abs()];
+    let (face, sc, tc, ma) = if ax >= ay && ax >= az {
+        if x >= 0.0 {
+            (0, -z, -y, ax)
+        } else {
+            (1, z, -y, ax)
+        }
+    } else if ay >= az {
+        if y >= 0.0 {
+            (2, x, z, ay)
+        } else {
+            (3, x, -z, ay)
+        }
+    } else if z >= 0.0 {
+        (4, x, -y, az)
+    } else {
+        (5, -x, -y, az)
+    };
+    if ma == 0.0 {
+        return Err(SamplingError::InvalidDimensions);
+    }
+    Ok((face, (sc / ma + 1.0) * 0.5, (tc / ma + 1.0) * 0.5))
 }
 
 fn normalized_coordinate(value: f32, mode: u32) -> f64 {
@@ -1564,6 +1816,7 @@ mod graphics_sampling_tests {
     ) -> GraphicsTexture<'a> {
         GraphicsTexture::new(RefGraphicsTexture {
             slot: 0,
+            dimension: RefTextureDimension::D2,
             format: RefGraphicsTextureFormat::Rgba8Unorm,
             width,
             height,
@@ -1572,6 +1825,241 @@ mod graphics_sampling_tests {
             sampler,
         })
         .unwrap()
+    }
+
+    #[test]
+    fn cube_face_centers_and_projection_orientation() {
+        for (face, direction) in [
+            [1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, -1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, -1.0],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(cube_coordinates(direction).unwrap(), (face, 0.5, 0.5));
+        }
+        assert_eq!(cube_coordinates([1.0, 0.5, 0.5]).unwrap(), (0, 0.25, 0.25));
+        assert_eq!(cube_coordinates([0.5, 1.0, 0.5]).unwrap(), (2, 0.75, 0.75));
+        assert_eq!(
+            cube_coordinates([0.5, -0.5, -1.0]).unwrap(),
+            (5, 0.25, 0.75)
+        );
+        assert_eq!(cube_coordinates([1.0, 1.0, 0.0]).unwrap(), (0, 0.5, 0.0));
+        assert!(cube_coordinates([0.0; 3]).is_err());
+    }
+
+    #[test]
+    fn cube_linear_footprint_crosses_face_edges() {
+        // Face +X red and its right neighbor -Z green. At direction
+        // (+1,0,-1), half the bilinear footprint belongs to each face.
+        let mut bytes = vec![0; 6 * 2 * 2 * 4];
+        for texel in bytes[..16].as_chunks_mut::<4>().0 {
+            *texel = [255, 0, 0, 255];
+        }
+        for texel in bytes[80..].as_chunks_mut::<4>().0 {
+            *texel = [0, 255, 0, 255];
+        }
+        let cube = GraphicsTexture::new(RefGraphicsTexture {
+            slot: 0,
+            dimension: RefTextureDimension::Cube,
+            format: RefGraphicsTextureFormat::Rgba8Unorm,
+            width: 2,
+            height: 2,
+            mips: 1,
+            bytes: &bytes,
+            sampler: RefGraphicsSampler {
+                filter: 20,
+                ..RefGraphicsSampler::point_clamp()
+            },
+        })
+        .unwrap();
+        assert_eq!(
+            cube.sample_coordinates(RefTextureDimension::Cube, [1.0, 0.0, -1.0], 0.0, None)
+                .unwrap(),
+            [0.5, 0.5, 0.0, 1.0]
+        );
+        assert_eq!(
+            cube.gather_coordinates(RefTextureDimension::Cube, [1.0, 0.0, -1.0], 0)
+                .unwrap(),
+            [1.0, 0.0, 0.0, 1.0]
+        );
+    }
+
+    #[test]
+    fn color_block_formats_and_layer_major_mips() {
+        // All selectors point to the first color endpoint in each block.
+        let bc2 = [
+            255, 255, 255, 255, 255, 255, 255, 255, 0, 248, 0, 0, 0, 0, 0, 0,
+        ];
+        let bc4 = [128, 0, 0, 0, 0, 0, 0, 0];
+        let bc5 = [64, 0, 0, 0, 0, 0, 0, 0, 192, 0, 0, 0, 0, 0, 0, 0];
+        for (format, bytes, expected) in [
+            (
+                RefGraphicsTextureFormat::Bc2Unorm,
+                bc2.as_slice(),
+                [1.0, 0.0, 0.0, 1.0],
+            ),
+            (
+                RefGraphicsTextureFormat::Bc4Unorm,
+                bc4.as_slice(),
+                [128.0 / 255.0, 0.0, 0.0, 1.0],
+            ),
+            (
+                RefGraphicsTextureFormat::Bc5Unorm,
+                bc5.as_slice(),
+                [64.0 / 255.0, 192.0 / 255.0, 0.0, 1.0],
+            ),
+        ] {
+            let view = RefGraphicsTexture {
+                slot: 0,
+                dimension: RefTextureDimension::D2,
+                format,
+                width: 4,
+                height: 4,
+                mips: 1,
+                bytes,
+                sampler: RefGraphicsSampler::point_clamp(),
+            };
+            assert_eq!(
+                GraphicsTexture::new(view)
+                    .unwrap()
+                    .sample(0.25, 0.75, 0.0)
+                    .unwrap(),
+                expected
+            );
+            assert!(
+                GraphicsTexture::new(RefGraphicsTexture {
+                    bytes: &bytes[..bytes.len() - 1],
+                    ..view
+                })
+                .is_err()
+            );
+        }
+        let data = [[255, 0, 0, 255]; 4]
+            .into_iter()
+            .chain([[0, 255, 0, 255]])
+            .chain([[0, 0, 255, 255]; 4])
+            .chain([[255; 4]])
+            .flatten()
+            .collect::<Vec<_>>();
+        let dimension = RefTextureDimension::Array { layers: 2 };
+        let texture = GraphicsTexture::new(RefGraphicsTexture {
+            slot: 0,
+            dimension,
+            format: RefGraphicsTextureFormat::Rgba8Unorm,
+            width: 2,
+            height: 2,
+            mips: 2,
+            bytes: &data,
+            sampler: RefGraphicsSampler::point_clamp(),
+        })
+        .unwrap();
+        assert_eq!(
+            texture
+                .sample_coordinates(dimension, [0.5, 0.5, 0.0], 1.0, None)
+                .unwrap(),
+            [0.0, 1.0, 0.0, 1.0]
+        );
+        assert_eq!(
+            texture
+                .sample_coordinates(dimension, [0.5, 0.5, 1.0], 0.0, None)
+                .unwrap(),
+            [0.0, 0.0, 1.0, 1.0]
+        );
+        assert_eq!(
+            texture
+                .sample_coordinates(dimension, [0.5, 0.5, 1.0], 1.0, None)
+                .unwrap(),
+            [1.0; 4]
+        );
+        assert_eq!(texture.resinfo(1), [1, 1, 2, 2]);
+    }
+
+    #[test]
+    fn all_comparison_relations_are_applied_before_pcf() {
+        use crate::depth::CompareFunction;
+        let data = [0.25_f32, 0.75, 0.5, 0.25]
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect::<Vec<_>>();
+        let expected = [0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0];
+        for (compare, expected) in CompareFunction::ALL.into_iter().zip(expected) {
+            let view = RefGraphicsTexture {
+                slot: 0,
+                dimension: RefTextureDimension::D2,
+                format: RefGraphicsTextureFormat::D32Float,
+                width: 2,
+                height: 2,
+                mips: 1,
+                bytes: &data,
+                sampler: RefGraphicsSampler {
+                    filter: 20,
+                    comparison: Some(compare),
+                    ..RefGraphicsSampler::point_clamp()
+                },
+            };
+            assert_eq!(
+                GraphicsTexture::new(view)
+                    .unwrap()
+                    .sample_coordinates(RefTextureDimension::D2, [0.5, 0.5, 0.0], 0.0, Some(0.5))
+                    .unwrap(),
+                [expected; 4]
+            );
+        }
+    }
+
+    #[test]
+    fn array_slices_and_comparison_filtering() {
+        use crate::depth::CompareFunction;
+        // 2x2 depths: two values pass reference < stored, while two fail.
+        let depths = [0.25_f32, 0.75, 0.75, 0.25, 0.75, 0.75, 0.75, 0.75]
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect::<Vec<_>>();
+        let dimension = RefTextureDimension::Array { layers: 2 };
+        let texture = GraphicsTexture::new(RefGraphicsTexture {
+            slot: 0,
+            dimension,
+            format: RefGraphicsTextureFormat::D32Float,
+            width: 2,
+            height: 2,
+            mips: 1,
+            bytes: &depths,
+            sampler: RefGraphicsSampler {
+                filter: 4,
+                comparison: Some(CompareFunction::Less),
+                ..RefGraphicsSampler::point_clamp()
+            },
+        })
+        .unwrap();
+        assert_eq!(
+            texture
+                .sample_coordinates(dimension, [0.5, 0.5, 0.0], 0.0, Some(0.5))
+                .unwrap(),
+            [0.5; 4]
+        );
+        assert_eq!(
+            texture
+                .sample_coordinates(dimension, [0.5, 0.5, 1.0], 0.0, Some(0.5))
+                .unwrap(),
+            [1.0; 4]
+        );
+        for slice in [-1.0, 2.0, 0.5] {
+            assert!(
+                texture
+                    .sample_coordinates(dimension, [0.5, 0.5, slice], 0.0, Some(0.5))
+                    .is_err()
+            );
+        }
+        assert!(
+            texture
+                .sample_coordinates(dimension, [0.5, 0.5, 0.0], 0.0, None)
+                .is_err()
+        );
     }
 
     #[test]
@@ -1696,6 +2184,7 @@ mod graphics_sampling_tests {
         ];
         let texture = GraphicsTexture::new(RefGraphicsTexture {
             slot: 1,
+            dimension: RefTextureDimension::D2,
             format: RefGraphicsTextureFormat::Bc1Unorm,
             width: 4,
             height: 4,

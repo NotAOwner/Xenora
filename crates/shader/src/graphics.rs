@@ -3,14 +3,15 @@
 use std::fmt::Write;
 
 use xenora_decoder::{
-    DecodedInstruction, ExportTarget, Instruction, InterpolationPhase, PackedSelect, ScalarSource,
-    VectorF16TernaryVop3Op, VectorF16Vop3Op, VectorPackedOp, VectorSource, VectorUnaryOp,
+    CompareRelation, DecodedInstruction, ExportTarget, GraphicsSampleMode, ImageDimension,
+    Instruction, InterpolationPhase, PackedSelect, ScalarSource, VectorF16TernaryVop3Op,
+    VectorF16Vop3Op, VectorPackedOp, VectorSource, VectorUnaryOp,
 };
 
 use super::{
-    Architecture, Binary, CompileError, CompiledShader, Value, VectorBinary, VectorLowering,
-    VectorTernary, VectorUnary, decode_fixture, ternary_expression, unary_expression,
-    vector_expression,
+    Architecture, Binary, CompileError, CompiledShader, GraphicsTextureKind, Value, VectorBinary,
+    VectorLowering, VectorTernary, VectorUnary, decode_fixture, ternary_expression,
+    unary_expression, vector_expression,
 };
 
 /// Entry point of the translated vertex stage.
@@ -115,6 +116,23 @@ enum Op {
         texture_index: u8,
         sampler_index: u8,
     },
+    DiscardUnless(CompareRelation, Value, Value),
+    SampleGraphics {
+        mode: GraphicsSampleMode,
+        dimension: ImageDimension,
+        coordinates: [Value; 3],
+        comparison: Option<Value>,
+        lod: Option<Value>,
+        component: u8,
+        texture_index: u8,
+        sampler_index: u8,
+    },
+    ResourceInfoGraphics {
+        mip: Value,
+        dimension: ImageDimension,
+        texture_index: u8,
+        component: u8,
+    },
     ResourceInfo {
         mip: Value,
         texture_index: u8,
@@ -141,6 +159,7 @@ struct StageIr {
     parameters: [Option<Export>; 8],
     colors: [Option<Export>; 4],
     depth: Option<Export>,
+    null_export: Option<usize>,
     /// Highest required byte end of each logical constant buffer.
     constant_buffers: [Option<usize>; 4],
 }
@@ -177,6 +196,9 @@ impl StageIr {
                     | Op::InstanceId
                     | Op::Interpolate(..)
                     | Op::Sample2d { .. }
+                    | Op::SampleGraphics { .. }
+                    | Op::DiscardUnless(..)
+                    | Op::ResourceInfoGraphics { .. }
                     | Op::ResourceInfo { .. }
             ) {
                 live[index] = true;
@@ -192,7 +214,9 @@ impl StageIr {
                 | Op::ConstantBufferLoad { .. }
                 | Op::Interpolate(..) => {}
                 Op::Unary(_, source) | Op::SampleChannel { sample: source, .. } => mark(source),
-                Op::Binary(_, first, second) | Op::IntegerBinary(_, first, second) => {
+                Op::Binary(_, first, second)
+                | Op::IntegerBinary(_, first, second)
+                | Op::DiscardUnless(_, first, second) => {
                     mark(first);
                     mark(second);
                 }
@@ -237,7 +261,24 @@ impl StageIr {
                         _ => {}
                     }
                 }
-                Op::ResourceInfo { mip, .. } => mark(mip),
+                Op::SampleGraphics {
+                    coordinates,
+                    dimension,
+                    comparison,
+                    lod,
+                    ..
+                } => {
+                    for coordinate in &coordinates[..usize::from(dimension.coordinate_count())] {
+                        mark(*coordinate);
+                    }
+                    if let Some(comparison) = comparison {
+                        mark(comparison);
+                    }
+                    if let Some(lod) = lod {
+                        mark(lod);
+                    }
+                }
+                Op::ResourceInfo { mip, .. } | Op::ResourceInfoGraphics { mip, .. } => mark(mip),
             }
         }
         live
@@ -295,7 +336,7 @@ pub fn compile_graphics(
         .fold(0u8, |mask, (index, export)| {
             mask | u8::from(export.is_some()) << index
         });
-    if color_mask & 1 == 0 {
+    if color_mask & 1 == 0 && pixel.depth.is_none() && pixel.null_export.is_none() {
         return Err(CompileError::GraphicsLink {
             reason: "pixel stage requires an MRT0 export",
         });
@@ -311,8 +352,9 @@ pub fn compile_graphics(
         .flatten()
         .chain(&pixel.depth)
         .map(|export| export.offset)
+        .chain(pixel.null_export)
         .max()
-        .expect("contiguous color export");
+        .expect("pixel export");
     for export in pixel.colors[..color_count]
         .iter()
         .flatten()
@@ -342,30 +384,15 @@ pub fn compile_graphics(
     }
     let interpolates = interpolated_attributes != 0;
 
-    let mut graphics_texture_mask = 0u8;
-    let mut sample_sampler_mask = 0u8;
-    let mut gather_sampler_mask = 0u8;
-    for (_, op) in &pixel.values {
-        match *op {
-            Op::Sample2d {
-                texture_index,
-                sampler_index,
-                kind,
-                ..
-            } => {
-                graphics_texture_mask |= 1 << texture_index;
-                if matches!(kind, SampleKind::Gather(_)) {
-                    gather_sampler_mask |= 1 << sampler_index;
-                } else {
-                    sample_sampler_mask |= 1 << sampler_index;
-                }
-            }
-            Op::ResourceInfo { texture_index, .. } => graphics_texture_mask |= 1 << texture_index,
-            _ => {}
-        }
-    }
-    let graphics_sampler_mask = sample_sampler_mask | gather_sampler_mask;
-    let graphics_uses_lod_bias = sample_sampler_mask != 0;
+    let fragment_bindings = sample_bindings(&pixel)?;
+    let vertex_bindings = sample_bindings(&vertex)?;
+    let graphics_texture_mask = fragment_bindings.texture_mask();
+    let graphics_sampler_mask = fragment_bindings.sampler_mask();
+    let graphics_uses_lod_bias = fragment_bindings.uses_lod_bias();
+    let graphics_vertex_texture_mask = vertex_bindings.texture_mask();
+    let graphics_vertex_sampler_mask = vertex_bindings.sampler_mask();
+    let graphics_vertex_uses_lod_bias = vertex_bindings.uses_lod_bias();
+
     let mut graphics_uses_instance_attributes = false;
     let mut uses_instance_id = false;
     for (_, op) in &vertex.values {
@@ -384,7 +411,7 @@ pub fn compile_graphics(
 
     let mut ir = String::from("vertex:\n");
     let mut msl = String::from("#include <metal_stdlib>\nusing namespace metal;\n\n");
-    if graphics_sampler_mask != 0 {
+    if graphics_sampler_mask != 0 || graphics_vertex_sampler_mask != 0 {
         msl.push_str("static inline bool xenora_graphics_finite(float value) {\n    return (as_type<uint>(value) & 0x7f800000u) != 0x7f800000u;\n}\n\n");
     }
     let packed_f16 = uses_packed_f16(&vertex) || uses_packed_f16(&pixel);
@@ -467,6 +494,10 @@ pub fn compile_graphics(
             );
         }
     }
+    let vertex_params = binding_parameters(&vertex_bindings, 7, 8);
+    for param in vertex_params {
+        let _ = write!(msl, ",\n    {param}");
+    }
     msl.push_str(") {\n");
     emit_values(&vertex, &mut ir, &mut msl);
     msl.push_str("    VertexOutput output;\n");
@@ -478,42 +509,25 @@ pub fn compile_graphics(
             emit_export(parameter, &target, &field, &mut ir, &mut msl);
         }
     }
-    msl.push_str("    return output;\n}\n\nstruct PixelOutput {\n");
+    let has_pixel_output = color_count != 0 || pixel.depth.is_some();
+    msl.push_str("    return output;\n}\n\n");
+    if has_pixel_output {
+        msl.push_str("struct PixelOutput {\n");
+    }
     for index in 0..color_count {
         let _ = writeln!(msl, "    float4 color{index} [[color({index})]];");
     }
     if pixel.depth.is_some() {
         msl.push_str("    float depth [[depth(any)]];\n");
     }
-    msl.push_str("};\n\n");
+    if has_pixel_output {
+        msl.push_str("};\n\n");
+    }
     let mut params = Vec::new();
     if interpolates {
         params.push("VertexOutput input [[stage_in]]".to_string());
     }
-    for slot in 0..4 {
-        if graphics_texture_mask & (1 << slot) != 0 {
-            params.push(format!(
-                "texture2d<float, access::sample> tex{slot} [[texture({slot})]]"
-            ));
-        }
-        if sample_sampler_mask & (1 << slot) != 0 {
-            params.push(format!("sampler samp{slot} [[sampler({slot})]]"));
-        }
-        // Gather4 is defined at the view's base mip. Keep its sampler separate
-        // from ordinary explicit-LOD sampling on the same logical slot.
-        if gather_sampler_mask & (1 << slot) != 0 {
-            params.push(format!(
-                "sampler xenora_gather_sampler{slot} [[sampler({})]]",
-                slot + 4
-            ));
-        }
-    }
-    if graphics_uses_lod_bias {
-        params.push("constant float* xenora_lod_bias [[buffer(4)]]".to_string());
-    }
-    if graphics_sampler_mask != 0 {
-        params.push("device atomic_uint* xenora_sampling_fault [[buffer(5)]]".to_string());
-    }
+    params.extend(binding_parameters(&fragment_bindings, 4, 5));
     for (slot, used) in used_constant_buffers(&pixel).iter().enumerate() {
         if *used {
             params.push(format!(
@@ -529,13 +543,20 @@ pub fn compile_graphics(
     } else {
         format!("\n    {param_str}")
     };
+    let output_type = if has_pixel_output {
+        "PixelOutput"
+    } else {
+        "void"
+    };
     let _ = writeln!(
         msl,
-        "fragment PixelOutput {PIXEL_ENTRY_POINT}({param_decl}) {{"
+        "fragment {output_type} {PIXEL_ENTRY_POINT}({param_decl}) {{"
     );
     ir.push_str("pixel:\n");
     emit_values(&pixel, &mut ir, &mut msl);
-    msl.push_str("    PixelOutput output;\n");
+    if has_pixel_output {
+        msl.push_str("    PixelOutput output;\n");
+    }
     for (index, color) in pixel.colors.iter().enumerate() {
         if let Some(color) = color {
             let target = format!("mrt{index}");
@@ -548,7 +569,10 @@ pub fn compile_graphics(
         let _ = writeln!(ir, "{:04x}: export.f32 mrtz, {depth_value}", depth.offset);
         let _ = writeln!(msl, "    output.depth = {depth_value};");
     }
-    msl.push_str("    return output;\n}\n");
+    if has_pixel_output {
+        msl.push_str("    return output;\n");
+    }
+    msl.push_str("}\n");
     let graphics_vertex_constant_buffer_bytes = vertex.constant_buffers.map(|end| end.unwrap_or(0));
     let graphics_fragment_constant_buffer_bytes =
         pixel.constant_buffers.map(|end| end.unwrap_or(0));
@@ -569,9 +593,158 @@ pub fn compile_graphics(
         graphics_uses_texture: graphics_texture_mask != 0,
         graphics_texture_mask,
         graphics_sampler_mask,
+        graphics_texture_kinds: fragment_bindings.texture_kinds,
+        graphics_vertex_texture_kinds: vertex_bindings.texture_kinds,
+        graphics_vertex_texture_mask,
+        graphics_vertex_sampler_mask,
+        graphics_comparison_sampler_mask: fragment_bindings.comparison_sampler_mask,
+        graphics_vertex_comparison_sampler_mask: vertex_bindings.comparison_sampler_mask,
+        graphics_implicit_comparison_texture_mask: fragment_bindings
+            .implicit_comparison_texture_mask,
+        graphics_vertex_uses_lod_bias,
         graphics_uses_instance_attributes,
         graphics_uses_lod_bias,
     })
+}
+
+#[derive(Default)]
+struct SampleBindings {
+    texture_kinds: [Option<GraphicsTextureKind>; 4],
+    sample_sampler_mask: u8,
+    gather_sampler_mask: u8,
+    comparison_sampler_mask: u8,
+    explicit_comparison_sampler_mask: u8,
+    implicit_comparison_texture_mask: u8,
+}
+impl SampleBindings {
+    fn texture_mask(&self) -> u8 {
+        self.texture_kinds
+            .iter()
+            .enumerate()
+            .fold(0, |mask, (slot, kind)| {
+                mask | (u8::from(kind.is_some()) << slot)
+            })
+    }
+    fn uses_lod_bias(&self) -> bool {
+        (self.sample_sampler_mask | self.explicit_comparison_sampler_mask) != 0
+    }
+    fn sampler_mask(&self) -> u8 {
+        self.sample_sampler_mask | self.gather_sampler_mask | self.comparison_sampler_mask
+    }
+}
+fn graphics_texture_kind(dim: ImageDimension, comparison: bool) -> GraphicsTextureKind {
+    use GraphicsTextureKind::*;
+    match (dim, comparison) {
+        (ImageDimension::D2, false) => Color2d,
+        (ImageDimension::D2Array, false) => Color2dArray,
+        (ImageDimension::Cube, false) => ColorCube,
+        (ImageDimension::D2, true) => Depth2d,
+        (ImageDimension::D2Array, true) => Depth2dArray,
+        (ImageDimension::Cube, true) => DepthCube,
+    }
+}
+fn sample_bindings(stage: &StageIr) -> Result<SampleBindings, CompileError> {
+    let mut bindings = SampleBindings::default();
+    for &(offset, op) in &stage.values {
+        let (slot, kind) = match op {
+            Op::Sample2d {
+                texture_index,
+                sampler_index,
+                kind,
+                ..
+            } => {
+                let mask = 1 << sampler_index;
+                if matches!(kind, SampleKind::Gather(_)) {
+                    bindings.gather_sampler_mask |= mask;
+                } else {
+                    bindings.sample_sampler_mask |= mask;
+                }
+                (texture_index, GraphicsTextureKind::Color2d)
+            }
+            Op::SampleGraphics {
+                texture_index,
+                sampler_index,
+                dimension,
+                mode,
+                ..
+            } => {
+                let mask = 1 << sampler_index;
+                if mode.comparison() {
+                    bindings.comparison_sampler_mask |= mask;
+                    if mode == GraphicsSampleMode::Compare {
+                        bindings.implicit_comparison_texture_mask |= 1 << texture_index;
+                    } else {
+                        bindings.explicit_comparison_sampler_mask |= mask;
+                    }
+                } else if mode == GraphicsSampleMode::Gather {
+                    bindings.gather_sampler_mask |= mask;
+                } else {
+                    bindings.sample_sampler_mask |= mask;
+                }
+                (
+                    texture_index,
+                    graphics_texture_kind(dimension, mode.comparison()),
+                )
+            }
+            Op::ResourceInfo { texture_index, .. } => (texture_index, GraphicsTextureKind::Color2d),
+            Op::ResourceInfoGraphics {
+                texture_index,
+                dimension,
+                ..
+            } => (texture_index, graphics_texture_kind(dimension, false)),
+            _ => continue,
+        };
+        let binding = &mut bindings.texture_kinds[usize::from(slot)];
+        if binding.is_some_and(|existing| existing != kind)
+            || (bindings.comparison_sampler_mask
+                & (bindings.sample_sampler_mask | bindings.gather_sampler_mask))
+                != 0
+        {
+            return Err(CompileError::Verify {
+                offset: offset.unwrap_or(0),
+                reason: "incompatible texture dimension or comparison sampler uses on one binding",
+            });
+        }
+        *binding = Some(kind);
+    }
+    Ok(bindings)
+}
+fn binding_parameters(bindings: &SampleBindings, bias_buffer: u8, fault_buffer: u8) -> Vec<String> {
+    let mut params = Vec::new();
+    use GraphicsTextureKind::*;
+    for (slot, kind) in bindings.texture_kinds.iter().enumerate() {
+        if let Some(kind) = kind {
+            let texture = match kind {
+                Color2d => "texture2d<float, access::sample>",
+                Color2dArray => "texture2d_array<float, access::sample>",
+                ColorCube => "texturecube<float, access::sample>",
+                Depth2d => "depth2d<float>",
+                Depth2dArray => "depth2d_array<float>",
+                DepthCube => "depthcube<float>",
+            };
+            params.push(format!("{texture} tex{slot} [[texture({slot})]]"));
+        }
+        if (bindings.sample_sampler_mask | bindings.comparison_sampler_mask) & (1 << slot) != 0 {
+            params.push(format!("sampler samp{slot} [[sampler({slot})]]"));
+        }
+        if bindings.gather_sampler_mask & (1 << slot) != 0 {
+            params.push(format!(
+                "sampler xenora_gather_sampler{slot} [[sampler({})]]",
+                slot + 4
+            ));
+        }
+    }
+    if bindings.uses_lod_bias() {
+        params.push(format!(
+            "constant float* xenora_lod_bias [[buffer({bias_buffer})]]"
+        ));
+    }
+    if bindings.sampler_mask() != 0 {
+        params.push(format!(
+            "device atomic_uint* xenora_sampling_fault [[buffer({fault_buffer})]]"
+        ));
+    }
+    params
 }
 
 /// Whether the graphics stages accept a VOP1 unary form. The half and
@@ -887,7 +1060,12 @@ fn graphics_branch_targets(
 ) -> Result<Vec<Option<usize>>, CompileError> {
     let export_start = decoded
         .iter()
-        .position(|value| matches!(value.instruction, Instruction::Export { .. }))
+        .position(|value| {
+            matches!(
+                value.instruction,
+                Instruction::Export { .. } | Instruction::ExportNull
+            )
+        })
         .unwrap_or(decoded.len());
     let mut targets = vec![None; decoded.len()];
     for (index, instruction) in decoded.iter().enumerate() {
@@ -1620,7 +1798,7 @@ fn lift(
                     }
                 }
             }
-            Instruction::WaitLoad if stage == Stage::Pixel && !exporting && sampled_since_wait => {
+            Instruction::WaitLoad if !exporting && sampled_since_wait => {
                 // MSL samples synchronously. Accept the explicit RDNA vector
                 // memory wait after a sample without adding an IR operation.
                 sampled_since_wait = false;
@@ -1681,7 +1859,14 @@ fn lift(
                 resource,
                 sampler,
                 dmask,
-            } if stage == Stage::Pixel && dst >= 2 && !exporting => {
+            } if !exporting
+                && (stage == Stage::Vertex
+                    && matches!(
+                        instruction,
+                        Instruction::ImageSampleLz { .. } | Instruction::ImageSampleL { .. }
+                    )
+                    || stage == Stage::Pixel && dst >= 2) =>
+            {
                 let texture_index = graphics_texture_slot(resource).ok_or_else(|| {
                     error("sampling outside synthetic four-slot resource or sampler binding ABI")
                 })?;
@@ -1755,6 +1940,129 @@ fn lift(
                     *register = Some(push!(Some(offset), Op::SampleChannel { sample, component }));
                 }
             }
+            Instruction::ImageSampleGraphics {
+                dst,
+                coord,
+                resource,
+                sampler,
+                dmask,
+                dimension,
+                mode,
+            } if !exporting
+                && (stage == Stage::Pixel && dst >= 2
+                    || stage == Stage::Vertex
+                        && matches!(mode, GraphicsSampleMode::Lz | GraphicsSampleMode::L)) =>
+            {
+                let texture_index = graphics_texture_slot(resource)
+                    .ok_or_else(|| error("sampling outside synthetic texture binding ABI"))?;
+                let sampler_index = graphics_sampler_slot(sampler)
+                    .ok_or_else(|| error("sampling outside synthetic sampler binding ABI"))?;
+                if texture_index != sampler_index {
+                    return Err(error(
+                        "image sampling requires matching texture and sampler slots",
+                    ));
+                }
+                let gather = mode == GraphicsSampleMode::Gather;
+                let count = dimension.coordinate_count()
+                    + u8::from(mode.comparison())
+                    + u8::from(mode.explicit_lod());
+                if coord.checked_add(count - 1).is_none()
+                    || !(1..=15).contains(&dmask)
+                    || (gather && !dmask.is_power_of_two())
+                    || mode.comparison() && dmask != 1
+                {
+                    return Err(error("invalid image sample tuple or mask"));
+                }
+                let result_count = if gather { 4 } else { dmask.count_ones() as u8 };
+                let dst_end = dst
+                    .checked_add(result_count - 1)
+                    .ok_or_else(|| error("image sample result span exceeds v255"))?;
+                let comparison = if mode.comparison() {
+                    Some(read!(coord)?)
+                } else {
+                    None
+                };
+                let base = coord + u8::from(mode.comparison());
+                let u = read!(base)?;
+                let v = read!(base + 1)?;
+                let w = if dimension == ImageDimension::D2 {
+                    u
+                } else {
+                    read!(base + 2)?
+                };
+                let lod = if mode.explicit_lod() {
+                    Some(read!(base + dimension.coordinate_count())?)
+                } else {
+                    None
+                };
+                let sample = push!(
+                    Some(offset),
+                    Op::SampleGraphics {
+                        mode,
+                        dimension,
+                        coordinates: [u, v, w],
+                        comparison,
+                        lod,
+                        component: dmask.trailing_zeros() as u8,
+                        texture_index,
+                        sampler_index
+                    }
+                );
+                sampled_since_wait = true;
+                let channels = (0..4).filter(|c| gather || dmask & (1 << c) != 0);
+                for (register, component) in registers[usize::from(dst)..=usize::from(dst_end)]
+                    .iter_mut()
+                    .zip(channels)
+                {
+                    *register = Some(push!(Some(offset), Op::SampleChannel { sample, component }));
+                }
+            }
+            Instruction::ImageGetResInfoGraphics {
+                dst,
+                coord,
+                resource,
+                dmask,
+                dimension,
+            } if stage == Stage::Pixel && dst >= 2 && !exporting => {
+                let texture_index = graphics_texture_slot(resource).ok_or_else(|| {
+                    error("resource information outside synthetic resource binding ABI")
+                })?;
+                if dmask != 0xf {
+                    return Err(error("resource-information queries require dmask:0xf"));
+                }
+                let dst_end = dst
+                    .checked_add(3)
+                    .ok_or_else(|| error("resource-information result span exceeds v255"))?;
+                let mip = read!(coord)?;
+                sampled_since_wait = true;
+                for (component, register) in registers[usize::from(dst)..=usize::from(dst_end)]
+                    .iter_mut()
+                    .enumerate()
+                {
+                    *register = Some(push!(
+                        Some(offset),
+                        Op::ResourceInfoGraphics {
+                            mip,
+                            dimension,
+                            texture_index,
+                            component: component as u8
+                        }
+                    ));
+                }
+            }
+            Instruction::GraphicsCompareX {
+                relation,
+                src0,
+                src1,
+            } if stage == Stage::Pixel && !exporting => {
+                let left = read!(src0)?;
+                let right = read!(src1)?;
+                push!(Some(offset), Op::DiscardUnless(relation, left, right));
+            }
+            Instruction::ExportNull if stage == Stage::Pixel && ir.null_export.is_none() => {
+                ir.null_export = Some(offset);
+                exporting = true;
+            }
             Instruction::ImageGetResInfo {
                 dst,
                 coord,
@@ -1790,6 +2098,9 @@ fn lift(
                 target,
                 sources: [a, b, c, d],
             } => {
+                if ir.null_export.is_some() {
+                    return Err(error("export follows null DONE export"));
+                }
                 let values = [read!(a)?, read!(b)?, read!(c)?, read!(d)?];
                 let slot = match (stage, target) {
                     (Stage::Vertex, ExportTarget::Position0) => &mut ir.position,
@@ -2098,6 +2409,106 @@ fn emit_values(stage: &StageIr, ir: &mut String, msl: &mut String) {
                 sampling_guard = Some(checks.join(" && "));
                 (description, expression)
             }
+            Op::DiscardUnless(relation, left, right) => {
+                let comparison = super::float_compare_expression(
+                    relation,
+                    &format!("as_type<uint>({left})"),
+                    &format!("as_type<uint>({right})"),
+                );
+                (
+                    format!("discard.unless.{relation:?} {left}, {right}"),
+                    comparison,
+                )
+            }
+            Op::SampleGraphics {
+                mode,
+                dimension,
+                coordinates: [u, v, w],
+                comparison,
+                lod,
+                component,
+                texture_index,
+                sampler_index,
+            } => {
+                let tex = format!("tex{texture_index}");
+                let samp = format!("samp{sampler_index}");
+                let mut checks = vec![
+                    format!("xenora_graphics_finite({u})"),
+                    format!("xenora_graphics_finite({v})"),
+                ];
+                let address = match dimension {
+                    ImageDimension::D2 => format!("float2({u}, {v})"),
+                    ImageDimension::D2Array => {
+                        checks.push(format!("xenora_graphics_finite({w}) && {w} >= 0.0f && {w} == floor({w}) && {w} < float({tex}.get_array_size())"));
+                        format!("float2({u}, {v}), uint({w})")
+                    }
+                    ImageDimension::Cube => {
+                        checks.push(format!("xenora_graphics_finite({w}) && any(float3({u}, {v}, {w}) != float3(0.0f))"));
+                        format!("float3({u}, {v}, {w})")
+                    }
+                };
+                let expression = if let Some(compare) = comparison {
+                    checks.push(format!("xenora_graphics_finite({compare})"));
+                    let level = if mode == GraphicsSampleMode::Compare {
+                        String::new()
+                    } else {
+                        let base_level =
+                            lod.map_or_else(|| "0.0f".to_string(), |value| value.to_string());
+                        let level = format!("{base_level} + xenora_lod_bias[{sampler_index}]");
+                        checks.push(format!("xenora_graphics_finite({level})"));
+                        format!(", level({level})")
+                    };
+                    format!("float4({tex}.sample_compare({samp}, {address}, {compare}{level}))")
+                } else if mode == GraphicsSampleMode::Gather {
+                    let component = ["x", "y", "z", "w"][usize::from(component)];
+                    let offset = if dimension == ImageDimension::Cube {
+                        ""
+                    } else {
+                        ", int2(0)"
+                    };
+                    format!(
+                        "{tex}.gather(xenora_gather_sampler{sampler_index}, {address}{offset}, component::{component})"
+                    )
+                } else {
+                    let level = lod.map_or_else(|| "0.0f".to_string(), |value| value.to_string());
+                    let level = format!("{level} + xenora_lod_bias[{sampler_index}]");
+                    checks.push(format!("xenora_graphics_finite({level})"));
+                    format!("{tex}.sample({samp}, {address}, level({level}))")
+                };
+                sampling_guard = Some(checks.join(" && "));
+                (
+                    format!(
+                        "{}.{}.f32 {tex}, {samp}, ({u}, {v}, {w})",
+                        mode.mnemonic(),
+                        dimension.name()
+                    ),
+                    expression,
+                )
+            }
+            Op::ResourceInfoGraphics {
+                mip,
+                dimension,
+                texture_index,
+                component,
+            } => {
+                let tex = format!("tex{texture_index}");
+                let mip = format!("as_type<uint>({mip})");
+                let value = match component {
+                    0 => format!("{tex}.get_width({mip})"),
+                    1 => format!("{tex}.get_height({mip})"),
+                    2 if dimension == ImageDimension::D2Array => format!("{tex}.get_array_size()"),
+                    2 => "1u".to_string(),
+                    3 => format!("{tex}.get_num_mip_levels()"),
+                    _ => unreachable!("resource-information component"),
+                };
+                (
+                    format!(
+                        "image_get_resinfo.{}.u32 {tex}[{component}], {mip}",
+                        dimension.name()
+                    ),
+                    format!("as_type<float>(({mip} < {tex}.get_num_mip_levels()) ? {value} : 0u)"),
+                )
+            }
             Op::ResourceInfo {
                 mip,
                 texture_index,
@@ -2126,12 +2537,14 @@ fn emit_values(stage: &StageIr, ir: &mut String, msl: &mut String) {
             let _ = write!(ir, "{offset:04x}: ");
         }
         let _ = writeln!(ir, "{value} = {operation}");
-        let ty = if matches!(op, Op::Sample2d { .. }) {
+        let ty = if matches!(op, Op::Sample2d { .. } | Op::SampleGraphics { .. }) {
             "float4"
         } else {
             "float"
         };
-        if live[index] {
+        if matches!(op, Op::DiscardUnless(..)) {
+            let _ = writeln!(msl, "    if (!({expression})) {{ discard_fragment(); }}");
+        } else if live[index] {
             if let Some(guard) = sampling_guard {
                 let _ = writeln!(
                     msl,

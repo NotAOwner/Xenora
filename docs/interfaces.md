@@ -3032,7 +3032,7 @@ are outside this interface.
 
 `compile_graphics` decodes two original gfx1030 byte streams and links
 one vertex position export, up to eight independent four-component parameter
-exports PARAM0-7, and one through four contiguous pixel color exports MRT0-3, optionally with one MRTZ depth export whose X component is written to a Depth32Float attachment.
+exports PARAM0-7, and up to four contiguous pixel color exports MRT0-3, optionally with one MRTZ depth export whose X component is written to a Depth32Float attachment. A terminal null export permits a depth-only stage.
 Buffer 0 supplies positions to
 vertex vector registers 0–3 and buffer 1 supplies colors to registers 4–7.
 The pixel stage can consume exactly the exported parameter slots attr0-7
@@ -3059,7 +3059,7 @@ compute path's packed expression builders and dot helper kernels. The graphics
 ABI also supports register and finite literal moves. Non-default selection, clamp or
 negate fields, binary32 arithmetic in the pixel stage and unsupported stage
 instructions or export combinations fail explicitly. The
-Xbox graphics ABI, hardware-specific floating-point modes, image instructions,
+Xbox graphics ABI, hardware-specific floating-point modes, unimplemented image instructions,
 more than eight varyings, MRT4-7, compressed exports, stencil/sample-mask exports,
 other export targets and non-centered/non-perspective interpolation remain
 unsupported.
@@ -3119,7 +3119,7 @@ primitive only: constant-buffer descriptors, guest command ordering and upload
 or readback rings are not yet exposed to guest code.
 
 `NativeCompute::render_translated_indexed_pass` executes one indexed draw
-through the linked shaders into one to four RGBA8 targets. Each target takes a
+through the linked shaders into zero to four RGBA8 or R32Float targets. Each target takes a
 clear value or an exact previous image, a color write mask, and its own RGB
 and alpha blend equations. An optional depth attachment uses `Depth32Float`.
 With stencil enabled the backend requires `Depth32Float_Stencil8` and reads
@@ -3131,8 +3131,7 @@ increment/decrement. Scissor coordinates are half-open and bounded by the
 target; an empty rectangle applies attachment loads and clears with no draw.
 The extended interface requires separate stage constant bindings with exactly
 the compiler's byte extents rounded up to 256-byte boundaries. It supports
-one indexed triangle-list draw per call, and callers may feed the exact
-returned attachment images into the next call.
+one indexed draw per call, with triangle-list, triangle-strip and line-list topologies. Callers may feed the exact returned attachment images into the next call.
 
 `xenora_ref::graphics::render_translated_draw` implements the independent CPU
 reference with the same attachment and scissor contract. Pixel depth exports
@@ -3146,9 +3145,9 @@ Apple M1 Max (class A, `CLAIM-TRANSLATED-ATTACHMENT-METAL`).
 
 The translated indexed draw input now also carries an absolute start instance,
 instance count, optional float4 instance stream and up to four sampled texture
-views. Metal issues `drawIndexedPrimitives` with its instance count and base
+views per stage. Metal issues `drawIndexedPrimitives` with its instance count and base
 instance and binds the compiler's instance stream only when required. Each
-view has one through eight packed RGBA8 or BC1 mips. The native adapter
+view has one through eight packed mips. RGBA8, BC1–5, BC7, R32Float and depth formats have bounded translated paths. The native adapter
 uploads the view-relative chain and binds the point/linear sampler. BC1
 palettes whose compressed native values are deterministically representable
 use the native compressed format; other palettes are decoded to canonical
@@ -3160,6 +3159,22 @@ and diagnostic fault slots. A nonfinite sampling fault rejects the native
 output before the guest's attachment commit. See the
 [translated instancing and sampling ABI](runtime/guest-graphics.md#translated-instancing-mip-sampling-and-indexed-indirect-draws)
 for the guest layout, resource states and atomic indirect batch boundary.
+
+
+The extended compiler links texture dimensionality and comparison-sampler
+requirements independently for vertex and pixel stages. It emits typed
+Metal 2D, array and cube textures, including depth comparison textures.
+Vertex sampling is explicit-level; the synthetic cube direction convention
+and limited implicit comparison-level behavior are documented in the
+[multipass guest ABI](runtime/guest-graphics.md#multipass-translated-graphics).
+A terminal pixel `V_CMPX` lowers to conditional fragment discard, and an
+`EXP NULL` stage enables depth-only fixed-function rendering. The translated
+reference evaluates these operations and the configurable raster state.
+`TranslatedSurfaceCache` retains native color and depth surfaces across
+successive synchronous renders, reusing matching retained textures as
+attachments or stage SRVs. It validates the current committed bytes before
+reuse and bounds the retained surface set. No Xbox hardware or game
+execution is established by this synthetic interface.
 
 These passes are checked on the GPU with Metal validation against expectations
 derived independently from the public semantics; synthetic fixtures only.
@@ -4801,3 +4816,66 @@ when it collects it. The Metal backend orders its submissions on a
 `MetalTimeline` and keeps a detached `MetalTimelineTicket` per submission. The guest ABI is described in
 [Guest frame pipeline](runtime/guest-frame.md). The programs are authored for
 Xenora; this interface makes no console compatibility claim.
+
+## Shell path services (`shlwapi.dll`, `kernelbase.dll` and `shell32.dll`)
+
+The synthetic guest runtime implements the documented Win32 path and command
+line surface over the synthetic `C:` drive, with no host filesystem access
+(`#2930`). The contract is the public Microsoft Learn behaviour for each
+function; nothing below is compared with Windows or Xbox.
+
+`shlwapi.dll` exports 49 ANSI and wide entries. `PathCombine`, `PathAppend` and
+`PathCanonicalize` share one textual core with `MAX_PATH` (260) limits, drive,
+UNC, rooted and extended-length prefixes, `.` and `..` element removal and the
+documented single-separator joins. `PathAddBackslash`, `PathRemoveBackslash`,
+`PathRemoveFileSpec`, `PathStripPath`, `PathRemoveExtension`,
+`PathFindFileName`, `PathFindExtension` and `PathRenameExtension` edit or answer
+addresses inside the caller's `MAX_PATH` buffer, and whole-volume roots are
+left alone. `PathIsRelative` and `PathIsRoot` answer the documented booleans.
+`PathFileExists` and `PathIsDirectory` consult the guest virtual filesystem and
+set `ERROR_FILE_NOT_FOUND`, `ERROR_PATH_NOT_FOUND` or `ERROR_INVALID_NAME` for
+the documented failures; a file answers `PathIsDirectory` as false without
+changing the last error. The `StrCmpIC`, `StrCmpNIC`, `StrStr`, `StrStrI`,
+`StrChr`, `StrChrI`, `StrPBrk`, `StrToInt`, `StrToIntEx` and `StrToInt64Ex`
+helpers follow the ASCII folding and `STIF_SUPPORT_HEX` (`0x`/`0X`) rules, with
+out-of-range digits wrapping in the documented 32-bit form. Case folding is
+ASCII-only, `PathIsDirectoryEmpty` is intentionally absent, and paths longer
+than `MAX_PATH` are refused instead of being silently truncated.
+
+`kernel32.dll` exports 15 `PathCch` entries also reachable through
+`kernelbase.dll` and `api-ms-win-core-path-l1-1-0.dll`. The combining,
+appending and canonicalizing forms return `S_OK` or `S_FALSE` and refuse a
+result longer than `PATHCCH_MAX_CCH`; without `PATHCCH_ALLOW_LONG_PATHS` they
+apply the documented `MAX_PATH` limit and answer
+`PATHCCH_E_FILENAME_TOO_LONG`, while an out-of-range capacity or a null
+argument answers `E_INVALIDARG` or `E_POINTER`. `PathCchSkipRoot` and
+`PathCchIsRoot` report the root rules, including the two-element UNC root.
+`PATHCCH_DO_NOT_NORMALIZE_SEGMENTS`, `PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH`
+and `PATHCCH_ENSURE_TRAILING_SLASH` are honoured; every other flag is accepted
+and ignored.
+
+`shell32.dll` exports six entries. `SHGetKnownFolderPath` and
+`SHGetFolderPathA/W` answer nine public known folders (`FOLDERID_Profile`,
+`FOLDERID_LocalAppData`, `FOLDERID_RoamingAppData`, `FOLDERID_Documents`,
+`FOLDERID_SavedGames`, `FOLDERID_Desktop`, `FOLDERID_ProgramData`,
+`FOLDERID_Windows` and `FOLDERID_System`) whose `KNOWNFOLDERID` values and
+`CSIDL` numbers come from the public headers. `KF_FLAG_CREATE` and
+`CSIDL_FLAG_CREATE` create the directory inside the synthetic profile with no
+host directory; an unknown identifier, a reserved token other than `0`/`-1`
+and a null output answer the documented `E_INVALIDARG` or `E_POINTER`, and the
+path is allocated with `CoTaskMemAlloc` so the guest frees it with
+`CoTaskMemFree`. `SHCreateDirectoryExA/W` builds a bounded recursive tree and
+answers `ERROR_SUCCESS`, `ERROR_ALREADY_EXISTS`, `ERROR_FILE_EXISTS` or
+`ERROR_BAD_PATHNAME`. `CommandLineToArgvW` applies the documented `2n`/`2n+1`
+backslash rules and `argv[0]` rule, returns one `LocalAlloc` block of `n`
+pointer slots followed by the UTF-16 strings, answers
+`ERROR_INVALID_PARAMETER` for a null line or count, and falls back to the CRT
+command line for an empty line.
+
+An original freestanding PE32+ x86-64 witness and a registry-level test suite
+cover the surface. The witness passed locally on the ARM64 dynamic binary
+translator and the x86-64 interpreter; it creates and queries the synthetic profile
+folders, parses command lines, exercises every `PathCch` result class and
+checks the negative unknown-folder, null-output and over-long-name cases.
+These are synthetic-drive results, not Windows or Xbox compatibility, and
+independent acceptance remains pending.

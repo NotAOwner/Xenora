@@ -109,6 +109,7 @@ mod process;
 mod registry;
 mod session_namespace;
 pub(crate) mod session_schedule;
+mod shell_paths;
 mod startup_info;
 mod static_cxx;
 mod synch;
@@ -13230,6 +13231,520 @@ pub(crate) mod handlers {
             unique,
             output,
         )
+    }
+
+    /// `PathCombineA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_combine_a(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+    ) -> Outcome<u64> {
+        super::shell_paths::shlwapi::path_combine::<u8>(context, a0, a1, a2)
+    }
+
+    /// `PathCombineW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_combine_w(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+    ) -> Outcome<u64> {
+        super::shell_paths::shlwapi::path_combine::<u16>(context, a0, a1, a2)
+    }
+
+    /// `PathAppendA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_append_a(context: &mut ServiceContext<'_>, a0: u64, a1: u64) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_append::<u8>(context, a0, a1)
+    }
+
+    /// `PathAppendW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_append_w(context: &mut ServiceContext<'_>, a0: u64, a1: u64) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_append::<u16>(context, a0, a1)
+    }
+
+    /// `PathCanonicalizeA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_canonicalize_a(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+    ) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_canonicalize::<u8>(context, a0, a1)
+    }
+
+    /// `PathCanonicalizeW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_canonicalize_w(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+    ) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_canonicalize::<u16>(context, a0, a1)
+    }
+
+    /// `PathAddBackslashA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_add_backslash_a(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::path_add_backslash::<u8>(context, a0)
+    }
+
+    /// `PathAddBackslashW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_add_backslash_w(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::path_add_backslash::<u16>(context, a0)
+    }
+
+    /// `PathRemoveBackslashA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_remove_backslash_a(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::path_remove_backslash::<u8>(context, a0)
+    }
+
+    /// `PathRemoveBackslashW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_remove_backslash_w(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::path_remove_backslash::<u16>(context, a0)
+    }
+
+    /// `PathRemoveFileSpecA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_remove_file_spec_a(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_remove_file_spec::<u8>(context, a0)
+    }
+
+    /// `PathRemoveFileSpecW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_remove_file_spec_w(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_remove_file_spec::<u16>(context, a0)
+    }
+
+    /// `PathStripPathA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_strip_path_a(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<()> {
+        super::shell_paths::shlwapi::path_strip_path::<u8>(context, a0)
+    }
+
+    /// `PathStripPathW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_strip_path_w(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<()> {
+        super::shell_paths::shlwapi::path_strip_path::<u16>(context, a0)
+    }
+
+    /// `PathRemoveExtensionA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_remove_extension_a(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<()> {
+        super::shell_paths::shlwapi::path_remove_extension::<u8>(context, a0)
+    }
+
+    /// `PathRemoveExtensionW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_remove_extension_w(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<()> {
+        super::shell_paths::shlwapi::path_remove_extension::<u16>(context, a0)
+    }
+
+    /// `PathFindFileNameA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_find_file_name_a(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::path_find_file_name::<u8>(context, a0)
+    }
+
+    /// `PathFindFileNameW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_find_file_name_w(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::path_find_file_name::<u16>(context, a0)
+    }
+
+    /// `PathFindExtensionA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_find_extension_a(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::path_find_extension::<u8>(context, a0)
+    }
+
+    /// `PathFindExtensionW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_find_extension_w(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::path_find_extension::<u16>(context, a0)
+    }
+
+    /// `PathRenameExtensionA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_rename_extension_a(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+    ) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_rename_extension::<u8>(context, a0, a1)
+    }
+
+    /// `PathRenameExtensionW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_rename_extension_w(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+    ) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_rename_extension::<u16>(context, a0, a1)
+    }
+
+    /// `PathIsRelativeA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_is_relative_a(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_is_relative::<u8>(context, a0)
+    }
+
+    /// `PathIsRelativeW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_is_relative_w(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_is_relative::<u16>(context, a0)
+    }
+
+    /// `PathIsRootA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_is_root_a(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_is_root::<u8>(context, a0)
+    }
+
+    /// `PathIsRootW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_is_root_w(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_is_root::<u16>(context, a0)
+    }
+
+    /// `PathFileExistsA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_file_exists_a(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_file_exists::<u8>(context, a0)
+    }
+
+    /// `PathFileExistsW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_file_exists_w(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_file_exists::<u16>(context, a0)
+    }
+
+    /// `PathIsDirectoryA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_is_directory_a(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_is_directory::<u8>(context, a0)
+    }
+
+    /// `PathIsDirectoryW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_is_directory_w(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_is_directory::<u16>(context, a0)
+    }
+
+    /// `StrCmpICA`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_cmp_ica(context: &mut ServiceContext<'_>, a0: u64, a1: u64) -> Outcome<i32> {
+        super::shell_paths::shlwapi::str_cmp_ic::<u8>(context, a0, a1)
+    }
+
+    /// `StrCmpICW`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_cmp_icw(context: &mut ServiceContext<'_>, a0: u64, a1: u64) -> Outcome<i32> {
+        super::shell_paths::shlwapi::str_cmp_ic::<u16>(context, a0, a1)
+    }
+
+    /// `StrCmpNICA`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_cmp_nica(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u32,
+    ) -> Outcome<i32> {
+        super::shell_paths::shlwapi::str_cmp_nic::<u8>(context, a0, a1, a2)
+    }
+
+    /// `StrCmpNICW`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_cmp_nicw(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u32,
+    ) -> Outcome<i32> {
+        super::shell_paths::shlwapi::str_cmp_nic::<u16>(context, a0, a1, a2)
+    }
+
+    /// `StrStrA`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_str_a(context: &mut ServiceContext<'_>, a0: u64, a1: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::str_str::<u8>(context, a0, a1)
+    }
+
+    /// `StrStrW`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_str_w(context: &mut ServiceContext<'_>, a0: u64, a1: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::str_str::<u16>(context, a0, a1)
+    }
+
+    /// `StrStrIA`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_str_ia(context: &mut ServiceContext<'_>, a0: u64, a1: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::str_str_i::<u8>(context, a0, a1)
+    }
+
+    /// `StrStrIW`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_str_iw(context: &mut ServiceContext<'_>, a0: u64, a1: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::str_str_i::<u16>(context, a0, a1)
+    }
+
+    /// `StrChrA`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_chr_a(context: &mut ServiceContext<'_>, a0: u64, a1: u32) -> Outcome<u64> {
+        super::shell_paths::shlwapi::str_chr::<u8>(context, a0, a1)
+    }
+
+    /// `StrChrW`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_chr_w(context: &mut ServiceContext<'_>, a0: u64, a1: u32) -> Outcome<u64> {
+        super::shell_paths::shlwapi::str_chr::<u16>(context, a0, a1)
+    }
+
+    /// `StrChrIA`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_chr_ia(context: &mut ServiceContext<'_>, a0: u64, a1: u32) -> Outcome<u64> {
+        super::shell_paths::shlwapi::str_chr_i::<u8>(context, a0, a1)
+    }
+
+    /// `StrChrIW`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_chr_iw(context: &mut ServiceContext<'_>, a0: u64, a1: u32) -> Outcome<u64> {
+        super::shell_paths::shlwapi::str_chr_i::<u16>(context, a0, a1)
+    }
+
+    /// `StrPBrkA`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_p_brk_a(context: &mut ServiceContext<'_>, a0: u64, a1: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::str_pbrk::<u8>(context, a0, a1)
+    }
+
+    /// `StrPBrkW`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_p_brk_w(context: &mut ServiceContext<'_>, a0: u64, a1: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::str_pbrk::<u16>(context, a0, a1)
+    }
+
+    /// `StrToIntA`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_to_int_a(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<i32> {
+        super::shell_paths::shlwapi::str_to_int::<u8>(context, a0)
+    }
+
+    /// `StrToIntW`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_to_int_w(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<i32> {
+        super::shell_paths::shlwapi::str_to_int::<u16>(context, a0)
+    }
+
+    /// `StrToIntExA`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_to_int_ex_a(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u32,
+        a2: u64,
+    ) -> Outcome<bool> {
+        super::shell_paths::shlwapi::str_to_int_ex::<u8>(context, a0, a1, a2)
+    }
+
+    /// `StrToIntExW`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_to_int_ex_w(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u32,
+        a2: u64,
+    ) -> Outcome<bool> {
+        super::shell_paths::shlwapi::str_to_int_ex::<u16>(context, a0, a1, a2)
+    }
+
+    /// `StrToInt64ExA`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_to_int64_ex_a(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u32,
+        a2: u64,
+    ) -> Outcome<bool> {
+        super::shell_paths::shlwapi::str_to_int64_ex::<u8>(context, a0, a1, a2)
+    }
+
+    /// `StrToInt64ExW`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_to_int64_ex_w(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u32,
+        a2: u64,
+    ) -> Outcome<bool> {
+        super::shell_paths::shlwapi::str_to_int64_ex::<u16>(context, a0, a1, a2)
+    }
+
+    /// `PathCchCombine`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_combine(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+        a3: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_combine::<u16>(context, a0, a1, a2, a3)
+    }
+
+    /// `PathCchCombineEx`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_combine_ex(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+        a3: u64,
+        a4: u32,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_combine_ex::<u16>(context, a0, a1, a2, a3, a4)
+    }
+
+    /// `PathCchAppend`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_append(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_append::<u16>(context, a0, a1, a2)
+    }
+
+    /// `PathCchAppendEx`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_append_ex(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+        a3: u32,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_append_ex::<u16>(context, a0, a1, a2, a3)
+    }
+
+    /// `PathCchCanonicalize`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_canonicalize(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_canonicalize::<u16>(context, a0, a1, a2)
+    }
+
+    /// `PathCchCanonicalizeEx`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_canonicalize_ex(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+        a3: u32,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_canonicalize_ex::<u16>(context, a0, a1, a2, a3)
+    }
+
+    /// `PathCchRemoveFileSpec`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_remove_file_spec(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_remove_file_spec::<u16>(context, a0, a1)
+    }
+
+    /// `PathCchAddBackslash`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_add_backslash(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_add_backslash::<u16>(context, a0, a1)
+    }
+
+    /// `PathCchAddBackslashEx`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_add_backslash_ex(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+        a3: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_add_backslash_ex::<u16>(context, a0, a1, a2, a3)
+    }
+
+    /// `PathCchRemoveBackslash`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_remove_backslash(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_remove_backslash::<u16>(context, a0, a1)
+    }
+
+    /// `PathCchRemoveBackslashEx`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_remove_backslash_ex(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+        a3: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_remove_backslash_ex::<u16>(context, a0, a1, a2, a3)
+    }
+
+    /// `PathCchFindExtension`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_find_extension(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_find_extension::<u16>(context, a0, a1, a2)
+    }
+
+    /// `PathCchRenameExtension`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_rename_extension(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_rename_extension::<u16>(context, a0, a1, a2)
+    }
+
+    /// `PathCchSkipRoot`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_skip_root(context: &mut ServiceContext<'_>, a0: u64, a1: u64) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_skip_root::<u16>(context, a0, a1)
+    }
+
+    /// `PathCchIsRoot`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_is_root(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<bool> {
+        super::shell_paths::pathcch::pathcch_is_root::<u16>(context, a0)
+    }
+
+    /// `SHGetKnownFolderPath`: see [`super::shell_paths`] for the shared rules.
+    pub fn sh_get_known_folder_path(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u32,
+        a2: u64,
+        a3: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::shell32::sh_get_known_folder_path(context, a0, a1, a2, a3)
+    }
+
+    /// `SHGetFolderPathA`: see [`super::shell_paths`] for the shared rules.
+    pub fn sh_get_folder_path_a(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: i32,
+        a2: u64,
+        a3: u32,
+        a4: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::shell32::sh_get_folder_path::<u8>(context, a0, a1 as u32, a2, a3, a4)
+    }
+
+    /// `SHGetFolderPathW`: see [`super::shell_paths`] for the shared rules.
+    pub fn sh_get_folder_path_w(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: i32,
+        a2: u64,
+        a3: u32,
+        a4: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::shell32::sh_get_folder_path::<u16>(context, a0, a1 as u32, a2, a3, a4)
+    }
+
+    /// `SHCreateDirectoryExA`: see [`super::shell_paths`] for the shared rules.
+    pub fn sh_create_directory_ex_a(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+    ) -> Outcome<u32> {
+        super::shell_paths::shell32::sh_create_directory_ex::<u8>(context, a0, a1, a2)
+    }
+
+    /// `SHCreateDirectoryExW`: see [`super::shell_paths`] for the shared rules.
+    pub fn sh_create_directory_ex_w(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+    ) -> Outcome<u32> {
+        super::shell_paths::shell32::sh_create_directory_ex::<u16>(context, a0, a1, a2)
+    }
+
+    /// `CommandLineToArgvW`: see [`super::shell_paths`] for the shared rules.
+    pub fn command_line_to_argv_w(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+    ) -> Outcome<u64> {
+        super::shell_paths::shell32::command_line_to_argv_w(context, a0, a1)
     }
 }
 
