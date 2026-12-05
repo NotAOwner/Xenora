@@ -220,6 +220,12 @@ fn valid_key(name: &str) -> bool {
 /// is the volume root. `None` when any component is not a name the drive
 /// accepts.
 fn resolve_bare_path(state: &ServicesState, name: &str) -> Option<String> {
+    resolve_bare_path_text(state, name)
+}
+
+/// [`resolve_bare_path`] for a path already decoded as text, which the shell
+/// path services read themselves.
+fn resolve_bare_path_text(state: &ServicesState, name: &str) -> Option<String> {
     let cwd = {
         let streams = state.crt_streams();
         // The routed services took package names before coming here. For any
@@ -334,6 +340,118 @@ fn guest_path_a(memory: &GuestMemory, address: u64) -> Result<Option<String>, Me
     Ok(read_guest_path_a(memory, address)?
         .map(|name| resolve_dots(strip_root_anchor(&name)))
         .filter(|name| valid_key(name)))
+}
+
+/// What a guest path names in the synthetic file systems, as the shell path
+/// services report existence.
+pub(super) enum GuestPathProbe {
+    /// A file, including a symlink: the link holds its own name.
+    File,
+    Directory,
+    /// The path is inside a synthetic drive and well-formed, but nothing has
+    /// that name. The code is the Win32 error to report.
+    Missing(u32),
+}
+
+/// The outcome of creating one directory tree in the synthetic file systems.
+pub(super) enum EnsureDirectory {
+    /// The final directory did not exist and this call created it.
+    Created,
+    /// The final directory already existed.
+    Existed,
+    Failed(u32),
+}
+
+/// Probes one guest path in the synthetic drives. Either slash separates, a
+/// drive prefix anchors at the volume, and dot components never name objects.
+/// No host path is consulted.
+pub(super) fn probe_guest_text(state: &ServicesState, path: &str) -> GuestPathProbe {
+    let text = path.replace('/', "\\");
+    if is_package_key(&text) {
+        let Ok(path) = overlay_mount::parsed(Some(text)) else {
+            return GuestPathProbe::Missing(INVALID_NAME);
+        };
+        let objects = state.objects.lock().expect("guest object state");
+        return match overlay_mount::attributes(&objects, &path) {
+            // FILE_ATTRIBUTE_DIRECTORY is the only attribute the package
+            // drive reports for a directory.
+            Ok((attributes, _)) if attributes & 0x10 != 0 => GuestPathProbe::Directory,
+            Ok(_) => GuestPathProbe::File,
+            Err(code) => GuestPathProbe::Missing(code),
+        };
+    }
+    let Some(key) = resolve_bare_path_text(state, &text) else {
+        return GuestPathProbe::Missing(INVALID_NAME);
+    };
+    let objects = state.objects.lock().expect("guest object state");
+    match objects.drive_entry(&key) {
+        DriveEntry::File | DriveEntry::Link => GuestPathProbe::File,
+        DriveEntry::Directory => GuestPathProbe::Directory,
+        DriveEntry::Missing { parent: true } => GuestPathProbe::Missing(FILE_NOT_FOUND),
+        DriveEntry::Missing { parent: false } => GuestPathProbe::Missing(PATH_NOT_FOUND),
+    }
+}
+
+/// Creates every missing directory of a guest path in the synthetic drives,
+/// starting at the volume root. `Created` means the final directory did not
+/// exist before the call. No host path is consulted.
+pub(super) fn ensure_guest_directory_text(state: &ServicesState, path: &str) -> EnsureDirectory {
+    let text = path.replace('/', "\\");
+    if is_package_key(&text) {
+        let Ok(parsed) = overlay_mount::parsed(Some(text)) else {
+            return EnsureDirectory::Failed(INVALID_NAME);
+        };
+        let objects = state.objects.lock().expect("guest object state");
+        if !objects.package_writable() {
+            return EnsureDirectory::Failed(ERROR_ACCESS_DENIED);
+        }
+        return match overlay_mount::ensure_directory(&objects, &parsed) {
+            Ok(true) => EnsureDirectory::Created,
+            Ok(false) => EnsureDirectory::Existed,
+            Err(code) => EnsureDirectory::Failed(code),
+        };
+    }
+    let Some(key) = resolve_bare_path_text(state, &text) else {
+        return EnsureDirectory::Failed(INVALID_NAME);
+    };
+    let mut objects = state.objects.lock().expect("guest object state");
+    match objects.drive_entry(&key) {
+        DriveEntry::Directory => return EnsureDirectory::Existed,
+        DriveEntry::File | DriveEntry::Link => return EnsureDirectory::Failed(ALREADY_EXISTS),
+        DriveEntry::Missing { .. } => {}
+    }
+    // The drive keys are relative to the volume root, so every prefix of the
+    // key is an ancestor the tree needs. A missing prefix whose parent is
+    // missing as well cannot happen here: the loop creates the ancestors
+    // first.
+    let mut prefix = String::new();
+    let mut created = false;
+    for component in key.split('\\') {
+        if !prefix.is_empty() {
+            prefix.push('\\');
+        }
+        prefix.push_str(component);
+        match objects.drive_entry(&prefix) {
+            DriveEntry::Directory => {}
+            DriveEntry::Missing { parent: true } => {
+                if !objects.drive_create_dir(&prefix) {
+                    return EnsureDirectory::Failed(ERROR_ACCESS_DENIED);
+                }
+                created = true;
+            }
+            DriveEntry::Missing { parent: false } => {
+                return EnsureDirectory::Failed(PATH_NOT_FOUND);
+            }
+            DriveEntry::File | DriveEntry::Link => {
+                return EnsureDirectory::Failed(ALREADY_EXISTS);
+            }
+        }
+    }
+    if created {
+        EnsureDirectory::Created
+    } else {
+        EnsureDirectory::Existed
+    }
 }
 
 /// Why a DirectStorage `OpenFile` guest path did not resolve to a virtual
