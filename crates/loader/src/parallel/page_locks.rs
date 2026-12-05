@@ -380,8 +380,8 @@ impl PageLockTable {
     /// every striped access. Rare by construction — nearly all locked forms
     /// Lower natively.
     pub fn all_stripes_write(&self) -> AllStripesWrite<'_> {
-        for index in 0..STRIPE_COUNT {
-            self.stripes[index].write_lock();
+        for stripe in &self.stripes {
+            stripe.write_lock();
         }
         AllStripesWrite {
             table: self,
