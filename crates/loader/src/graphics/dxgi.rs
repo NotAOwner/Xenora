@@ -253,6 +253,55 @@ impl GraphicsContext {
             .unwrap_or(handle)
     }
 
+    /// Replace the canonical pixels of a swapchain back buffer resolved
+    /// from a live DXGI surface guest address. This is the Direct2D
+    /// interop path: a sibling service rasterizes into a staging image
+    /// and flushes the exact frame here; `Present` then picks it up like
+    /// any rendered content. The write is bounded to the exact frame
+    /// extent and refuses anything but an owned back buffer in a
+    /// presentable state.
+    /// Read-only extent query for a live DXGI surface guest address,
+    /// resolving swapchain back-buffer aliases. Returns `None` for foreign
+    /// or released surfaces.
+    pub fn dxgi_surface_extent(&self, surface_address: u64) -> Option<(u32, u32)> {
+        let buffer = self.dxgi.aliases.get(&surface_address).copied()?;
+        let resource = self.resources.get(&buffer)?;
+        Some((resource.desc.width as u32, resource.desc.height))
+    }
+
+    pub fn dxgi_write_surface_frame(
+        &mut self,
+        surface_address: u64,
+        pixels: &[u8],
+    ) -> Result<(u32, u32), GraphicsError> {
+        let buffer = self
+            .dxgi
+            .aliases
+            .get(&surface_address)
+            .copied()
+            .ok_or(GraphicsError::InvalidResourceHandle)?;
+        if !self.dxgi.owned.contains_key(&buffer) {
+            return Err(GraphicsError::InvalidDescriptor);
+        }
+        let resource = self
+            .resources
+            .get_mut(&buffer)
+            .ok_or(GraphicsError::InvalidResourceHandle)?;
+        if !matches!(
+            resource.state,
+            ResourceStates::COMMON | ResourceStates::RENDER_TARGET
+        ) || resource.texture_format != Some(TextureFormat::Rgba8Unorm)
+        {
+            return Err(GraphicsError::ResourceLifetimeViolation);
+        }
+        if resource.data.len() != pixels.len() {
+            return Err(GraphicsError::InvalidDescriptor);
+        }
+        let extent = (resource.desc.width as u32, resource.desc.height);
+        resource.data.copy_from_slice(pixels);
+        Ok(extent)
+    }
+
     pub(crate) fn dxgi_validate_present(
         &self,
         queue: GraphicsHandle,
