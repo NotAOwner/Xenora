@@ -293,6 +293,30 @@ limitations = "Cooperative single-threaded callback execution only. Pool priorit
 test = "cargo test --locked -p xenora-loader --test runtime_threadpool --test guest_msvc_threadpool_work --test guest_threadpool_full"
 
 [[feature]]
+id = "guest-tls-x509-sspi"
+implementation = "implemented"
+correctness = "local-core-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-LOCAL-TLS-X509"]
+architecture = "ARM64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Explicit session-local certificate paths, SHA-256 signed messages, PE32+ Authenticode and a TLS 1.2 client/server stream adapter with P-256 ECDHE and AES-128-GCM"
+metal_mapping = "Not applicable; CPU-only runtime services"
+limitations = "Bounded DER, X.509, PKCS#7, PE and SSPI profiles. Original synthetic credentials and peers. Variable-time asymmetric arithmetic, no host trust or external sockets, network revocation, general-purpose TLS library, Windows or Xbox comparison, protected content or game execution. Independent acceptance pending."
+test = "cargo test --locked -p xenora-tls; cargo test --locked -p xenora-loader --test guest_tls_x509_sspi --test guest_crypt32 --test runtime_services"
+
+[[feature]]
+id = "guest-shell-paths"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-SHELL-PATHS"]
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Documented shlwapi.dll path string helpers, kernelbase.dll PathCch canonicalization and buffer contracts, and the shell32.dll known-folder, directory-creation and CommandLineToArgvW subset over the synthetic C: and P: drives, exercised by an original PE32+ witness on both CPU engines"
+metal_mapping = "Not applicable; guest CPU runtime services"
+limitations = "MAX_PATH semantics only for the shlwapi subset; the PathCch flags other than PATHCCH_ALLOW_LONG_PATHS, PATHCCH_DO_NOT_NORMALIZE_SEGMENTS, PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH and PATHCCH_ENSURE_TRAILING_SLASH are accepted and ignored; known folders are a fixed public table for the synthetic profile and no host directory is created. Case folding is ASCII-only, PathIsDirectoryEmpty is deliberately absent, and no Windows or Xbox comparison, real package mount or commercial-title compatibility is claimed. Independent acceptance remains pending."
+test = "cargo test --locked -p xenora-loader --test runtime_shell_paths --test guest_shell_paths"
+
+[[feature]]
 id = "xbox-execution"
 implementation = "unsupported"
 correctness = "untested"

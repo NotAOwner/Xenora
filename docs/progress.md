@@ -38,6 +38,8 @@ reproducible tests, not by estimated game compatibility percentages.
 | guest-process-ipc | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable |  | Bounded synthetic session with up to 64 concurrent scheduled processes and 1,024 lifetime child launches, one job per member, and no arbitrary executable launch, cross-session global namespace, remote pipes or Windows commit-charge accounting. Original PE32+ witness passed locally at quanta 1 and 64 under both CPU engines. Independent acceptance pending. Xbox and game execution unsupported. |
 | guest-cng-aes-pbkdf2 | arm64 macOS | implemented | local-dbt-and-interpreter-witness-passed | not-applicable |  | No CFB block padding, other CFB segment sizes, CCM, chained GCM, HMAC-MD5 PBKDF2, key import/export or algorithm pseudo-handles for these paths. PBKDF2 is bounded to 2^24 iteration-blocks per call. Padding failure status, padded-decrypt size queries and updated IV bytes are not compared with Windows. Cipher round keys and HMAC states are not wiped, and no side-channel claim is made. Independent acceptance remains pending. |
 | guest-threadpool-callbacks | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable |  | Cooperative single-threaded callback execution only. Pool priorities and thread limits are bounded metadata, callbacks do not run in parallel or preempt guest code, wait objects poll at scheduler boundaries, and no Windows scheduling, timer-console behavior, Xbox execution or commercial-title compatibility is claimed. Independent acceptance remains pending. |
+| guest-tls-x509-sspi | ARM64 macOS, synthetic PE32+ x86-64 guest | implemented | local-core-dbt-and-interpreter-witness-passed | not-applicable | A | Bounded DER, X.509, PKCS#7, PE and SSPI profiles. Original synthetic credentials and peers. Variable-time asymmetric arithmetic, no host trust or external sockets, network revocation, general-purpose TLS library, Windows or Xbox comparison, protected content or game execution. Independent acceptance pending. |
+| guest-shell-paths | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | MAX_PATH semantics only for the shlwapi subset; the PathCch flags other than PATHCCH_ALLOW_LONG_PATHS, PATHCCH_DO_NOT_NORMALIZE_SEGMENTS, PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH and PATHCCH_ENSURE_TRAILING_SLASH are accepted and ignored; known folders are a fixed public table for the synthetic profile and no host directory is created. Case folding is ASCII-only, PathIsDirectoryEmpty is deliberately absent, and no Windows or Xbox comparison, real package mount or commercial-title compatibility is claimed. Independent acceptance remains pending. |
 | xbox-execution | Xbox Series X\|S | unsupported | untested | unverified | U | Game execution, proprietary guest containers and full guest execution-mask divergence are unsupported. The console launch ABI is unknown. |
 <!-- status:features:end -->
 
@@ -386,3 +388,20 @@ evidence and independent acceptance are pending.
   priority/affinity modeling and independent validation.
 
 See the [current limitations](../README.md#current-limitations) for the outstanding items. The active research steps are: finish the remaining RDNA2 wave execution and mesh stages, translated texture sampling, broader resource binding and synchronization. Close independent claims, status, history and review findings against the current candidates, and verify the [runtime redistribution blockers](licenses.md#runtime-redistribution-review) before closing the redistribution gate (G11).
+
+## Synthetic shell path services
+
+Guest programs can now use the documented `shlwapi.dll` path string helpers and
+string comparisons, the `kernelbase.dll` `PathCch` family, and the
+`shell32.dll` known-folder, directory-creation and `CommandLineToArgvW`
+subset (#2930). Paths resolve only inside the synthetic `C:` drive; the host
+filesystem is never read or written. A registry-level suite covers the
+combining, canonicalizing, trimming, find, rename and existence helpers and
+the `MAX_PATH`/`PATHCCH_ALLOW_LONG_PATHS` contracts, and an original
+freestanding PE32+ x86-64 program parses command lines, creates and queries
+known folders, builds a directory tree, and checks the `PathCch` and `MaxPath`
+failure classes. It passed locally on the ARM64 dynamic binary translator and
+the x86-64 interpreter. See the [documented choices](interfaces.md#shell-path-services-shlwapidll-kernelbasedll-and-shell32dll);
+no Windows or Xbox comparison, host directory access, real package mount,
+`PathIsDirectoryEmpty` or commercial-title compatibility is claimed, and
+independent acceptance remains pending.

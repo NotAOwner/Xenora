@@ -42,6 +42,10 @@ pub fn resolve_api_set_canonical(module: &str) -> &'static str {
 pub fn get_api_sets_for_canonical(canonical: &str) -> &'static [&'static str] {
     match canonical {
         "kernel32.dll" => &[
+            // The core-path set carries the PathCch family; kernelbase.dll is
+            // its implementation module on real Windows, so the catalog maps
+            // those services to kernelbase as a compatibility module.
+            "api-ms-win-core-path-l1-1-0.dll",
             // The heap sets carry the heapapi.h allocation services
             // (HeapAlloc, HeapFree, GetProcessHeap and the obsolete
             // Global/Local allocation family) and forward to kernel32 in the
@@ -199,6 +203,8 @@ pub fn get_compat_modules_for_canonical(canonical: &str) -> &'static [&'static s
     match canonical {
         "ucrtbase.dll" => &["msvcrt.dll"],
         "combase.dll" => &["ole32.dll"],
+        // Explicit Xenora SSPI compatibility aliases for registered TLS entries.
+        "secur32.dll" => &["schannel.dll", "sspicli.dll"],
         // kernelbase.dll is the modern implementation module: on real Windows
         // it genuinely exports the entry points kernel32 forwards, so serving
         // it with the same implementation is exact, not an approximation.

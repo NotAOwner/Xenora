@@ -651,6 +651,7 @@ dependencies = [
  "xenora-shader",
  "xenora-streaming",
  "xenora-texture",
+ "xenora-tls",
  "xenora-xaudio2",
 ]
 
@@ -735,6 +736,15 @@ name = "xenora-texture"
 version = "0.1.0"
 dependencies = [
  "xenora-block-codec",
+]
+
+[[package]]
+name = "xenora-tls"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "hmac",
+ "sha2",
 ]
 
 [[package]]
