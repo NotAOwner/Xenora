@@ -3604,6 +3604,156 @@
       "api_set": true,
       "canonical_kind": "name",
       "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchAddBackslash",
+      "kind": "name",
+      "library": "api-ms-win-core-path-l1-1-0.dll",
+      "status": "implemented",
+      "symbol": "PathCchAddBackslash"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchAddBackslashEx",
+      "kind": "name",
+      "library": "api-ms-win-core-path-l1-1-0.dll",
+      "status": "implemented",
+      "symbol": "PathCchAddBackslashEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchAppend",
+      "kind": "name",
+      "library": "api-ms-win-core-path-l1-1-0.dll",
+      "status": "implemented",
+      "symbol": "PathCchAppend"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchAppendEx",
+      "kind": "name",
+      "library": "api-ms-win-core-path-l1-1-0.dll",
+      "status": "implemented",
+      "symbol": "PathCchAppendEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchCanonicalize",
+      "kind": "name",
+      "library": "api-ms-win-core-path-l1-1-0.dll",
+      "status": "implemented",
+      "symbol": "PathCchCanonicalize"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchCanonicalizeEx",
+      "kind": "name",
+      "library": "api-ms-win-core-path-l1-1-0.dll",
+      "status": "implemented",
+      "symbol": "PathCchCanonicalizeEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchCombine",
+      "kind": "name",
+      "library": "api-ms-win-core-path-l1-1-0.dll",
+      "status": "implemented",
+      "symbol": "PathCchCombine"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchCombineEx",
+      "kind": "name",
+      "library": "api-ms-win-core-path-l1-1-0.dll",
+      "status": "implemented",
+      "symbol": "PathCchCombineEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchFindExtension",
+      "kind": "name",
+      "library": "api-ms-win-core-path-l1-1-0.dll",
+      "status": "implemented",
+      "symbol": "PathCchFindExtension"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchIsRoot",
+      "kind": "name",
+      "library": "api-ms-win-core-path-l1-1-0.dll",
+      "status": "implemented",
+      "symbol": "PathCchIsRoot"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchRemoveBackslash",
+      "kind": "name",
+      "library": "api-ms-win-core-path-l1-1-0.dll",
+      "status": "implemented",
+      "symbol": "PathCchRemoveBackslash"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchRemoveBackslashEx",
+      "kind": "name",
+      "library": "api-ms-win-core-path-l1-1-0.dll",
+      "status": "implemented",
+      "symbol": "PathCchRemoveBackslashEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchRemoveFileSpec",
+      "kind": "name",
+      "library": "api-ms-win-core-path-l1-1-0.dll",
+      "status": "implemented",
+      "symbol": "PathCchRemoveFileSpec"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchRenameExtension",
+      "kind": "name",
+      "library": "api-ms-win-core-path-l1-1-0.dll",
+      "status": "implemented",
+      "symbol": "PathCchRenameExtension"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchSkipRoot",
+      "kind": "name",
+      "library": "api-ms-win-core-path-l1-1-0.dll",
+      "status": "implemented",
+      "symbol": "PathCchSkipRoot"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
       "canonical_symbol": "ExpandEnvironmentStringsA",
       "kind": "name",
       "library": "api-ms-win-core-processenvironment-l1-1-0.dll",
@@ -11004,6 +11154,156 @@
       "api_set": false,
       "canonical_kind": "name",
       "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchAddBackslash",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "implemented",
+      "symbol": "PathCchAddBackslash"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchAddBackslashEx",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "implemented",
+      "symbol": "PathCchAddBackslashEx"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchAppend",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "implemented",
+      "symbol": "PathCchAppend"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchAppendEx",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "implemented",
+      "symbol": "PathCchAppendEx"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchCanonicalize",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "implemented",
+      "symbol": "PathCchCanonicalize"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchCanonicalizeEx",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "implemented",
+      "symbol": "PathCchCanonicalizeEx"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchCombine",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "implemented",
+      "symbol": "PathCchCombine"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchCombineEx",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "implemented",
+      "symbol": "PathCchCombineEx"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchFindExtension",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "implemented",
+      "symbol": "PathCchFindExtension"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchIsRoot",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "implemented",
+      "symbol": "PathCchIsRoot"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchRemoveBackslash",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "implemented",
+      "symbol": "PathCchRemoveBackslash"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchRemoveBackslashEx",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "implemented",
+      "symbol": "PathCchRemoveBackslashEx"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchRemoveFileSpec",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "implemented",
+      "symbol": "PathCchRemoveFileSpec"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchRenameExtension",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "implemented",
+      "symbol": "PathCchRenameExtension"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "PathCchSkipRoot",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "implemented",
+      "symbol": "PathCchSkipRoot"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
       "canonical_symbol": "ResolveDelayLoadedAPI",
       "kind": "name",
       "library": "kernelbase.dll",
@@ -12619,6 +12919,266 @@
       "library": "ole32.dll",
       "status": "partial",
       "symbol": "StringFromGUID2"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "AcceptSecurityContext",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "AcceptSecurityContext"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "AcquireCredentialsHandleA",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "AcquireCredentialsHandleA"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "AcquireCredentialsHandleW",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "AcquireCredentialsHandleW"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "ApplyControlToken",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "ApplyControlToken"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "DecryptMessage",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "DecryptMessage"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "DeleteSecurityContext",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "DeleteSecurityContext"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "EncryptMessage",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "EncryptMessage"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "FreeContextBuffer",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "FreeContextBuffer"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "FreeCredentialsHandle",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "FreeCredentialsHandle"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "InitializeSecurityContextA",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "InitializeSecurityContextA"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "InitializeSecurityContextW",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "InitializeSecurityContextW"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "QueryContextAttributesA",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "QueryContextAttributesA"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "QueryContextAttributesW",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "QueryContextAttributesW"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "AcceptSecurityContext",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "AcceptSecurityContext"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "AcquireCredentialsHandleA",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "AcquireCredentialsHandleA"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "AcquireCredentialsHandleW",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "AcquireCredentialsHandleW"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "ApplyControlToken",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "ApplyControlToken"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "DecryptMessage",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "DecryptMessage"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "DeleteSecurityContext",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "DeleteSecurityContext"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "EncryptMessage",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "EncryptMessage"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "FreeContextBuffer",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "FreeContextBuffer"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "FreeCredentialsHandle",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "FreeCredentialsHandle"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "InitializeSecurityContextA",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "InitializeSecurityContextA"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "InitializeSecurityContextW",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "InitializeSecurityContextW"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "QueryContextAttributesA",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "QueryContextAttributesA"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "QueryContextAttributesW",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "QueryContextAttributesW"
     },
     {
       "api_set": false,
@@ -14901,6 +15461,16 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "CertFreeCertificateChain"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "CertFreeCertificateContext"
     },
     {
@@ -14911,7 +15481,47 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "CertGetCertificateChain"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CertGetNameStringA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CertGetNameStringW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "CertOpenStore"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CertVerifyCertificateChainPolicy"
     },
     {
       "data_import": false,
@@ -14997,6 +15607,26 @@
       "data_import": false,
       "family": "other",
       "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CryptVerifyDetachedMessageSignature"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CryptVerifyMessageSignature"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
       "library": "d3d12.dll",
       "source": "manual",
       "status": "partial",
@@ -15022,6 +15652,76 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "D3D12XboxCreateDevice"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "d3dcompiler_47.dll",
+      "source": "typed",
+      "status": "stub",
+      "status_explicit": true,
+      "symbol": "D3DCompile"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "d3dcompiler_47.dll",
+      "source": "typed",
+      "status": "stub",
+      "status_explicit": true,
+      "symbol": "D3DCompile2"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "d3dcompiler_47.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "D3DCreateBlob"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "d3dcompiler_47.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "D3DDisassemble"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "d3dcompiler_47.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "D3DGetBlobPart"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "d3dcompiler_47.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "D3DReflect"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "d3dcompiler_47.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "D3DStripShader"
     },
     {
       "data_import": false,
@@ -18412,6 +19112,156 @@
       "status": "implemented",
       "status_explicit": true,
       "symbol": "OutputDebugStringW"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathCchAddBackslash"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathCchAddBackslashEx"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathCchAppend"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathCchAppendEx"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathCchCanonicalize"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathCchCanonicalizeEx"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathCchCombine"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathCchCombineEx"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathCchFindExtension"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathCchIsRoot"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathCchRemoveBackslash"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathCchRemoveBackslashEx"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathCchRemoveFileSpec"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathCchRenameExtension"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathCchSkipRoot"
     },
     {
       "data_import": false,
@@ -25055,6 +25905,696 @@
     },
     {
       "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "AcceptSecurityContext"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "AcquireCredentialsHandleA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "AcquireCredentialsHandleW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ApplyControlToken"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "DecryptMessage"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "DeleteSecurityContext"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "EncryptMessage"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "FreeContextBuffer"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "FreeCredentialsHandle"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "InitializeSecurityContextA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "InitializeSecurityContextW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "QueryContextAttributesA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "QueryContextAttributesW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shell32.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "CommandLineToArgvW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shell32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "SHCreateDirectoryExA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shell32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "SHCreateDirectoryExW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shell32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "SHGetFolderPathA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shell32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "SHGetFolderPathW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shell32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "SHGetKnownFolderPath"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathAddBackslashA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathAddBackslashW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "PathAppendA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "PathAppendW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "PathCanonicalizeA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "PathCanonicalizeW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathCombineA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathCombineW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "PathFileExistsA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "PathFileExistsW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathFindExtensionA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathFindExtensionW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathFindFileNameA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathFindFileNameW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "PathIsDirectoryA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "PathIsDirectoryW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathIsRelativeA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathIsRelativeW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathIsRootA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathIsRootW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathRemoveBackslashA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathRemoveBackslashW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathRemoveExtensionA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathRemoveExtensionW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathRemoveFileSpecA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathRemoveFileSpecW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathRenameExtensionA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathRenameExtensionW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathStripPathA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "PathStripPathW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "StrChrA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "StrChrIA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "StrChrIW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "StrChrW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "StrCmpICA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "StrCmpICW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "StrCmpNICA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "StrCmpNICW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "StrPBrkA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "StrPBrkW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "StrStrA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "StrStrIA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "StrStrIW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "StrStrW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "StrToInt64ExA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "StrToInt64ExW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "StrToIntA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "StrToIntExA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "StrToIntExW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "shlwapi.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "StrToIntW"
+    },
+    {
+      "data_import": false,
       "family": "c-runtime",
       "kind": "name",
       "library": "ucrtbase.dll",
@@ -29587,6 +31127,146 @@
       "data_import": false,
       "family": "other",
       "kind": "name",
+      "library": "winmm.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "auxGetNumDevs"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "winmm.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "joyGetPosEx"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "winmm.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "midiInGetNumDevs"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "winmm.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "midiOutGetNumDevs"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "winmm.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "timeBeginPeriod"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "winmm.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "timeEndPeriod"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "winmm.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "timeGetDevCaps"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "winmm.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "timeGetSystemTime"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "winmm.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "timeGetTime"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "winmm.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "timeKillEvent"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "winmm.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "timeSetEvent"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "winmm.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "waveInGetNumDevs"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "winmm.dll",
+      "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "waveOutGetNumDevs"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "wintrust.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "WinVerifyTrust"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
       "library": "wintypes.dll",
       "source": "typed",
       "status": "partial",
@@ -31377,6 +33057,456 @@
       "data_import": false,
       "family": "xenora-fixture",
       "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "BlobAddRef"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "BlobGetBufferPointer"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "BlobGetBufferSize"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "BlobQueryInterface"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "BlobRelease"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "BufferGetDesc"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "BufferGetVariableByIndex"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "BufferGetVariableByName"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ReflectionAddRef"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ReflectionGetBitwiseInstructionCount"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ReflectionGetConstantBufferByIndex"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ReflectionGetConstantBufferByName"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ReflectionGetConversionInstructionCount"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ReflectionGetDesc"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ReflectionGetGSInputPrimitive"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ReflectionGetInputParameterDesc"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ReflectionGetMinFeatureLevel"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ReflectionGetMovInstructionCount"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ReflectionGetMovcInstructionCount"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ReflectionGetNumInterfaceSlots"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ReflectionGetOutputParameterDesc"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ReflectionGetPatchConstantParameterDesc"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ReflectionGetRequiresFlags"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ReflectionGetResourceBindingDesc"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ReflectionGetResourceBindingDescByName"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ReflectionGetThreadGroupSize"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ReflectionGetVariableByName"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ReflectionIsSampleFrequencyShader"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ReflectionQueryInterface"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ReflectionRelease"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "TypeGetBaseClass"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "TypeGetDesc"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "TypeGetInterfaceByIndex"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "TypeGetMemberTypeByIndex"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "TypeGetMemberTypeByName"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "TypeGetMemberTypeName"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "TypeGetNumInterfaces"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "TypeGetSubType"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "TypeImplementsInterface"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "TypeIsEqual"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "TypeIsOfType"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "VariableGetBuffer"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "VariableGetDesc"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "VariableGetInterfaceSlot"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3dcompiler_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "VariableGetType"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
       "library": "xenora_dstorage_internal.dll",
       "source": "manual",
       "status": "partial",
@@ -32712,6 +34842,16 @@
       "status": "implemented",
       "status_explicit": true,
       "symbol": "WriteFixtureSave"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_fixture.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "XenoraAttachTlsPrivateKey"
     },
     {
       "data_import": false,
@@ -40855,21 +42995,21 @@
     }
   ],
   "summary": {
-    "aliases": 1306,
-    "api_set_aliases": 1081,
-    "canonical_services": 2760,
+    "aliases": 1362,
+    "api_set_aliases": 1096,
+    "canonical_services": 2918,
     "data_import_services": 24,
     "duplicate_registrations": 0,
-    "implemented": 468,
+    "implemented": 526,
     "implicit_status_services": 19,
-    "libraries": 77,
-    "manual_services": 1513,
+    "libraries": 84,
+    "manual_services": 1558,
     "ordinal_aliases": 36,
-    "partial": 2211,
+    "partial": 2309,
     "structural_consistency_findings": 6,
-    "stub": 81,
-    "typed_registry_entries": 1247,
-    "typed_services": 1247,
+    "stub": 83,
+    "typed_registry_entries": 1360,
+    "typed_services": 1360,
     "wanted_imports": null,
     "wanted_missing": null
   },

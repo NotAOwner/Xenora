@@ -582,6 +582,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "xenora-dxbc"
+version = "0.1.0"
+dependencies = [
+ "md-5",
+ "xenora-metal",
+ "xenora-texture",
+]
+
+[[package]]
 name = "xenora-ffi"
 version = "0.1.0"
 dependencies = [
@@ -638,6 +647,7 @@ dependencies = [
  "sha1",
  "sha2",
  "xenora-audio",
+ "xenora-dxbc",
  "xenora-frame",
  "xenora-gameinput",
  "xenora-imaging",
@@ -651,6 +661,7 @@ dependencies = [
  "xenora-shader",
  "xenora-streaming",
  "xenora-texture",
+ "xenora-tls",
  "xenora-xaudio2",
 ]
 
@@ -735,6 +746,15 @@ name = "xenora-texture"
 version = "0.1.0"
 dependencies = [
  "xenora-block-codec",
+]
+
+[[package]]
+name = "xenora-tls"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "hmac",
+ "sha2",
 ]
 
 [[package]]
