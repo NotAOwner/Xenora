@@ -48,6 +48,7 @@ mod cxx;
 mod cxx_abi;
 mod d3d12_xs_fixture;
 mod d3d_root_blob;
+mod d3dcompiler;
 mod datetime;
 mod dbghelp;
 mod delayload;
@@ -123,6 +124,7 @@ mod user32;
 pub mod wasapi;
 mod wincodec;
 mod winhttp;
+mod winmm;
 mod winrt;
 mod winrt_activation;
 mod winsock;
@@ -149,6 +151,7 @@ pub use files::overlay_mount::{
     PackageDriveError,
 };
 pub use startup_info::{ProcessStartupInfo, StartupInfoError};
+pub use winmm::JoystickState;
 pub use xinput::{XInputBatteryChargeState, XInputBatteryState, XInputControllerState};
 
 use crate::cpu::ExitReason;
@@ -664,6 +667,7 @@ pub struct ServicesState {
     /// Process-local Media Foundation startup accounting and COM identities.
     mf_startup_count: Mutex<u32>,
     mf_readwrite: mfreadwrite::Shared,
+    d3dcompiler: d3dcompiler::Shared,
     pub(crate) com_ext: Mutex<com_ext::ComExt>,
     dbghelp: Mutex<dbghelp::DebugHelpState>,
     pub(crate) oleauto: Mutex<oleauto::OleAuto>,
@@ -806,6 +810,7 @@ pub struct ServicesState {
     shares_object_table: bool,
     crt_startup: Mutex<crt_startup::CrtStartup>,
     winhttp: Mutex<winhttp::WinHttpHandles>,
+    winmm: Mutex<winmm::WinmmState>,
     xinput: Mutex<xinput::Slots>,
     pub(crate) xusers: Mutex<xuser::XUsers>,
     pub(crate) xgamesaves: Mutex<xgamesave::XGameSaves>,
@@ -1019,6 +1024,7 @@ impl ServicesState {
             com_fixture: Mutex::default(),
             mf_startup_count: Mutex::default(),
             mf_readwrite: Arc::default(),
+            d3dcompiler: Arc::default(),
             dbghelp: Mutex::default(),
             com_ext: Mutex::default(),
             oleauto: Mutex::default(),
@@ -1046,6 +1052,7 @@ impl ServicesState {
             shares_object_table: false,
             crt_startup: Mutex::default(),
             winhttp: Mutex::default(),
+            winmm: Mutex::default(),
             xinput: Mutex::default(),
             xusers: Mutex::default(),
             xgamesaves: Mutex::default(),
@@ -1807,6 +1814,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     gameinput_v0::register(registry, &state);
     d3d12_xs_fixture::register(registry, &state);
     d3d_root_blob::register(registry);
+    d3dcompiler::register(registry, &state);
     xg_linear_computer::register(registry);
     bvh_fixture_bridge::register(registry);
     if registry
@@ -2357,6 +2365,10 @@ pub(crate) mod handlers {
         crypt_verify_detached_message_signature, crypt_verify_message_signature,
         xenora_attach_tls_private_key,
     };
+    pub(crate) use super::d3dcompiler::{
+        d3d_compile, d3d_compile2, d3d_create_blob, d3d_disassemble, d3d_get_blob_part,
+        d3d_reflect, d3d_strip_shader,
+    };
     pub(crate) use super::media_foundation::{mf_get_system_time, mf_shutdown, mf_startup};
     pub(crate) use super::mfreadwrite::{
         mf_create_aligned_memory_buffer, mf_create_file, mf_create_memory_buffer, mf_create_sample,
@@ -2382,6 +2394,12 @@ pub(crate) mod handlers {
     pub(crate) use super::wintrust::win_verify_trust;
 
     pub(crate) use super::delayload::{resolve_delay_loaded_api, resolve_delay_loads_from_dll};
+
+    pub(crate) use super::winmm::{
+        aux_get_num_devs, joy_get_pos_ex, midi_in_get_num_devs, midi_out_get_num_devs,
+        time_begin_period, time_end_period, time_get_dev_caps, time_get_system_time, time_get_time,
+        time_kill_event, time_set_event, wave_in_get_num_devs, wave_out_get_num_devs,
+    };
 
     pub(crate) use super::modules::{
         disable_thread_library_calls, get_module_file_name_a, get_module_file_name_w,

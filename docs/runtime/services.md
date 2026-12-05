@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1371 |
+| Services with a declared ABI | 1391 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1356 |
-| Unique handler implementations | 1279 |
-| Implemented | 349 |
-| Partial | 1016 |
-| Stub | 6 |
-| Conformance-tested through guest dispatch | 1371 |
+| Generated adapters | 1376 |
+| Unique handler implementations | 1299 |
+| Implemented | 357 |
+| Partial | 1026 |
+| Stub | 8 |
+| Conformance-tested through guest dispatch | 1391 |
 | API-set aliases (not services) | 1125 |
 | Independently accepted | 0 |
 
@@ -1359,6 +1359,26 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `shell32.dll!SHCreateDirectoryExA` | `(arg0: ptr, arg1: ptr, arg2: ptr) -> u32` | partial | ERROR_BAD_PATHNAME for a null or over-long path, ERROR_FILE_EXISTS for an existing file at the name, ERROR_ALREADY_EXISTS when the directory was already there, and the drive error for a path outside the synthetic drives or a read-only package drive |
 | `shell32.dll!SHCreateDirectoryExW` | `(arg0: ptr, arg1: ptr, arg2: ptr) -> u32` | partial | ERROR_BAD_PATHNAME for a null or over-long path, ERROR_FILE_EXISTS for an existing file at the name, ERROR_ALREADY_EXISTS when the directory was already there, and the drive error for a path outside the synthetic drives or a read-only package drive |
 | `shell32.dll!CommandLineToArgvW` | `(arg0: ptr, arg1: ptr) -> ptr` | implemented | NULL with ERROR_INVALID_PARAMETER for a null command line or argument-count pointer, and ERROR_NOT_ENOUGH_MEMORY when the single process-heap block cannot be allocated; the block is freed with LocalFree |
+| `d3dcompiler_47.dll!D3DCreateBlob` | `(size: u64, out: ptr) -> u32` | partial | E_POINTER or E_OUTOFMEMORY for invalid result or oversized allocation |
+| `d3dcompiler_47.dll!D3DReflect` | `(src: ptr, size: u64, iid: ptr, out: ptr) -> u32` | partial | HRESULT for malformed bytecode, unsupported interface or invalid pointers |
+| `d3dcompiler_47.dll!D3DGetBlobPart` | `(src: ptr, size: u64, part: u32, flags: u32, out: ptr) -> u32` | partial | E_INVALIDARG for unavailable or unsupported public parts, E_POINTER for invalid pointers |
+| `d3dcompiler_47.dll!D3DStripShader` | `(src: ptr, size: u64, flags: u32, out: ptr) -> u32` | partial | E_INVALIDARG for malformed bytecode or unknown flags, E_NOTIMPL for test-blob classification of unknown parts, E_POINTER for invalid pointers |
+| `d3dcompiler_47.dll!D3DDisassemble` | `(src: ptr, size: u64, flags: u32, comments: ptr, out: ptr) -> u32` | partial | HRESULT for malformed bytecode, unsupported flags or invalid pointers |
+| `d3dcompiler_47.dll!D3DCompile` | `(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, code: ptr, errors: ptr) -> u32` | stub | E_NOTIMPL with an optional error blob for unsupported HLSL compilation |
+| `d3dcompiler_47.dll!D3DCompile2` | `(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, secondary_flags: u32, secondary: ptr, secondary_size: u64, code: ptr, errors: ptr) -> u32` | stub | E_NOTIMPL with an optional error blob for unsupported HLSL compilation |
+| `winmm.dll!timeGetTime` | `() -> u32` | implemented | never: the injected clock always answers |
+| `winmm.dll!timeGetSystemTime` | `(time: ptr, size: u32) -> u32` | implemented | TIMERR_STRUCT (129) when size is smaller than sizeof(MMTIME) (deliberately stricter than Windows and Wine, which return 0 for any size); guest fault on a time it cannot write |
+| `winmm.dll!timeGetDevCaps` | `(caps: ptr, size: u32) -> u32` | partial | TIMERR_NOCANDO (97) for a null caps or a size smaller than sizeof(TIMECAPS); guest fault on a caps it cannot write |
+| `winmm.dll!timeBeginPeriod` | `(period: u32) -> u32` | partial | TIMERR_NOCANDO (97) outside the 1-to-65535 millisecond period range |
+| `winmm.dll!timeEndPeriod` | `(period: u32) -> u32` | partial | TIMERR_NOCANDO (97) outside the period range or without a matching timeBeginPeriod (stricter than Windows, which documents only the range check) |
+| `winmm.dll!timeSetEvent` | `(delay: u32, resolution: u32, procedure: ptr, user: ptr, flags: u32) -> u32` | partial | 0 when the delay is outside 1-to-65535 milliseconds, the timer table is full, or an event-object or unknown flag is requested; an invalid callback is accepted and faults the guest when it fires |
+| `winmm.dll!timeKillEvent` | `(id: u32) -> u32` | implemented | MMSYSERR_INVALPARAM (11) for an identifier no live timer holds |
+| `winmm.dll!joyGetPosEx` | `(id: u32, info: ptr) -> u32` | partial | MMSYSERR_INVALPARAM (11) for a null info, a dwSize smaller than 52 or zero dwFlags, JOYERR_PARMS (165) outside the four modeled slots; JOYERR_UNPLUGGED (167) without a host snapshot; guest fault on an info it cannot write; the caller's dwFlags is preserved and unsupported members are zero |
+| `winmm.dll!waveOutGetNumDevs` | `() -> u32` | implemented | never: no waveform-audio output device class is modelled |
+| `winmm.dll!waveInGetNumDevs` | `() -> u32` | implemented | never: no waveform-audio input device class is modelled |
+| `winmm.dll!midiOutGetNumDevs` | `() -> u32` | implemented | never: no MIDI output device class is modelled |
+| `winmm.dll!midiInGetNumDevs` | `() -> u32` | implemented | never: no MIDI input device class is modelled |
+| `winmm.dll!auxGetNumDevs` | `() -> u32` | implemented | never: no auxiliary audio device class is modelled |
 | `ntdll.dll!NtQueryInformationProcess` | `(process: handle, class: u32, output: ptr, length: u32, returned: ptr) -> u32` | partial | STATUS_INVALID_HANDLE, STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; bounded current guest classes 0,7,20,26,27,29,36 |
 | `ntdll.dll!NtSetInformationProcess` | `(process: handle, class: u32, input: ptr, length: u32) -> u32` | partial | STATUS_INVALID_HANDLE, STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; class 29 is guest-local metadata |
 | `ntdll.dll!NtQueryInformationThread` | `(thread: handle, class: u32, output: ptr, length: u32, returned: ptr) -> u32` | partial | STATUS_INVALID_HANDLE, STATUS_ACCESS_DENIED, STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; classes 0 and 9 for local threads |

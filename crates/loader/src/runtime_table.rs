@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1371] = [
+pub static SERVICES: [ServiceMetadata; 1391] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -14775,6 +14775,226 @@ pub static SERVICES: [ServiceMetadata; 1371] = [
         tests: &["runtime_shell_paths::command_line_to_argv_w_follows_the_backslash_rules", "runtime_shell_paths::command_line_to_argv_w_rejects_null_arguments", "guest_shell_paths::guest_program_exercises_the_shell_path_surface"],
     },
     ServiceMetadata {
+        library: "d3dcompiler_47.dll",
+        symbol: "D3DCreateBlob",
+        parameters: &[Parameter { name: "size", kind: "u64" }, Parameter { name: "out", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_POINTER or E_OUTOFMEMORY for invalid result or oversized allocation",
+        reference: "d3dcompiler.h D3DCreateBlob",
+        tests: &["guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "d3dcompiler_47.dll",
+        symbol: "D3DReflect",
+        parameters: &[Parameter { name: "src", kind: "ptr" }, Parameter { name: "size", kind: "u64" }, Parameter { name: "iid", kind: "ptr" }, Parameter { name: "out", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HRESULT for malformed bytecode, unsupported interface or invalid pointers",
+        reference: "d3dcompiler.h D3DReflect",
+        tests: &["guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "d3dcompiler_47.dll",
+        symbol: "D3DGetBlobPart",
+        parameters: &[Parameter { name: "src", kind: "ptr" }, Parameter { name: "size", kind: "u64" }, Parameter { name: "part", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "out", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for unavailable or unsupported public parts, E_POINTER for invalid pointers",
+        reference: "d3dcompiler.h D3DGetBlobPart",
+        tests: &["guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "d3dcompiler_47.dll",
+        symbol: "D3DStripShader",
+        parameters: &[Parameter { name: "src", kind: "ptr" }, Parameter { name: "size", kind: "u64" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "out", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for malformed bytecode or unknown flags, E_NOTIMPL for test-blob classification of unknown parts, E_POINTER for invalid pointers",
+        reference: "d3dcompiler.h D3DStripShader",
+        tests: &["guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "d3dcompiler_47.dll",
+        symbol: "D3DDisassemble",
+        parameters: &[Parameter { name: "src", kind: "ptr" }, Parameter { name: "size", kind: "u64" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "comments", kind: "ptr" }, Parameter { name: "out", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HRESULT for malformed bytecode, unsupported flags or invalid pointers",
+        reference: "d3dcompiler.h D3DDisassemble",
+        tests: &["guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "d3dcompiler_47.dll",
+        symbol: "D3DCompile",
+        parameters: &[Parameter { name: "src", kind: "ptr" }, Parameter { name: "size", kind: "u64" }, Parameter { name: "source_name", kind: "ptr" }, Parameter { name: "defines", kind: "ptr" }, Parameter { name: "include", kind: "ptr" }, Parameter { name: "entry", kind: "ptr" }, Parameter { name: "target", kind: "ptr" }, Parameter { name: "flags1", kind: "u32" }, Parameter { name: "flags2", kind: "u32" }, Parameter { name: "code", kind: "ptr" }, Parameter { name: "errors", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Stub,
+        aliases: &[],
+        failure: "E_NOTIMPL with an optional error blob for unsupported HLSL compilation",
+        reference: "d3dcompiler.h D3DCompile",
+        tests: &["guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "d3dcompiler_47.dll",
+        symbol: "D3DCompile2",
+        parameters: &[Parameter { name: "src", kind: "ptr" }, Parameter { name: "size", kind: "u64" }, Parameter { name: "source_name", kind: "ptr" }, Parameter { name: "defines", kind: "ptr" }, Parameter { name: "include", kind: "ptr" }, Parameter { name: "entry", kind: "ptr" }, Parameter { name: "target", kind: "ptr" }, Parameter { name: "flags1", kind: "u32" }, Parameter { name: "flags2", kind: "u32" }, Parameter { name: "secondary_flags", kind: "u32" }, Parameter { name: "secondary", kind: "ptr" }, Parameter { name: "secondary_size", kind: "u64" }, Parameter { name: "code", kind: "ptr" }, Parameter { name: "errors", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Stub,
+        aliases: &[],
+        failure: "E_NOTIMPL with an optional error blob for unsupported HLSL compilation",
+        reference: "d3dcompiler.h D3DCompile2",
+        tests: &["guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "timeGetTime",
+        parameters: &[],
+        result: "u32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "never: the injected clock always answers",
+        reference: "timeapi.h timeGetTime",
+        tests: &["winmm::clock_milliseconds_follow_the_injected_clock"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "timeGetSystemTime",
+        parameters: &[Parameter { name: "time", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "TIMERR_STRUCT (129) when size is smaller than sizeof(MMTIME) (deliberately stricter than Windows and Wine, which return 0 for any size); guest fault on a time it cannot write",
+        reference: "timeapi.h timeGetSystemTime, MMTIME",
+        tests: &["winmm::system_time_and_device_caps_use_the_documented_layout"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "timeGetDevCaps",
+        parameters: &[Parameter { name: "caps", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "TIMERR_NOCANDO (97) for a null caps or a size smaller than sizeof(TIMECAPS); guest fault on a caps it cannot write",
+        reference: "timeapi.h timeGetDevCaps, TIMECAPS",
+        tests: &["winmm::system_time_and_device_caps_use_the_documented_layout"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "timeBeginPeriod",
+        parameters: &[Parameter { name: "period", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "TIMERR_NOCANDO (97) outside the 1-to-65535 millisecond period range",
+        reference: "timeapi.h timeBeginPeriod",
+        tests: &["winmm::period_services_are_balanced_and_bounded"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "timeEndPeriod",
+        parameters: &[Parameter { name: "period", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "TIMERR_NOCANDO (97) outside the period range or without a matching timeBeginPeriod (stricter than Windows, which documents only the range check)",
+        reference: "timeapi.h timeEndPeriod",
+        tests: &["winmm::period_services_are_balanced_and_bounded"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "timeSetEvent",
+        parameters: &[Parameter { name: "delay", kind: "u32" }, Parameter { name: "resolution", kind: "u32" }, Parameter { name: "procedure", kind: "ptr" }, Parameter { name: "user", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 when the delay is outside 1-to-65535 milliseconds, the timer table is full, or an event-object or unknown flag is requested; an invalid callback is accepted and faults the guest when it fires",
+        reference: "timeapi.h timeSetEvent, TimeProc",
+        tests: &["winmm::multimedia_timer_calls_the_guest_callback_on_the_clock"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "timeKillEvent",
+        parameters: &[Parameter { name: "id", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "MMSYSERR_INVALPARAM (11) for an identifier no live timer holds",
+        reference: "timeapi.h timeKillEvent",
+        tests: &["winmm::multimedia_timer_calls_the_guest_callback_on_the_clock"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "joyGetPosEx",
+        parameters: &[Parameter { name: "id", kind: "u32" }, Parameter { name: "info", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_INVALPARAM (11) for a null info, a dwSize smaller than 52 or zero dwFlags, JOYERR_PARMS (165) outside the four modeled slots; JOYERR_UNPLUGGED (167) without a host snapshot; guest fault on an info it cannot write; the caller's dwFlags is preserved and unsupported members are zero",
+        reference: "joystickapi.h joyGetPosEx, JOYINFOEX",
+        tests: &["winmm::joystick_snapshots_round_trip_through_the_documented_structures"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutGetNumDevs",
+        parameters: &[],
+        result: "u32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "never: no waveform-audio output device class is modelled",
+        reference: "mmeapi.h waveOutGetNumDevs",
+        tests: &["winmm::wave_counts_report_no_devices"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveInGetNumDevs",
+        parameters: &[],
+        result: "u32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "never: no waveform-audio input device class is modelled",
+        reference: "mmeapi.h waveInGetNumDevs",
+        tests: &["winmm::wave_counts_report_no_devices"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "midiOutGetNumDevs",
+        parameters: &[],
+        result: "u32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "never: no MIDI output device class is modelled",
+        reference: "mmeapi.h midiOutGetNumDevs",
+        tests: &["winmm::wave_counts_report_no_devices"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "midiInGetNumDevs",
+        parameters: &[],
+        result: "u32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "never: no MIDI input device class is modelled",
+        reference: "mmeapi.h midiInGetNumDevs",
+        tests: &["winmm::wave_counts_report_no_devices"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "auxGetNumDevs",
+        parameters: &[],
+        result: "u32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "never: no auxiliary audio device class is modelled",
+        reference: "mmeapi.h auxGetNumDevs",
+        tests: &["winmm::wave_counts_report_no_devices"],
+    },
+    ServiceMetadata {
         library: "ntdll.dll",
         symbol: "NtQueryInformationProcess",
         parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "class", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "u32" }, Parameter { name: "returned", kind: "ptr" }],
@@ -27417,6 +27637,199 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a1 = call.u64(1)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: u64 = handlers::command_line_to_argv_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3dcompiler_47.dll", "D3DCreateBlob", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::d3d_create_blob(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3dcompiler_47.dll", "D3DReflect", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::d3d_reflect(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3dcompiler_47.dll", "D3DGetBlobPart", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::d3d_get_blob_part(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3dcompiler_47.dll", "D3DStripShader", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::d3d_strip_shader(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3dcompiler_47.dll", "D3DDisassemble", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::d3d_disassemble(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3dcompiler_47.dll", "D3DCompile", ServiceStatus::Stub, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u32(7)?;
+        let a8 = call.u32(8)?;
+        let a9 = call.u64(9)?;
+        let a10 = call.u64(10)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::d3d_compile(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3dcompiler_47.dll", "D3DCompile2", ServiceStatus::Stub, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u32(7)?;
+        let a8 = call.u32(8)?;
+        let a9 = call.u32(9)?;
+        let a10 = call.u64(10)?;
+        let a11 = call.u64(11)?;
+        let a12 = call.u64(12)?;
+        let a13 = call.u64(13)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::d3d_compile2(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "timeGetTime", ServiceStatus::Implemented, move |_args, teb, memory, scratch| {
+        handlers::time_get_time(&s, memory, teb, scratch)
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "timeGetSystemTime", ServiceStatus::Implemented, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::time_get_system_time(&s, memory, teb, scratch, a0, a1)
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "timeGetDevCaps", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::time_get_dev_caps(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "timeBeginPeriod", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::time_begin_period(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "timeEndPeriod", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::time_end_period(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "timeSetEvent", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::time_set_event(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "timeKillEvent", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::time_kill_event(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "joyGetPosEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::joy_get_pos_ex(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveOutGetNumDevs", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_out_get_num_devs(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveInGetNumDevs", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_in_get_num_devs(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "midiOutGetNumDevs", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::midi_out_get_num_devs(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "midiInGetNumDevs", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::midi_in_get_num_devs(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "auxGetNumDevs", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::aux_get_num_devs(&mut context)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
