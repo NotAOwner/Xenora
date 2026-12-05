@@ -52,6 +52,10 @@ pub struct CompiledShader {
     pub msl: String,
     /// Compute output memory contract. Graphics pipelines have no compute output.
     pub compute_output: Option<ComputeOutputMemory>,
+    /// Required byte end of each translated graphics constant buffer
+    /// (`b0`-`b3`), or zero when the stage never loads from that slot. The
+    /// runtime must reject a missing or shorter binding before execution.
+    pub graphics_constant_buffer_bytes: [usize; 4],
 }
 
 /// Optional translation passes applied after verification.
@@ -3364,6 +3368,7 @@ pub fn compile_with(
         ir,
         msl,
         compute_output: Some(output_memory),
+        graphics_constant_buffer_bytes: [0; 4],
     })
 }
 
@@ -5693,6 +5698,11 @@ fn lift(decoded: &[DecodedInstruction], code_len: usize) -> Result<Vec<(usize, O
                     image_store_pending = false;
                 }
                 continue;
+            }
+            Instruction::ScalarMemoryLoad { .. } => {
+                return Err(error(
+                    "s_load_dword forms are unsupported in the compute fixture ABI",
+                ));
             }
             // docs/shaders/scalar-memory.md.
             Instruction::ScalarBufferLoad {

@@ -75,7 +75,7 @@ unsigned run_normal() {
 }
 #endif
 
-#if !defined(_WIN32) || !defined(NORMAL_WITNESS)
+#if !defined(_WIN32) || (!defined(NORMAL_WITNESS) && !defined(COPY_WITNESS) && !defined(NOEXCEPT_WITNESS))
 NOINLINE unsigned dispatch(const Right* value) {
     return value->right();
 }
@@ -166,12 +166,89 @@ unsigned run_throwing() {
     return trace == 12345678901ULL && exception_destructions == 1 ? 0 : 29;
 }
 #endif
+
+#if defined(COPY_WITNESS)
+volatile unsigned copy_constructions;
+
+struct CopyObject {
+    unsigned value;
+
+    explicit CopyObject(unsigned number) : value(number) {}
+    NOINLINE CopyObject(const CopyObject& other) : value(other.value) {
+        copy_constructions = copy_constructions + 1;
+        record(2);
+    }
+    NOINLINE ~CopyObject() {
+        record(4);
+    }
+};
+
+struct CopyCleanupGuard {
+    NOINLINE ~CopyCleanupGuard() {
+        record(5);
+    }
+};
+
+NOINLINE void throw_copy() {
+    CopyCleanupGuard guard;
+    throw CopyObject{7};
+}
+
+unsigned run_copy() {
+    trace = 0;
+    copy_constructions = 0;
+    unsigned failure = 0;
+    try {
+        throw 11u;
+        failure = 33;
+    } catch (const Right&) {
+        failure = 34;
+    } catch (unsigned scalar) {
+        if (scalar != 11)
+            failure = 35;
+        record(1);
+    }
+    try {
+        throw_copy();
+        failure = 30;
+    } catch (CopyObject caught) {
+        if (caught.value != 7 || copy_constructions != 1)
+            failure = 31;
+        record(3);
+    }
+    if (copy_constructions != 1)
+        failure = 32;
+    return failure;
+}
+#endif
+
+#if defined(NOEXCEPT_WITNESS)
+NOINLINE void throw_unsigned() {
+    throw 7u;
+}
+
+NOINLINE void forbidden_throw() noexcept {
+    throw_unsigned();
+}
+
+unsigned run_noexcept() {
+    trace = 0;
+    exception_destructions = 0;
+    Scope guard{6};
+    forbidden_throw();
+    return 40;
+}
+#endif
 } // namespace
 
 #if defined(_WIN32)
 extern "C" void entry() {
-#ifdef NORMAL_WITNESS
+#if defined(NORMAL_WITNESS)
     ExitProcess(run_normal());
+#elif defined(COPY_WITNESS)
+    ExitProcess(run_copy());
+#elif defined(NOEXCEPT_WITNESS)
+    ExitProcess(run_noexcept());
 #else
     ExitProcess(run_throwing());
 #endif

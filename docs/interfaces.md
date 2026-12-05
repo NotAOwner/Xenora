@@ -2577,6 +2577,84 @@ blit-only or zero-copy upload pipeline. This interface is a synthetic host
 resource bridge. It does not define or interpret a console texture resource
 format.
 
+## Native Metal ray tracing (`xenora_metal::raytracing`)
+
+A host interface for trusted callers that builds Metal acceleration structures
+over triangles and traces bounded ray batches from compute. It is not DXR or an
+Xbox layout, and no guest or loader path calls it. The CPU reference structures
+in `xenora-loader` are separate and unchanged.
+
+### Capability
+
+`NativeCompute::supports_raytracing` reports `MTLDevice.supportsRaytracing`.
+`RaytracingContext::new` returns `RaytracingError::UnsupportedHardware` when it
+is false; there is no CPU fallback. The property describes use of the Metal ray
+tracing API. It does not say whether a GPU has dedicated ray tracing units, and
+Xenora makes no claim about them.
+
+### Inputs
+
+Every request is validated in full before any Metal resource is created for it
+and refused with a typed error. `TriangleGeometry::validate`, `validate_instances` and `validate_rays`
+run these checks without a device.
+
+| Request | Contract |
+| --- | --- |
+| Vertices | Three little-endian binary32 positions at the start of each stride; stride a multiple of 4 from 12 to 256; the last vertex may end after its position. 1 to 196,608 vertices. |
+| Indices | 16- or 32-bit triangle list, 1 to 65,536 triangles, every index below the vertex count. Degenerate triangles are accepted. |
+| Instances | 1 to 1,024, over 1 to 64 bottom-level structures. Row-major 3×4 object-to-world transform whose linear determinant has magnitude at least 1e-12; 8-bit visibility mask; opaque and disable-triangle-culling options. The list position is the reported instance id. |
+| Rays | 1 to 65,536. Non-zero direction of any length; `0 <= t_min <= t_max`; `t_max` may be infinite; 8-bit mask. |
+| Numbers | Positions, transform elements, origins and directions are finite with magnitude at most 1e18. |
+| Allocations | A structure or build scratch size above 64 MiB reported by Metal is refused. |
+
+### Builds and traces
+
+`build_bottom_level` builds a primitive structure and can replace it with its
+compacted copy. `build_top_level` builds an instance structure that keeps its
+bottom-level structures alive. `trace` returns, for each ray in input order,
+either no hit or the closest hit: the ray parameter `distance`
+(`origin + distance * direction`), `primitive_id`, `instance_id` and the
+barycentric weights of triangle vertices 1 and 2.
+
+`TraceOptions` can cull front or back faces, following the Metal intersector's
+default winding, and can skip triangles that are not effectively opaque;
+otherwise every triangle is treated as opaque. No intersection functions are
+bound.
+
+Each build, compaction step and trace commits its own command buffer and waits
+for completion, so bottom-level builds have finished before a top-level build
+starts, as the public `MTLAccelerationStructureCommandEncoder.h` requires.
+Traces declare each bottom-level structure with `useResource`. A result record
+that the kernel did not write, or that names a missing instance or primitive,
+is an error.
+
+### Evidence and limits
+
+The reference in `crates/metal/tests/support/raytracing_oracle.rs` shares no
+code or types with the module. It moves triangles into world space and applies
+Möller–Trumbore in binary64. Rays within 1e-4 of a triangle edge, an interval
+limit or a second hit, and grazing candidates, are counted as ambiguous and not
+compared. On the other rays hit or miss, instance and primitive must match
+exactly; distance (relative to `max(1, |t|)`) and barycentric weights within
+1e-4.
+
+Local synthetic evidence on one Apple M1 Max (macOS 27.2.1, Xcode 27.2) with
+Metal API and shader validation: eight native tests passed. They cover a
+hand-worked four-instance scene over three buffer layouts, a repeatable batch of
+8,192 rays against 24 instances (2,347 hits and 5,840 misses compared, 5 rays
+ambiguous, largest observed distance error 4.0e-6 and barycentric error
+3.2e-5), compaction (90,880 to 34,816 bytes for 512 triangles, same results),
+instance masks, interval limits, culling and opacity options, the triangle,
+instance and ray limits, and recovery after refused requests. CPU-only tests
+cover the input contracts and hand-worked answers of the reference.
+
+Not covered: a device without ray tracing support (the refusal is tested only
+through the capability check itself), any other Apple GPU, behaviour exactly on
+a shared edge or interval limit, which side Metal calls the front, refit, motion,
+curve or bounding-box geometry, intersection functions, ray tracing from render
+stages, performance and Xbox behaviour. Independent acceptance is pending
+(#2868).
+
 ## Persistent guest graphics resources (X9)
 
 A separate fixed-base PE32+ test profile exposes `xenora_resource`. RCX
@@ -2715,6 +2793,56 @@ the import registry was built with, because the scheduler finds the guest's
 threads through it. A guest that exits the process still reports its own exit
 status.
 
+### Opt-in native parallel guest execution
+
+`Scheduler::run_parallel` and `run_synthetic_startup_scheduled_parallel` are
+experimental opt-in entry points; `xenora run --parallel-workers <1..=64>`
+selects them for a single executable. The deterministic cooperative scheduler
+described above remains the default and is unchanged. Parallel mode is not
+schedule-deterministic: ready-thread order, wait retry timing and the aggregate
+instruction cutoff may differ between runs. Package startup does not yet accept
+the option.
+
+The first integration uses one bounded native lease per guest thread and one
+worker-local DBT engine and JIT arena per native worker; immutable translations
+are not shared across workers. Every checked guest-memory access, atomic or
+interpreter fallback, compilation/source-validation probe, fault transition
+and host-service dispatch passes through a conservative process-wide memory
+serialization boundary. Native translated arithmetic and other register-only
+work executes outside that lock and may overlap on independent Apple Silicon
+cores. Runtime services remain serialized by their existing state locks. This
+is therefore a correctness-oriented memory model, not a page-granular or
+lock-free guest-memory model, and no throughput improvement is promised.
+
+Current parallel limitations are explicit: audio pumping is not integrated
+into native idle dispatch; thread priority and affinity requests are not yet
+modeled beyond admission eligibility; and the instruction budget is an opt-in
+scheduling ceiling rather than the cooperative scheduler's exact deterministic
+cutoff. Workloads that rely on self-modifying executable memory must use the
+cooperative scheduler. Timed and event waits use
+host deadlines plus a monotonic service-signal generation, but their ordering
+remains a deliberate conservative integration boundary rather than a formally
+verified realtime synchronizer.
+
+Native direct block linking and indirect-branch prediction are disabled in
+worker engines, so every block boundary re-enters the dispatcher and validates
+the guest source bytes under the checked-memory lock. This is the conservative
+cross-modifying-code boundary; it does not provide a realtime stop-the-world
+retirement gate inside one already-entered translation. The fixed-total
+multicore workload passes correctly with one, two, four and eight native
+workers in local debug tests. Parallel-mode coverage also passes for the
+lock-free-ring, MPMC-ring, Peterson/futex and mixed Win32/STL atomic-wait
+witnesses. A local release sample on one Apple M1 Max (32 GiB, macOS 27.2.1,
+ten logical cores; identical 65,536-item input, quantum 64, startup included,
+five samples per point) had cooperative medians of 21.74, 21.87, 22.12 and
+23.04 ms for one, two, four and eight guest workers, compared with parallel
+medians of 21.49, 36.29, 66.27 and 65.26 ms for the same counts as native
+workers. Parallel min-max spreads were 21.14-23.92, 35.62-37.67, 58.64-69.55
+and 58.35-68.38 ms respectively. Thus the current conservative memory and
+translation boundary is measurably slower for this memory-writing workload and
+must not be cited as a speedup. It establishes real concurrent execution
+capability, not yet an efficient page-granular memory model.
+
 A hosted C++ guest additionally needs the C++ runtime services. `libstdc++-6.dll`
 provides the scalar and array `operator new` and `operator delete` imports,
 which reuse the same guest heap the C runtime's `malloc` and `free` use,
@@ -2784,6 +2912,31 @@ non-scalar exceptions and consolidation cases remain explicit refusals.
 Scalar metadata must describe one scalar with no destructor. Statically
 linked mingw C++ fixtures exercise the guest's own GNU unwinder; loading
 GNU runtime DLLs remains outside this implementation.
+
+Microsoft x64 C++ FH4 implements a bounded compressed-table path for original
+`__CxxFrameHandler4` guests. Xenora decodes and validates contiguous FuncInfo4,
+unwind, try-block, handler and IP-to-state maps before using them. Catch
+selection covers `catch(...)`, scalar catches by value or reference, class
+catches by reference, qualification matching, cross-copy type-name equality,
+and simple non-virtual base displacement. Catch object construction covers
+trivial byte copies and a bounded guest copy-constructor call for by-value
+class catches. The copy constructor runs before target unwinding can invalidate
+the exception object. The unwind phase runs compiler cleanup funclets to the selected
+target state, reuses the established frame/continuation machinery, supports
+operandless rethrow while shared handlers keep one exception object alive, and
+destroys that object after its final handler. A C++ exception reaching an FH4
+`noexcept` frame terminates deterministically with process status 3 before any
+cleanup outside that boundary. The same compiled hierarchy, by-value copy and
+`noexcept` witnesses run through the hosted DBT startup path and through the
+scheduler's interpreter engine. Malformed FuncInfo4 RVAs, illegal same-state
+unwind transitions and inverted try-state intervals are deterministic
+`InvalidUnwind` failures in both engines.
+Separated FH4 state data, branch-and-bound tables, virtual-base adjustment,
+throwing copy constructors, catch clauses inside noexcept frames, collided or
+consolidated unwind dispositions and asynchronous SEH remain explicit boundaries. FH4 metadata are accepted only in
+the contiguous compressed form emitted by the pinned public experimental Clang
+witness toolchain; Microsoft compatibility is limited to those measured
+witnesses and has not been compared with Windows or Xbox hardware.
 
 ## Guest graphics command path
 
@@ -2928,7 +3081,7 @@ DMASK, NSA and cache/modifier bits are unsupported.
 
 `XenoraCreateTexture2D` and `XenoraCreateShaderResourceView` accept RGBA8
 (`R8G8B8A8_UNORM`, 28) and BC1 (`BC1_UNORM`, 71). The view must match the
-resource format. Guest textures have one layer, at most 64 by 64 texels. Every
+resource format. Guest textures have one layer, at most 512 by 512 texels. Every
 BC1 level must have dimensions that are multiples of four. Each 4×4 block uses
 eight bytes, in row-major block order without padding. Native BC1 drawing
 requires a device with BC texture support; render targets remain RGBA8.
@@ -2960,11 +3113,11 @@ run.
 | Object | Supported |
 | --- | --- |
 | `create_descriptor_heap` | Shader-visible `CBV_SRV_UAV` (0) or `SAMPLER` (1) heaps of 1–64 descriptors. RTV, DSV and CPU-only heaps are unsupported. |
-| `create_committed_texture2d` | One level of `R8G8B8A8_UNORM` (28) or `BC1_UNORM` (71), 1–64 texels per side. BC1 sizes must be multiples of four. Rows are linear: 4 bytes per texel, or 8 bytes per 4×4 block. Xbox tiling is not handled. |
+| `create_committed_texture2d` | One level of `R8G8B8A8_UNORM` (28) or `BC1_UNORM` (71), 1–512 texels per side. BC1 sizes must be multiples of four. Rows are linear: 4 bytes per texel, or 8 bytes per 4×4 block. Xbox tiling is not handled. |
 | `create_shader_resource_view` | A `Texture2D` view of mip 0 of a single-level, single-slice 2D texture, in the resource's own format. |
 | `create_sampler` | Point filtering (`MIN_MAG_MIP_POINT`), wrap, mirror, clamp, border or mirror-once addressing on U, V and W, no LOD bias and a minimum LOD of 0. Every other address mode is refused. A border address mode is accepted only with one of the three border colours a native Metal sampler can hold: transparent black (`0, 0, 0, 0`), opaque black (`0, 0, 0, 1`) or opaque white (`1, 1, 1, 1`). Any other colour, including one with a NaN component, is refused. The border colour is ignored when no axis uses border addressing, as in D3D12. |
-| `create_root_signature` | Builds the same validated RTS0-shaped runtime model as the standalone payload path. The current executable shader ABI requires unambiguous pixel-visible SRV `t0` and sampler `s0` bindings in space 0. Tables may contain bounded multi-descriptor SRV or sampler ranges with explicit or `APPEND` offsets, and may include unused tables for other stages. Every range must fit within the 64-descriptor heap bound. Root constants, root descriptors, CBV/UAV ranges, static samplers, root flags and range flags remain unsupported. |
-| `create_root_signature_rts0` | Decodes and structurally revalidates a standalone RTS0 payload, rejecting trailing, gap or overlapping payload bytes. The live runtime enforces the same generalized bounded table contract as `create_root_signature`: unambiguous pixel `t0`/`s0` resolution, multi-descriptor SRV/sampler ranges, explicit/`APPEND` offsets, unused non-pixel tables and the 64-descriptor capacity bound. Root constants, root descriptors, CBV/UAV ranges, static samplers, nonzero root flags and descriptor-range flags fail explicitly. The 64 KiB payload cap, parameter/range bounds, root-cost accounting and lifetime ownership are enforced by the shared codec/runtime path. |
+| `create_root_signature` | Builds the same validated RTS0-shaped runtime model as the standalone payload path. The current executable shader ABI requires unambiguous pixel-visible SRV `t0` and sampler `s0` bindings in space 0. Tables may contain bounded multi-descriptor SRV or sampler ranges with explicit or `APPEND` offsets, and may include unused tables for other stages. Every range must fit within the 64-descriptor heap bound. Root constants, root descriptors other than one direct vertex-or-all-visible b0 CBV, CBV/UAV ranges, static samplers, root flags and range flags remain unsupported. |
+| `create_root_signature_rts0` | Decodes and structurally revalidates a standalone RTS0 payload, rejecting trailing, gap or overlapping payload bytes. The live runtime enforces the same generalized bounded table contract as `create_root_signature`: unambiguous pixel `t0`/`s0` resolution, multi-descriptor SRV/sampler ranges, explicit/`APPEND` offsets, unused non-pixel tables and the 64-descriptor capacity bound. Root constants, root descriptors other than one direct vertex-or-all-visible b0 CBV, CBV/UAV ranges, static samplers, nonzero root flags and descriptor-range flags fail explicitly. The 64 KiB payload cap, parameter/range bounds, root-cost accounting and lifetime ownership are enforced by the shared codec/runtime path. |
 | `cmd_set_descriptor_heaps` | At most one heap of each type. |
 | `cmd_set_graphics_root_descriptor_table` | The base must be a GPU handle to a slot of the bound heap of the table's type, on the command list's device. The whole declared table, after explicit/`APPEND` range offsets are resolved, must fit in that heap from the base slot. The descriptor selected for register zero must be filled when a draw reads it. Changing the heaps or binding a different root signature clears every table. Setting the same heaps or the same root signature again keeps them. |
 
@@ -2974,7 +3127,7 @@ value). `offset` returns `None` rather than carry into the next heap. CPU and
 GPU handles are separate spaces. A textured non-indexed `DrawInstanced`
 draws one instance of a triangle list with start instance 0, starting at any
 vertex. Fewer than three vertices or zero instances draw nothing. The sampled texture must be in `COMMON` or a read-only state that includes
-`PIXEL_SHADER_RESOURCE`. The software reference draws at most 4096 pixels. Each vertex record holds a float4 position
+`PIXEL_SHADER_RESOURCE`. The software reference draws at most 262,144 pixels. Each vertex record holds a float4 position
 at byte 0 and a float4 texture coordinate at byte 16, with a stride of at
 least 32. A textured indexed draw uses the resolved index and base vertex
 for both position and texture coordinate. Both paths render every complete
@@ -3105,13 +3258,19 @@ that every backend performs every check in the same place.
   vertex holds a `float4` position plus, for a textured draw, a `float4`
   texture coordinate; sampling is point filtering with clamp addressing.
   Render targets are `R8G8B8A8_UNORM`;
-  sampled textures are `R8G8B8A8_UNORM` or `BC1_UNORM`. Both are at most 64
+  sampled textures are `R8G8B8A8_UNORM` or `BC1_UNORM`. Both are at most 512
   texels per side, and BC1 dimensions must be multiples of four. Viewports
   accept dimensions from 1 through 4096. Shader-visible descriptor heaps hold
-  1 through 64 descriptors, with a 32-byte handle increment. Root signatures
-  consist of exactly one shader-resource-view table at `t0` and one sampler
-  table at `s0`; constant buffers, unordered-access views, render-target
-  views, depth views, upload heaps and readback heaps are not exposed.
+  1 through 64 descriptors, with a 32-byte handle increment. The legacy
+  positional root-signature helper builds exactly one shader-resource-view
+  table at `t0` and one sampler table at `s0`; the RTS0 path admits bounded
+  multi-descriptor SRV/sampler tables and unused non-pixel tables while the
+  executable ABI still resolves pixel-stage `t0` and `s0`. A bounded
+  translated-RDNA2 pipeline path additionally exposes one direct root `b0`
+  constant-buffer view and one `D32_FLOAT` depth target for one complete
+  indexed draw per command list, executed in one pass; unordered-access views,
+  render-target views, stencil views, upload heaps and readback heaps are not
+  exposed.
 - At most 16 timeline fences are live in one graphics context and eight
   distinct fences may be pending on one queue. A host wait is bounded to one
   second and reports a timeout with the completed value when the target is not
