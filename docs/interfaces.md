@@ -2273,33 +2273,37 @@ ordering. Nothing was compared with Windows.
 
 ### Threadpool work objects
 
-`CreateThreadpoolWork`, `SubmitThreadpoolWork`,
-`WaitForThreadpoolWorkCallbacks` and `CloseThreadpoolWork` are registered as
-partial synthetic services through `kernel32.dll` and the documented threadpool
-API sets. The documented callback form is `Callback(Instance, Context, Work)`.
-Submission queues work; waiting runs pending callbacks synchronously on the
-calling guest scheduler thread in FIFO order. `fCancelPendingCallbacks` cancels
-queued callbacks before waiting. The model ignores `PTP_CALLBACK_ENVIRON`,
-creates no host worker threads, runs no callbacks in parallel, and does not
-model Windows threadpool scheduling or priority behavior. Original byte-built
-PE guests cover callback sequencing, cancel-on-wait, invalid arguments, and
-API-set binding. No Windows comparison, game execution, or independent
-acceptance is claimed.
+The Win32 threadpool object family is registered as a bounded partial
+synthetic service through `kernel32.dll` and the documented threadpool API
+sets. The kernel32 threadpool surface is handwritten rather than emitted by
+the typed leaf-service generator because its correctness depends on callback
+tasks, blocked-service retry state and cooperative scheduler injection. Xenora
+models pool handles and their minimum/maximum metadata,
+`TP_CALLBACK_ENVIRON_V3` (`Size == 72`, version 3), cleanup groups,
+`TrySubmitThreadpoolCallback`, work/timer/wait objects, `SetThreadpoolTimerEx`,
+`IsThreadpoolTimerSet`, `SetThreadpoolWaitEx`, transient callback instances and
+the documented return finalizers for events, mutexes, semaphores, critical
+sections and runtime-loaded libraries. `CallbackMayRunLong` and
+`DisassociateCurrentThreadFromCallback` update bounded instance metadata.
+`CloseThreadpoolCleanupGroupMembers` either drains queued members before
+returning or, when cancellation is requested, cancels them deterministically and
+invokes their cancellation callbacks. The environment manipulation operations
+remain inline guest-side helpers as on Windows; they are not invented kernel32
+exports.
 
-### Threadpool work objects
-
-`CreateThreadpoolWork`, `SubmitThreadpoolWork`,
-`WaitForThreadpoolWorkCallbacks` and `CloseThreadpoolWork` are registered as
-partial synthetic services through `kernel32.dll` and the documented threadpool
-API sets. The documented callback form is `Callback(Instance, Context, Work)`.
-Submission queues work; waiting runs pending callbacks synchronously on the
-calling guest scheduler thread in FIFO order. `fCancelPendingCallbacks` cancels
-queued callbacks before waiting. The model ignores `PTP_CALLBACK_ENVIRON`,
-creates no host worker threads, runs no callbacks in parallel, and does not
-model Windows threadpool scheduling or priority behavior. Original byte-built
-PE guests cover callback sequencing, cancel-on-wait, invalid arguments, and
-API-set binding. No Windows comparison, game execution, or independent
-acceptance is claimed.
+Callbacks still execute cooperatively on a guest scheduler thread rather than
+on a host worker pool. In addition to explicit `WaitForThreadpool*Callbacks`,
+the cooperative scheduler offers ready work when a guest thread reaches or
+resumes a service wait/yield boundary, and timer deadlines participate in the
+idle wake deadline. Therefore the common pattern of registering
+`SetEventWhenCallbackReturns` and then waiting on that event completes in the
+synthetic model. High/normal/low priority metadata orders ready callbacks within
+the simple, work and timer classes, but there is no preemption, no host worker
+concurrency, no parallel callback execution and no Windows-compatible pool load
+balancing. The original PE32+ witness covers environments, finalizers,
+cooperative event waits, timer/wait extension forms, cleanup drain/cancellation, wait-timeout handling,
+runtime-library unload and negative cases on the ARM64 DBT and interpreter.
+No Windows comparison, game execution, or independent acceptance is claimed.
 
 ### Guest modules
 

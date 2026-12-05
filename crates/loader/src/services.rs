@@ -113,7 +113,7 @@ mod synch;
 pub mod sysinfo;
 mod task_fixture;
 mod texture_layout_fixture;
-mod threadpool;
+pub(crate) mod threadpool;
 pub(crate) mod threads;
 mod user32;
 pub mod wasapi;
@@ -2686,13 +2686,15 @@ pub(crate) mod handlers {
         context: &mut ServiceContext<'_>,
         callback: u64,
         context_argument: u64,
-        _environment: u64,
+        environment: u64,
     ) -> Outcome<u64> {
         super::threadpool::std_create_threadpool_work(
             context.state,
+            context.memory,
             context.teb,
             callback,
             context_argument,
+            environment,
         )
     }
 
