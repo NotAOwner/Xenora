@@ -7,7 +7,8 @@
 // frame, tears everything down and exits. A configuration problem exits with
 // 20 (unparsable), 21 (missing key) or 22 (out of range) before any work.
 //
-// Built with UNSUPPORTED, it also imports a graphics call that does not exist.
+// Built with UNSUPPORTED, it also imports a Gaming Runtime call that no
+// service provides.
 
 typedef unsigned short u16;
 typedef unsigned int u32;
@@ -56,7 +57,9 @@ IMPORT u32 XenoraDestroyCommandAllocator(u64 allocator);
 IMPORT u32 XenoraDestroyCommandQueue(u64 queue);
 IMPORT u32 XenoraDestroyDevice(u64 device);
 #ifdef UNSUPPORTED
-IMPORT u32 XenoraDefinitelyUnsupportedGraphicsCall(u64 list, u32 parameter, u64 resource);
+// A documented Gaming Runtime call Xenora does not provide. The package must be
+// refused while its imports are bound, before any guest code runs.
+IMPORT long XGameGetXboxTitleId(u32 *title_id);
 #endif
 
 int _fltused = 0;
@@ -236,7 +239,8 @@ void entry(void) {
 
     draw_frames(settings.frames);
 #ifdef UNSUPPORTED
-    require(XenoraDefinitelyUnsupportedGraphicsCall(0, 0, 0) == 0);
+    u32 title_id = 0;
+    require(XGameGetXboxTitleId(&title_id) == 0);
 #endif
     EngineLog("app:frames-done");
 
