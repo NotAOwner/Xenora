@@ -2513,6 +2513,9 @@ impl StandardStreams {
             // `remove` unlinks the symlink itself, exactly as the reparse
             // point of Windows dies rather than anything it names - the
             // drive remove resolves the matrix.
+            DriveEntry::File | DriveEntry::Link if drive.drive_is_held(&path) => {
+                Err(Failed(-1, EACCES))
+            }
             DriveEntry::File | DriveEntry::Link => {
                 if !drive.drive_remove(&path) && is_package_key(&path) {
                     Err(Failed(-1, EACCES))
@@ -2552,6 +2555,10 @@ impl StandardStreams {
                 .map_err(|errno| Failed(-1, errno)));
         }
         match drive.drive_entry(&from) {
+            // A name a kernel handle holds stays, as `MoveFileEx` leaves it.
+            DriveEntry::File | DriveEntry::Link if drive.drive_is_held(&from) => {
+                return Ok(Err(Failed(-1, EACCES)));
+            }
             // Renaming a symlink renames the link itself, exactly as the
             // reparse point of Windows moves rather than its target.
             DriveEntry::File | DriveEntry::Link => {}
@@ -2949,6 +2956,9 @@ impl StandardStreams {
             return Ok(Err(Failed(-1, EINVAL)));
         };
         Ok(match drive.drive_entry(&path) {
+            DriveEntry::File | DriveEntry::Link if drive.drive_is_held(&path) => {
+                Err(Failed(-1, EACCES))
+            }
             DriveEntry::File | DriveEntry::Link => {
                 if drive.drive_remove(&path) {
                     Ok(0)

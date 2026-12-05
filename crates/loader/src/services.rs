@@ -43,17 +43,20 @@ mod crt_streams;
 mod crt_wcstok;
 mod crt_wformat;
 mod crt_wide;
+pub(crate) mod crypt32;
 mod cxx;
 mod cxx_abi;
 mod d3d12_xs_fixture;
 mod d3d_root_blob;
 mod datetime;
-mod dstorage_identity;
+mod delayload;
+mod dstorage;
 mod environment;
 mod errors;
 mod eventing;
 mod events;
 mod ffx_loader_public;
+pub(crate) mod fibers;
 mod file_mapping;
 mod files;
 mod gameinput_v0;
@@ -152,6 +155,8 @@ const ERROR_FILE_NOT_FOUND: u32 = 2;
 const ERROR_ACCESS_DENIED: u32 = 5;
 const ERROR_INVALID_HANDLE: u32 = 6;
 const ERROR_NOT_ENOUGH_MEMORY: u32 = 8;
+const ERROR_ALREADY_FIBER: u32 = 1280;
+const ERROR_NOT_FIBER: u32 = 1281;
 const ERROR_NOT_SUPPORTED: u32 = 50;
 /// Locking a range that overlaps an existing lock fails with this error.
 pub(crate) const ERROR_LOCK_VIOLATION: u32 = 33;
@@ -539,9 +544,13 @@ pub struct ServicesState {
     pub(crate) oleauto: Mutex<oleauto::OleAuto>,
     pub(crate) network: Mutex<network::Network>,
     pub(crate) eventing: Mutex<eventing::Eventing>,
+    /// The process-local DirectStorage COM objects and host queue factory.
+    /// Nothing here is global or shared between two `ServicesState` values.
+    pub(crate) dstorage: Mutex<dstorage::DStorage>,
     pub(crate) winrt: Mutex<winrt::WinRt>,
     startup: Mutex<startup_info::StartupState>,
     synch: Mutex<synch::Synch>,
+    pub(crate) fibers: Mutex<fibers::FiberSet>,
     crt_streams: Mutex<crt_streams::StandardStreams>,
     /// Process-local winpthreads key values and default mutex ownership.
     pub(crate) pthreads: Mutex<static_cxx::Pthreads>,
@@ -581,6 +590,7 @@ pub struct ServicesState {
     /// neither the wide release nor a process-heap free can release them.
     pub(crate) narrow_environment_heap: Mutex<Option<u64>>,
     pub(crate) crypto_providers: Mutex<advapi::CryptoProviders>,
+    pub(crate) crypt32: Mutex<crypt32::Crypt32State>,
     /// The legacy CRT's `rand` seeds per thread, independent of the UCRT's —
     /// the two libraries are separate CRT instances on Windows.
     pub(crate) crt_rand_legacy: crt_legacy::RandState,
@@ -831,6 +841,7 @@ impl ServicesState {
             local_heap_backing: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             narrow_environment_heap: Mutex::new(None),
             crypto_providers: Mutex::new(advapi::CryptoProviders::default()),
+            crypt32: Mutex::new(crypt32::Crypt32State::default()),
             cng: Mutex::default(),
             crt_rand_legacy: crt_legacy::RandState::default(),
             crt_rand_ucrt: crt_legacy::RandState::default(),
@@ -845,6 +856,7 @@ impl ServicesState {
             crt_arguments: Mutex::default(),
             startup: Mutex::default(),
             synch: Mutex::default(),
+            fibers: Mutex::default(),
             crt_streams: Mutex::default(),
             pthreads: Mutex::default(),
             guest_registry: Mutex::default(),
@@ -864,6 +876,7 @@ impl ServicesState {
             oleauto: Mutex::default(),
             network: Mutex::default(),
             eventing: Mutex::default(),
+            dstorage: Mutex::default(),
             winrt: Mutex::default(),
             threads: Mutex::default(),
             hooks: Arc::default(),
@@ -1476,6 +1489,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     }
     registry.hooks = Some(Arc::clone(&state.hooks));
     threads::register(registry, &state);
+    fibers::register(registry, &state);
     static_cxx::register(registry, Arc::clone(&state));
     msvc_stl::register(registry, &state);
     msvc_thread::register(registry, &state);
@@ -1622,7 +1636,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     graphics::register(registry, &state);
     graphics_frame::register(registry, &state);
     ffx_loader_public::register(registry);
-    dstorage_identity::register(registry);
+    dstorage::register(registry, &state);
     xg_linear::register(registry);
     texture_layout_fixture::register(registry);
     msvc_stl::register_vcruntime_memory(registry);
@@ -1985,6 +1999,8 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
 /// Implementations behind the generated adapters. A failure the guest can
 /// observe sets its last error; `Err` stops the guest.
 pub(crate) mod handlers {
+
+    pub(crate) use super::delayload::{resolve_delay_loaded_api, resolve_delay_loads_from_dll};
 
     pub(crate) use super::modules::{
         get_module_file_name_a, get_module_file_name_w, get_module_handle_a,
@@ -3267,6 +3283,303 @@ pub(crate) mod handlers {
             algorithm,
             implementation,
             flags,
+        )
+    }
+
+    /// CryptBinaryToStringA encodes binary data into an ANSI string.
+    pub fn crypt_binary_to_string_a(
+        context: &mut ServiceContext<'_>,
+        binary: u64,
+        binary_len: u32,
+        flags: u32,
+        string: u64,
+        string_len: u64,
+    ) -> Outcome<bool> {
+        super::crypt32::crypt_binary_to_string_a_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            binary,
+            binary_len as u64,
+            flags as u64,
+            string,
+            string_len,
+        )
+    }
+
+    /// CryptBinaryToStringW encodes binary data into a wide string.
+    pub fn crypt_binary_to_string_w(
+        context: &mut ServiceContext<'_>,
+        binary: u64,
+        binary_len: u32,
+        flags: u32,
+        string: u64,
+        string_len: u64,
+    ) -> Outcome<bool> {
+        super::crypt32::crypt_binary_to_string_w_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            binary,
+            binary_len as u64,
+            flags as u64,
+            string,
+            string_len,
+        )
+    }
+
+    /// CryptStringToBinaryA decodes an ANSI string into binary data.
+    #[allow(clippy::too_many_arguments)]
+    pub fn crypt_string_to_binary_a(
+        context: &mut ServiceContext<'_>,
+        string: u64,
+        string_len: u32,
+        flags: u32,
+        binary: u64,
+        binary_len: u64,
+        skip: u64,
+        out_flags: u64,
+    ) -> Outcome<bool> {
+        super::crypt32::crypt_string_to_binary_a_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            string,
+            string_len as u64,
+            flags as u64,
+            binary,
+            binary_len,
+            skip,
+            out_flags,
+        )
+    }
+
+    /// CryptStringToBinaryW decodes a wide string into binary data.
+    #[allow(clippy::too_many_arguments)]
+    pub fn crypt_string_to_binary_w(
+        context: &mut ServiceContext<'_>,
+        string: u64,
+        string_len: u32,
+        flags: u32,
+        binary: u64,
+        binary_len: u64,
+        skip: u64,
+        out_flags: u64,
+    ) -> Outcome<bool> {
+        super::crypt32::crypt_string_to_binary_w_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            string,
+            string_len as u64,
+            flags as u64,
+            binary,
+            binary_len,
+            skip,
+            out_flags,
+        )
+    }
+
+    /// CryptProtectData encrypts caller data with the local session key.
+    #[allow(clippy::too_many_arguments)]
+    pub fn crypt_protect_data(
+        context: &mut ServiceContext<'_>,
+        input: u64,
+        descr: u64,
+        entropy: u64,
+        reserved: u64,
+        prompt: u64,
+        flags: u32,
+        output: u64,
+    ) -> Outcome<bool> {
+        super::crypt32::crypt_protect_data_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            input,
+            descr,
+            entropy,
+            reserved,
+            prompt,
+            flags as u64,
+            output,
+        )
+    }
+
+    /// CryptUnprotectData decrypts a Xenora DPAPI envelope.
+    #[allow(clippy::too_many_arguments)]
+    pub fn crypt_unprotect_data(
+        context: &mut ServiceContext<'_>,
+        input: u64,
+        descr_out: u64,
+        entropy: u64,
+        reserved: u64,
+        prompt: u64,
+        flags: u32,
+        output: u64,
+    ) -> Outcome<bool> {
+        super::crypt32::crypt_unprotect_data_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            input,
+            descr_out,
+            entropy,
+            reserved,
+            prompt,
+            flags as u64,
+            output,
+        )
+    }
+
+    /// CryptProtectMemory obfuscates aligned in-process memory.
+    pub fn crypt_protect_memory(
+        context: &mut ServiceContext<'_>,
+        data: u64,
+        len: u32,
+        flags: u32,
+    ) -> Outcome<bool> {
+        super::crypt32::crypt_protect_memory_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            data,
+            len as u64,
+            flags as u64,
+        )
+    }
+
+    /// CryptUnprotectMemory reverses CryptProtectMemory in place.
+    pub fn crypt_unprotect_memory(
+        context: &mut ServiceContext<'_>,
+        data: u64,
+        len: u32,
+        flags: u32,
+    ) -> Outcome<bool> {
+        super::crypt32::crypt_unprotect_memory_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            data,
+            len as u64,
+            flags as u64,
+        )
+    }
+
+    /// CertOpenStore opens a bounded memory certificate store.
+    pub fn cert_open_store(
+        context: &mut ServiceContext<'_>,
+        provider: u64,
+        encoding: u32,
+        crypt_prov: u64,
+        flags: u32,
+        para: u64,
+    ) -> Outcome<u64> {
+        super::crypt32::cert_open_store_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            provider,
+            encoding as u64,
+            crypt_prov,
+            flags as u64,
+            para,
+        )
+    }
+
+    /// CertCloseStore closes a certificate store handle.
+    pub fn cert_close_store(
+        context: &mut ServiceContext<'_>,
+        store: u64,
+        flags: u32,
+    ) -> Outcome<bool> {
+        super::crypt32::cert_close_store_typed(context.state, context.teb, store, flags as u64)
+    }
+
+    /// CertAddEncodedCertificateToStore validates and stores a DER certificate.
+    #[allow(clippy::too_many_arguments)]
+    pub fn cert_add_encoded_certificate_to_store(
+        context: &mut ServiceContext<'_>,
+        store: u64,
+        encoding: u32,
+        encoded: u64,
+        encoded_len: u32,
+        disposition: u32,
+        context_out: u64,
+    ) -> Outcome<bool> {
+        super::crypt32::cert_add_encoded_certificate_to_store_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            store,
+            encoding as u64,
+            encoded,
+            encoded_len as u64,
+            disposition as u64,
+            context_out,
+        )
+    }
+
+    /// CertEnumCertificatesInStore walks a memory store, consuming the previous context.
+    pub fn cert_enum_certificates_in_store(
+        context: &mut ServiceContext<'_>,
+        store: u64,
+        prev: u64,
+    ) -> Outcome<u64> {
+        super::crypt32::cert_enum_certificates_in_store_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            store,
+            prev,
+        )
+    }
+
+    /// CertFindCertificateInStore implements CERT_FIND_ANY and CERT_FIND_SHA1_HASH.
+    #[allow(clippy::too_many_arguments)]
+    pub fn cert_find_certificate_in_store(
+        context: &mut ServiceContext<'_>,
+        store: u64,
+        encoding: u32,
+        find_flags: u32,
+        find_type: u32,
+        find_para: u64,
+        prev: u64,
+    ) -> Outcome<u64> {
+        super::crypt32::cert_find_certificate_in_store_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            store,
+            encoding as u64,
+            find_flags as u64,
+            find_type as u64,
+            find_para,
+            prev,
+        )
+    }
+
+    /// CertDuplicateCertificateContext increments the context reference count.
+    pub fn cert_duplicate_certificate_context(
+        context: &mut ServiceContext<'_>,
+        cert_context: u64,
+    ) -> Outcome<u64> {
+        super::crypt32::cert_duplicate_certificate_context_typed(
+            context.state,
+            context.teb,
+            cert_context,
+        )
+    }
+
+    /// CertFreeCertificateContext decrements the reference count.
+    pub fn cert_free_certificate_context(
+        context: &mut ServiceContext<'_>,
+        cert_context: u64,
+    ) -> Outcome<bool> {
+        super::crypt32::cert_free_certificate_context_typed(
+            context.state,
+            context.memory,
+            cert_context,
         )
     }
 
@@ -7248,7 +7561,7 @@ pub(crate) mod handlers {
         }
         let state = Arc::clone(context.state);
         let mut net = context.state.winsock();
-        let _ = net.close_socket(&state, socket);
+        let _ = net.close_socket(&state, socket, Some(context.memory));
     }
 
     pub fn _close(context: &mut ServiceContext<'_>, fd: i32) -> Outcome<i32> {
@@ -7302,13 +7615,21 @@ pub(crate) mod handlers {
             // empty queue is reported as `EAGAIN`, not as end of file.
             let received = {
                 let mut net = context.state.winsock();
-                net.receive_bytes(
+                let received = net.receive_bytes(
                     &Arc::clone(context.state),
                     socket,
                     context.memory,
                     buffer,
                     count as usize,
-                )
+                );
+                if received.is_ok() {
+                    winsock::pump_pending_operations(
+                        &Arc::clone(context.state),
+                        &mut net,
+                        context.memory,
+                    );
+                }
+                received
             };
             let received = match received {
                 Ok(received) => received,
@@ -7378,7 +7699,15 @@ pub(crate) mod handlers {
                     .map_err(ExitReason::MemoryFault)?;
                 let sent = {
                     let mut net = context.state.winsock();
-                    net.send_bytes(&Arc::clone(context.state), socket, &chunk[..take])
+                    let sent = net.send_bytes(&Arc::clone(context.state), socket, &chunk[..take]);
+                    if sent.is_ok() {
+                        winsock::pump_pending_operations(
+                            &Arc::clone(context.state),
+                            &mut net,
+                            context.memory,
+                        );
+                    }
+                    sent
                 };
                 match sent {
                     Ok(0) => break,

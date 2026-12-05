@@ -21,7 +21,8 @@ reproducible tests, not by estimated game compatibility percentages.
 | guest-frame-pipeline | arm64 macOS | implemented | guest-scene-readback-passed | verified on Apple M1 Max | A | A synthetic ABI, not Direct3D 12, with three authored programs instead of translated console shaders; triangle lists, one colour target, a bounded stencil subset, D24S8 depth kept as float, targets up to 1920 by 1080, textures up to 2048 by 2048, 128 MiB per context and eight pending submissions. No game or Xbox execution. |
 | guest-cpp-path | arm64 macOS | implemented | guest-cpp-program-passed | not-applicable | A | The hosted program uses the Itanium C++ ABI guard services for thread-safe function-local statics. That program itself is built with -fno-exceptions and -fno-rtti; Microsoft FH4 exception witnesses are covered separately and remain bounded. One worker thread, one guest at a time under the deterministic cooperative scheduler, and a bounded command-line and file environment. |
 | guest-audio-path | arm64 macOS | implemented | native-guest-audio-suite-passed | verified on Apple M1 Max | A | Bounded Windows audio interfaces and codecs. Voice and send filters and a built-in volume meter and reverb are covered by local CPU tests only, outside the native claims of this row, and were not compared with Windows or Xbox audio. No XAPOs implemented by a guest, capture, XMA decoding, physical waveform measurement or Xbox execution. Independent acceptance remains pending. |
-| host-streaming | arm64 macOS | implemented | native-gpu-batch-suite-passed | verified on Apple M1 Max | A | Host middleware only; no COM or guest registration, authentic Xbox ABI, GPU-private or texture destination, LZ4-frame/GDeflate GPU decoding, recall of dispatched GPU work or commercial-title evidence. Independent acceptance remains pending. |
+| host-streaming | arm64 macOS | implemented | native-gpu-batch-suite-passed | verified on Apple M1 Max | A | Host middleware. The separate guest-dstorage-com row covers the memory-destination COM adapter; this row does not claim an authentic Xbox ABI, GPU-private or texture destination, LZ4-frame/GDeflate GPU decoding, recall of dispatched GPU work or commercial-title evidence. Independent acceptance remains pending. |
+| guest-dstorage-com | arm64 macOS | implemented | local-dbt-and-interpreter-witness-passed | not-applicable |  | Public Windows DirectStorage layouts and identifiers only; memory destinations; source types memory and synthetic-VFS file; uncompressed, zlib and raw LZ4 block plus LZ4 frame through Xenora custom-format slots; no GPU/texture destination, GDeflate, Zstandard, authentic Xbox IDStorage*X ABI, asynchronous worker scheduling, real title assets or commercial-title compatibility. xcrdapi.dll!DStorageGetFactory is an explicit E_NOTIMPL stub. Independent acceptance remains pending. |
 | host-media-av | arm64 macOS | implemented | native-hardware-av-sync-passed | verified on Apple M1 Max | A | Host-only original MOV/MP4/M4V and WAV fixtures. One H.264 video track, one frame per compressed sample, no independent pixel-value comparison, compressed audio, AAC, embedded MOV audio, seek, network input, Media Foundation ABI, guest registration, renderer integration, real-time guarantee, protected content, Windows or Xbox behavior. Independent acceptance remains pending. |
 | xbox-execution | Xbox Series X\|S | unsupported | untested | unverified | U | Game execution, proprietary guest containers and full guest execution-mask divergence are unsupported. The console launch ABI is unknown. |
 <!-- status:features:end -->
@@ -61,6 +62,24 @@ scripts/audit/dependencies.sh
 The independent CPU validation tests are part of the workspace. The native suite and optional LLVM oracle run separately so CPU-only CI can report them accurately. Final local logs are under ignored `artifacts/`. Keep the historical lab and candidate logs separate.
 
 
+## Win32 fibers and fiber-local storage
+
+The guest runtime now implements a bounded Win32 fiber subset: thread
+conversion, explicit fiber creation, cooperative context switches, deletion,
+per-fiber FLS ownership and FLS destructor dispatch. Fiber switches preserve
+Win64 nonvolatile integer state, conditionally preserve XMM6-XMM15/MXCSR/x87
+state under `FIBER_FLAG_FLOAT_SWITCH`, and update the public `NT_TIB` stack
+and fiber-data fields used by stack-limit queries, the fiber macros and SEH.
+An original freestanding PE32+ witness exercises a three-fiber ring, deep
+recursion, register and floating-point preservation, fiber FLS isolation and
+destructors, `RaiseException` inside an active fiber, independent fibers on
+worker threads, and deletion of the running fiber. It passes locally in the
+ARM64 DBT and x86-64 interpreter, including cooperative quanta 1 and 64; two
+additional opt-in two-worker parallel DBT runs pass as compatibility evidence
+only and are not schedule-deterministic. No preemptive fiber scheduler,
+commit-on-demand fiber stack growth, APC, Windows comparison, Xbox execution
+or independent acceptance is claimed.
+
 ## GameInput v0 input path
 
 The guest GameInput v0 COM subset is implemented over the deterministic
@@ -85,6 +104,10 @@ with fences, on a software reference and native Metal. Its shaders are authored
 for Xenora; it translates no console shader and shows nothing about Xbox
 hardware.
 
+## Winsock overlapped loopback
+
+The process-local Winsock loopback now supports bounded overlapped send and receive operations, socket IOCP association, `WSAGetOverlappedResult`, cancellation/close completion, and the `AcceptEx`, `ConnectEx` and `GetAcceptExSockaddrs` extension-function path. Original PE32+ witnesses pass through the cooperative scheduler under both the ARM64 DBT and the x86-64 interpreter at quanta 1 and 64, and through the experimental opt-in native parallel DBT scheduler with two workers at the same quanta. This remains loopback-only research behavior: no host socket, external network route, APC completion routine, production multicore networking, Windows comparison or Xbox execution is claimed.
+
 ## Local XUser and XGameSave persistence
 
 Original compiled x86-64 witnesses now exercise the documented local offline
@@ -96,6 +119,21 @@ failed-update rollback, deletion and expired handles. This is local storage
 only: no Xbox Live authentication, cloud synchronization, service UI, real
 XUIDs, authentic console container format or commercial-title compatibility is
 implemented or claimed.
+
+## Guest DirectStorage COM
+
+The bounded `xenora-streaming` host model now has a guest COM adapter for the
+public Windows memory-destination subset. An original freestanding PE32+
+witness creates the factory without the Xbox console stub, opens a
+memory-source queue and a file-source queue, transfers uncompressed, zlib and
+raw LZ4 payloads from memory and from synthetic-drive files into guest buffers,
+completes status entries, signals real guest events, cancels tagged requests,
+retrieves error records, exercises a full queue and a released-object call, and
+checks that an absolute traversal path cannot leave the guest drive. The same
+image runs on both the ARM64 DBT and the x86-64 interpreter. This is synthetic
+local evidence: no authentic Xbox `IDStorage*X` ABI, GPU/texture destination,
+GDeflate/Zstandard decoding, application-defined decompression queue,
+asynchronous worker scheduling or commercial-title compatibility is claimed.
 
 ## Metal ray tracing foundation
 
