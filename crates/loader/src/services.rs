@@ -3802,7 +3802,7 @@ pub(crate) mod handlers {
         )
     }
 
-    /// BCryptEncrypt performs one-shot AES-GCM authenticated encryption.
+    /// BCryptEncrypt encrypts with the key's AES chaining mode.
     #[allow(clippy::too_many_arguments)] // Catalog adapter preserves the guest ABI.
     pub fn bcrypt_encrypt(
         context: &mut ServiceContext<'_>,
@@ -3833,7 +3833,7 @@ pub(crate) mod handlers {
         )
     }
 
-    /// BCryptDecrypt verifies the tag and decrypts one-shot AES-GCM data.
+    /// BCryptDecrypt reverses BCryptEncrypt, verifying the tag under GCM.
     #[allow(clippy::too_many_arguments)] // Catalog adapter preserves the guest ABI.
     pub fn bcrypt_decrypt(
         context: &mut ServiceContext<'_>,
@@ -3867,6 +3867,35 @@ pub(crate) mod handlers {
     /// BCryptDestroyKey destroys one key handle.
     pub fn bcrypt_destroy_key(context: &mut ServiceContext<'_>, key: u64) -> Outcome<u64> {
         super::advapi::bcrypt_destroy_key_typed(context.state, context.memory, key)
+    }
+
+    /// BCryptDeriveKeyPBKDF2 derives a key with an HMAC algorithm provider.
+    #[allow(clippy::too_many_arguments)] // Catalog adapter preserves the guest ABI.
+    pub fn bcrypt_derive_key_pbkdf2(
+        context: &mut ServiceContext<'_>,
+        prf: u64,
+        password: u64,
+        password_length: u32,
+        salt: u64,
+        salt_length: u32,
+        iterations: u64,
+        derived: u64,
+        derived_length: u32,
+        flags: u32,
+    ) -> Outcome<u64> {
+        super::advapi::bcrypt_derive_key_pbkdf2_typed(
+            context.state,
+            context.memory,
+            prf,
+            password,
+            password_length,
+            salt,
+            salt_length,
+            iterations,
+            derived,
+            derived_length,
+            flags,
+        )
     }
 
     /// CreateToolhelp32Snapshot opens the process enumeration.
