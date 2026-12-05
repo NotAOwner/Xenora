@@ -14,12 +14,26 @@ const MAX_DEPTH: usize = 16;
 /// The undecorated form of `symbol`, or `None` when it is not a decorated
 /// C++ name or uses an unsupported construct.
 pub fn demangle(symbol: &str) -> Option<String> {
+    demangle_with_flags(symbol, 0)
+}
+
+/// Decode the supported MSVC names with the public UNDNAME formatting flags.
+/// Unsupported flags or decoration constructs return `None`.
+pub fn demangle_with_flags(symbol: &str, flags: u32) -> Option<String> {
+    // NO_LEADING_UNDERSCORES, NO_MS_KEYWORDS, NO_FUNCTION_RETURNS,
+    // NO_ALLOCATION_MODEL, NO_ALLOCATION_LANGUAGE, NO_MS_THISTYPE,
+    // NO_CV_THISTYPE, NO_ACCESS_SPECIFIERS, NO_MEMBER_TYPE, NAME_ONLY, NO_ARGUMENTS.
+    const SUPPORTED: u32 = 0x32ff;
+    if flags & !SUPPORTED != 0 {
+        return None;
+    }
     let mut parser = Parser {
         input: symbol.as_bytes(),
         position: 0,
         names: Vec::new(),
         types: Vec::new(),
         depth: 0,
+        flags,
     };
     let result = parser.symbol()?;
     (parser.position == parser.input.len()).then_some(result)
@@ -39,6 +53,7 @@ struct Parser<'a> {
     names: Vec<String>,
     types: Vec<String>,
     depth: usize,
+    flags: u32,
 }
 
 impl Parser<'_> {
@@ -73,7 +88,7 @@ impl Parser<'_> {
             return None;
         }
         let (name, special) = self.qualified_name(true)?;
-        match self.peek()? {
+        let rendered = match self.peek()? {
             b'0'..=b'4' => self.variable(&name),
             b'6' => {
                 self.next();
@@ -85,7 +100,11 @@ impl Parser<'_> {
                 Some(format!("{} {name}", qualifier.trim()))
             }
             _ => self.function(&name, special.as_ref()),
+        }?;
+        if self.flags & 0x1000 != 0 {
+            return Some(name);
         }
+        Some(rendered)
     }
 
     fn variable(&mut self, name: &str) -> Option<String> {
@@ -95,6 +114,7 @@ impl Parser<'_> {
             b'2' => "public: static ",
             _ => "",
         };
+        let access = self.format_access(access);
         let kind = self.data_type()?;
         self.eat(b'E');
         let qualifier = cv(self.next()?)?;
@@ -115,6 +135,7 @@ impl Parser<'_> {
             b'Y' | b'Z' => ("", false),
             _ => return None,
         };
+        let access = self.format_access(access);
         let mut this = String::new();
         if member {
             let pointer64 = self.eat(b'E');
@@ -125,9 +146,16 @@ impl Parser<'_> {
             } else {
                 ""
             };
-            this.push_str(cv(self.next()?)?.trim_start());
-            if pointer64 {
-                this.push_str(" __ptr64");
+            let qualifier = cv(self.next()?)?;
+            if self.flags & 0x40 == 0 {
+                this.push_str(qualifier.trim_start());
+            }
+            if pointer64 && self.flags & 0x20 == 0 {
+                let keyword = self.ms_keyword("__ptr64");
+                if !keyword.is_empty() {
+                    this.push(' ');
+                    this.push_str(keyword);
+                }
             }
             this.push_str(reference);
         }
@@ -153,13 +181,63 @@ impl Parser<'_> {
             };
             format!("{}{qualifier} ", self.data_type()?)
         };
+        let returns = if self.flags & 4 != 0 {
+            String::new()
+        } else {
+            returns
+        };
+        let convention = self.ms_keyword(convention);
+        let convention = if self.flags & 0x10 != 0 || convention.is_empty() {
+            String::new()
+        } else {
+            format!("{convention} ")
+        };
         let parameters = self.parameters()?;
         if !self.eat(b'Z') {
             return None;
         }
+        let parameters = if self.flags & 0x2000 != 0 {
+            String::new()
+        } else {
+            format!("({parameters})")
+        };
         Some(format!(
-            "{access}{returns}{convention} {name}({parameters}){this}"
+            "{access}{returns}{convention}{name}{parameters}{this}"
         ))
+    }
+
+    fn int64_type(&self, unsigned: bool) -> &'static str {
+        match (self.flags & 3, unsigned) {
+            (0, false) => "__int64",
+            (0, true) => "unsigned __int64",
+            (1, false) => "int64",
+            (1, true) => "unsigned int64",
+            (_, false) => "long long",
+            (_, true) => "unsigned long long",
+        }
+    }
+
+    fn ms_keyword(&self, keyword: &'static str) -> &'static str {
+        if self.flags & 2 != 0 {
+            ""
+        } else if self.flags & 1 != 0 {
+            keyword.trim_start_matches('_')
+        } else {
+            keyword
+        }
+    }
+
+    fn format_access(&self, access: &str) -> String {
+        let mut access = access.to_owned();
+        if self.flags & 0x80 != 0
+            && let Some((_, rest)) = access.split_once(": ")
+        {
+            access = rest.to_owned();
+        }
+        if self.flags & 0x200 != 0 {
+            access = access.replace("static ", "").replace("virtual ", "");
+        }
+        access
     }
 
     fn parameters(&mut self) -> Option<String> {
@@ -372,8 +450,8 @@ impl Parser<'_> {
             b'O' => "long double",
             b'0'..=b'9' => return self.types.get(usize::from(code - b'0')).cloned(),
             b'_' => match self.next()? {
-                b'J' => "__int64",
-                b'K' => "unsigned __int64",
+                b'J' => self.int64_type(false),
+                b'K' => self.int64_type(true),
                 b'N' => "bool",
                 b'W' => "wchar_t",
                 b'S' => "char16_t",
@@ -413,7 +491,12 @@ impl Parser<'_> {
         let pointer64 = self.eat(b'E');
         let pointee_cv = cv(self.next()?)?;
         let pointee = self.data_type()?;
-        let width = if pointer64 { " __ptr64" } else { "" };
+        let keyword = self.ms_keyword("__ptr64");
+        let width = if pointer64 && self.flags & 8 == 0 && !keyword.is_empty() {
+            format!(" {keyword}")
+        } else {
+            String::new()
+        };
         Some(format!("{pointee}{pointee_cv} {symbol}{own}{width}"))
     }
 }
@@ -439,7 +522,7 @@ fn pointer_cv(code: u8) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::demangle;
+    use super::{demangle, demangle_with_flags};
 
     #[test]
     fn decodes_global_functions_and_operators() {
@@ -562,6 +645,44 @@ mod tests {
             demangle("?h@@YAXV?$array@H$0BA@@std@@@Z").as_deref(),
             Some("void __cdecl h(class std::array<int,16>)")
         );
+    }
+
+    #[test]
+    fn formats_documented_undname_flags() {
+        let member = "?get@Foo@@QEBAHXZ";
+        assert_eq!(
+            demangle_with_flags(member, 0).as_deref(),
+            Some("public: int __cdecl Foo::get(void)const __ptr64")
+        );
+        assert_eq!(
+            demangle_with_flags(member, 0x1000).as_deref(),
+            Some("Foo::get")
+        );
+        assert_eq!(
+            demangle_with_flags(member, 2).as_deref(),
+            Some("public: int Foo::get(void)const")
+        );
+        assert_eq!(
+            demangle_with_flags(member, 0xf4).as_deref(),
+            Some("Foo::get(void)")
+        );
+        assert_eq!(
+            demangle_with_flags("?make@Foo@@SAPEAV1@XZ", 0x280).as_deref(),
+            Some("class Foo * __ptr64 __cdecl Foo::make(void)")
+        );
+        assert_eq!(
+            demangle_with_flags("?g@@YA_N_J0@Z", 1).as_deref(),
+            Some("bool cdecl g(int64,int64)")
+        );
+        assert_eq!(
+            demangle_with_flags("?g@@YA_N_J0@Z", 2).as_deref(),
+            Some("bool g(long long,long long)")
+        );
+        assert_eq!(
+            demangle_with_flags("?__cdecl@@YAHXZ", 2).as_deref(),
+            Some("int __cdecl(void)")
+        );
+        assert!(demangle_with_flags(member, 0x800).is_none());
     }
 
     #[test]

@@ -194,6 +194,9 @@ impl ServicesState {
             audio.record_missed_quanta(missed);
             audio.pump_trampoline
         };
+        if missed > 0 {
+            self.skip_wasapi_periods(missed);
+        }
         let request = ThreadRequest {
             stack: 0,
             start: trampoline,
@@ -474,6 +477,8 @@ impl VoiceCallbacks {
             }
             self.state.xaudio2().submit_render_quantum(&pass.pcm)?;
             let pass = self.render_pass.take().expect("render pass");
+            // Loopback capture and buffer events follow the submitted mix.
+            self.state.complete_wasapi_period(&pass.pcm);
             let ends = pass
                 .voices
                 .into_iter()

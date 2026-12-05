@@ -1183,6 +1183,53 @@ fn files_used_bytes(files: &BTreeMap<String, Arc<Mutex<SparsePageStorage>>>) -> 
         .sum()
 }
 
+/// Replace an open synthetic file with a complete bounded dump. Build the
+/// replacement first so permission, allocation and quota failures leave the
+/// previous content, shared open position and timestamps untouched.
+pub(super) fn write_synthetic_dump(
+    state: &ServicesState,
+    handle: u64,
+    bytes: &[u8],
+) -> Result<(), u32> {
+    if bytes.len() > MAX_TRANSFER {
+        return Err(ERROR_NOT_ENOUGH_MEMORY);
+    }
+    let mut objects = state.objects.lock().expect("guest object state");
+    let Some(GuestObject::File(file)) = objects.handles.get(&handle) else {
+        return Err(ERROR_INVALID_HANDLE);
+    };
+    if file.access & WRITE == 0 || file.directory || file.reparse {
+        return Err(ERROR_ACCESS_DENIED);
+    }
+    if file.overlapped || is_nul_path(&file.path) || is_package_key(&file.path) {
+        return Err(ERROR_NOT_SUPPORTED);
+    }
+    let path = file.path.clone();
+    let position = Arc::clone(&file.position);
+    let data = Arc::clone(objects.files.get(&path).ok_or(FILE_NOT_FOUND)?);
+    let used = files_used_bytes(&objects.files);
+    let aliases = objects
+        .files
+        .values()
+        .filter(|entry| Arc::ptr_eq(entry, &data))
+        .count();
+    let mut previous = data.lock().expect("synthetic file");
+    let mut replacement = SparsePageStorage::default();
+    replacement
+        .write_at(0, bytes)
+        .map_err(|_| ERROR_NOT_ENOUGH_MEMORY)?;
+    let other_used = used.saturating_sub(storage_used_bytes(&previous) * aliases);
+    if storage_used_bytes(&replacement) * aliases > MAX_BYTES.saturating_sub(other_used) {
+        return Err(DISK_FULL);
+    }
+    *previous = replacement;
+    position.store(bytes.len() as u64, Ordering::Relaxed);
+    let now = objects.stamp_now();
+    let canonical = objects.hardlinks.get(&path).unwrap_or(&path).clone();
+    objects.file_times.entry(canonical).or_insert([now; 3])[2] = now;
+    Ok(())
+}
+
 /// GetDiskFreeSpace answers the confined synthetic volume exactly as
 /// documented: the drive's byte budget and the bytes its files hold, in
 /// clusters of one 4096-byte sector.
@@ -4087,6 +4134,97 @@ mod tests {
     use super::{EPOCH_FILETIME3, read_guest_path, read_guest_path_a};
     use crate::memory::GuestMemory;
     use crate::services::Clock;
+
+    #[test]
+    fn synthetic_dump_requires_writable_file_and_replaces_atomically() {
+        use super::{
+            ERROR_ACCESS_DENIED, ERROR_INVALID_HANDLE, GuestObject, OpenFile, READ, ServicesState,
+            WRITE, write_synthetic_dump,
+        };
+        use std::sync::{Arc, atomic::Ordering};
+        let state = ServicesState::new(Arc::new(crate::services::MockClock::new(
+            EPOCH_FILETIME3[0],
+        )));
+        let read = OpenFile::for_interop("dump".to_owned(), READ, 2);
+        let write = OpenFile::for_interop("dump".to_owned(), WRITE, 2);
+        let offset = Arc::clone(write.position());
+        {
+            let mut objects = state.objects.lock().unwrap();
+            assert!(objects.drive_create("dump"));
+            assert_eq!(objects.drive_write("dump", 0, b"original"), Some(true));
+            objects.handles.insert(100, GuestObject::File(read));
+            objects.handles.insert(101, GuestObject::File(write));
+        }
+        assert_eq!(
+            write_synthetic_dump(&state, 102, b"MDMP"),
+            Err(ERROR_INVALID_HANDLE)
+        );
+        assert_eq!(
+            write_synthetic_dump(&state, 100, b"MDMP"),
+            Err(ERROR_ACCESS_DENIED)
+        );
+        assert_eq!(offset.load(Ordering::Relaxed), 2);
+        assert_eq!(
+            state
+                .objects
+                .lock()
+                .unwrap()
+                .drive_file_bytes("dump")
+                .as_deref(),
+            Some(b"original".as_slice())
+        );
+        assert_eq!(write_synthetic_dump(&state, 101, b"MDMP"), Ok(()));
+        let mut objects = state.objects.lock().unwrap();
+        assert_eq!(
+            objects.drive_file_bytes("dump").as_deref(),
+            Some(b"MDMP".as_slice())
+        );
+        assert_eq!(offset.load(Ordering::Relaxed), 4);
+        objects.handles.remove(&101);
+        drop(objects);
+        assert_eq!(
+            write_synthetic_dump(&state, 101, b"anything"),
+            Err(ERROR_INVALID_HANDLE)
+        );
+    }
+
+    #[test]
+    fn synthetic_dump_quota_failure_preserves_file_and_position() {
+        use super::{
+            DISK_FULL, GuestObject, MAX_BYTES, OpenFile, ServicesState, WRITE, write_synthetic_dump,
+        };
+        use std::sync::{Arc, atomic::Ordering};
+        let state = ServicesState::new(Arc::new(crate::services::MockClock::new(
+            EPOCH_FILETIME3[0],
+        )));
+        let file = OpenFile::for_interop("dump".to_owned(), WRITE, 2);
+        let offset = Arc::clone(file.position());
+        {
+            let mut objects = state.objects.lock().unwrap();
+            assert!(objects.drive_create("dump"));
+            assert_eq!(objects.drive_write("dump", 0, b"old"), Some(true));
+            assert!(objects.drive_create("filler"));
+            assert_eq!(
+                objects.drive_write("filler", 0, &vec![1; MAX_BYTES - 4096]),
+                Some(true)
+            );
+            objects.handles.insert(101, GuestObject::File(file));
+        }
+        assert_eq!(
+            write_synthetic_dump(&state, 101, &[1; 8192]),
+            Err(DISK_FULL)
+        );
+        assert_eq!(offset.load(Ordering::Relaxed), 2);
+        assert_eq!(
+            state
+                .objects
+                .lock()
+                .unwrap()
+                .drive_file_bytes("dump")
+                .as_deref(),
+            Some(b"old".as_slice())
+        );
+    }
 
     fn narrow_at(memory: &mut GuestMemory, address: u64, text: &str) {
         memory.write_bytes(address, text.as_bytes()).expect("write");

@@ -3,7 +3,7 @@
 Xenora's Component Object Model (COM) compatibility is partial. Import
 resolution does not mean a COM class or interface is implemented. The normal
 runtime supports local activation of `MMDeviceEnumerator` for the bounded
-[WASAPI render client](xaudio2.md#wasapi-shared-render-client). An opt-in
+[WASAPI shared streams](xaudio2.md#wasapi-shared-streams). An opt-in
 fixture registry supplies two original synthetic classes with class-specific
 interfaces and factories. The same opt-in extension supplies bounded Windows
 Runtime and OLE Automation fixtures in private import namespaces. General guest class registration, system

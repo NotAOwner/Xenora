@@ -25,8 +25,20 @@
 //! answers zero falls through to the system failure routine the caller
 //! supplied; that routine receives a null procedure name for an ordinal import
 //! because the documented signature carries only a string. When no hook answers, the resolver returns zero and leaves the
-//! import address table slot unchanged; Xenora does not install a failure stub
-//! that raises the delay-load exception.
+//! import address table slot unchanged. The resolver itself never raises:
+//! the documented helper does that through `DelayLoadFailureHook`, which
+//! Xenora also exports.
+//!
+//! `DelayLoadFailureHook` is the documented default failure hook and never
+//! returns. It raises `VcppException(ERROR_SEVERITY_ERROR,
+//! ERROR_MOD_NOT_FOUND)` and passes a `DelayLoadInfo` record in
+//! `ExceptionInformation[0]`. The record's size and field order follow the
+//! public declaration; its DLL and procedure names are the two arguments the
+//! hook received, while the descriptor, thunk, module and resolved-procedure
+//! fields are zero because the documented hook signature does not carry
+//! them. The hook cannot tell a by-ordinal procedure from a name, so the
+//! record reports `fImportByName` true: Microsoft assigns the
+//! `ERROR_PROC_NOT_FOUND` distinction to the helper, which raises it itself.
 //!
 //! Public contract: Microsoft Learn's pages for `ResolveDelayLoadedAPI`,
 //! `ResolveDelayLoadsFromDll` and `DelayLoadFailureHook`; the MSVC delay-load
@@ -44,16 +56,20 @@
 //! register one there.
 //!
 //! Unsupported: host-service data cells (the delay-load contract excludes
-//! data imports), a failure stub that raises a structured exception,
-//! unloading a delay-loaded DLL, and the notification values that the
-//! importing image's own helper raises around this call. A guest image's data
-//! export is not distinguished from code and would be bound to its address.
+//! data imports), unloading a delay-loaded DLL, the notification values that
+//! the importing image's own helper raises around this call, and the stock
+//! MSVC `__delayLoadHelper2` itself. The fixture that exercises the hook
+//! links an in-image helper with the documented calling convention; no
+//! Microsoft `delayimp.lib` code is used. A guest image's data export is not
+//! distinguished from code and would be bound to its address.
 
 use std::sync::Arc;
 
-use crate::cpu::ExitReason;
+use crate::cpu::{CpuState, ExitReason};
 use crate::import_table::{ImportName, MAX_IMPORTS};
-use crate::imports::{CallbackStart, CallbackStep, CallbackTask};
+use crate::imports::{
+    CallbackStart, CallbackStep, CallbackTask, ImportRegistry, ServiceStatus, Win64Args,
+};
 use crate::memory::{GuestMemory, MemoryError, PROCESS_HEAP};
 use crate::module_graph::{normalize_module_reference, validate_file_name};
 use crate::module_runtime::RuntimeLoadTask;
@@ -95,6 +111,17 @@ const STATUS_DLL_INIT_FAILED: u32 = 0xC000_0142;
 
 /// `sizeof(DELAYLOAD_INFO)` on x64, derived from the public declaration.
 const DELAYLOAD_INFO_SIZE: usize = 72;
+/// `ERROR_MOD_NOT_FOUND`: the delay-load failure the documented hook reports.
+const ERROR_MOD_NOT_FOUND: u32 = 126;
+/// `EXCEPTION_SEVERITY_ERROR`, the severity a `VcppException` carries.
+const ERROR_SEVERITY_ERROR: u32 = 0xC000_0000;
+/// `FACILITY_VISUALCPP`, the facility the `VcppException` macro shifts in.
+const FACILITY_VISUALCPP: u32 = 0x6d;
+/// `VcppException(sev, err) = sev | (FACILITY_VISUALCPP << 16) | err`, the
+/// documented macro. For `ERROR_MOD_NOT_FOUND` the code is `0xC06D007E`.
+const VCPP_EXCEPTION_MOD_NOT_FOUND: u32 =
+    ERROR_SEVERITY_ERROR | (FACILITY_VISUALCPP << 16) | ERROR_MOD_NOT_FOUND;
+const _: () = assert!(VCPP_EXCEPTION_MOD_NOT_FOUND == 0xC06D_007E);
 
 /// Why one delayed import could not be read. Every variant describes a
 /// malformed importing image or a pointer outside it, so the service answers
@@ -1080,6 +1107,73 @@ pub(crate) fn resolve_delay_loads_from_dll(
     task.start(memory, teb)
 }
 
+/// `kernel32.dll!DelayLoadFailureHook`, which Microsoft also lists as an
+/// export of `kernelbase.dll`, `api-ms-win-core-delayload-l1-1-0.dll` and
+/// `api-ms-win-core-delayload-l1-1-1.dll`. OneCore's `mincoredload.dll` and
+/// `minkernelbase.dll` are not registered, as for every other API here.
+///
+/// The documented default failure hook never returns. It raises
+/// `VcppException(ERROR_SEVERITY_ERROR, ERROR_MOD_NOT_FOUND)` and passes a
+/// `DelayLoadInfo` record through the exception's first information slot.
+/// Xenora's dispatcher copies that record into the exception itself, so it
+/// stays valid for the whole handler search and unwind and needs no guest
+/// allocation.
+///
+/// The record can only carry what the hook received: the two names. The
+/// descriptor, thunk, module base and resolved procedure are zero, and the
+/// last error is `ERROR_MOD_NOT_FOUND`. `fImportByName` is true because the
+/// documented parameter is the procedure name; a by-ordinal thunk passes its
+/// ordinal through the same argument, which the hook cannot distinguish, and
+/// the documented helper is the one that raises `ERROR_PROC_NOT_FOUND` for a
+/// failed `GetProcAddress`.
+pub(crate) fn delay_load_failure_hook(
+    args: &Win64Args,
+    cpu: &mut CpuState,
+    memory: &mut GuestMemory,
+) -> Result<(), ExitReason> {
+    let info = delay_load_info(args.rcx, args.rdx);
+    crate::exceptions::raise_record_with_payload(
+        VCPP_EXCEPTION_MOD_NOT_FOUND,
+        0,
+        &info,
+        cpu,
+        memory,
+    )
+}
+
+/// The 72-byte `DelayLoadInfo` Microsoft documents, filled with the two names
+/// the hook received and the failure it reports. Field offsets follow the
+/// public declaration: size, descriptor, thunk, DLL name, the by-name flag and
+/// its procedure-name union, module base, current procedure and last error.
+fn delay_load_info(dll_name: u64, proc_name: u64) -> [u8; DELAYLOAD_INFO_SIZE] {
+    let mut info = [0u8; DELAYLOAD_INFO_SIZE];
+    info[0..4].copy_from_slice(&(DELAYLOAD_INFO_SIZE as u32).to_le_bytes());
+    info[24..32].copy_from_slice(&dll_name.to_le_bytes());
+    info[32..36].copy_from_slice(&1u32.to_le_bytes());
+    info[40..48].copy_from_slice(&proc_name.to_le_bytes());
+    info[64..68].copy_from_slice(&ERROR_MOD_NOT_FOUND.to_le_bytes());
+    info
+}
+
+/// Register the documented failure-hook export. It is a context service, like
+/// `kernel32.dll!RaiseException`, because it drives the exception dispatcher
+/// and never returns a value through the ordinary Win64 return slot.
+pub(crate) fn register(registry: &mut ImportRegistry) {
+    registry.register_context_service(
+        "kernel32.dll",
+        "DelayLoadFailureHook",
+        ServiceStatus::Partial,
+        delay_load_failure_hook,
+    );
+    for module in [
+        "kernelbase.dll",
+        "api-ms-win-core-delayload-l1-1-0.dll",
+        "api-ms-win-core-delayload-l1-1-1.dll",
+    ] {
+        registry.alias(module, "kernel32.dll", "DelayLoadFailureHook");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1932,5 +2026,74 @@ mod tests {
     fn descriptor_and_delayload_info_sizes_match_the_documented_layout() {
         assert_eq!(DESCRIPTOR_LEN, 32);
         assert_eq!(DELAYLOAD_INFO_SIZE, 72);
+    }
+
+    #[test]
+    fn the_failure_hook_raises_vcpp_exception_mod_not_found() {
+        // The documented hook never returns. With no handler installed, the
+        // dispatcher's default action ends the guest with the exception code,
+        // which is the observable contract a caller depends on.
+        let mut memory = GuestMemory::default();
+        let stack = 0x0000_0000_0002_0000;
+        memory
+            .map_region(stack, 0x8000, MemoryPermissions::READ_WRITE)
+            .expect("mapped stack");
+        // A zero return address is the end of the synthetic stack, so the
+        // search has no frame to enter and reaches the default action.
+        let rsp = stack + 0x4000;
+        memory.write_u64(rsp, 0).expect("return address");
+        let args = Win64Args {
+            rcx: stack + 0x100,
+            rdx: stack + 0x200,
+            r8: 0,
+            r9: 0,
+            rsp,
+        };
+        let mut cpu = CpuState::new(0, rsp);
+        assert_eq!(
+            delay_load_failure_hook(&args, &mut cpu, &mut memory).unwrap_err(),
+            ExitReason::ProcessExit(VCPP_EXCEPTION_MOD_NOT_FOUND)
+        );
+        assert_eq!(VCPP_EXCEPTION_MOD_NOT_FOUND, 0xC06D_007E);
+    }
+
+    #[test]
+    fn the_delay_load_info_record_matches_the_documented_layout() {
+        let dll = 0x0000_0000_1234_5000;
+        let proc_name = 0x0000_0000_1234_6000;
+        let info = delay_load_info(dll, proc_name);
+        let word = |range: std::ops::Range<usize>| {
+            let mut bytes = [0u8; 8];
+            bytes[..range.len()].copy_from_slice(&info[range]);
+            u64::from_le_bytes(bytes)
+        };
+        assert_eq!(word(0..4), u64::from(DELAYLOAD_INFO_SIZE as u32));
+        assert_eq!(word(8..16), 0, "pidd: the hook is not given one");
+        assert_eq!(word(16..24), 0, "ppfn: the hook is not given one");
+        assert_eq!(word(24..32), dll);
+        assert_eq!(word(32..36), 1, "fImportByName");
+        assert_eq!(word(40..48), proc_name);
+        assert_eq!(word(48..56), 0, "hmodCur: the hook is not given one");
+        assert_eq!(word(56..64), 0, "pfnCur: no procedure was resolved");
+        assert_eq!(word(64..68), u64::from(ERROR_MOD_NOT_FOUND));
+    }
+
+    #[test]
+    fn the_failure_hook_resolves_in_every_documented_module() {
+        let state = Arc::new(ServicesState::new(Arc::new(MockClock::new(0))));
+        let mut registry = ImportRegistry::new();
+        register_standard_services(&mut registry, state);
+        for module in [
+            "kernel32.dll",
+            "kernelbase.dll",
+            "api-ms-win-core-delayload-l1-1-0.dll",
+            "api-ms-win-core-delayload-l1-1-1.dll",
+        ] {
+            let descriptor = registry
+                .resolve(module, &ImportName::Name("DelayLoadFailureHook".to_owned()))
+                .unwrap_or_else(|| panic!("{module} exports DelayLoadFailureHook"));
+            assert_eq!(descriptor.module, "kernel32.dll");
+            assert_eq!(descriptor.status, ServiceStatus::Partial);
+        }
     }
 }
