@@ -2273,33 +2273,40 @@ ordering. Nothing was compared with Windows.
 
 ### Threadpool work objects
 
-`CreateThreadpoolWork`, `SubmitThreadpoolWork`,
-`WaitForThreadpoolWorkCallbacks` and `CloseThreadpoolWork` are registered as
-partial synthetic services through `kernel32.dll` and the documented threadpool
-API sets. The documented callback form is `Callback(Instance, Context, Work)`.
-Submission queues work; waiting runs pending callbacks synchronously on the
-calling guest scheduler thread in FIFO order. `fCancelPendingCallbacks` cancels
-queued callbacks before waiting. The model ignores `PTP_CALLBACK_ENVIRON`,
-creates no host worker threads, runs no callbacks in parallel, and does not
-model Windows threadpool scheduling or priority behavior. Original byte-built
-PE guests cover callback sequencing, cancel-on-wait, invalid arguments, and
-API-set binding. No Windows comparison, game execution, or independent
-acceptance is claimed.
+The Win32 threadpool object family is registered as a bounded partial
+synthetic service through `kernel32.dll` and the documented threadpool API
+sets. The kernel32 threadpool surface is declared in the typed runtime-service
+registry, while object membership, instances, deadlines and callback scheduling
+remain in the handwritten scheduler-coupled implementation behind those thin
+adapters. Xenora models pool handles and their minimum/maximum metadata,
+`TP_CALLBACK_ENVIRON_V3` (`Size == 72`, version 3), cleanup groups,
+`TrySubmitThreadpoolCallback`, work/timer/wait objects, `SetThreadpoolTimerEx`,
+`IsThreadpoolTimerSet`, `SetThreadpoolWaitEx`, transient callback instances and
+the documented return finalizers for events, mutexes, semaphores, critical
+sections and runtime-loaded libraries. `CallbackMayRunLong` and
+`DisassociateCurrentThreadFromCallback` update bounded instance metadata.
+`CloseThreadpoolCleanupGroupMembers` either drains queued members before
+returning or, when cancellation is requested, cancels them deterministically and
+invokes their cancellation callbacks. The `Ex` timer/wait forms return whether a
+still-pending callback was recalled, and `DisassociateCurrentThreadFromCallback`
+completes the object's wait accounting before the callback's return finalizers.
+The environment manipulation operations remain inline guest-side helpers as on
+Windows; they are not invented kernel32 exports.
 
-### Threadpool work objects
-
-`CreateThreadpoolWork`, `SubmitThreadpoolWork`,
-`WaitForThreadpoolWorkCallbacks` and `CloseThreadpoolWork` are registered as
-partial synthetic services through `kernel32.dll` and the documented threadpool
-API sets. The documented callback form is `Callback(Instance, Context, Work)`.
-Submission queues work; waiting runs pending callbacks synchronously on the
-calling guest scheduler thread in FIFO order. `fCancelPendingCallbacks` cancels
-queued callbacks before waiting. The model ignores `PTP_CALLBACK_ENVIRON`,
-creates no host worker threads, runs no callbacks in parallel, and does not
-model Windows threadpool scheduling or priority behavior. Original byte-built
-PE guests cover callback sequencing, cancel-on-wait, invalid arguments, and
-API-set binding. No Windows comparison, game execution, or independent
-acceptance is claimed.
+Callbacks still execute cooperatively on a guest scheduler thread rather than
+on a host worker pool. In addition to explicit `WaitForThreadpool*Callbacks`,
+the cooperative scheduler offers ready work when a guest thread reaches or
+resumes a service wait/yield boundary, and timer deadlines participate in the
+idle wake deadline. Therefore the common pattern of registering
+`SetEventWhenCallbackReturns` and then waiting on that event completes in the
+synthetic model. High/normal/low priority metadata orders ready callbacks within
+the simple, work and timer classes, but there is no preemption, no host worker
+concurrency, no parallel callback execution and no Windows-compatible pool load
+balancing. The original PE32+ witness covers environments, finalizers,
+cooperative event waits, timer/wait extension forms, cleanup drain/cancellation,
+wait-timeout handling, runtime-library unload and negative cases on the ARM64 DBT
+and interpreter.
+No Windows comparison, game execution, or independent acceptance is claimed.
 
 ### Guest modules
 
@@ -4313,20 +4320,35 @@ memory in place with a session-keyed keystream for exact multiples of the
 like the documented in-place contract they provide confidentiality within the
 session but no integrity protection.
 
-`CertOpenStore` opens bounded in-memory certificate stores for the memory
-provider; the documented system provider names open empty local memory stores
-because Xenora exposes no macOS or Windows system certificate database, and
-unknown external providers fail with `ERROR_NOT_SUPPORTED`.
-`CertAddEncodedCertificateToStore` validates the outer DER SEQUENCE shape and
-creates stable guest `CERT_CONTEXT` blocks whose `pCertInfo` is null because
-no X.509 semantic parsing exists. Enumeration follows the documented
-previous-context-consuming contract, `CertFindCertificateInStore` implements
-`CERT_FIND_ANY` and `CERT_FIND_SHA1_HASH` over the encoded bytes, contexts are
-reference-counted through `CertDuplicateCertificateContext`/
-`CertFreeCertificateContext`, and `CertCloseStore` implements the exact
-`CERT_CLOSE_STORE_CHECK_FLAG`/`CRYPT_E_PENDING_CLOSE`/`CERT_CLOSE_STORE_FORCE_FLAG`
-contract. No chain validation, revocation checking, network access or trust
-decision exists.
+`CertOpenStore` opens bounded in-memory certificate stores. The supported
+named system stores `ROOT` and `Disallowed` hold explicitly populated
+session-local trust and distrust certificates. No host certificate database
+is consulted. Unknown named stores and external providers fail with
+`ERROR_NOT_SUPPORTED`. Memory-store entries retain the legacy outer DER
+sequence admission contract. Supported X.509 certificates additionally expose
+decoded Win64 `CERT_INFO` structures, whose contents and pointers live for the
+lifetime of their reference-counted certificate context. Enumeration consumes
+the previous context. The find modes include any, SHA-1 hash, subject
+common-name substring and exact DER issuer name. Store closure retains the
+existing check and force-close contracts.
+
+`CertGetCertificateChain`, `CertFreeCertificateChain` and
+`CertVerifyCertificateChainPolicy` expose bounded explicit-anchor chain
+validation and BASE, SSL and Authenticode policies through guest structures.
+`CertGetNameStringA/W` supports common-name and DNS-name lookup.
+`CryptVerifyMessageSignature` and `CryptVerifyDetachedMessageSignature`
+verify the admitted SHA-256 SignedData profile and code-signing chain.
+`WinVerifyTrust` accepts the generic verification V2 action for synthetic VFS
+files and signed memory blobs, including PE32+ Authenticode verification.
+
+The registered Schannel SSPI subset uses a local pure-Rust TLS 1.2 client and
+server, ECDHE P-256, ECDSA or RSA server authentication and AES-128-GCM
+application records. It supports explicit credentials, handshake tokens,
+stream sizes, remote certificate inspection, encrypted stream buffers and
+shutdown tokens. The caller transfers the tokens. There is no host socket,
+automatic root import or network revocation service. See
+[local TLS, certificate and SSPI profiles](runtime/tls-x509-sspi.md) for
+the supported ABI, certificate policy, evidence and limits.
 
 ## CNG AES block modes and PBKDF2
 
@@ -4418,7 +4440,7 @@ Sources: [BCryptEncrypt](https://learn.microsoft.com/en-us/windows/win32/api/bcr
 
 ## XNetworking connectivity, statistics, configuration and preferred-port queries
 
-`xgameruntime.dll!XNetworkingGetConnectivityHint` writes the documented 16-byte `XNetworkingConnectivityHint`: three little-endian 32-bit fields followed by four one-byte boolean fields. Xenora reports `networkInitialized` as true because its bounded networking facility exists, `connectivityLevel` as `None` (1), `connectivityCost` as `Unknown` (0), and `ianaInterfaceType` as IANA `softwareLoopback` (24). The data-limit and roaming booleans are false. This is the honest state of the current machine: it has process-local loopback sockets but no external network route, DNS, proxy, TLS or Internet connectivity truth. The query must not be read as evidence that a title endpoint is reachable.
+`xgameruntime.dll!XNetworkingGetConnectivityHint` writes the documented 16-byte `XNetworkingConnectivityHint`: three little-endian 32-bit fields followed by four one-byte boolean fields. Xenora reports `networkInitialized` as true because its bounded networking facility exists, `connectivityLevel` as `None` (1), `connectivityCost` as `Unknown` (0), and `ianaInterfaceType` as IANA `softwareLoopback` (24). The data-limit and roaming booleans are false. This is the honest state of the current machine: it has process-local loopback sockets but no external network route, DNS, proxy or Internet connectivity truth. The local TLS engine does not establish external connectivity. The query must not be read as evidence that a title endpoint is reachable.
 
 `xgameruntime.dll!XNetworkingQueryStatistics` accepts the three documented TCP queued-receive-buffer statistic type values 0, 1 and 2. Each writes exactly the documented 40-byte `XNetworkingTcpQueuedReceivedBufferUsageStatistics` structure: current, peak, total, configured-maximum-drop and any-failure-drop byte counters. Xenora has no kernel-mode TCP queued-receive-buffer allocator, so all five counters are honestly zero. These counters do not describe the process-local loopback stream FIFOs in Xenora's Winsock model and do not imply external network capability. Bytes beyond the exact 40-byte substructure are preserved, as the public union contract requires.
 
