@@ -43,6 +43,23 @@ pub(super) fn create_pipeline(
     args: &Win64Args,
     memory: &mut GuestMemory,
 ) -> Result<u64, ExitReason> {
+    create_pipeline_impl(state, args, memory, false)
+}
+
+pub(super) fn create_pipeline_ex(
+    state: &Arc<ServicesState>,
+    args: &Win64Args,
+    memory: &mut GuestMemory,
+) -> Result<u64, ExitReason> {
+    create_pipeline_impl(state, args, memory, true)
+}
+
+fn create_pipeline_impl(
+    state: &Arc<ServicesState>,
+    args: &Win64Args,
+    memory: &mut GuestMemory,
+    extended: bool,
+) -> Result<u64, ExitReason> {
     let device = args.get(0, memory).map_err(ExitReason::MemoryFault)?;
     let root = args.get(1, memory).map_err(ExitReason::MemoryFault)?;
     let vs = args.get(2, memory).map_err(ExitReason::MemoryFault)?;
@@ -63,7 +80,12 @@ pub(super) fn create_pipeline(
     {
         return Ok(invalid_arg());
     }
-    let mut config_bytes = [0; TranslatedPipelineConfig::BYTE_LENGTH];
+    let length = if extended {
+        TranslatedPipelineConfig::EXTENDED_BYTE_LENGTH
+    } else {
+        TranslatedPipelineConfig::BYTE_LENGTH
+    };
+    let mut config_bytes = vec![0; length];
     let mut vertex = vec![0; vs_len];
     let mut pixel = vec![0; ps_len];
     if memory.read_bytes(config, &mut config_bytes).is_err()
@@ -72,7 +94,12 @@ pub(super) fn create_pipeline(
     {
         return Ok(invalid_arg());
     }
-    let config = match TranslatedPipelineConfig::decode(&config_bytes) {
+    let decoded = if extended {
+        TranslatedPipelineConfig::decode_extended(&config_bytes)
+    } else {
+        TranslatedPipelineConfig::decode(&config_bytes)
+    };
+    let config = match decoded {
         Ok(config) => config,
         Err(error) => return Ok(binding_hresult(&error)),
     };
@@ -112,11 +139,11 @@ pub(super) fn set_render_targets(
     let list = args.get(0, memory).map_err(ExitReason::MemoryFault)?;
     let address = args.get(1, memory).map_err(ExitReason::MemoryFault)?;
     let count = args.get(2, memory).map_err(ExitReason::MemoryFault)? as u32 as usize;
-    if !(1..=4).contains(&count) || address == 0 || !address.is_multiple_of(8) {
+    if count > 4 || (count == 0) != (address == 0) || !address.is_multiple_of(8) {
         return Ok(invalid_arg());
     }
     let mut bytes = vec![0; count * 16];
-    if memory.read_bytes(address, &mut bytes).is_err() {
+    if count != 0 && memory.read_bytes(address, &mut bytes).is_err() {
         return Ok(invalid_arg());
     }
     let mut bindings = Vec::with_capacity(count);
