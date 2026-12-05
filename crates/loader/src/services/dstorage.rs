@@ -242,7 +242,7 @@ enum FailureParameters {
 }
 
 enum GuestCommand {
-    Request(RequestMeta),
+    Request(Box<RequestMeta>),
     Status { address: u64, index: usize },
     Event(GuestEvent),
     Signal { fence: u64, value: u64 },
@@ -802,7 +802,7 @@ fn complete_request(
         };
         match queue.mirror.front() {
             Some(GuestCommand::Request(_)) => match queue.mirror.pop_front() {
-                Some(GuestCommand::Request(meta)) => Some(meta),
+                Some(GuestCommand::Request(meta)) => Some(*meta),
                 _ => None,
             },
             _ => None,
@@ -1262,7 +1262,9 @@ fn enqueue_request(
         }
     };
     if let Ok(queue) = live_queue(d, queue_address) {
-        queue.mirror.push_back(GuestCommand::Request(meta));
+        queue
+            .mirror
+            .push_back(GuestCommand::Request(Box::new(meta)));
     } else {
         return E_INVALIDARG;
     }
