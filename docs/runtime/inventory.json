@@ -5734,6 +5734,46 @@
       "api_set": true,
       "canonical_kind": "name",
       "canonical_library": "kernel32.dll",
+      "canonical_symbol": "CallbackMayRunLong",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "CallbackMayRunLong"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "CloseThreadpool",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "CloseThreadpool"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "CloseThreadpoolCleanupGroup",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "CloseThreadpoolCleanupGroup"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "CloseThreadpoolCleanupGroupMembers",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "CloseThreadpoolCleanupGroupMembers"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
       "canonical_symbol": "CloseThreadpoolTimer",
       "kind": "name",
       "library": "api-ms-win-core-threadpool-l1-1-0.dll",
@@ -5759,6 +5799,26 @@
       "library": "api-ms-win-core-threadpool-l1-1-0.dll",
       "status": "partial",
       "symbol": "CloseThreadpoolWork"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "CreateThreadpool",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "CreateThreadpool"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "CreateThreadpoolCleanupGroup",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "CreateThreadpoolCleanupGroup"
     },
     {
       "api_set": true,
@@ -5794,11 +5854,111 @@
       "api_set": true,
       "canonical_kind": "name",
       "canonical_library": "kernel32.dll",
+      "canonical_symbol": "DisassociateCurrentThreadFromCallback",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "DisassociateCurrentThreadFromCallback"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "FreeLibraryWhenCallbackReturns",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "FreeLibraryWhenCallbackReturns"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "IsThreadpoolTimerSet",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "IsThreadpoolTimerSet"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "LeaveCriticalSectionWhenCallbackReturns",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "LeaveCriticalSectionWhenCallbackReturns"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "ReleaseMutexWhenCallbackReturns",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "ReleaseMutexWhenCallbackReturns"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "ReleaseSemaphoreWhenCallbackReturns",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "ReleaseSemaphoreWhenCallbackReturns"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "SetEventWhenCallbackReturns",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "SetEventWhenCallbackReturns"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "SetThreadpoolThreadMaximum",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "SetThreadpoolThreadMaximum"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "SetThreadpoolThreadMinimum",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "SetThreadpoolThreadMinimum"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
       "canonical_symbol": "SetThreadpoolTimer",
       "kind": "name",
       "library": "api-ms-win-core-threadpool-l1-1-0.dll",
       "status": "partial",
       "symbol": "SetThreadpoolTimer"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "SetThreadpoolTimerEx",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "SetThreadpoolTimerEx"
     },
     {
       "api_set": true,
@@ -5814,11 +5974,31 @@
       "api_set": true,
       "canonical_kind": "name",
       "canonical_library": "kernel32.dll",
+      "canonical_symbol": "SetThreadpoolWaitEx",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "SetThreadpoolWaitEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
       "canonical_symbol": "SubmitThreadpoolWork",
       "kind": "name",
       "library": "api-ms-win-core-threadpool-l1-1-0.dll",
       "status": "partial",
       "symbol": "SubmitThreadpoolWork"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "TrySubmitThreadpoolCallback",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "TrySubmitThreadpoolCallback"
     },
     {
       "api_set": true,
@@ -5854,6 +6034,46 @@
       "api_set": true,
       "canonical_kind": "name",
       "canonical_library": "kernel32.dll",
+      "canonical_symbol": "CallbackMayRunLong",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "CallbackMayRunLong"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "CloseThreadpool",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "CloseThreadpool"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "CloseThreadpoolCleanupGroup",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "CloseThreadpoolCleanupGroup"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "CloseThreadpoolCleanupGroupMembers",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "CloseThreadpoolCleanupGroupMembers"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
       "canonical_symbol": "CloseThreadpoolTimer",
       "kind": "name",
       "library": "api-ms-win-core-threadpool-l1-2-0.dll",
@@ -5879,6 +6099,26 @@
       "library": "api-ms-win-core-threadpool-l1-2-0.dll",
       "status": "partial",
       "symbol": "CloseThreadpoolWork"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "CreateThreadpool",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "CreateThreadpool"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "CreateThreadpoolCleanupGroup",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "CreateThreadpoolCleanupGroup"
     },
     {
       "api_set": true,
@@ -5914,11 +6154,111 @@
       "api_set": true,
       "canonical_kind": "name",
       "canonical_library": "kernel32.dll",
+      "canonical_symbol": "DisassociateCurrentThreadFromCallback",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "DisassociateCurrentThreadFromCallback"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "FreeLibraryWhenCallbackReturns",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "FreeLibraryWhenCallbackReturns"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "IsThreadpoolTimerSet",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "IsThreadpoolTimerSet"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "LeaveCriticalSectionWhenCallbackReturns",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "LeaveCriticalSectionWhenCallbackReturns"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "ReleaseMutexWhenCallbackReturns",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "ReleaseMutexWhenCallbackReturns"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "ReleaseSemaphoreWhenCallbackReturns",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "ReleaseSemaphoreWhenCallbackReturns"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "SetEventWhenCallbackReturns",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "SetEventWhenCallbackReturns"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "SetThreadpoolThreadMaximum",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "SetThreadpoolThreadMaximum"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "SetThreadpoolThreadMinimum",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "SetThreadpoolThreadMinimum"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
       "canonical_symbol": "SetThreadpoolTimer",
       "kind": "name",
       "library": "api-ms-win-core-threadpool-l1-2-0.dll",
       "status": "partial",
       "symbol": "SetThreadpoolTimer"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "SetThreadpoolTimerEx",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "SetThreadpoolTimerEx"
     },
     {
       "api_set": true,
@@ -5934,11 +6274,31 @@
       "api_set": true,
       "canonical_kind": "name",
       "canonical_library": "kernel32.dll",
+      "canonical_symbol": "SetThreadpoolWaitEx",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "SetThreadpoolWaitEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
       "canonical_symbol": "SubmitThreadpoolWork",
       "kind": "name",
       "library": "api-ms-win-core-threadpool-l1-2-0.dll",
       "status": "partial",
       "symbol": "SubmitThreadpoolWork"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "TrySubmitThreadpoolCallback",
+      "kind": "name",
+      "library": "api-ms-win-core-threadpool-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "TrySubmitThreadpoolCallback"
     },
     {
       "api_set": true,
@@ -10054,6 +10414,46 @@
       "api_set": true,
       "canonical_kind": "name",
       "canonical_library": "kernel32.dll",
+      "canonical_symbol": "CallbackMayRunLong",
+      "kind": "name",
+      "library": "api-ms-win-downlevel-kernel32-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "CallbackMayRunLong"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "CloseThreadpool",
+      "kind": "name",
+      "library": "api-ms-win-downlevel-kernel32-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "CloseThreadpool"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "CloseThreadpoolCleanupGroup",
+      "kind": "name",
+      "library": "api-ms-win-downlevel-kernel32-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "CloseThreadpoolCleanupGroup"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "CloseThreadpoolCleanupGroupMembers",
+      "kind": "name",
+      "library": "api-ms-win-downlevel-kernel32-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "CloseThreadpoolCleanupGroupMembers"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
       "canonical_symbol": "CloseThreadpoolTimer",
       "kind": "name",
       "library": "api-ms-win-downlevel-kernel32-l1-1-0.dll",
@@ -10079,6 +10479,26 @@
       "library": "api-ms-win-downlevel-kernel32-l1-1-0.dll",
       "status": "partial",
       "symbol": "CloseThreadpoolWork"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "CreateThreadpool",
+      "kind": "name",
+      "library": "api-ms-win-downlevel-kernel32-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "CreateThreadpool"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "CreateThreadpoolCleanupGroup",
+      "kind": "name",
+      "library": "api-ms-win-downlevel-kernel32-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "CreateThreadpoolCleanupGroup"
     },
     {
       "api_set": true,
@@ -10114,11 +10534,31 @@
       "api_set": true,
       "canonical_kind": "name",
       "canonical_library": "kernel32.dll",
+      "canonical_symbol": "DisassociateCurrentThreadFromCallback",
+      "kind": "name",
+      "library": "api-ms-win-downlevel-kernel32-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "DisassociateCurrentThreadFromCallback"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
       "canonical_symbol": "FreeLibrary",
       "kind": "name",
       "library": "api-ms-win-downlevel-kernel32-l1-1-0.dll",
       "status": "partial",
       "symbol": "FreeLibrary"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "FreeLibraryWhenCallbackReturns",
+      "kind": "name",
+      "library": "api-ms-win-downlevel-kernel32-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "FreeLibraryWhenCallbackReturns"
     },
     {
       "api_set": true,
@@ -10234,11 +10674,91 @@
       "api_set": true,
       "canonical_kind": "name",
       "canonical_library": "kernel32.dll",
+      "canonical_symbol": "IsThreadpoolTimerSet",
+      "kind": "name",
+      "library": "api-ms-win-downlevel-kernel32-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "IsThreadpoolTimerSet"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "LeaveCriticalSectionWhenCallbackReturns",
+      "kind": "name",
+      "library": "api-ms-win-downlevel-kernel32-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "LeaveCriticalSectionWhenCallbackReturns"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "ReleaseMutexWhenCallbackReturns",
+      "kind": "name",
+      "library": "api-ms-win-downlevel-kernel32-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "ReleaseMutexWhenCallbackReturns"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "ReleaseSemaphoreWhenCallbackReturns",
+      "kind": "name",
+      "library": "api-ms-win-downlevel-kernel32-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "ReleaseSemaphoreWhenCallbackReturns"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "SetEventWhenCallbackReturns",
+      "kind": "name",
+      "library": "api-ms-win-downlevel-kernel32-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "SetEventWhenCallbackReturns"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "SetThreadpoolThreadMaximum",
+      "kind": "name",
+      "library": "api-ms-win-downlevel-kernel32-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "SetThreadpoolThreadMaximum"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "SetThreadpoolThreadMinimum",
+      "kind": "name",
+      "library": "api-ms-win-downlevel-kernel32-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "SetThreadpoolThreadMinimum"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
       "canonical_symbol": "SetThreadpoolTimer",
       "kind": "name",
       "library": "api-ms-win-downlevel-kernel32-l1-1-0.dll",
       "status": "partial",
       "symbol": "SetThreadpoolTimer"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "SetThreadpoolTimerEx",
+      "kind": "name",
+      "library": "api-ms-win-downlevel-kernel32-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "SetThreadpoolTimerEx"
     },
     {
       "api_set": true,
@@ -10254,11 +10774,31 @@
       "api_set": true,
       "canonical_kind": "name",
       "canonical_library": "kernel32.dll",
+      "canonical_symbol": "SetThreadpoolWaitEx",
+      "kind": "name",
+      "library": "api-ms-win-downlevel-kernel32-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "SetThreadpoolWaitEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
       "canonical_symbol": "SubmitThreadpoolWork",
       "kind": "name",
       "library": "api-ms-win-downlevel-kernel32-l1-1-0.dll",
       "status": "partial",
       "symbol": "SubmitThreadpoolWork"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "TrySubmitThreadpoolCallback",
+      "kind": "name",
+      "library": "api-ms-win-downlevel-kernel32-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "TrySubmitThreadpoolCallback"
     },
     {
       "api_set": true,
@@ -15688,6 +16228,16 @@
       "family": "windows-system",
       "kind": "name",
       "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CallbackMayRunLong"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
@@ -15718,7 +16268,37 @@
       "family": "windows-system",
       "kind": "name",
       "library": "kernel32.dll",
-      "source": "manual",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CloseThreadpool"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CloseThreadpoolCleanupGroup"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CloseThreadpoolCleanupGroupMembers"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
       "status": "partial",
       "status_explicit": true,
       "symbol": "CloseThreadpoolTimer"
@@ -15728,7 +16308,7 @@
       "family": "windows-system",
       "kind": "name",
       "library": "kernel32.dll",
-      "source": "manual",
+      "source": "typed",
       "status": "partial",
       "status_explicit": true,
       "symbol": "CloseThreadpoolWait"
@@ -15738,7 +16318,7 @@
       "family": "windows-system",
       "kind": "name",
       "library": "kernel32.dll",
-      "source": "manual",
+      "source": "typed",
       "status": "partial",
       "status_explicit": true,
       "symbol": "CloseThreadpoolWork"
@@ -16178,7 +16758,27 @@
       "family": "windows-system",
       "kind": "name",
       "library": "kernel32.dll",
-      "source": "manual",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CreateThreadpool"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CreateThreadpoolCleanupGroup"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
       "status": "partial",
       "status_explicit": true,
       "symbol": "CreateThreadpoolTimer"
@@ -16188,7 +16788,7 @@
       "family": "windows-system",
       "kind": "name",
       "library": "kernel32.dll",
-      "source": "manual",
+      "source": "typed",
       "status": "partial",
       "status_explicit": true,
       "symbol": "CreateThreadpoolWait"
@@ -16198,7 +16798,7 @@
       "family": "windows-system",
       "kind": "name",
       "library": "kernel32.dll",
-      "source": "manual",
+      "source": "typed",
       "status": "partial",
       "status_explicit": true,
       "symbol": "CreateThreadpoolWork"
@@ -16282,6 +16882,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "DeviceIoControl"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "DisassociateCurrentThreadFromCallback"
     },
     {
       "data_import": false,
@@ -16652,6 +17262,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "FreeLibrary"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "FreeLibraryWhenCallbackReturns"
     },
     {
       "data_import": false,
@@ -17991,6 +18611,16 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "IsThreadpoolTimerSet"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "IsValidCodePage"
     },
     {
@@ -18032,6 +18662,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "LeaveCriticalSection"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "LeaveCriticalSectionWhenCallbackReturns"
     },
     {
       "data_import": false,
@@ -18791,6 +19431,16 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "ReleaseMutexWhenCallbackReturns"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "ReleaseSRWLockExclusive"
     },
     {
@@ -18812,6 +19462,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "ReleaseSemaphore"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ReleaseSemaphoreWhenCallbackReturns"
     },
     {
       "data_import": false,
@@ -19121,6 +19781,16 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "SetEventWhenCallbackReturns"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "SetFileApisToANSI"
     },
     {
@@ -19298,7 +19968,27 @@
       "family": "windows-system",
       "kind": "name",
       "library": "kernel32.dll",
-      "source": "manual",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "SetThreadpoolThreadMaximum"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "SetThreadpoolThreadMinimum"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
       "status": "partial",
       "status_explicit": true,
       "symbol": "SetThreadpoolTimer"
@@ -19308,10 +19998,30 @@
       "family": "windows-system",
       "kind": "name",
       "library": "kernel32.dll",
-      "source": "manual",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "SetThreadpoolTimerEx"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
       "status": "partial",
       "status_explicit": true,
       "symbol": "SetThreadpoolWait"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "SetThreadpoolWaitEx"
     },
     {
       "data_import": false,
@@ -19378,7 +20088,7 @@
       "family": "windows-system",
       "kind": "name",
       "library": "kernel32.dll",
-      "source": "manual",
+      "source": "typed",
       "status": "partial",
       "status_explicit": true,
       "symbol": "SubmitThreadpoolWork"
@@ -19539,6 +20249,16 @@
       "kind": "name",
       "library": "kernel32.dll",
       "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "TrySubmitThreadpoolCallback"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
       "status": "stub",
       "status_explicit": true,
       "symbol": "UnhandledExceptionFilter"
@@ -19678,7 +20398,7 @@
       "family": "windows-system",
       "kind": "name",
       "library": "kernel32.dll",
-      "source": "manual",
+      "source": "typed",
       "status": "partial",
       "status_explicit": true,
       "symbol": "WaitForThreadpoolTimerCallbacks"
@@ -19688,7 +20408,7 @@
       "family": "windows-system",
       "kind": "name",
       "library": "kernel32.dll",
-      "source": "manual",
+      "source": "typed",
       "status": "partial",
       "status_explicit": true,
       "symbol": "WaitForThreadpoolWaitCallbacks"
@@ -19698,7 +20418,7 @@
       "family": "windows-system",
       "kind": "name",
       "library": "kernel32.dll",
-      "source": "manual",
+      "source": "typed",
       "status": "partial",
       "status_explicit": true,
       "symbol": "WaitForThreadpoolWorkCallbacks"
@@ -41625,21 +42345,21 @@
     }
   ],
   "summary": {
-    "aliases": 1308,
-    "api_set_aliases": 1042,
-    "canonical_services": 2835,
+    "aliases": 1362,
+    "api_set_aliases": 1096,
+    "canonical_services": 2853,
     "data_import_services": 24,
     "duplicate_registrations": 0,
     "implemented": 518,
     "implicit_status_services": 19,
     "libraries": 81,
-    "manual_services": 1525,
+    "manual_services": 1513,
     "ordinal_aliases": 36,
-    "partial": 2236,
+    "partial": 2254,
     "structural_consistency_findings": 6,
     "stub": 81,
-    "typed_registry_entries": 1310,
-    "typed_services": 1310,
+    "typed_registry_entries": 1340,
+    "typed_services": 1340,
     "wanted_imports": null,
     "wanted_missing": null
   },

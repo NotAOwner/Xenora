@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1310] = [
+pub static SERVICES: [ServiceMetadata; 1340] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -3741,6 +3741,336 @@ pub static SERVICES: [ServiceMetadata; 1310] = [
         failure: "never: the saturating arithmetic always answers, the infinite sentinel answering the documented maximum",
         reference: "atomic_wait.cpp __std_atomic_wait_get_remaining_timeout",
         tests: &["guest_msvc_atomic_deadline::atomic_deadlines_follow_the_guest_clock"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CreateThreadpool",
+        parameters: &[Parameter { name: "reserved", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "null with ERROR_INVALID_PARAMETER for a non-null reserved argument or ERROR_NOT_ENOUGH_MEMORY at the bounded pool capacity",
+        reference: "threadpoolapiset.h CreateThreadpool",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CloseThreadpool",
+        parameters: &[Parameter { name: "pool", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "never of its own; an invalid handle is outside the documented contract",
+        reference: "threadpoolapiset.h CloseThreadpool",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "SetThreadpoolThreadMaximum",
+        parameters: &[Parameter { name: "pool", kind: "ptr" }, Parameter { name: "maximum", kind: "u32" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "sets ERROR_INVALID_PARAMETER for a zero or inconsistent maximum or an unknown pool",
+        reference: "threadpoolapiset.h SetThreadpoolThreadMaximum",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "SetThreadpoolThreadMinimum",
+        parameters: &[Parameter { name: "pool", kind: "ptr" }, Parameter { name: "minimum", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a zero or inconsistent minimum or an unknown pool",
+        reference: "threadpoolapiset.h SetThreadpoolThreadMinimum",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CreateThreadpoolCleanupGroup",
+        parameters: &[],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "null with ERROR_NOT_ENOUGH_MEMORY at the bounded cleanup-group capacity",
+        reference: "threadpoolapiset.h CreateThreadpoolCleanupGroup",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CloseThreadpoolCleanupGroup",
+        parameters: &[Parameter { name: "group", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "never of its own; an invalid handle is outside the documented contract",
+        reference: "threadpoolapiset.h CloseThreadpoolCleanupGroup",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CloseThreadpoolCleanupGroupMembers",
+        parameters: &[Parameter { name: "group", kind: "ptr" }, Parameter { name: "cancel", kind: "bool32" }, Parameter { name: "cleanup_context", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "never of its own; an invalid handle is outside the documented contract",
+        reference: "threadpoolapiset.h CloseThreadpoolCleanupGroupMembers",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "TrySubmitThreadpoolCallback",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "context", kind: "ptr" }, Parameter { name: "environment", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null callback or malformed environment and ERROR_NOT_ENOUGH_MEMORY at the bounded queue capacity",
+        reference: "threadpoolapiset.h TrySubmitThreadpoolCallback",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CreateThreadpoolWork",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "context", kind: "ptr" }, Parameter { name: "environment", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "null with ERROR_INVALID_PARAMETER for a null callback or malformed environment and ERROR_NOT_ENOUGH_MEMORY at the bounded object capacity",
+        reference: "threadpoolapiset.h CreateThreadpoolWork",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "SubmitThreadpoolWork",
+        parameters: &[Parameter { name: "work", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "sets ERROR_INVALID_PARAMETER for a null or unknown work object",
+        reference: "threadpoolapiset.h SubmitThreadpoolWork",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "WaitForThreadpoolWorkCallbacks",
+        parameters: &[Parameter { name: "work", kind: "ptr" }, Parameter { name: "cancel", kind: "bool32" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "never of its own: a null or unknown object has no callbacks to drain",
+        reference: "threadpoolapiset.h WaitForThreadpoolWorkCallbacks",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CloseThreadpoolWork",
+        parameters: &[Parameter { name: "work", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "sets ERROR_INVALID_PARAMETER for a null or unknown work object",
+        reference: "threadpoolapiset.h CloseThreadpoolWork",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CreateThreadpoolTimer",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "context", kind: "ptr" }, Parameter { name: "environment", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "null with ERROR_INVALID_PARAMETER for a null callback or malformed environment and ERROR_NOT_ENOUGH_MEMORY at the bounded object capacity",
+        reference: "threadpoolapiset.h CreateThreadpoolTimer",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "SetThreadpoolTimer",
+        parameters: &[Parameter { name: "timer", kind: "ptr" }, Parameter { name: "due_time", kind: "ptr" }, Parameter { name: "period_ms", kind: "u32" }, Parameter { name: "window_ms", kind: "u32" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "sets ERROR_INVALID_PARAMETER for a null or unknown timer object",
+        reference: "threadpoolapiset.h SetThreadpoolTimer",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "WaitForThreadpoolTimerCallbacks",
+        parameters: &[Parameter { name: "timer", kind: "ptr" }, Parameter { name: "cancel", kind: "bool32" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "never of its own: a null or unknown object has no callbacks to drain",
+        reference: "threadpoolapiset.h WaitForThreadpoolTimerCallbacks",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CloseThreadpoolTimer",
+        parameters: &[Parameter { name: "timer", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "sets ERROR_INVALID_PARAMETER for a null or unknown timer object",
+        reference: "threadpoolapiset.h CloseThreadpoolTimer",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "IsThreadpoolTimerSet",
+        parameters: &[Parameter { name: "timer", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null or unknown timer object",
+        reference: "threadpoolapiset.h IsThreadpoolTimerSet",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "SetThreadpoolTimerEx",
+        parameters: &[Parameter { name: "timer", kind: "ptr" }, Parameter { name: "due_time", kind: "ptr" }, Parameter { name: "period_ms", kind: "u32" }, Parameter { name: "window_ms", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null or unknown timer object; otherwise the recall result follows the documented previous state",
+        reference: "threadpoolapiset.h SetThreadpoolTimerEx",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CreateThreadpoolWait",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "context", kind: "ptr" }, Parameter { name: "environment", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "null with ERROR_INVALID_PARAMETER for a null callback or malformed environment and ERROR_NOT_ENOUGH_MEMORY at the bounded object capacity",
+        reference: "threadpoolapiset.h CreateThreadpoolWait",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "SetThreadpoolWait",
+        parameters: &[Parameter { name: "wait", kind: "ptr" }, Parameter { name: "handle", kind: "handle" }, Parameter { name: "timeout", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "sets ERROR_INVALID_PARAMETER for a null or unknown wait object",
+        reference: "threadpoolapiset.h SetThreadpoolWait",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "WaitForThreadpoolWaitCallbacks",
+        parameters: &[Parameter { name: "wait", kind: "ptr" }, Parameter { name: "cancel", kind: "bool32" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "never of its own: a null or unknown object has no callbacks to drain",
+        reference: "threadpoolapiset.h WaitForThreadpoolWaitCallbacks",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CloseThreadpoolWait",
+        parameters: &[Parameter { name: "wait", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "sets ERROR_INVALID_PARAMETER for a null or unknown wait object",
+        reference: "threadpoolapiset.h CloseThreadpoolWait",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "SetThreadpoolWaitEx",
+        parameters: &[Parameter { name: "wait", kind: "ptr" }, Parameter { name: "handle", kind: "handle" }, Parameter { name: "timeout", kind: "ptr" }, Parameter { name: "reserved", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null or unknown object or non-null reserved argument; otherwise the recall result follows the documented previous state",
+        reference: "threadpoolapiset.h SetThreadpoolWaitEx",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "SetEventWhenCallbackReturns",
+        parameters: &[Parameter { name: "instance", kind: "ptr" }, Parameter { name: "event", kind: "handle" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "sets ERROR_INVALID_PARAMETER outside a live callback instance, for a null object or at the bounded finalizer capacity",
+        reference: "threadpoolapiset.h SetEventWhenCallbackReturns",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "ReleaseMutexWhenCallbackReturns",
+        parameters: &[Parameter { name: "instance", kind: "ptr" }, Parameter { name: "mutex", kind: "handle" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "sets ERROR_INVALID_PARAMETER outside a live callback instance, for a null object or at the bounded finalizer capacity",
+        reference: "threadpoolapiset.h ReleaseMutexWhenCallbackReturns",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "ReleaseSemaphoreWhenCallbackReturns",
+        parameters: &[Parameter { name: "instance", kind: "ptr" }, Parameter { name: "semaphore", kind: "handle" }, Parameter { name: "count", kind: "u32" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "sets ERROR_INVALID_PARAMETER outside a live callback instance, for a null object, invalid count or at the bounded finalizer capacity",
+        reference: "threadpoolapiset.h ReleaseSemaphoreWhenCallbackReturns",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "LeaveCriticalSectionWhenCallbackReturns",
+        parameters: &[Parameter { name: "instance", kind: "ptr" }, Parameter { name: "critical_section", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "sets ERROR_INVALID_PARAMETER outside a live callback instance, for a null object or at the bounded finalizer capacity",
+        reference: "threadpoolapiset.h LeaveCriticalSectionWhenCallbackReturns",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "FreeLibraryWhenCallbackReturns",
+        parameters: &[Parameter { name: "instance", kind: "ptr" }, Parameter { name: "module", kind: "handle" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "sets ERROR_INVALID_PARAMETER outside a live callback instance, for a null module or at the bounded finalizer capacity",
+        reference: "threadpoolapiset.h FreeLibraryWhenCallbackReturns",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CallbackMayRunLong",
+        parameters: &[Parameter { name: "instance", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "FALSE with ERROR_INVALID_PARAMETER outside a live callback instance",
+        reference: "threadpoolapiset.h CallbackMayRunLong",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "DisassociateCurrentThreadFromCallback",
+        parameters: &[Parameter { name: "instance", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll", "api-ms-win-downlevel-kernel32-l1-1-0.dll"],
+        failure: "sets ERROR_INVALID_PARAMETER outside a live callback instance",
+        reference: "threadpoolapiset.h DisassociateCurrentThreadFromCallback",
+        tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
     },
     ServiceMetadata {
         library: "msvcp140_atomic_wait.dll",
@@ -17393,6 +17723,265 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: u64 = handlers::atomic_wait_get_remaining_timeout(&mut context, a0)?;
         Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CreateThreadpool", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::create_threadpool(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CloseThreadpool", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::close_threadpool(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SetThreadpoolThreadMaximum", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::set_threadpool_thread_maximum(&mut context, a0, a1)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SetThreadpoolThreadMinimum", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::set_threadpool_thread_minimum(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CreateThreadpoolCleanupGroup", ServiceStatus::Partial, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::create_threadpool_cleanup_group(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CloseThreadpoolCleanupGroup", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::close_threadpool_cleanup_group(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "CloseThreadpoolCleanupGroupMembers", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = (args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?) != 0;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::close_threadpool_cleanup_group_members(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "TrySubmitThreadpoolCallback", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::try_submit_threadpool_callback(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CreateThreadpoolWork", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::create_threadpool_work(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SubmitThreadpoolWork", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::submit_threadpool_work(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "WaitForThreadpoolWorkCallbacks", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = (args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?) != 0;
+        handlers::wait_for_threadpool_work_callbacks(&s, memory, teb, scratch, a0, a1)
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CloseThreadpoolWork", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::close_threadpool_work(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CreateThreadpoolTimer", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::create_threadpool_timer(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SetThreadpoolTimer", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::set_threadpool_timer(&mut context, a0, a1, a2, a3)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "WaitForThreadpoolTimerCallbacks", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = (args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?) != 0;
+        handlers::wait_for_threadpool_timer_callbacks(&s, memory, teb, scratch, a0, a1)
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CloseThreadpoolTimer", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::close_threadpool_timer(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "IsThreadpoolTimerSet", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::is_threadpool_timer_set(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SetThreadpoolTimerEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::set_threadpool_timer_ex(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CreateThreadpoolWait", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::create_threadpool_wait(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SetThreadpoolWait", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::set_threadpool_wait(&mut context, a0, a1, a2)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "WaitForThreadpoolWaitCallbacks", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = (args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?) != 0;
+        handlers::wait_for_threadpool_wait_callbacks(&s, memory, teb, scratch, a0, a1)
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CloseThreadpoolWait", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::close_threadpool_wait(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SetThreadpoolWaitEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::set_threadpool_wait_ex(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SetEventWhenCallbackReturns", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::set_event_when_callback_returns(&mut context, a0, a1)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "ReleaseMutexWhenCallbackReturns", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::release_mutex_when_callback_returns(&mut context, a0, a1)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "ReleaseSemaphoreWhenCallbackReturns", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::release_semaphore_when_callback_returns(&mut context, a0, a1, a2)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "LeaveCriticalSectionWhenCallbackReturns", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::leave_critical_section_when_callback_returns(&mut context, a0, a1)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "FreeLibraryWhenCallbackReturns", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::free_library_when_callback_returns(&mut context, a0, a1)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CallbackMayRunLong", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::callback_may_run_long(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "DisassociateCurrentThreadFromCallback", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::disassociate_current_thread_from_callback(&mut context, a0)?;
+        Ok(0)
     });
     let s = state.clone();
     registry.register_with_status("msvcp140_atomic_wait.dll", "__std_create_threadpool_work", ServiceStatus::Partial, move |args, cpu, memory| {

@@ -37,6 +37,7 @@ reproducible tests, not by estimated game compatibility percentages.
 | guest-media-foundation-av | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-interpreter-and-metal-witness-passed | verified on Apple M1 Max | A | Public Windows interfaces and guest VFS C:/mounted P: only, 64 MiB input, 128 MiB aggregate byte-stream/decoded cache, one video and optional mono/stereo audio track. No scaling, resampling, guest IStream, asynchronous source reading, network, protected content, physical device timing, Windows/Xbox or game compatibility. Local CPU/Metal witness evidence on one Apple M1 Max; independent acceptance pending. |
 | guest-process-ipc | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable |  | Bounded synthetic session with up to 64 concurrent scheduled processes and 1,024 lifetime child launches, one job per member, and no arbitrary executable launch, cross-session global namespace, remote pipes or Windows commit-charge accounting. Original PE32+ witness passed locally at quanta 1 and 64 under both CPU engines. Independent acceptance pending. Xbox and game execution unsupported. |
 | guest-cng-aes-pbkdf2 | arm64 macOS | implemented | local-dbt-and-interpreter-witness-passed | not-applicable |  | No CFB block padding, other CFB segment sizes, CCM, chained GCM, HMAC-MD5 PBKDF2, key import/export or algorithm pseudo-handles for these paths. PBKDF2 is bounded to 2^24 iteration-blocks per call. Padding failure status, padded-decrypt size queries and updated IV bytes are not compared with Windows. Cipher round keys and HMAC states are not wiped, and no side-channel claim is made. Independent acceptance remains pending. |
+| guest-threadpool-callbacks | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable |  | Cooperative single-threaded callback execution only. Pool priorities and thread limits are bounded metadata, callbacks do not run in parallel or preempt guest code, wait objects poll at scheduler boundaries, and no Windows scheduling, timer-console behavior, Xbox execution or commercial-title compatibility is claimed. Independent acceptance remains pending. |
 | guest-tls-x509-sspi | ARM64 macOS, synthetic PE32+ x86-64 guest | implemented | local-core-dbt-and-interpreter-witness-passed | not-applicable | A | Bounded DER, X.509, PKCS#7, PE and SSPI profiles. Original synthetic credentials and peers. Variable-time asymmetric arithmetic, no host trust or external sockets, network revocation, general-purpose TLS library, Windows or Xbox comparison, protected content or game execution. Independent acceptance pending. |
 | guest-shell-paths | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | MAX_PATH semantics only for the shlwapi subset; the PathCch flags other than PATHCCH_ALLOW_LONG_PATHS, PATHCCH_DO_NOT_NORMALIZE_SEGMENTS, PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH and PATHCCH_ENSURE_TRAILING_SLASH are accepted and ignored; known folders are a fixed public table for the synthetic profile and no host directory is created. Case folding is ASCII-only, PathIsDirectoryEmpty is deliberately absent, and no Windows or Xbox comparison, real package mount or commercial-title compatibility is claimed. Independent acceptance remains pending. |
 | xbox-execution | Xbox Series X\|S | unsupported | untested | unverified | U | Game execution, proprietary guest containers and full guest execution-mask divergence are unsupported. The console launch ABI is unknown. |
@@ -71,6 +72,25 @@ tests cover vectored dispatch without a function table and refusal of an
 unfetchable mutated RIP. This remains synthetic local verification:
 `PAGE_EXECUTE_WRITECOPY`, debuggers, Windows Error Reporting and Windows/Xbox
 comparison are outside the claim.
+
+## Guest threadpool callbacks and cleanup groups
+
+The Win32 threadpool model now includes bounded pool handles and metadata,
+strict `TP_CALLBACK_ENVIRON_V3` memory validation, cleanup groups, simple
+submissions, timer and wait extension forms, transient callback instances and
+return finalizers for events, mutexes, semaphores, critical sections and
+runtime-loaded libraries. Cleanup-group close can drain queued members or
+cancel them deterministically with their cancellation callbacks; the `Ex` forms
+report documented pending-callback recall results. Ready callbacks
+advance at explicit threadpool waits and at cooperative service wait/yield
+boundaries, so a callback can signal an event that the submitting thread is
+already waiting on; timer and finite wait deadlines participate in scheduler
+wakeups. An original PE32+ witness passes locally on the ARM64 DBT at quanta 1
+and 64 and on the x86-64 interpreter. This remains a synthetic cooperative
+model: callbacks do not execute in parallel or preempt guest code, pool thread
+limits do not create host workers, wait objects poll at scheduler boundaries,
+and no Windows or Xbox scheduling fidelity is claimed. Independent acceptance
+is pending.
 
 ## Guest USER32 windows and messages
 
