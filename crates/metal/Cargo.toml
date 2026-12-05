@@ -36,6 +36,11 @@ name = "render_cache"
 path = "tests/render_cache.rs"
 required-features = ["gpu-tests"]
 
+[[test]]
+name = "raytracing"
+path = "tests/native/raytracing.rs"
+required-features = ["gpu-tests"]
+
 [dev-dependencies]
 xenora-shader = { path = "../shader" }
 
@@ -55,6 +60,9 @@ objc2-quartz-core = { version = "=0.3.2", default-features = false, features = [
 ] }
 objc2-metal = { version = "=0.3.2", default-features = false, features = [
     "std",
+    "MTLAccelerationStructure",
+    "MTLAccelerationStructureCommandEncoder",
+    "MTLAccelerationStructureTypes",
     "MTLAllocation",
     "MTLArgument",
     "MTLBinaryArchive",
