@@ -4802,3 +4802,66 @@ when it collects it. The Metal backend orders its submissions on a
 `MetalTimeline` and keeps a detached `MetalTimelineTicket` per submission. The guest ABI is described in
 [Guest frame pipeline](runtime/guest-frame.md). The programs are authored for
 Xenora; this interface makes no console compatibility claim.
+
+## Shell path services (`shlwapi.dll`, `kernelbase.dll` and `shell32.dll`)
+
+The synthetic guest runtime implements the documented Win32 path and command
+line surface over the synthetic `C:` drive, with no host filesystem access
+(`#2930`). The contract is the public Microsoft Learn behaviour for each
+function; nothing below is compared with Windows or Xbox.
+
+`shlwapi.dll` exports 49 ANSI and wide entries. `PathCombine`, `PathAppend` and
+`PathCanonicalize` share one textual core with `MAX_PATH` (260) limits, drive,
+UNC, rooted and extended-length prefixes, `.` and `..` element removal and the
+documented single-separator joins. `PathAddBackslash`, `PathRemoveBackslash`,
+`PathRemoveFileSpec`, `PathStripPath`, `PathRemoveExtension`,
+`PathFindFileName`, `PathFindExtension` and `PathRenameExtension` edit or answer
+addresses inside the caller's `MAX_PATH` buffer, and whole-volume roots are
+left alone. `PathIsRelative` and `PathIsRoot` answer the documented booleans.
+`PathFileExists` and `PathIsDirectory` consult the guest virtual filesystem and
+set `ERROR_FILE_NOT_FOUND`, `ERROR_PATH_NOT_FOUND` or `ERROR_INVALID_NAME` for
+the documented failures; a file answers `PathIsDirectory` as false without
+changing the last error. The `StrCmpIC`, `StrCmpNIC`, `StrStr`, `StrStrI`,
+`StrChr`, `StrChrI`, `StrPBrk`, `StrToInt`, `StrToIntEx` and `StrToInt64Ex`
+helpers follow the ASCII folding and `STIF_SUPPORT_HEX` (`0x`/`0X`) rules, with
+out-of-range digits wrapping in the documented 32-bit form. Case folding is
+ASCII-only, `PathIsDirectoryEmpty` is intentionally absent, and paths longer
+than `MAX_PATH` are refused instead of being silently truncated.
+
+`kernel32.dll` exports 15 `PathCch` entries also reachable through
+`kernelbase.dll` and `api-ms-win-core-path-l1-1-0.dll`. The combining,
+appending and canonicalizing forms return `S_OK` or `S_FALSE` and refuse a
+result longer than `PATHCCH_MAX_CCH`; without `PATHCCH_ALLOW_LONG_PATHS` they
+apply the documented `MAX_PATH` limit and answer
+`PATHCCH_E_FILENAME_TOO_LONG`, while an out-of-range capacity or a null
+argument answers `E_INVALIDARG` or `E_POINTER`. `PathCchSkipRoot` and
+`PathCchIsRoot` report the root rules, including the two-element UNC root.
+`PATHCCH_DO_NOT_NORMALIZE_SEGMENTS`, `PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH`
+and `PATHCCH_ENSURE_TRAILING_SLASH` are honoured; every other flag is accepted
+and ignored.
+
+`shell32.dll` exports six entries. `SHGetKnownFolderPath` and
+`SHGetFolderPathA/W` answer nine public known folders (`FOLDERID_Profile`,
+`FOLDERID_LocalAppData`, `FOLDERID_RoamingAppData`, `FOLDERID_Documents`,
+`FOLDERID_SavedGames`, `FOLDERID_Desktop`, `FOLDERID_ProgramData`,
+`FOLDERID_Windows` and `FOLDERID_System`) whose `KNOWNFOLDERID` values and
+`CSIDL` numbers come from the public headers. `KF_FLAG_CREATE` and
+`CSIDL_FLAG_CREATE` create the directory inside the synthetic profile with no
+host directory; an unknown identifier, a reserved token other than `0`/`-1`
+and a null output answer the documented `E_INVALIDARG` or `E_POINTER`, and the
+path is allocated with `CoTaskMemAlloc` so the guest frees it with
+`CoTaskMemFree`. `SHCreateDirectoryExA/W` builds a bounded recursive tree and
+answers `ERROR_SUCCESS`, `ERROR_ALREADY_EXISTS`, `ERROR_FILE_EXISTS` or
+`ERROR_BAD_PATHNAME`. `CommandLineToArgvW` applies the documented `2n`/`2n+1`
+backslash rules and `argv[0]` rule, returns one `LocalAlloc` block of `n`
+pointer slots followed by the UTF-16 strings, answers
+`ERROR_INVALID_PARAMETER` for a null line or count, and falls back to the CRT
+command line for an empty line.
+
+An original freestanding PE32+ x86-64 witness and a registry-level test suite
+cover the surface. The witness passed locally on the ARM64 dynamic binary
+translator and the x86-64 interpreter; it creates and queries the synthetic profile
+folders, parses command lines, exercises every `PathCch` result class and
+checks the negative unknown-folder, null-output and over-long-name cases.
+These are synthetic-drive results, not Windows or Xbox compatibility, and
+independent acceptance remains pending.

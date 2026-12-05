@@ -281,6 +281,18 @@ limitations = "No CFB block padding, other CFB segment sizes, CCM, chained GCM, 
 test = "cargo test --locked -p xenora-loader --test runtime_bcrypt_aes --test runtime_bcrypt_pbkdf2 --test guest_cng_cipher"
 
 [[feature]]
+id = "guest-shell-paths"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-SHELL-PATHS"]
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Documented shlwapi.dll path string helpers, kernelbase.dll PathCch canonicalization and buffer contracts, and the shell32.dll known-folder, directory-creation and CommandLineToArgvW subset over the synthetic C: and P: drives, exercised by an original PE32+ witness on both CPU engines"
+metal_mapping = "Not applicable; guest CPU runtime services"
+limitations = "MAX_PATH semantics only for the shlwapi subset; the PathCch flags other than PATHCCH_ALLOW_LONG_PATHS, PATHCCH_DO_NOT_NORMALIZE_SEGMENTS, PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH and PATHCCH_ENSURE_TRAILING_SLASH are accepted and ignored; known folders are a fixed public table for the synthetic profile and no host directory is created. Case folding is ASCII-only, PathIsDirectoryEmpty is deliberately absent, and no Windows or Xbox comparison, real package mount or commercial-title compatibility is claimed. Independent acceptance remains pending."
+test = "cargo test --locked -p xenora-loader --test runtime_shell_paths --test guest_shell_paths"
+
+[[feature]]
 id = "xbox-execution"
 implementation = "unsupported"
 correctness = "untested"

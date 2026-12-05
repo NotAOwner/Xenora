@@ -12,16 +12,16 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 2742 |
-| Typed registry services | 1217 |
+| Canonical services | 2813 |
+| Typed registry services | 1288 |
 | Manual code registrations | 1525 |
-| Canonical libraries | 77 |
-| Implemented | 468 |
-| Partial | 2193 |
+| Canonical libraries | 79 |
+| Implemented | 518 |
+| Partial | 2214 |
 | Stub | 81 |
 | Data-import services | 24 |
-| Aliases of every kind | 1252 |
-| API-set aliases | 1027 |
+| Aliases of every kind | 1282 |
+| API-set aliases | 1042 |
 | Ordinal aliases | 36 |
 | Statuses never explicitly set | 19 |
 | Duplicate canonical registrations | 0 |
@@ -49,7 +49,7 @@ independent acceptance or compatibility claims.
 | <code>dxgi.dll</code> | <code>other</code> | 3 | 0 | 3 | 0 | 0 | 3 | 0 | 0 |
 | <code>gameinput.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>iphlpapi.dll</code> | <code>other</code> | 27 | 27 | 0 | 0 | 20 | 7 | 0 | 0 |
-| <code>kernel32.dll</code> | <code>windows-system</code> | 413 | 343 | 70 | 0 | 20 | 387 | 6 | 4 |
+| <code>kernel32.dll</code> | <code>windows-system</code> | 428 | 358 | 70 | 0 | 35 | 387 | 6 | 4 |
 | <code>libgcc_s_seh-1.dll</code> | <code>c++-support</code> | 1 | 0 | 1 | 0 | 1 | 0 | 0 | 0 |
 | <code>libhttpclient.gdk.dll</code> | <code>other</code> | 58 | 0 | 58 | 0 | 0 | 58 | 0 | 0 |
 | <code>libstdc++-6.dll</code> | <code>c++-support</code> | 18 | 3 | 15 | 0 | 15 | 3 | 0 | 0 |
@@ -65,6 +65,8 @@ independent acceptance or compatibility claims.
 | <code>oleaut32.dll</code> | <code>other</code> | 20 | 20 | 0 | 0 | 10 | 10 | 0 | 0 |
 | <code>psapi.dll</code> | <code>windows-system</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>rpcrt4.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
+| <code>shell32.dll</code> | <code>other</code> | 6 | 6 | 0 | 0 | 1 | 5 | 0 | 0 |
+| <code>shlwapi.dll</code> | <code>other</code> | 50 | 50 | 0 | 0 | 34 | 16 | 0 | 0 |
 | <code>ucrtbase.dll</code> | <code>c-runtime</code> | 359 | 331 | 28 | 0 | 117 | 242 | 0 | 2 |
 | <code>user32.dll</code> | <code>other</code> | 48 | 0 | 48 | 0 | 0 | 48 | 0 | 0 |
 | <code>vcruntime140.dll</code> | <code>other</code> | 17 | 1 | 16 | 0 | 0 | 17 | 0 | 0 |
@@ -116,9 +118,9 @@ metadata, are in `inventory.json`.
 
 | Alias kind | Count |
 | --- | --- |
-| API-set | 1027 |
+| API-set | 1042 |
 | Ordinal | 36 |
-| Other module | 189 |
+| Other module | 204 |
 
 Every API-set, module and ordinal alias is listed in `inventory.json`.
 
