@@ -931,10 +931,11 @@ impl ServicesState {
     }
 
     pub(crate) fn drain_wasapi_pcm_wide(&self, frames: usize) -> Vec<f64> {
-        self.wasapi.lock().expect("WASAPI state").drain(frames)
+        let now = self.clock.performance_count();
+        self.wasapi.lock().expect("WASAPI state").drain(frames, now)
     }
 
-    /// Whether a WASAPI render stream is currently started.
+    /// Whether a WASAPI render or capture stream is currently started.
     pub fn has_started_wasapi(&self) -> bool {
         self.wasapi.lock().expect("WASAPI state").has_started()
     }
