@@ -106,6 +106,7 @@ mod platform_fixture;
 mod pointer;
 mod process;
 mod registry;
+mod secur32;
 mod session_namespace;
 pub(crate) mod session_schedule;
 mod shell_paths;
@@ -124,6 +125,7 @@ mod winhttp;
 mod winrt;
 mod winrt_activation;
 mod winsock;
+mod wintrust;
 mod xapu_queue;
 mod xasync;
 pub mod xaudio2;
@@ -710,6 +712,8 @@ pub struct ServicesState {
     pub(crate) narrow_environment_heap: Mutex<Option<u64>>,
     pub(crate) crypto_providers: Mutex<advapi::CryptoProviders>,
     pub(crate) crypt32: Mutex<crypt32::Crypt32State>,
+    pub(crate) secur32: Mutex<secur32::SspiState>,
+    pub(crate) wintrust: Mutex<wintrust::WinTrustState>,
     /// The legacy CRT's `rand` seeds per thread, independent of the UCRT's —
     /// the two libraries are separate CRT instances on Windows.
     pub(crate) crt_rand_legacy: crt_legacy::RandState,
@@ -971,6 +975,8 @@ impl ServicesState {
             narrow_environment_heap: Mutex::new(None),
             crypto_providers: Mutex::new(advapi::CryptoProviders::default()),
             crypt32: Mutex::new(crypt32::Crypt32State::default()),
+            secur32: Mutex::default(),
+            wintrust: Mutex::default(),
             cng: Mutex::default(),
             crt_rand_legacy: crt_legacy::RandState::default(),
             crt_rand_ucrt: crt_legacy::RandState::default(),
@@ -2333,11 +2339,24 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
 /// Implementations behind the generated adapters. A failure the guest can
 /// observe sets its last error; `Err` stops the guest.
 pub(crate) mod handlers {
+    pub(crate) use super::crypt32::{
+        cert_free_certificate_chain, cert_get_certificate_chain, cert_get_name_string_a,
+        cert_get_name_string_w, cert_verify_certificate_chain_policy,
+        crypt_verify_detached_message_signature, crypt_verify_message_signature,
+        xenora_attach_tls_private_key,
+    };
     pub(crate) use super::media_foundation::{mf_get_system_time, mf_shutdown, mf_startup};
     pub(crate) use super::mfreadwrite::{
         mf_create_aligned_memory_buffer, mf_create_file, mf_create_memory_buffer, mf_create_sample,
         mf_create_source_reader_from_byte_stream, mf_create_source_reader_from_url,
     };
+    pub(crate) use super::secur32::{
+        accept_security_context, acquire_credentials_handle_a, acquire_credentials_handle_w,
+        apply_control_token, decrypt_message, delete_security_context, encrypt_message,
+        free_context_buffer, free_credentials_handle, initialize_security_context_a,
+        initialize_security_context_w, query_context_attributes_a, query_context_attributes_w,
+    };
+    pub(crate) use super::wintrust::win_verify_trust;
 
     pub(crate) use super::delayload::{resolve_delay_loaded_api, resolve_delay_loads_from_dll};
 
@@ -3834,7 +3853,13 @@ pub(crate) mod handlers {
         store: u64,
         flags: u32,
     ) -> Outcome<bool> {
-        super::crypt32::cert_close_store_typed(context.state, context.teb, store, flags as u64)
+        super::crypt32::cert_close_store_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            store,
+            flags as u64,
+        )
     }
 
     /// CertAddEncodedCertificateToStore validates and stores a DER certificate.

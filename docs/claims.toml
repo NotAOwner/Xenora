@@ -637,6 +637,16 @@ test = "cargo test --locked -p xenora-loader --test guest_wincodec --test dxgi_s
 uncertainty = "Synthetic software reference on one local host. No native GPU imaging, Windows comparison, Xbox hardware behavior or game execution. Independent runtime rerun and maintainer acceptance remain pending."
 
 [[claim]]
+id = "CLAIM-LOCAL-TLS-X509"
+class = "A"
+claim = "Xenora's native ARM64 TLS core passes 19 known-answer, certificate-path, signed-data, parser-robustness and in-memory TLS 1.2 tests for the bounded profile. The original PE32+ witness passes under the ARM64 dynamic binary translator at quanta 1 and 64 and under the x86-64 interpreter, including the public guest certificate structures, both TLS suites, signed-file and memory verification, and negative cases. A separate deterministic-clock run verifies expired Authenticode content."
+sources = ["crates/tls/tests/protocol_loopback.rs", "crates/tls/tests/parser_robustness.rs", "crates/loader/tests/guest_tls_x509_sspi.rs", "fixtures/pe/tls-x509-sspi/witness.c", "fixtures/pki/generate.py", "docs/runtime/tls-x509-sspi.md"]
+retrieved = "2026-12-05"
+architecture = "ARM64 macOS, native Rust debug tests"
+test = "cargo test --locked -p xenora-tls; cargo test --locked -p xenora-loader --test guest_tls_x509_sspi"
+uncertainty = "Original synthetic certificates and protocol fixtures. Shared implementation loopback does not establish independent TLS interoperability. No production security validation, Windows or Xbox execution, external network, real game or independent acceptance."
+
+[[claim]]
 id = "CLAIM-GUEST-SHELL-PATHS"
 class = "A"
 claim = "An original freestanding PE32+ x86-64 guest exercised the documented shlwapi.dll path string helpers, the kernelbase.dll PathCch canonicalization and buffer contracts, and the shell32.dll known-folder, directory-creation and CommandLineToArgvW subset over the synthetic C: drive. It checked CommandLineToArgvW's 2n/2n+1 backslash rules and argv[0] rule, KF_FLAG_CREATE known-folder creation through CoTaskMemAlloc and PathFileExistsW/PathIsDirectoryW, the CSIDL map and CSIDL_FLAG_CREATE, SHCreateDirectoryExW's ERROR_SUCCESS/ERROR_ALREADY_EXISTS/ERROR_FILE_EXISTS/ERROR_BAD_PATHNAME statuses, PathCombineW/PathCanonicalizeW/PathFindExtensionW/PathRenameExtensionW/StrCmpICW/StrStrIW/StrToInt64ExW answers, the PathCch PATHCCH_ALLOW_LONG_PATHS and PATHCCH_E_FILENAME_TOO_LONG contracts, and the negative unknown-KNOWNFOLDERID/RID, null output and over-long name cases. The guest ended with exit status zero on both the ARM64 dynamic binary translator and the x86-64 interpreter."

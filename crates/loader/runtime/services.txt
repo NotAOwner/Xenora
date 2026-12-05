@@ -9773,8 +9773,8 @@ service crypt32.dll CryptUnprotectMemory(data: ptr, len: u32, flags: u32) -> boo
 service crypt32.dll CertOpenStore(provider: ptr, encoding: u32, crypt_prov: ptr, flags: u32, para: ptr) -> handle
     handler cert_open_store
     status partial
-    fails with ERROR_NOT_SUPPORTED for external providers Xenora does not implement and ERROR_INVALID_PARAMETER for nonzero provider-instance parameters
-    note opens bounded in-memory certificate stores for the memory provider and the documented system provider names, which are empty local memory stores because Xenora exposes no macOS or Windows system certificate database; unknown external providers fail with ERROR_NOT_SUPPORTED
+    fails with ERROR_NOT_SUPPORTED for unknown providers or store names and ERROR_INVALID_PARAMETER for unsupported provider-instance parameters
+    note opens bounded memory stores and explicit session-local ROOT or Disallowed stores, without accessing the host certificate database
     ref wincrypt.h CertOpenStore
     test guest_crypt32::dbt_string_dpapi_memory_and_certstore_workflow
     test guest_crypt32::interpreter_string_dpapi_memory_and_certstore_workflow
@@ -9809,8 +9809,8 @@ service crypt32.dll CertEnumCertificatesInStore(store: handle, prev: ptr) -> ptr
 service crypt32.dll CertFindCertificateInStore(store: handle, encoding: u32, find_flags: u32, find_type: u32, find_para: ptr, prev: ptr) -> ptr
     handler cert_find_certificate_in_store
     status partial
-    fails with ERROR_NOT_SUPPORTED for find types other than CERT_FIND_ANY and CERT_FIND_SHA1_HASH and ERROR_INVALID_PARAMETER for malformed search criteria
-    note implements CERT_FIND_ANY and CERT_FIND_SHA1_HASH over the encoded certificate bytes; every other find type fails with ERROR_NOT_SUPPORTED
+    fails with ERROR_NOT_SUPPORTED for unsupported find types and ERROR_INVALID_PARAMETER for malformed search criteria
+    note implements CERT_FIND_ANY, CERT_FIND_SHA1_HASH, CERT_FIND_SUBJECT_STR_A/W and CERT_FIND_ISSUER_NAME over local encoded certificate bytes
     ref wincrypt.h CertFindCertificateInStore
     test guest_crypt32::dbt_string_dpapi_memory_and_certstore_workflow
     test guest_crypt32::interpreter_string_dpapi_memory_and_certstore_workflow
@@ -10054,6 +10054,187 @@ service mfreadwrite.dll MFCreateSourceReaderFromByteStream(stream: ptr, attribut
     fails E_INVALIDARG for foreign or closed byte streams or HRESULT for unsupported media
     ref mfreadwrite.h MFCreateSourceReaderFromByteStream
     test guest_media_foundation::original_media_guest_on_both_cpu_engines
+
+service crypt32.dll CertGetCertificateChain(engine: handle, cert: ptr, time: ptr, additional: handle, para: ptr, flags: u32, reserved: ptr, out: ptr) -> bool32
+    handler cert_get_certificate_chain
+    status partial
+    fails FALSE on invalid arguments or allocation failure; trust failures are recorded in the chain context
+    ref wincrypt.h CertGetCertificateChain
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service crypt32.dll CertFreeCertificateChain(chain: ptr) -> void
+    handler cert_free_certificate_chain
+    status partial
+    fails invalid chain pointer sets ERROR_INVALID_PARAMETER
+    ref wincrypt.h CertFreeCertificateChain
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service crypt32.dll CertVerifyCertificateChainPolicy(policy: ptr, chain: ptr, para: ptr, out: ptr) -> bool32
+    handler cert_verify_certificate_chain_policy
+    status partial
+    fails FALSE on unsupported policy or invalid arguments; policy HRESULT stored in status
+    ref wincrypt.h CertVerifyCertificateChainPolicy
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service crypt32.dll CertGetNameStringA(cert: ptr, kind: u32, flags: u32, para: ptr, out: ptr, capacity: u32) -> u32
+    handler cert_get_name_string_a
+    status partial
+    fails 0 for invalid arguments, bounded simple-display and DNS names
+    ref wincrypt.h CertGetNameStringA
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service crypt32.dll CertGetNameStringW(cert: ptr, kind: u32, flags: u32, para: ptr, out: ptr, capacity: u32) -> u32
+    handler cert_get_name_string_w
+    status partial
+    fails 0 for invalid arguments, bounded simple-display and DNS names
+    ref wincrypt.h CertGetNameStringW
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service crypt32.dll CryptVerifyMessageSignature(para: ptr, signer: u32, blob: ptr, len: u32, decoded: ptr, decoded_len: ptr, signer_out: ptr) -> bool32
+    handler crypt_verify_message_signature
+    status partial
+    fails FALSE with a trust, size or argument error for invalid signed data
+    ref wincrypt.h CryptVerifyMessageSignature
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service crypt32.dll CryptVerifyDetachedMessageSignature(para: ptr, signer: u32, blob: ptr, len: u32, count: u32, data: ptr, lengths: ptr, signer_out: ptr) -> bool32
+    handler crypt_verify_detached_message_signature
+    status partial
+    fails FALSE with a trust or argument error for invalid detached signed data
+    ref wincrypt.h CryptVerifyDetachedMessageSignature
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service wintrust.dll WinVerifyTrust(hwnd: handle, action: ptr, data: ptr) -> u32
+    handler win_verify_trust
+    status partial
+    fails trust HRESULT for unsupported action, malformed, untrusted, expired or altered content
+    ref wintrust.h WinVerifyTrust
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service xenora_fixture.dll XenoraAttachTlsPrivateKey(cert: ptr, kind: u32, data: ptr, len: u32) -> u32
+    handler xenora_attach_tls_private_key
+    status partial
+    fails E_INVALIDARG for unsupported, mismatched or invalid synthetic credentials
+    ref Xenora original fixture API
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll AcquireCredentialsHandleA(principal: ptr, package: ptr, usage: u32, logon_id: ptr, auth_data: ptr, get_key_fn: ptr, get_key_arg: ptr, credentials: ptr, expiry: ptr) -> u32
+    handler acquire_credentials_handle_a
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for unsupported or invalid credentials
+    ref sspi.h AcquireCredentialsHandleA
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll InitializeSecurityContextA(credentials: ptr, old_context: ptr, target_name: ptr, requirements: u32, reserved1: u32, target_data_rep: u32, input: ptr, reserved2: u32, new_context: ptr, output: ptr, attributes: ptr, expiry: ptr) -> u32
+    handler initialize_security_context_a
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for invalid descriptors, untrusted peer or incomplete input
+    ref sspi.h InitializeSecurityContextA
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll QueryContextAttributesA(context: ptr, attribute: u32, buffer: ptr) -> u32
+    handler query_context_attributes_a
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for invalid context or unsupported attribute
+    ref sspi.h QueryContextAttributesA
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll AcquireCredentialsHandleW(principal: ptr, package: ptr, usage: u32, logon_id: ptr, auth_data: ptr, get_key_fn: ptr, get_key_arg: ptr, credentials: ptr, expiry: ptr) -> u32
+    handler acquire_credentials_handle_w
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for unsupported or invalid credentials
+    ref sspi.h AcquireCredentialsHandleW
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll InitializeSecurityContextW(credentials: ptr, old_context: ptr, target_name: ptr, requirements: u32, reserved1: u32, target_data_rep: u32, input: ptr, reserved2: u32, new_context: ptr, output: ptr, attributes: ptr, expiry: ptr) -> u32
+    handler initialize_security_context_w
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for invalid descriptors, untrusted peer or incomplete input
+    ref sspi.h InitializeSecurityContextW
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll QueryContextAttributesW(context: ptr, attribute: u32, buffer: ptr) -> u32
+    handler query_context_attributes_w
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for invalid context or unsupported attribute
+    ref sspi.h QueryContextAttributesW
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll AcceptSecurityContext(credentials: ptr, old_context: ptr, input: ptr, requirements: u32, target_data_rep: u32, new_context: ptr, output: ptr, attributes: ptr, expiry: ptr) -> u32
+    handler accept_security_context
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for invalid descriptors, credentials or incomplete input
+    ref sspi.h AcceptSecurityContext
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll EncryptMessage(context: ptr, qop: u32, message: ptr, seq: u32) -> u32
+    handler encrypt_message
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for invalid context, buffer or message
+    ref sspi.h EncryptMessage
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll DecryptMessage(context: ptr, message: ptr, seq: u32, qop: ptr) -> u32
+    handler decrypt_message
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_INCOMPLETE_MESSAGE for truncated input or SEC_E_DECRYPT_FAILURE for invalid authenticated record
+    ref sspi.h DecryptMessage
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll ApplyControlToken(context: ptr, input: ptr) -> u32
+    handler apply_control_token
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for invalid context or control token
+    ref sspi.h ApplyControlToken
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll DeleteSecurityContext(context: ptr) -> u32
+    handler delete_security_context
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_INVALID_HANDLE for foreign or already deleted context
+    ref sspi.h DeleteSecurityContext
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll FreeCredentialsHandle(credentials: ptr) -> u32
+    handler free_credentials_handle
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_INVALID_HANDLE for invalid or already released credentials
+    ref sspi.h FreeCredentialsHandle
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll FreeContextBuffer(buffer: ptr) -> u32
+    handler free_context_buffer
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_INVALID_HANDLE for unknown context allocations
+    ref sspi.h FreeContextBuffer
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
 #### Synthetic shell path services
 
 service shlwapi.dll PathCombineA(arg0: ptr, arg1: ptr, arg2: ptr) -> ptr

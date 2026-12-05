@@ -4313,20 +4313,35 @@ memory in place with a session-keyed keystream for exact multiples of the
 like the documented in-place contract they provide confidentiality within the
 session but no integrity protection.
 
-`CertOpenStore` opens bounded in-memory certificate stores for the memory
-provider; the documented system provider names open empty local memory stores
-because Xenora exposes no macOS or Windows system certificate database, and
-unknown external providers fail with `ERROR_NOT_SUPPORTED`.
-`CertAddEncodedCertificateToStore` validates the outer DER SEQUENCE shape and
-creates stable guest `CERT_CONTEXT` blocks whose `pCertInfo` is null because
-no X.509 semantic parsing exists. Enumeration follows the documented
-previous-context-consuming contract, `CertFindCertificateInStore` implements
-`CERT_FIND_ANY` and `CERT_FIND_SHA1_HASH` over the encoded bytes, contexts are
-reference-counted through `CertDuplicateCertificateContext`/
-`CertFreeCertificateContext`, and `CertCloseStore` implements the exact
-`CERT_CLOSE_STORE_CHECK_FLAG`/`CRYPT_E_PENDING_CLOSE`/`CERT_CLOSE_STORE_FORCE_FLAG`
-contract. No chain validation, revocation checking, network access or trust
-decision exists.
+`CertOpenStore` opens bounded in-memory certificate stores. The supported
+named system stores `ROOT` and `Disallowed` hold explicitly populated
+session-local trust and distrust certificates. No host certificate database
+is consulted. Unknown named stores and external providers fail with
+`ERROR_NOT_SUPPORTED`. Memory-store entries retain the legacy outer DER
+sequence admission contract. Supported X.509 certificates additionally expose
+decoded Win64 `CERT_INFO` structures, whose contents and pointers live for the
+lifetime of their reference-counted certificate context. Enumeration consumes
+the previous context. The find modes include any, SHA-1 hash, subject
+common-name substring and exact DER issuer name. Store closure retains the
+existing check and force-close contracts.
+
+`CertGetCertificateChain`, `CertFreeCertificateChain` and
+`CertVerifyCertificateChainPolicy` expose bounded explicit-anchor chain
+validation and BASE, SSL and Authenticode policies through guest structures.
+`CertGetNameStringA/W` supports common-name and DNS-name lookup.
+`CryptVerifyMessageSignature` and `CryptVerifyDetachedMessageSignature`
+verify the admitted SHA-256 SignedData profile and code-signing chain.
+`WinVerifyTrust` accepts the generic verification V2 action for synthetic VFS
+files and signed memory blobs, including PE32+ Authenticode verification.
+
+The registered Schannel SSPI subset uses a local pure-Rust TLS 1.2 client and
+server, ECDHE P-256, ECDSA or RSA server authentication and AES-128-GCM
+application records. It supports explicit credentials, handshake tokens,
+stream sizes, remote certificate inspection, encrypted stream buffers and
+shutdown tokens. The caller transfers the tokens. There is no host socket,
+automatic root import or network revocation service. See
+[local TLS, certificate and SSPI profiles](runtime/tls-x509-sspi.md) for
+the supported ABI, certificate policy, evidence and limits.
 
 ## CNG AES block modes and PBKDF2
 
@@ -4418,7 +4433,7 @@ Sources: [BCryptEncrypt](https://learn.microsoft.com/en-us/windows/win32/api/bcr
 
 ## XNetworking connectivity, statistics, configuration and preferred-port queries
 
-`xgameruntime.dll!XNetworkingGetConnectivityHint` writes the documented 16-byte `XNetworkingConnectivityHint`: three little-endian 32-bit fields followed by four one-byte boolean fields. Xenora reports `networkInitialized` as true because its bounded networking facility exists, `connectivityLevel` as `None` (1), `connectivityCost` as `Unknown` (0), and `ianaInterfaceType` as IANA `softwareLoopback` (24). The data-limit and roaming booleans are false. This is the honest state of the current machine: it has process-local loopback sockets but no external network route, DNS, proxy, TLS or Internet connectivity truth. The query must not be read as evidence that a title endpoint is reachable.
+`xgameruntime.dll!XNetworkingGetConnectivityHint` writes the documented 16-byte `XNetworkingConnectivityHint`: three little-endian 32-bit fields followed by four one-byte boolean fields. Xenora reports `networkInitialized` as true because its bounded networking facility exists, `connectivityLevel` as `None` (1), `connectivityCost` as `Unknown` (0), and `ianaInterfaceType` as IANA `softwareLoopback` (24). The data-limit and roaming booleans are false. This is the honest state of the current machine: it has process-local loopback sockets but no external network route, DNS, proxy or Internet connectivity truth. The local TLS engine does not establish external connectivity. The query must not be read as evidence that a title endpoint is reachable.
 
 `xgameruntime.dll!XNetworkingQueryStatistics` accepts the three documented TCP queued-receive-buffer statistic type values 0, 1 and 2. Each writes exactly the documented 40-byte `XNetworkingTcpQueuedReceivedBufferUsageStatistics` structure: current, peak, total, configured-maximum-drop and any-failure-drop byte counters. Xenora has no kernel-mode TCP queued-receive-buffer allocator, so all five counters are honestly zero. These counters do not describe the process-local loopback stream FIFOs in Xenora's Winsock model and do not imply external network capability. Bytes beyond the exact 40-byte substructure are preserved, as the public union contract requires.
 
