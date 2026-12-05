@@ -12,13 +12,13 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 2609 |
-| Typed registry services | 1208 |
-| Manual code registrations | 1401 |
-| Canonical libraries | 76 |
+| Canonical services | 2740 |
+| Typed registry services | 1217 |
+| Manual code registrations | 1523 |
+| Canonical libraries | 77 |
 | Implemented | 467 |
-| Partial | 2062 |
-| Stub | 80 |
+| Partial | 2192 |
+| Stub | 81 |
 | Data-import services | 24 |
 | Aliases of every kind | 1252 |
 | API-set aliases | 1027 |
@@ -54,8 +54,8 @@ independent acceptance or compatibility claims.
 | <code>libhttpclient.gdk.dll</code> | <code>other</code> | 58 | 0 | 58 | 0 | 0 | 58 | 0 | 0 |
 | <code>libstdc++-6.dll</code> | <code>c++-support</code> | 18 | 3 | 15 | 0 | 15 | 3 | 0 | 0 |
 | <code>libwinpthread-1.dll</code> | <code>c++-support</code> | 8 | 7 | 1 | 0 | 4 | 4 | 0 | 0 |
-| <code>mfplat.dll</code> | <code>other</code> | 6 | 0 | 6 | 0 | 0 | 6 | 0 | 0 |
-| <code>mfreadwrite.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
+| <code>mfplat.dll</code> | <code>other</code> | 11 | 7 | 4 | 0 | 0 | 10 | 1 | 0 |
+| <code>mfreadwrite.dll</code> | <code>other</code> | 3 | 2 | 1 | 0 | 0 | 3 | 0 | 0 |
 | <code>msvcp140.dll</code> | <code>other</code> | 309 | 217 | 92 | 13 | 51 | 258 | 0 | 0 |
 | <code>msvcp140_2.dll</code> | <code>other</code> | 12 | 2 | 10 | 0 | 2 | 10 | 0 | 0 |
 | <code>msvcp140_atomic_wait.dll</code> | <code>other</code> | 12 | 12 | 0 | 0 | 3 | 9 | 0 | 0 |
@@ -90,6 +90,7 @@ independent acceptance or compatibility claims.
 | <code>xenora_graphics.dll</code> | <code>xenora-fixture</code> | 120 | 0 | 120 | 0 | 120 | 0 | 0 | 0 |
 | <code>xenora_mf_attributes.dll</code> | <code>xenora-fixture</code> | 38 | 0 | 38 | 0 | 0 | 16 | 22 | 0 |
 | <code>xenora_mf_pcm.dll</code> | <code>xenora-fixture</code> | 91 | 0 | 91 | 0 | 0 | 40 | 51 | 0 |
+| <code>xenora_mfreadwrite.dll</code> | <code>xenora-fixture</code> | 124 | 0 | 124 | 0 | 0 | 124 | 0 | 0 |
 | <code>xenora_msvc_class_exception.dll</code> | <code>xenora-fixture</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>xenora_msvc_error_category.dll</code> | <code>xenora-fixture</code> | 6 | 0 | 6 | 0 | 0 | 6 | 0 | 0 |
 | <code>xenora_msvcp140_vtables.dll</code> | <code>xenora-fixture</code> | 10 | 0 | 10 | 0 | 0 | 10 | 0 | 0 |
