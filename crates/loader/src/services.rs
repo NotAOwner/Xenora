@@ -49,6 +49,7 @@ mod cxx_abi;
 mod d3d12_xs_fixture;
 mod d3d_root_blob;
 mod datetime;
+mod dbghelp;
 mod delayload;
 mod dstorage;
 mod environment;
@@ -542,6 +543,7 @@ pub struct ServicesState {
     com: Mutex<com::Com>,
     com_fixture: Mutex<com_fixture::Fixture>,
     pub(crate) com_ext: Mutex<com_ext::ComExt>,
+    dbghelp: Mutex<dbghelp::DebugHelpState>,
     pub(crate) oleauto: Mutex<oleauto::OleAuto>,
     pub(crate) network: Mutex<network::Network>,
     pub(crate) eventing: Mutex<eventing::Eventing>,
@@ -873,6 +875,7 @@ impl ServicesState {
             console: Mutex::default(),
             com: Mutex::default(),
             com_fixture: Mutex::default(),
+            dbghelp: Mutex::default(),
             com_ext: Mutex::default(),
             oleauto: Mutex::default(),
             network: Mutex::default(),
@@ -1996,6 +1999,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     // Last: the module catalog lists every service registered before it.
     wave87_register_api_sets(registry);
     wave87b_crt::register(registry);
+    dbghelp::register(registry, &state);
     modules::register(registry, &state);
 }
 

@@ -12,12 +12,12 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 2309 |
+| Canonical services | 2327 |
 | Typed registry services | 1186 |
-| Manual code registrations | 1123 |
-| Canonical libraries | 71 |
+| Manual code registrations | 1141 |
+| Canonical libraries | 72 |
 | Implemented | 448 |
-| Partial | 1781 |
+| Partial | 1799 |
 | Stub | 80 |
 | Data-import services | 24 |
 | Aliases of every kind | 1242 |
@@ -44,6 +44,7 @@ independent acceptance or compatibility claims.
 | <code>crypt32.dll</code> | <code>other</code> | 15 | 15 | 0 | 0 | 0 | 15 | 0 | 0 |
 | <code>d3d12.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>d3d12_xs.dll</code> | <code>other</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
+| <code>dbghelp.dll</code> | <code>other</code> | 18 | 0 | 18 | 0 | 0 | 18 | 0 | 0 |
 | <code>dstorage.dll</code> | <code>other</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>gameinput.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>iphlpapi.dll</code> | <code>other</code> | 27 | 27 | 0 | 0 | 20 | 7 | 0 | 0 |

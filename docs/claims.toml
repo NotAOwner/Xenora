@@ -314,6 +314,16 @@ test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-
 uncertainty = "One original bounded scene and one Apple GPU. Hit IDs and pixels are exact; distances and barycentrics have 1e-4 tolerances. Shared edges, equal-distance hits, extreme ill-conditioned affine transforms and other GPUs are outside this parity evidence. Dedicated ray tracing hardware, DXR and Xbox compatibility remain unverified. Game execution remains unsupported. Maintainer acceptance is pending."
 
 [[claim]]
+id = "CLAIM-GUEST-DBGHELP"
+class = "A"
+claim = "An original compiler-linked PE32+ executable and C++ DLL resolved real named exports and displacements, enumerated guest modules reentrantly, walked compiler-emitted AMD64 unwind frames across the DLL boundary, and wrote and read back an MDMP file in the synthetic VFS. The provisioned DLL witness passed on the interpreter and ARM64 DBT; the explicit package witness passed on the DBT."
+sources = ["crates/loader/tests/guest_dbghelp.rs", "fixtures/pe/dbghelp/entry.cpp", "fixtures/pe/dbghelp/provider.cpp", "fixtures/pe/dbghelp/build.sh"]
+retrieved = "2026-12-05"
+architecture = "Apple M1 Max, macOS 27.2.1, native aarch64-apple-darwin, Rust 1.100.0"
+test = "cargo test --locked -p xenora-loader --test guest_dbghelp"
+uncertainty = "One original synthetic EXE/DLL pair and bounded diagnostic ABI on a single host. No external symbols, full process dumps, cross-thread snapshots, Windows debugger comparison, Xbox hardware comparison or real game execution. Independent maintainer acceptance remains pending."
+
+[[claim]]
 id = "CLAIM-GUEST-CPP-PATH"
 class = "A"
 claim = "An original mingw-w64 C++ guest program ran through the loader and the ARM64 dynamic binary translation at four optimisation levels, created a second guest thread, read a thread-local variable per thread, wrote and read back a file, and ended with its own exit status."

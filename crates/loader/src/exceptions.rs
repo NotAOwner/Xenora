@@ -331,6 +331,7 @@ pub(crate) struct Frame {
 /// caller-owned output slot is then left alone.
 #[derive(Default)]
 struct NonvolatileRestores {
+    stack_bounds: Option<(u64, u64)>,
     integer_mask: u16,
     integer: [u64; 16],
     floating_mask: u16,
@@ -338,6 +339,22 @@ struct NonvolatileRestores {
 }
 
 impl NonvolatileRestores {
+    fn stack_u64(&self, memory: &GuestMemory, address: u64) -> Result<u64, ExitReason> {
+        if let Some((low, high)) = self.stack_bounds
+            && (address < low || address.checked_add(8).is_none_or(|end| end > high))
+        {
+            return Err(ExitReason::InvalidUnwind);
+        }
+        read_u64(memory, address)
+    }
+
+    fn pop(&self, memory: &GuestMemory, ctx: &mut CpuState) -> Result<u64, ExitReason> {
+        let rsp = ctx.get(Register::Rsp);
+        let value = self.stack_u64(memory, rsp)?;
+        ctx.set(Register::Rsp, at(rsp, 8)?);
+        Ok(value)
+    }
+
     fn integer_at(&mut self, register: usize, address: u64) {
         self.integer_mask |= 1 << register;
         self.integer[register] = address;
@@ -354,10 +371,7 @@ pub(crate) fn read_u64(memory: &GuestMemory, address: u64) -> Result<u64, ExitRe
 }
 
 fn pop(memory: &GuestMemory, ctx: &mut CpuState) -> Result<u64, ExitReason> {
-    let rsp = ctx.get(Register::Rsp);
-    let value = read_u64(memory, rsp)?;
-    ctx.set(Register::Rsp, at(rsp, 8)?);
-    Ok(value)
+    NonvolatileRestores::default().pop(memory, ctx)
 }
 
 /// `RtlVirtualUnwind` for one frame: undo its prolog in `ctx` and pop the
@@ -371,6 +385,23 @@ pub(crate) fn virtual_unwind(
 ) -> Result<Frame, ExitReason> {
     let mut ignored = NonvolatileRestores::default();
     virtual_unwind_recording(memory, base, entry, ctx, handler_type, &mut ignored)
+}
+
+/// Unwind one frame while checking the guest thread's stack bounds before
+/// each stack read, including register restores and epilog pops.
+pub(crate) fn virtual_unwind_bounded(
+    memory: &GuestMemory,
+    base: u64,
+    entry: u64,
+    ctx: &mut CpuState,
+    low: u64,
+    high: u64,
+) -> Result<Frame, ExitReason> {
+    let mut restores = NonvolatileRestores {
+        stack_bounds: Some((low, high)),
+        ..Default::default()
+    };
+    virtual_unwind_recording(memory, base, entry, ctx, 0, &mut restores)
 }
 
 /// [`virtual_unwind`] plus the stack locations of restored nonvolatile state.
@@ -445,7 +476,7 @@ fn virtual_unwind_recording(
             None
         };
     if !machine_frame {
-        ctx.rip = pop(memory, ctx)?;
+        ctx.rip = restores.pop(memory, ctx)?;
     }
     Ok(Frame {
         handler,
@@ -531,7 +562,7 @@ fn apply_codes(
         match op {
             0 => {
                 let address = rsp;
-                ctx.gpr[register] = pop(memory, ctx)?;
+                ctx.gpr[register] = restores.pop(memory, ctx)?;
                 restores.integer_at(register, address);
             }
             1 => {
@@ -546,12 +577,12 @@ fn apply_codes(
             3 => ctx.set(Register::Rsp, establisher),
             4 => {
                 let address = at(establisher, slot(memory, info, index + 1)? * 8)?;
-                ctx.gpr[register] = read_u64(memory, address)?;
+                ctx.gpr[register] = restores.stack_u64(memory, address)?;
                 restores.integer_at(register, address);
             }
             5 => {
                 let address = at(establisher, far()?)?;
-                ctx.gpr[register] = read_u64(memory, address)?;
+                ctx.gpr[register] = restores.stack_u64(memory, address)?;
                 restores.integer_at(register, address);
             }
             8 | 9 => {
@@ -561,15 +592,15 @@ fn apply_codes(
                     far()?
                 };
                 let address = at(establisher, offset)?;
-                let low = read_u64(memory, address)?;
-                let high = read_u64(memory, at(address, 8)?)?;
+                let low = restores.stack_u64(memory, address)?;
+                let high = restores.stack_u64(memory, at(address, 8)?)?;
                 ctx.xmm[register] = u128::from(low) | u128::from(high) << 64;
                 restores.floating_at(register, address);
             }
             10 => {
                 let frame = at(rsp, if op_info == 1 { 8 } else { 0 })?;
-                ctx.rip = read_u64(memory, frame)?;
-                ctx.set(Register::Rsp, read_u64(memory, at(frame, 24)?)?);
+                ctx.rip = restores.stack_u64(memory, frame)?;
+                ctx.set(Register::Rsp, restores.stack_u64(memory, at(frame, 24)?)?);
                 machine_frame = true;
             }
             _ => return Err(ExitReason::InvalidUnwind),
@@ -672,10 +703,10 @@ fn unwind_epilog(
     }
     for register in pops {
         let address = trial.get(Register::Rsp);
-        trial.gpr[register] = pop(memory, &mut trial)?;
+        trial.gpr[register] = restores.pop(memory, &mut trial)?;
         restores.integer_at(register, address);
     }
-    trial.rip = pop(memory, &mut trial)?;
+    trial.rip = restores.pop(memory, &mut trial)?;
     if byte(pc)? == 0xC2 {
         let extra = u64::from(memory.fetch_instruction_byte(pc + 1).map_err(fault)?)
             | u64::from(memory.fetch_instruction_byte(pc + 2).map_err(fault)?) << 8;
@@ -713,50 +744,52 @@ fn eflags(cpu: &CpuState) -> u32 {
         | u32::from(f.of) << 11
 }
 
+/// Serialize the modeled register fields in the public x64 CONTEXT layout.
+pub(crate) fn context_bytes(cpu: &CpuState) -> [u8; CONTEXT_SIZE as usize] {
+    let mut bytes = [0; CONTEXT_SIZE as usize];
+    bytes[0x30..0x34].copy_from_slice(&CONTEXT_FULL.to_le_bytes());
+    bytes[0x34..0x38].copy_from_slice(&cpu.mxcsr.0.to_le_bytes());
+    bytes[0x118..0x11C].copy_from_slice(&cpu.mxcsr.0.to_le_bytes());
+    bytes[0x44..0x48].copy_from_slice(&eflags(cpu).to_le_bytes());
+    for (index, value) in cpu.gpr.iter().enumerate() {
+        let offset = 0x78 + 8 * index;
+        bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes[0xF8..0x100].copy_from_slice(&cpu.rip.to_le_bytes());
+    for (index, value) in cpu.xmm.iter().enumerate() {
+        let offset = 0x1A0 + 16 * index;
+        bytes[offset..offset + 16].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes
+}
+
 /// Write `cpu` as a full x64 `CONTEXT` at `address`.
 fn write_context(memory: &mut GuestMemory, address: u64, cpu: &CpuState) -> Result<(), ExitReason> {
     span(address, CONTEXT_SIZE)?;
     memory
-        .write_bytes(address, &[0; CONTEXT_SIZE as usize])
-        .map_err(fault)?;
-    memory
-        .write_u32(address + 0x30, CONTEXT_FULL)
-        .map_err(fault)?;
-    memory
-        .write_u32(address + 0x34, cpu.mxcsr.0)
-        .map_err(fault)?;
-    memory
-        .write_u32(address + 0x118, cpu.mxcsr.0)
-        .map_err(fault)?;
-    store_registers(memory, address, cpu)
+        .write_bytes(address, &context_bytes(cpu))
+        .map_err(fault)
 }
 
-/// The integer, flag, instruction pointer and XMM fields of a `CONTEXT`.
-fn store_registers(
+/// Update only the integer, flag, instruction pointer and XMM fields of a
+/// caller-owned CONTEXT, preserving its other fields.
+pub(crate) fn store_registers(
     memory: &mut GuestMemory,
     address: u64,
     cpu: &CpuState,
 ) -> Result<(), ExitReason> {
     span(address, CONTEXT_SIZE)?;
-    memory
-        .write_u32(address + 0x44, eflags(cpu))
-        .map_err(fault)?;
-    for (index, value) in cpu.gpr.iter().enumerate() {
+    let bytes = context_bytes(cpu);
+    for range in [0x44..0x48, 0x78..0x100, 0x1A0..0x2A0] {
         memory
-            .write_u64(address + 0x78 + 8 * index as u64, *value)
-            .map_err(fault)?;
-    }
-    memory.write_u64(address + 0xF8, cpu.rip).map_err(fault)?;
-    for (index, value) in cpu.xmm.iter().enumerate() {
-        memory
-            .write_bytes(address + 0x1A0 + 16 * index as u64, &value.to_le_bytes())
+            .write_bytes(address + range.start as u64, &bytes[range])
             .map_err(fault)?;
     }
     Ok(())
 }
 
 /// Load the integer, flag, instruction pointer and XMM fields of a `CONTEXT`.
-fn load_registers(
+pub(crate) fn load_registers(
     memory: &GuestMemory,
     address: u64,
     cpu: &mut CpuState,
