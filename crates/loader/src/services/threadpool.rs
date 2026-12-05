@@ -16,7 +16,7 @@ use super::events::{TICKS_PER_MILLI, WAIT_TIMEOUT};
 use super::{ERROR_INVALID_PARAMETER, ERROR_NOT_ENOUGH_MEMORY, ServicesState};
 use crate::cpu::{CpuState, ExitReason};
 use crate::imports::{CallbackStart, CallbackStep, CallbackTask, ImportRegistry};
-use crate::memory::GuestMemory;
+use crate::memory::{GuestMemory, MemoryError};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
@@ -934,8 +934,14 @@ fn read_environment_memory(
     if pcbe == 0 {
         return Ok(Environment::default());
     }
-    let read32 = |offset| memory.read_u32(pcbe + offset);
-    let read64 = |offset| memory.read_u64(pcbe + offset);
+    let read32 = |offset: u64| {
+        let address = pcbe.checked_add(offset).ok_or(MemoryError::Overflow)?;
+        memory.read_u32(address)
+    };
+    let read64 = |offset: u64| {
+        let address = pcbe.checked_add(offset).ok_or(MemoryError::Overflow)?;
+        memory.read_u64(address)
+    };
     let version = read32(0);
     let size = read32(68);
     let (version, size) = match (version, size) {
@@ -1022,7 +1028,7 @@ fn read_filetime_due(
     } else if raw == 0 {
         Ok(Some(now_perf))
     } else {
-        let delta = (-raw) as u64;
+        let delta = raw.unsigned_abs();
         Ok(Some(now_perf.saturating_add(delta)))
     }
 }
