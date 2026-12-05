@@ -405,6 +405,13 @@ impl GpuDescriptorHandle {
 pub enum TextureFormat {
     Rgba8Unorm,
     Bc1Unorm,
+    Bc2Unorm,
+    Bc3Unorm,
+    Bc4Unorm,
+    Bc5Unorm,
+    Bc7Unorm,
+    R32Float,
+    D32Float,
 }
 
 impl TextureFormat {
@@ -413,15 +420,30 @@ impl TextureFormat {
         match format {
             DXGI_FORMAT_R8G8B8A8_UNORM => Some(Self::Rgba8Unorm),
             DXGI_FORMAT_BC1_UNORM => Some(Self::Bc1Unorm),
+            74 => Some(Self::Bc2Unorm),
+            77 => Some(Self::Bc3Unorm),
+            80 => Some(Self::Bc4Unorm),
+            83 => Some(Self::Bc5Unorm),
+            98 => Some(Self::Bc7Unorm),
+            41 => Some(Self::R32Float),
+            40 => Some(Self::D32Float),
             _ => None,
         }
     }
 
     /// Bytes of one level of `width` × `height` texels.
     pub const fn level_size(self, width: u32, height: u32) -> usize {
+        match self.block_bytes() {
+            None => width as usize * height as usize * 4,
+            Some(bytes) => width.div_ceil(4) as usize * height.div_ceil(4) as usize * bytes,
+        }
+    }
+
+    pub const fn block_bytes(self) -> Option<usize> {
         match self {
-            Self::Rgba8Unorm => width as usize * height as usize * 4,
-            Self::Bc1Unorm => width.div_ceil(4) as usize * height.div_ceil(4) as usize * 8,
+            Self::Bc1Unorm | Self::Bc4Unorm => Some(8),
+            Self::Bc2Unorm | Self::Bc3Unorm | Self::Bc5Unorm | Self::Bc7Unorm => Some(16),
+            Self::Rgba8Unorm | Self::R32Float | Self::D32Float => None,
         }
     }
 
@@ -472,6 +494,7 @@ pub struct ShaderResourceViewDesc {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SamplerDesc {
     pub filter: u32,
+    pub comparison: Option<xenora_ref::depth::CompareFunction>,
     pub address_u: u32,
     pub address_v: u32,
     pub address_w: u32,
@@ -492,6 +515,7 @@ impl SamplerDesc {
     pub const fn point_clamp() -> Self {
         Self {
             filter: D3D12_FILTER_MIN_MAG_MIP_POINT,
+            comparison: None,
             address_u: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
             address_v: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
             address_w: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
@@ -503,8 +527,9 @@ impl SamplerDesc {
     }
 
     fn validate(&self) -> Result<(), GraphicsError> {
-        // Standard (non-comparison) D3D12 min/mag/mip point/linear bits.
-        if self.filter & !0x15 != 0 {
+        // Comparison reduction is selected by bit 7; the remaining bits
+        // are the standard point/linear minification, magnification and mip filters.
+        if self.filter & !0x95 != 0 || (self.filter & 0x80 != 0) != self.comparison.is_some() {
             return Err(GraphicsError::Unsupported("sampler filter"));
         }
         let axes = [self.address_u, self.address_v, self.address_w];
@@ -547,6 +572,7 @@ impl SamplerDesc {
     fn validate_legacy(&self) -> Result<(), GraphicsError> {
         self.validate()?;
         if self.filter != D3D12_FILTER_MIN_MAG_MIP_POINT
+            || self.comparison.is_some()
             || self.mip_lod_bias != 0.0
             || self.min_lod != 0.0
         {
@@ -646,6 +672,8 @@ struct RootSignature {
     sampler: RequiredTableBinding,
     translated_srvs: [Option<RequiredTableBinding>; 4],
     translated_samplers: [Option<RequiredTableBinding>; 4],
+    translated_vertex_srvs: [Option<RequiredTableBinding>; 4],
+    translated_vertex_samplers: [Option<RequiredTableBinding>; 4],
     /// Root parameter index of the optional direct CBV binding for b0.
     cbv_parameter: Option<usize>,
 }
@@ -718,6 +746,8 @@ impl RootSignature {
         }
         let mut srvs = [None; 4];
         let mut samplers = [None; 4];
+        let mut vertex_srvs = [None; 4];
+        let mut vertex_samplers = [None; 4];
         let mut cbv_parameter = None;
         for (parameter, parameter_desc) in model.parameters.iter().enumerate() {
             if let Binding::Descriptor {
@@ -740,6 +770,7 @@ impl RootSignature {
             };
             let offsets = Self::table_offsets(ranges)?;
             let pixel_visible = matches!(parameter_desc.visibility, 0 | 5);
+            let vertex_visible = matches!(parameter_desc.visibility, 0 | 1);
             for (range, start) in ranges.iter().zip(offsets) {
                 let kind = Self::range_kind(range.kind)?;
                 if range.flags != 0 {
@@ -747,29 +778,36 @@ impl RootSignature {
                         "descriptor range flags in the bounded runtime",
                     ));
                 }
-                if !pixel_visible || range.space != 0 {
+                if range.space != 0 {
                     continue;
                 }
-                let slots = match kind {
-                    DescriptorRangeType::Srv => &mut srvs,
-                    DescriptorRangeType::Sampler => &mut samplers,
+                let (pixel_slots, vertex_slots) = match kind {
+                    DescriptorRangeType::Srv => (&mut srvs, &mut vertex_srvs),
+                    DescriptorRangeType::Sampler => (&mut samplers, &mut vertex_samplers),
                     DescriptorRangeType::Uav | DescriptorRangeType::Cbv => unreachable!(),
                 };
-                for (register, slot) in slots.iter_mut().enumerate() {
-                    let Some(index) = (register as u32).checked_sub(range.register) else {
-                        continue;
-                    };
-                    if index >= range.count {
+                for (visible, slots) in
+                    [(pixel_visible, pixel_slots), (vertex_visible, vertex_slots)]
+                {
+                    if !visible {
                         continue;
                     }
-                    let required = RequiredTableBinding {
-                        parameter,
-                        descriptor_offset: start + index,
-                    };
-                    if slot.replace(required).is_some() {
-                        return Err(GraphicsError::Unsupported(
-                            "ambiguous pixel descriptor binding",
-                        ));
+                    for (register, slot) in slots.iter_mut().enumerate() {
+                        let Some(index) = (register as u32).checked_sub(range.register) else {
+                            continue;
+                        };
+                        if index >= range.count {
+                            continue;
+                        }
+                        let required = RequiredTableBinding {
+                            parameter,
+                            descriptor_offset: start + index,
+                        };
+                        if slot.replace(required).is_some() {
+                            return Err(GraphicsError::Unsupported(
+                                "ambiguous stage descriptor binding",
+                            ));
+                        }
                     }
                 }
             }
@@ -782,6 +820,8 @@ impl RootSignature {
                 sampler,
                 translated_srvs: srvs,
                 translated_samplers: samplers,
+                translated_vertex_srvs: vertex_srvs,
+                translated_vertex_samplers: vertex_samplers,
                 cbv_parameter,
             }),
             _ => Err(GraphicsError::Unsupported(
@@ -862,6 +902,9 @@ enum Descriptor {
         /// The view's most detailed mip and number of accessible levels.
         level: u32,
         mip_levels: u32,
+        dimension: SrvDimension,
+        first_layer: u32,
+        layer_count: u32,
     },
     Sampler(SamplerDesc),
 }
@@ -1702,6 +1745,7 @@ impl GraphicsContext {
             .get_mut(&handle)
             .ok_or(GraphicsError::InvalidResourceHandle)?;
         resource.depth_stencil = true;
+        resource.texture_format = Some(TextureFormat::D32Float);
         for word in resource.data.as_chunks_mut::<4>().0 {
             word.copy_from_slice(&1.0f32.to_le_bytes());
         }
@@ -2480,6 +2524,7 @@ impl GraphicsContext {
         &self,
         memory: &GuestMemory,
         device: GraphicsHandle,
+        topology: xenora_ref::graphics::RefPrimitiveTopology,
         signature: GraphicsHandle,
         max_count: u32,
         arguments: GraphicsHandle,
@@ -2527,7 +2572,7 @@ impl GraphicsContext {
                 base_vertex,
                 start_instance,
             ] = words;
-            let complete_indices = index_count / 3 * 3;
+            let complete_indices = complete_index_count(topology, index_count);
             if instance_count != 0 && complete_indices != 0 {
                 let work = u64::from(complete_indices) * u64::from(instance_count);
                 if !(1..=1024).contains(&instance_count)
@@ -2591,6 +2636,31 @@ impl GraphicsContext {
         initial_state: ResourceStates,
         guest_addr: Option<u64>,
     ) -> Result<GraphicsHandle, GraphicsError> {
+        self.create_committed_texture2d_layers(
+            device,
+            width,
+            height,
+            mip_levels,
+            1,
+            format,
+            initial_state,
+            guest_addr,
+        )
+    }
+
+    /// Tightly packed, layer-major texture storage, with mips inside each layer.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_committed_texture2d_layers(
+        &mut self,
+        device: GraphicsHandle,
+        width: u32,
+        height: u32,
+        mip_levels: u32,
+        layers: u32,
+        format: u32,
+        initial_state: ResourceStates,
+        guest_addr: Option<u64>,
+    ) -> Result<GraphicsHandle, GraphicsError> {
         if !self.devices.contains_key(&device) {
             return Err(GraphicsError::InvalidDeviceHandle);
         }
@@ -2605,13 +2675,19 @@ impl GraphicsContext {
         if mip_levels == 0 || mip_levels > MAX_TEXTURE_MIP_LEVELS.min(full_chain) {
             return Err(GraphicsError::Unsupported("mip levels"));
         }
-        if format == TextureFormat::Bc1Unorm
-            && (!width.is_multiple_of(4) || !height.is_multiple_of(4))
+        if !(1..=16).contains(&layers)
+            || (format.block_bytes().is_some()
+                && (!width.is_multiple_of(4) || !height.is_multiple_of(4)))
         {
             return Err(GraphicsError::Unsupported(
-                "BC1 size not a multiple of four",
+                "texture layer count or compressed block extent",
             ));
         }
+        let size = format
+            .level_offset(width, height, mip_levels)
+            .checked_mul(layers as usize)
+            .filter(|size| *size <= 64 * 1024 * 1024)
+            .ok_or(GraphicsError::InvalidDescriptor)?;
         let handle = self.allocate_handle();
         self.resources.insert(
             handle,
@@ -2622,13 +2698,13 @@ impl GraphicsContext {
                     dimension: ResourceDimension::Texture2D,
                     width: u64::from(width),
                     height,
-                    depth_or_array_size: 1,
+                    depth_or_array_size: layers as u16,
                     mip_levels: mip_levels as u16,
                     format_rgba8: format == TextureFormat::Rgba8Unorm,
                 },
                 state: initial_state,
                 guest_backing_addr: guest_addr,
-                data: vec![0; format.level_offset(width, height, mip_levels)],
+                data: vec![0; size],
                 texture_format: Some(format),
                 depth_stencil: false,
             },
@@ -2765,21 +2841,56 @@ impl GraphicsContext {
         desc: &ShaderResourceViewDesc,
         dest: CpuDescriptorHandle,
     ) -> Result<(), GraphicsError> {
+        let layer_count = match desc.view_dimension {
+            SrvDimension::Texture2D => 1,
+            SrvDimension::TextureCube => 6,
+            SrvDimension::Texture2DArray => u32::from(
+                self.resources
+                    .get(&resource)
+                    .ok_or(GraphicsError::InvalidResourceHandle)?
+                    .desc
+                    .depth_or_array_size,
+            ),
+            _ => return Err(GraphicsError::Unsupported("SRV dimension")),
+        };
+        self.create_shader_resource_view_layers(resource, desc, 0, layer_count, dest)
+    }
+
+    pub fn create_shader_resource_view_layers(
+        &mut self,
+        resource: GraphicsHandle,
+        desc: &ShaderResourceViewDesc,
+        first_layer: u32,
+        layer_count: u32,
+        dest: CpuDescriptorHandle,
+    ) -> Result<(), GraphicsError> {
         let res = self
             .resources
             .get(&resource)
             .ok_or(GraphicsError::InvalidResourceHandle)?;
-        if res.desc.dimension != ResourceDimension::Texture2D || res.desc.depth_or_array_size != 1 {
-            return Err(GraphicsError::Unsupported(
-                "SRV of a resource other than a single-slice 2D texture",
-            ));
+        let layers = u32::from(res.desc.depth_or_array_size);
+        if res.desc.dimension != ResourceDimension::Texture2D
+            || layer_count == 0
+            || first_layer
+                .checked_add(layer_count)
+                .is_none_or(|end| end > layers)
+        {
+            return Err(GraphicsError::Unsupported("SRV layer range"));
         }
-        if desc.view_dimension != SrvDimension::Texture2D {
-            return Err(GraphicsError::Unsupported(
-                "SRV dimension other than Texture2D",
-            ));
+        let valid_dimension = match desc.view_dimension {
+            SrvDimension::Texture2D => layers == 1 && layer_count == 1 && first_layer == 0,
+            SrvDimension::Texture2DArray => true,
+            SrvDimension::TextureCube => {
+                layers == 6
+                    && layer_count == 6
+                    && first_layer == 0
+                    && res.desc.width == u64::from(res.desc.height)
+            }
+            _ => false,
+        };
+        if !valid_dimension {
+            return Err(GraphicsError::Unsupported("SRV dimension or cube faces"));
         }
-        // `UINT32_MAX` levels takes every level from the most detailed one.
         let available = u32::from(res.desc.mip_levels).saturating_sub(desc.most_detailed_mip);
         if available == 0
             || desc.mip_levels == 0
@@ -2789,17 +2900,38 @@ impl GraphicsContext {
                 "SRV mip range outside the resource",
             ));
         }
-        let format = TextureFormat::from_dxgi(desc.format)
-            .ok_or(GraphicsError::Unsupported("SRV format"))?;
+        let format = if res.texture_format == Some(TextureFormat::D32Float) && desc.format == 41 {
+            // D3D12's depth plane is viewed as R32_FLOAT, but translated
+            // comparison operations require a depth-typed native binding.
+            TextureFormat::D32Float
+        } else {
+            TextureFormat::from_dxgi(desc.format).ok_or(GraphicsError::Unsupported("SRV format"))?
+        };
         if res.texture_format != Some(format) {
             return Err(GraphicsError::Unsupported(
                 "SRV format differs from the resource",
             ));
         }
         let max = u64::from(MAX_TEXTURE_DIMENSION);
-        if !(1..=max).contains(&res.desc.width) || !(1..=max).contains(&u64::from(res.desc.height))
+        if !(1..=max).contains(&res.desc.width)
+            || !(1..=max).contains(&u64::from(res.desc.height))
+            || !(1..=16).contains(&layers)
+            || !(1..=MAX_TEXTURE_MIP_LEVELS).contains(&u32::from(res.desc.mip_levels))
+            || u32::from(res.desc.mip_levels)
+                > u32::BITS - (res.desc.width as u32).max(res.desc.height).leading_zeros()
         {
             return Err(GraphicsError::Unsupported("texture size"));
+        }
+        let expected = format
+            .level_offset(
+                res.desc.width as u32,
+                res.desc.height,
+                u32::from(res.desc.mip_levels),
+            )
+            .checked_mul(layers as usize)
+            .ok_or(GraphicsError::InvalidDescriptor)?;
+        if res.data.len() < expected {
+            return Err(GraphicsError::InvalidDescriptor);
         }
         self.write_descriptor(
             dest,
@@ -2813,6 +2945,9 @@ impl GraphicsContext {
                 } else {
                     desc.mip_levels
                 },
+                dimension: desc.view_dimension,
+                first_layer,
+                layer_count,
             },
             Some(res.device),
         )
@@ -2959,6 +3094,39 @@ impl GraphicsContext {
         root_parameter_index: u32,
         base: GpuDescriptorHandle,
     ) -> Result<(), GraphicsError> {
+        if root_parameter_index >= 64 {
+            return Err(GraphicsError::InvalidDescriptor);
+        }
+        if root_parameter_index > 1 {
+            let list_state = self
+                .command_lists
+                .get(&list)
+                .ok_or(GraphicsError::InvalidCommandListHandle)?;
+            let valid = list_state
+                .commands
+                .iter()
+                .rev()
+                .find_map(|command| {
+                    if let GraphicsCommand::SetGraphicsRootSignature { root_signature } = command {
+                        Some(
+                            self.root_signatures
+                                .get(root_signature)
+                                .and_then(|root| {
+                                    root.model.parameters.get(root_parameter_index as usize)
+                                })
+                                .is_some_and(|parameter| {
+                                    matches!(parameter.binding, Binding::Table(_))
+                                }),
+                        )
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(false);
+            if !valid {
+                return Err(GraphicsError::InvalidDescriptor);
+            }
+        }
         let cmd_list = self.recording_list(list)?;
         compute::check_graphics_recording(cmd_list)?;
         cmd_list
@@ -3329,10 +3497,12 @@ impl GraphicsContext {
                     (right - left).div_ceil(4) as usize,
                 )
             }
+            _ => return Err(GraphicsError::Unsupported("texture region copy format")),
         };
         let rows = match format {
             TextureFormat::Rgba8Unorm => bottom - top,
             TextureFormat::Bc1Unorm => (bottom - top).div_ceil(4),
+            _ => return Err(GraphicsError::Unsupported("texture region copy format")),
         };
         let expected_bytes = region_units_width
             .checked_mul(rows as usize)
@@ -3341,6 +3511,7 @@ impl GraphicsContext {
         let first_row_units = match format {
             TextureFormat::Rgba8Unorm => top as usize * row_units + left as usize,
             TextureFormat::Bc1Unorm => (top / 4) as usize * row_units + (left / 4) as usize,
+            _ => return Err(GraphicsError::Unsupported("texture region copy format")),
         };
         Ok(TextureRegionLayout {
             level_offset,
@@ -3907,7 +4078,10 @@ impl GraphicsContext {
                         .resources
                         .get_mut(target)
                         .ok_or(GraphicsError::InvalidResourceHandle)?;
-                    if !resource.depth_stencil || !(0.0..=1.0).contains(depth) {
+                    if !resource.depth_stencil
+                        || resource.state != ResourceStates::DEPTH_WRITE
+                        || !(0.0..=1.0).contains(depth)
+                    {
                         return Err(GraphicsError::InvalidDescriptor);
                     }
                     let depth_bytes =
@@ -4040,6 +4214,9 @@ impl GraphicsContext {
                                 self.indirect_arguments(
                                     memory,
                                     cmd_list.device,
+                                    self.pipelines.get(&pipeline_state.ok_or(GraphicsError::InvalidDescriptor)?)
+                                        .ok_or(GraphicsError::InvalidDescriptor)?
+                                        .translated_config.as_ref().map_or(xenora_ref::graphics::RefPrimitiveTopology::TriangleList, |config| config.raster.topology),
                                     *signature,
                                     *max_count,
                                     *arguments,
@@ -4061,22 +4238,39 @@ impl GraphicsContext {
                         // attachments as they were before this batch.
                         let mut rollback: Option<Vec<(GraphicsHandle, Vec<u8>)>> = None;
                         for args in &draws {
-                            let index_count = (args.index_count_per_instance as usize) / 3 * 3;
+                            use xenora_ref::graphics::RefPrimitiveTopology;
+                            let topology = self
+                                .pipelines
+                                .get(&pipeline_handle)
+                                .ok_or(GraphicsError::InvalidDescriptor)?
+                                .translated_config
+                                .as_ref()
+                                .map_or(RefPrimitiveTopology::TriangleList, |config| {
+                                    config.raster.topology
+                                });
+                            let index_count =
+                                complete_index_count(topology, args.index_count_per_instance)
+                                    as usize;
                             if index_count == 0 || args.instance_count == 0 {
                                 continue;
                             }
-                            let target = target_handle.ok_or(GraphicsError::InvalidDescriptor)?;
                             let vertex = (
                                 vertex_resource.ok_or(GraphicsError::InvalidResourceHandle)?,
                                 vertex_offset,
                                 vertex_stride,
                             );
                             let index = index_buffer.ok_or(GraphicsError::InvalidResourceHandle)?;
-                            let legacy_color = [TranslatedColorBinding {
+                            let legacy_color = target_handle.map(|target| TranslatedColorBinding {
                                 target,
                                 clear: pending_clear.then_some(clear_color),
-                            }];
-                            let colors = translated.colors.as_deref().unwrap_or(&legacy_color);
+                            });
+                            let colors = translated
+                                .colors
+                                .as_deref()
+                                .unwrap_or(legacy_color.as_slice());
+                            if colors.is_empty() && translated.colors.is_none() {
+                                return Err(GraphicsError::InvalidDescriptor);
+                            }
                             let depth = translated.depth.or_else(|| {
                                 depth_target.map(|target| TranslatedDepthBinding {
                                     target,
@@ -4133,11 +4327,16 @@ impl GraphicsContext {
                                 );
                             }
                             Self::commit_translated_pass(&mut self.resources, &params, &output);
-                            rendered_output = Some((
-                                viewport,
-                                output.colors[0].iter().flatten().copied().collect(),
-                            ));
-                            last_rendered_target = Some(colors[0].target);
+                            if let Some((binding, pixels)) =
+                                colors.iter().zip(&output.colors).find(|(binding, _)| {
+                                    self.resources[&binding.target].texture_format
+                                        == Some(TextureFormat::Rgba8Unorm)
+                                })
+                            {
+                                rendered_output =
+                                    Some((viewport, pixels.iter().flatten().copied().collect()));
+                                last_rendered_target = Some(binding.target);
+                            }
                             translated.finish_draw();
                             translated_draws += 1;
                             pending_clear = false;
@@ -4717,6 +4916,7 @@ impl GraphicsContext {
                 resource,
                 format,
                 level,
+                dimension: SrvDimension::Texture2D,
                 ..
             },
             Descriptor::Sampler(sampler),
@@ -4725,6 +4925,11 @@ impl GraphicsContext {
             return Err(GraphicsError::InvalidDescriptor);
         };
         sampler.validate_legacy()?;
+        if !matches!(format, TextureFormat::Rgba8Unorm | TextureFormat::Bc1Unorm) {
+            return Err(GraphicsError::Unsupported(
+                "texture format on legacy authored draw",
+            ));
+        }
         let texture = self
             .resources
             .get(&resource)
@@ -5092,6 +5297,21 @@ impl GraphicsContext {
     }
 }
 
+fn complete_index_count(topology: xenora_ref::graphics::RefPrimitiveTopology, count: u32) -> u32 {
+    use xenora_ref::graphics::RefPrimitiveTopology;
+    match topology {
+        RefPrimitiveTopology::TriangleList => count / 3 * 3,
+        RefPrimitiveTopology::TriangleStrip => {
+            if count >= 3 {
+                count
+            } else {
+                0
+            }
+        }
+        RefPrimitiveTopology::LineList => count / 2 * 2,
+    }
+}
+
 /// Row-major RGBA8 texels of a bound texture level.
 fn decode_texture(texture: &TextureView<'_>) -> Result<Vec<u8>, GraphicsError> {
     let (width, height) = (texture.width as usize, texture.height as usize);
@@ -5116,6 +5336,9 @@ fn decode_texture(texture: &TextureView<'_>) -> Result<Vec<u8>, GraphicsError> {
             }
             Ok(texels)
         }
+        _ => Err(GraphicsError::Unsupported(
+            "texture format on legacy authored draw",
+        )),
     }
 }
 

@@ -1668,6 +1668,11 @@ fn native_metal_textured_draw_matches_references() {
                     &sampler,
                 )
             }
+            _ => {
+                return Err(GraphicsError::Unsupported(
+                    "texture format on legacy authored draw",
+                ));
+            }
         }
         .map_err(metal_error)
     });
