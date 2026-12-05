@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1391 |
+| Services with a declared ABI | 1393 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1376 |
-| Unique handler implementations | 1299 |
+| Generated adapters | 1378 |
+| Unique handler implementations | 1301 |
 | Implemented | 357 |
-| Partial | 1026 |
+| Partial | 1028 |
 | Stub | 8 |
-| Conformance-tested through guest dispatch | 1391 |
+| Conformance-tested through guest dispatch | 1393 |
 | API-set aliases (not services) | 1125 |
 | Independently accepted | 0 |
 
@@ -1255,6 +1255,8 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!WaitNamedPipeA` | `(name: ptr, timeout: u32) -> bool32` | partial | 0 when a pipe is unavailable or a timeout expires |
 | `kernel32.dll!ConnectNamedPipe` | `(handle: handle, overlapped: ptr) -> bool32` | partial | 0 with a documented invalid handle, already connected, disconnected or unsupported overlapped error |
 | `kernel32.dll!DisconnectNamedPipe` | `(handle: handle) -> bool32` | partial | 0 with ERROR_INVALID_HANDLE or ERROR_PIPE_NOT_CONNECTED |
+| `dwrite.dll!DWriteCreateFactory` | `(factory_type: u32, iid: ptr, factory: ptr) -> i32` | partial | E_INVALIDARG for an unknown factory type, E_POINTER for a null IID or out pointer, E_NOINTERFACE for a foreign IID; the out pointer is nulled first; IDWriteFactory covers system font collection enumeration, VFS-bounded font file references, font faces, text formats and text layouts |
+| `d2d1.dll!D2D1CreateFactory` | `(factory_type: u32, riid: ptr, options: ptr, factory: ptr) -> i32` | partial | E_INVALIDARG for an unknown factory type, E_POINTER for a null out pointer; the out pointer is nulled first; ID2D1Factory covers rectangle/rounded-rectangle/ellipse/path geometry construction, stroke styles and DXGI surface render targets |
 | `windowscodecs.dll!WICCreateImagingFactory_Proxy` | `(sdk_version: u32, output: ptr) -> i32` | partial | HRESULT for invalid SDK version or output pointer |
 | `windowscodecs.dll!WICConvertBitmapSource` | `(format: ptr, input: ptr, output: ptr) -> i32` | partial | HRESULT for invalid object, unsupported format or output pointer |
 | `mfplat.dll!MFStartup` | `(version: u32, flags: u32) -> u32` | partial | MF_E_BAD_STARTUP_VERSION or E_INVALIDARG for unsupported version or flags |

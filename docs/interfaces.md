@@ -4741,6 +4741,15 @@ formats, COM methods, arithmetic and explicit unsupported cases.
 
 ### Explicit guest DXGI presentation
 
+The loader's [`dwrite.dll` and `d2d1.dll` subsets](runtime/d2d-dwrite.md)
+expose the public DirectWrite font collection, face, format and layout
+interfaces and the Direct2D geometry, brush and DXGI-surface render-target
+interfaces. Rasterization is original clean-room CPU work in
+`xenora-render2d`; `EndDraw` flushes exact premultiplied frames into the
+canonical swapchain back buffer through
+`GraphicsContext::dxgi_write_surface_frame`, so `GetBuffer`/`Present`
+interop is unchanged.
+
 The loader's [`dxgi.dll` subset](runtime/dxgi-swapchain.md) maps a live USER32
 window and Xenora direct queue to a bounded flip-model swapchain. The
 `IDXGISurface` guest identity returned by `GetBuffer` is a live alias of a

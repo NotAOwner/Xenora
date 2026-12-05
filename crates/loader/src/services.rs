@@ -46,6 +46,7 @@ mod crt_wide;
 pub(crate) mod crypt32;
 mod cxx;
 mod cxx_abi;
+pub mod d2d1;
 mod d3d12_xs_fixture;
 mod d3d_root_blob;
 mod d3dcompiler;
@@ -53,6 +54,7 @@ mod datetime;
 mod dbghelp;
 mod delayload;
 mod dstorage;
+pub mod dwrite;
 mod dxgi;
 mod environment;
 mod errors;
@@ -676,6 +678,8 @@ pub struct ServicesState {
     /// The process-local DirectStorage COM objects and host queue factory.
     /// Nothing here is global or shared between two `ServicesState` values.
     pub(crate) dstorage: Mutex<dstorage::DStorage>,
+    pub(crate) d2d1: Mutex<d2d1::D2D1>,
+    pub(crate) dwrite: Mutex<dwrite::DWrite>,
     pub(crate) dxgi: Mutex<dxgi::DxgiState>,
     pub(crate) wic: Mutex<wincodec::WicState>,
     user32_windows: Arc<Mutex<user32::WindowState>>,
@@ -858,6 +862,15 @@ struct ConsoleState {
 }
 
 impl ServicesState {
+    /// Install fixture bytes as a synthetic drive file for witnesses that
+    /// load content through the guest file services.
+    pub fn install_drive_file(&self, path: &str, bytes: &[u8]) {
+        self.objects
+            .lock()
+            .expect("guest object state")
+            .install_drive_file(path, bytes);
+    }
+
     /// Select the host root below which local XGameSave providers persist.
     ///
     /// The root is host configuration, never a guest path. It may be changed
@@ -1031,6 +1044,8 @@ impl ServicesState {
             network: Mutex::default(),
             eventing: Mutex::default(),
             dstorage: Mutex::default(),
+            d2d1: Mutex::default(),
+            dwrite: Mutex::default(),
             dxgi: Mutex::default(),
             wic: Mutex::default(),
             user32_windows: Arc::default(),
@@ -2008,6 +2023,8 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     errors::register(registry, &state);
     user32::register(registry, &state);
     dxgi::register(registry, &state);
+    dwrite::register(registry, &state);
+    d2d1::register(registry, &state);
     wincodec::register(registry, &state);
     xinput::register(registry, &state);
     iocp::register(registry, &state);
@@ -3650,6 +3667,8 @@ pub(crate) mod handlers {
         co_task_mem_realloc, co_uninitialize, iid_from_string, prop_variant_clear,
         string_from_guid2,
     };
+    pub(crate) use super::d2d1::d2d1_create_factory_typed;
+    pub(crate) use super::dwrite::dwrite_create_factory_typed;
 
     pub(crate) use super::wincodec::{wic_convert_bitmap_source, wic_create_imaging_factory};
 
