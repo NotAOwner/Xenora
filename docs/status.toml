@@ -38,8 +38,21 @@ claims = ["CLAIM-GUEST-GRAPHICS-METAL", "CLAIM-GUEST-TEXTURED-METAL", "CLAIM-GUE
 architecture = "arm64 macOS"
 semantics = "Guest programs author graphics commands that render through the translated gfx1030 vertex and pixel stages, and bind their own texture for a sampled draw"
 metal_mapping = "Native Metal offscreen rendering behind the guest graphics service boundary"
-limitations = "One instance per textured or indexed draw (a flat non-indexed draw of any positive instance count draws the image of one instance; zero instances draw nothing), a float4 position per vertex at the bound stride plus an optional float4 texture coordinate for a textured draw, R8G8B8A8 render targets and textures of at most 512 by 512 pixels, a point sampler with clamp addressing, and synchronous draw execution and readback. Flat, textured and indexed draws are triangle lists. A bounded translated-RDNA2 pipeline path also supports one root b0 constant buffer, one complete indexed multi-triangle draw per command list with D32 depth test/write, and exact 512 by 512 software-reference and native-Metal validation; scissor composition, stencil, upload/readback heaps and render target views remain outside this command path."
+limitations = "One instance per textured or indexed draw (a flat non-indexed draw of any positive instance count draws the image of one instance; zero instances draw nothing), a float4 position per vertex at the bound stride plus an optional float4 texture coordinate for a textured draw, R8G8B8A8 render targets and textures of at most 512 by 512 pixels, a point sampler with clamp addressing, and synchronous draw execution and readback. Flat, textured and indexed draws are triangle lists. The legacy translated-RDNA2 path supports one root b0 constant buffer and indexed multi-triangle draws with D32 depth test/write; the original 512 by 512 scene has exact reference and Metal validation on M1 Max. See translated-graphics-attachments for extended attachment, scissor and stencil support on M1 Max. Upload/readback heaps and render target views remain outside this ABI."
 test = "cargo test --locked -p xenora-loader --features gpu-tests --test guest_graphics_path --test guest_textured_path --test translated_guest_path"
+
+[[feature]]
+id = "translated-graphics-attachments"
+implementation = "implemented"
+correctness = "guest-attachment-readback-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-TRANSLATED-ATTACHMENT-METAL", "CLAIM-GUEST-TRANSLATED-ATTACHMENTS"]
+architecture = "arm64 macOS and synthetic gfx1030"
+semantics = "Translated indexed draws and persistent attachments with up to four RGBA8 color targets, blend/write masks, D32_FLOAT and optional S8, scissor and separate b0-b3 stage buffers"
+metal_mapping = "Metal render pipelines and load/store attachments with native depth/stencil and color readback"
+limitations = "Bounded indexed triangle lists and translated synthetic shaders. The original 4 by 3 PE fixture has exact color, depth and stencil readback through both CPU execution engines on the software reference and native Metal on Apple M1 Max. One sampled RGBA8 texture with point-clamp sampler; synthetic guest pipeline and resource ABI. Independent acceptance, Xbox and game execution remain unverified."
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test translated_guest_mrt --test translated_guest_path -- --test-threads=1"
 
 [[feature]]
 id = "guest-frame-pipeline"
