@@ -434,6 +434,151 @@ fn zlib_lz4_block_and_lz4_frame_requests_decode_exact_bytes() {
     }
 }
 
+fn small_gdeflate_plaintext() -> Vec<u8> {
+    let mut data = b"Xenora clean room streaming middleware test vector. ".repeat(180);
+    for _ in 0..4 {
+        data.extend(0u8..=255);
+    }
+    data.extend(b"0123456789abcdef".repeat(256));
+    data
+}
+
+#[test]
+fn gdeflate_memory_request_decodes_exact_reference_vector() {
+    let compressed = &include_bytes!("gdeflate-vectors/small.gd")[..];
+    let expected = small_gdeflate_plaintext();
+    let mut factory = StorageFactory::new();
+    let queue = factory
+        .create_queue(queue(Priority::Normal, 8, SourceType::Memory))
+        .unwrap();
+    factory
+        .enqueue_request(
+            queue,
+            StorageRequest::memory(
+                memory(compressed),
+                0,
+                compressed.len(),
+                Compression::GDeflate,
+                expected.len(),
+            )
+            .with_cancellation_tag(41),
+        )
+        .unwrap();
+    factory.submit(queue).unwrap();
+    let (tag, result) = take_request(factory.process_next());
+    assert_eq!(tag, 41);
+    assert_eq!(result.unwrap(), expected);
+}
+
+#[test]
+fn gdeflate_file_request_decodes_exact_reference_vector() {
+    let compressed = &include_bytes!("gdeflate-vectors/small.gd")[..];
+    let expected = small_gdeflate_plaintext();
+    let (_temp, file) = TempAsset::create(compressed, 64);
+    let mut factory = StorageFactory::new();
+    let queue = factory
+        .create_queue(queue(Priority::Normal, 8, SourceType::File))
+        .unwrap();
+    factory
+        .enqueue_request(
+            queue,
+            StorageRequest::file(
+                file,
+                64,
+                compressed.len(),
+                Compression::GDeflate,
+                expected.len(),
+            ),
+        )
+        .unwrap();
+    factory.submit(queue).unwrap();
+    let (_, result) = take_request(factory.process_next());
+    assert_eq!(result.unwrap(), expected);
+}
+
+#[test]
+fn corrupt_gdeflate_stream_fails_only_its_own_request() {
+    let compressed = &include_bytes!("gdeflate-vectors/small.gd")[..];
+    let expected = small_gdeflate_plaintext();
+    let mut corrupt = compressed.to_vec();
+    // Break the stream magic complement: rejection is deterministic.
+    corrupt[1] ^= 0xff;
+    let mut truncated = compressed.to_vec();
+    truncated.truncate(compressed.len() - 1);
+    let mut factory = StorageFactory::new();
+    let queue = factory
+        .create_queue(queue(Priority::Normal, 8, SourceType::Memory))
+        .unwrap();
+    for (bytes, tag) in [(corrupt, 51), (truncated, 52)] {
+        factory
+            .enqueue_request(
+                queue,
+                StorageRequest::memory(
+                    memory(&bytes),
+                    0,
+                    bytes.len(),
+                    Compression::GDeflate,
+                    expected.len(),
+                )
+                .with_cancellation_tag(tag),
+            )
+            .unwrap();
+    }
+    factory
+        .enqueue_request(
+            queue,
+            StorageRequest::memory(
+                memory(compressed),
+                0,
+                compressed.len(),
+                Compression::GDeflate,
+                expected.len(),
+            )
+            .with_cancellation_tag(53),
+        )
+        .unwrap();
+    factory.submit(queue).unwrap();
+    let mut failures = 0;
+    let mut successes = 0;
+    for _ in 0..3 {
+        let (_, result) = take_request(factory.process_next());
+        match result {
+            Ok(bytes) => {
+                assert_eq!(bytes, expected);
+                successes += 1;
+            }
+            Err(StorageFailure::GDeflate(_)) => failures += 1,
+            Err(other) => panic!("unexpected failure: {other}"),
+        }
+    }
+    assert_eq!((failures, successes), (2, 1));
+}
+
+#[test]
+fn gdeflate_size_mismatch_is_reported() {
+    let compressed = &include_bytes!("gdeflate-vectors/small.gd")[..];
+    let expected = small_gdeflate_plaintext();
+    let mut factory = StorageFactory::new();
+    let queue = factory
+        .create_queue(queue(Priority::Normal, 8, SourceType::Memory))
+        .unwrap();
+    factory
+        .enqueue_request(
+            queue,
+            StorageRequest::memory(
+                memory(compressed),
+                0,
+                compressed.len(),
+                Compression::GDeflate,
+                expected.len() + 1,
+            ),
+        )
+        .unwrap();
+    factory.submit(queue).unwrap();
+    let (_, result) = take_request(factory.process_next());
+    assert_eq!(result.unwrap_err(), StorageFailure::SizeMismatch);
+}
+
 #[test]
 fn aligned_compressed_file_and_unaligned_plain_file_read_exact_ranges() {
     let payload: Vec<u8> = (0..70_000).map(|i| ((i * 7) ^ (i >> 5)) as u8).collect();
