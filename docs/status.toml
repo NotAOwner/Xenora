@@ -55,6 +55,19 @@ limitations = "A synthetic ABI, not Direct3D 12, with three authored programs in
 test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_frame_scene --test frame_metal"
 
 [[feature]]
+id = "guest-raytracing"
+implementation = "implemented"
+correctness = "synthetic-guest-parity-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-GUEST-RAYTRACING-METAL"]
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Persistent triangle BLAS and instance TLAS with trace, scene update and destruction behind a synthetic Win64 guest ABI; deterministic software BVH and native Metal adapters"
+metal_mapping = "Native compute intersector over persistent primitive and instance acceleration structures"
+limitations = "64 BLAS, 16 TLAS, 64 MiB live structure budget, 1,024 instances, 65,536 rays per batch, synchronous operations. Local unambiguous-scene evidence on one Apple M1 Max with Metal API/shader validation, maintainer acceptance pending. Game execution unsupported. DXR and Xbox compatibility unverified."
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_raytracing -- --test-threads=1"
+
+[[feature]]
 id = "guest-cpp-path"
 implementation = "implemented"
 correctness = "guest-cpp-program-passed"
@@ -89,8 +102,20 @@ claims = ["CLAIM-DSTORAGE-HOST-M1", "CLAIM-DSTORAGE-GPU-BATCH-M1"]
 architecture = "arm64 macOS"
 semantics = "Host DirectStorage-style prioritized batches decode bounded independent stored, zlib, raw DEFLATE and raw LZ4 requests through Metal compute into zero-copy shared output"
 metal_mapping = "One bounded Metal compute invocation per independent request over page-aligned shared memory"
-limitations = "Host middleware only; no COM or guest registration, authentic Xbox ABI, GPU-private or texture destination, LZ4-frame/GDeflate GPU decoding, recall of dispatched GPU work or commercial-title evidence. Independent acceptance remains pending."
+limitations = "Host middleware. The separate guest-dstorage-com row covers the memory-destination COM adapter; this row does not claim an authentic Xbox ABI, GPU-private or texture destination, LZ4-frame/GDeflate GPU decoding, recall of dispatched GPU work or commercial-title evidence. Independent acceptance remains pending."
 test = "cargo test --locked -p xenora-streaming; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-streaming --features gpu-tests --test gpu_pipeline -- --test-threads=1"
+
+[[feature]]
+id = "guest-dstorage-com"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = []
+architecture = "arm64 macOS"
+semantics = "Original guest PE32+ witnesses reach a deterministic memory-destination DirectStorage COM subset over xenora-streaming: factory, memory/file queues, status arrays, guest events, cancellation, error records and synthetic-VFS file opening"
+metal_mapping = "Not applicable; completion decodes on the CPU and copies into guest memory at Submit"
+limitations = "Public Windows DirectStorage layouts and identifiers only; memory destinations; source types memory and synthetic-VFS file; uncompressed, zlib and raw LZ4 block plus LZ4 frame through Xenora custom-format slots; no GPU/texture destination, GDeflate, Zstandard, authentic Xbox IDStorage*X ABI, asynchronous worker scheduling, real title assets or commercial-title compatibility. xcrdapi.dll!DStorageGetFactory is an explicit E_NOTIMPL stub. Independent acceptance remains pending."
+test = "cargo test --locked -p xenora-loader --test dstorage_com; cargo test --locked -p xenora-loader --test runtime_file_types wave17_storage_factory_identity"
 
 [[feature]]
 id = "host-media-av"
