@@ -635,10 +635,10 @@ fn unsupported_objects_fail_at_creation() {
     for (desc, case) in [
         (
             SamplerDesc {
-                filter: 0x15,
+                filter: 0x55,
                 ..point
             },
-            "linear filter",
+            "anisotropic filter",
         ),
         (
             SamplerDesc {
@@ -658,10 +658,10 @@ fn unsupported_objects_fail_at_creation() {
         ),
         (
             SamplerDesc {
-                mip_lod_bias: 0.5,
+                mip_lod_bias: 16.0,
                 ..point
             },
-            "LOD bias",
+            "out-of-range LOD bias",
         ),
     ] {
         unsupported(ctx.create_sampler(&desc, dest), case);
@@ -1761,8 +1761,10 @@ fn mip_chains_and_view_levels_are_bounded() {
         (64, 7, DXGI_FORMAT_R8G8B8A8_UNORM, true),
         (64, 8, DXGI_FORMAT_R8G8B8A8_UNORM, false),
         (16, 3, DXGI_FORMAT_BC1_UNORM, true),
-        // Level 3 of a 16 by 16 BC1 texture is 2 by 2.
-        (16, 4, DXGI_FORMAT_BC1_UNORM, false),
+        // Tail levels of a block-aligned BC1 base use one rounded block.
+        (16, 5, DXGI_FORMAT_BC1_UNORM, true),
+        (16, 6, DXGI_FORMAT_BC1_UNORM, false),
+        (6, 2, DXGI_FORMAT_BC1_UNORM, false),
     ] {
         assert_eq!(
             create(&mut rig, size, levels, format).is_ok(),

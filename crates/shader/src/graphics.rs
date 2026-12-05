@@ -37,6 +37,14 @@ impl Stage {
 enum Float4Input {
     Position,
     Color,
+    Instance,
+}
+
+#[derive(Clone, Copy)]
+enum SampleKind {
+    Lod(Option<Value>),
+    Derivatives([Value; 4]),
+    Gather(u8),
 }
 
 /// A graphics scalar value. Scalar arithmetic remains compile-time; bounded
@@ -50,6 +58,7 @@ enum ScalarValue {
 #[derive(Clone, Copy)]
 enum Op {
     VertexInput(Float4Input, u8),
+    InstanceId,
     Constant(u32),
     /// One dword loaded from a logical constant buffer. The runtime validates
     /// the aligned range against the bound view before execution.
@@ -100,11 +109,16 @@ enum Op {
         select: PackedSelect,
     },
     Sample2d {
-        lod: Option<Value>,
+        kind: SampleKind,
         u: Value,
         v: Value,
         texture_index: u8,
         sampler_index: u8,
+    },
+    ResourceInfo {
+        mip: Value,
+        texture_index: u8,
+        component: u8,
     },
     SampleChannel {
         sample: Value,
@@ -159,7 +173,11 @@ impl StageIr {
             // A sample is retained even if none of its channels reaches an export.
             if matches!(
                 op,
-                Op::VertexInput(..) | Op::Interpolate(..) | Op::Sample2d { .. }
+                Op::VertexInput(..)
+                    | Op::InstanceId
+                    | Op::Interpolate(..)
+                    | Op::Sample2d { .. }
+                    | Op::ResourceInfo { .. }
             ) {
                 live[index] = true;
             }
@@ -169,6 +187,7 @@ impl StageIr {
             let mut mark = |value: Value| live[value.0] = true;
             match op {
                 Op::VertexInput(..)
+                | Op::InstanceId
                 | Op::Constant(..)
                 | Op::ConstantBufferLoad { .. }
                 | Op::Interpolate(..) => {}
@@ -205,13 +224,20 @@ impl StageIr {
                         mark(third);
                     }
                 }
-                Op::Sample2d { u, v, lod, .. } => {
+                Op::Sample2d { u, v, kind, .. } => {
                     mark(u);
                     mark(v);
-                    if let Some(lod) = lod {
-                        mark(lod);
+                    match kind {
+                        SampleKind::Lod(Some(lod)) => mark(lod),
+                        SampleKind::Derivatives(derivatives) => {
+                            for derivative in derivatives {
+                                mark(derivative);
+                            }
+                        }
+                        _ => {}
                     }
                 }
+                Op::ResourceInfo { mip, .. } => mark(mip),
             }
         }
         live
@@ -232,12 +258,16 @@ fn used_constant_buffers(stage: &StageIr) -> [bool; 4] {
 /// contiguous RGBA8 color attachments.
 ///
 /// Vertex VGPRs 0–3 receive one clip-space position from buffer 0 and VGPRs 4–7
-/// receive one color from buffer 1. Each buffer contains one float4 per
-/// vertex. Pixel VGPRs 0 and 1 are reserved for the I and J barycentric
-/// coordinates. Adjacent interpolation pairs for PARAM0 lower to Metal's
-/// center-perspective interpolation under this ABI. Vertex FP32 addition and
-/// multiplication use separate operations and require the backend's safe and
-/// precise Metal math modes.
+/// receive one float4 of attributes from buffer 1. VGPRs 8–11 receive one float4
+/// of optional instance attributes from buffer 6, indexed by the absolute
+/// instance ID, which VGPR 12 receives as a raw u32. Pixel VGPRs 0 and 1 remain
+/// reserved for barycentric coordinates. Interpolation pairs for PARAM0–7
+/// lower to Metal center-perspective interpolation.
+///
+/// Fragment sampling binds up to four paired texture and sampler slots. Image
+/// resource queries receive the dimensions and mip count of the bound view.
+/// FP32 multiplication and vertex addition use separate operations and
+/// require the backend's safe and precise Metal math modes.
 pub fn compile_graphics(
     architecture: Architecture,
     vertex: &[u8],
@@ -312,10 +342,37 @@ pub fn compile_graphics(
     }
     let interpolates = interpolated_attributes != 0;
 
-    let has_sampling = pixel
-        .values
-        .iter()
-        .any(|(_, op)| matches!(op, Op::Sample2d { .. }));
+    let mut graphics_texture_mask = 0u8;
+    let mut sample_sampler_mask = 0u8;
+    let mut gather_sampler_mask = 0u8;
+    for (_, op) in &pixel.values {
+        match *op {
+            Op::Sample2d {
+                texture_index,
+                sampler_index,
+                kind,
+                ..
+            } => {
+                graphics_texture_mask |= 1 << texture_index;
+                if matches!(kind, SampleKind::Gather(_)) {
+                    gather_sampler_mask |= 1 << sampler_index;
+                } else {
+                    sample_sampler_mask |= 1 << sampler_index;
+                }
+            }
+            Op::ResourceInfo { texture_index, .. } => graphics_texture_mask |= 1 << texture_index,
+            _ => {}
+        }
+    }
+    let graphics_sampler_mask = sample_sampler_mask | gather_sampler_mask;
+    let graphics_uses_lod_bias = sample_sampler_mask != 0;
+    let mut graphics_uses_instance_attributes = false;
+    let mut uses_instance_id = false;
+    for (_, op) in &vertex.values {
+        graphics_uses_instance_attributes |=
+            matches!(op, Op::VertexInput(Float4Input::Instance, _));
+        uses_instance_id |= matches!(op, Op::InstanceId);
+    }
 
     let mut disassembly = String::new();
     for (name, instructions) in [("vertex", vertex_decoded), ("pixel", pixel_decoded)] {
@@ -327,6 +384,9 @@ pub fn compile_graphics(
 
     let mut ir = String::from("vertex:\n");
     let mut msl = String::from("#include <metal_stdlib>\nusing namespace metal;\n\n");
+    if graphics_sampler_mask != 0 {
+        msl.push_str("static inline bool xenora_graphics_finite(float value) {\n    return (as_type<uint>(value) & 0x7f800000u) != 0x7f800000u;\n}\n\n");
+    }
     let packed_f16 = uses_packed_f16(&vertex) || uses_packed_f16(&pixel);
     let integer_to_half = uses_integer_to_half(&vertex) || uses_integer_to_half(&pixel);
     let half_fract = uses_half_fract(&vertex) || uses_half_fract(&pixel);
@@ -392,6 +452,12 @@ pub fn compile_graphics(
         msl,
         "}};\n\nvertex VertexOutput {VERTEX_ENTRY_POINT}(\n    uint vertex_id [[vertex_id]],\n    device const float4* positions [[buffer(0)]],\n    device const float4* colors [[buffer(1)]]"
     );
+    if graphics_uses_instance_attributes || uses_instance_id {
+        msl.push_str(",\n    uint instance_id [[instance_id]]");
+    }
+    if graphics_uses_instance_attributes {
+        msl.push_str(",\n    device const float4* instances [[buffer(6)]]");
+    }
     for (slot, used) in used_constant_buffers(&vertex).iter().enumerate() {
         if *used {
             let _ = write!(
@@ -424,9 +490,29 @@ pub fn compile_graphics(
     if interpolates {
         params.push("VertexOutput input [[stage_in]]".to_string());
     }
-    if has_sampling {
-        params.push("texture2d<float, access::sample> tex0 [[texture(0)]]".to_string());
-        params.push("sampler samp0 [[sampler(0)]]".to_string());
+    for slot in 0..4 {
+        if graphics_texture_mask & (1 << slot) != 0 {
+            params.push(format!(
+                "texture2d<float, access::sample> tex{slot} [[texture({slot})]]"
+            ));
+        }
+        if sample_sampler_mask & (1 << slot) != 0 {
+            params.push(format!("sampler samp{slot} [[sampler({slot})]]"));
+        }
+        // Gather4 is defined at the view's base mip. Keep its sampler separate
+        // from ordinary explicit-LOD sampling on the same logical slot.
+        if gather_sampler_mask & (1 << slot) != 0 {
+            params.push(format!(
+                "sampler xenora_gather_sampler{slot} [[sampler({})]]",
+                slot + 4
+            ));
+        }
+    }
+    if graphics_uses_lod_bias {
+        params.push("constant float* xenora_lod_bias [[buffer(4)]]".to_string());
+    }
+    if graphics_sampler_mask != 0 {
+        params.push("device atomic_uint* xenora_sampling_fault [[buffer(5)]]".to_string());
     }
     for (slot, used) in used_constant_buffers(&pixel).iter().enumerate() {
         if *used {
@@ -480,7 +566,11 @@ pub fn compile_graphics(
         graphics_fragment_constant_buffer_bytes,
         graphics_color_count: color_count,
         graphics_writes_depth: pixel.depth.is_some(),
-        graphics_uses_texture: has_sampling,
+        graphics_uses_texture: graphics_texture_mask != 0,
+        graphics_texture_mask,
+        graphics_sampler_mask,
+        graphics_uses_instance_attributes,
+        graphics_uses_lod_bias,
     })
 }
 
@@ -852,6 +942,20 @@ fn graphics_branch_targets(
     Ok(targets)
 }
 
+fn graphics_texture_slot(base: u8) -> Option<u8> {
+    [0, 12, 24, 36]
+        .iter()
+        .position(|&candidate| candidate == base)
+        .map(|slot| slot as u8)
+}
+
+fn graphics_sampler_slot(base: u8) -> Option<u8> {
+    [8, 20, 32, 44]
+        .iter()
+        .position(|&candidate| candidate == base)
+        .map(|slot| slot as u8)
+}
+
 fn lift(
     stage: Stage,
     decoded: &[DecodedInstruction],
@@ -891,10 +995,32 @@ fn lift(
             error("graphics compile-time loop does not terminate within the lifting budget")
         })?;
         pc += 1;
-        let read = |register: u8| {
-            registers[usize::from(register)]
-                .ok_or_else(|| error("source VGPR is uninitialized or reserved"))
-        };
+        // Optional instance inputs are materialized at first read so a vertex
+        // program that overwrites those VGPRs preserves its existing SSA IDs.
+        macro_rules! read {
+            ($register:expr) => {{
+                let register: u8 = $register;
+                let slot = usize::from(register);
+                if registers[slot].is_none() && stage == Stage::Vertex {
+                    let input = match register {
+                        8..=11 => Some(Op::VertexInput(Float4Input::Instance, register - 8)),
+                        12 => Some(Op::InstanceId),
+                        _ => None,
+                    };
+                    if let Some(input) = input {
+                        registers[slot] = Some(ir.push(None, input));
+                    }
+                }
+                registers[slot].ok_or_else(|| error("source VGPR is uninitialized or reserved"))
+            }};
+        }
+        // Evaluate read operands before borrowing the IR for its new operation.
+        macro_rules! push {
+            ($offset:expr, $operation:expr $(,)?) => {{
+                let operation = $operation;
+                ir.push($offset, operation)
+            }};
+        }
         let read_scalar = |source| read_graphics_scalar(&scalars, source).map_err(error);
         let read_scc =
             || scc.ok_or_else(|| error("graphics scalar operation reads uninitialized SCC"));
@@ -990,8 +1116,10 @@ fn lift(
                 if stage == Stage::Pixel && dst < 2 {
                     return Err(error("pixel VGPRs 0 and 1 are reserved for interpolation"));
                 }
-                registers[usize::from(dst)] =
-                    Some(ir.push(Some(offset), Op::Unary(op.base().lowering(), read(src)?)));
+                registers[usize::from(dst)] = Some(push!(
+                    Some(offset),
+                    Op::Unary(op.base().lowering(), read!(src)?)
+                ));
             }
             Instruction::VectorAluVop3 {
                 op,
@@ -1012,12 +1140,14 @@ fn lift(
                     unreachable!("the guard selected an integer binary lowering");
                 };
                 let (left, right) = if op.swaps_sources() {
-                    (read(src1)?, read(src0)?)
+                    (read!(src1)?, read!(src0)?)
                 } else {
-                    (read(src0)?, read(src1)?)
+                    (read!(src0)?, read!(src1)?)
                 };
-                registers[usize::from(dst)] =
-                    Some(ir.push(Some(offset), Op::IntegerBinary(operation, left, right)));
+                registers[usize::from(dst)] = Some(push!(
+                    Some(offset),
+                    Op::IntegerBinary(operation, left, right)
+                ));
             }
             Instruction::VectorBinaryVop3 {
                 op,
@@ -1031,9 +1161,9 @@ fn lift(
                 let VectorLowering::Binary(operation) = op.lowering() else {
                     return Err(error("VOP3 with a lane condition is unsupported"));
                 };
-                registers[usize::from(dst)] = Some(ir.push(
+                registers[usize::from(dst)] = Some(push!(
                     Some(offset),
-                    Op::IntegerBinary(operation, read(src0)?, read(src1)?),
+                    Op::IntegerBinary(operation, read!(src0)?, read!(src1)?),
                 ));
             }
             Instruction::VectorIntegerTernaryVop3 {
@@ -1046,8 +1176,8 @@ fn lift(
                 if stage == Stage::Pixel && dst < 2 {
                     return Err(error("pixel VGPRs 0 and 1 are reserved for interpolation"));
                 }
-                let (first, second, third) = (read(src0)?, read(src1)?, read(src2)?);
-                registers[usize::from(dst)] = Some(ir.push(
+                let (first, second, third) = (read!(src0)?, read!(src1)?, read!(src2)?);
+                registers[usize::from(dst)] = Some(push!(
                     Some(offset),
                     Op::IntegerTernary(op.lowering(), first, second, third),
                 ));
@@ -1061,7 +1191,7 @@ fn lift(
                     return Err(error("pixel VGPRs 0 and 1 are reserved for interpolation"));
                 }
                 registers[usize::from(dst)] =
-                    Some(ir.push(Some(offset), Op::Unary(op.lowering(), read(src)?)));
+                    Some(push!(Some(offset), Op::Unary(op.lowering(), read!(src)?)));
             }
             Instruction::VectorPackF16Vop3 {
                 op: _,
@@ -1072,12 +1202,12 @@ fn lift(
                 if stage == Stage::Pixel && dst < 2 {
                     return Err(error("pixel VGPRs 0 and 1 are reserved for interpolation"));
                 }
-                let value = ir.push(
+                let value = push!(
                     Some(offset),
                     Op::Binary(
                         Binary::Vector(VectorBinary::PackB32F16),
-                        read(src0)?,
-                        read(src1)?,
+                        read!(src0)?,
+                        read!(src1)?,
                     ),
                 );
                 registers[usize::from(dst)] = Some(value);
@@ -1091,12 +1221,12 @@ fn lift(
                 if stage == Stage::Pixel && dst < 2 {
                     return Err(error("pixel VGPRs 0 and 1 are reserved for interpolation"));
                 }
-                let value = ir.push(
+                let value = push!(
                     Some(offset),
                     Op::Binary(
                         Binary::Vector(VectorBinary::LdexpF16),
-                        read(src0)?,
-                        read(src1)?,
+                        read!(src0)?,
+                        read!(src1)?,
                     ),
                 );
                 registers[usize::from(dst)] = Some(value);
@@ -1125,7 +1255,7 @@ fn lift(
                     VectorF16TernaryVop3Op::Med3F16 => Op::F16Med3,
                     _ => Op::F16Fma,
                 };
-                let value = ir.push(Some(offset), node(read(src0)?, read(src1)?, read(src2)?));
+                let value = push!(Some(offset), node(read!(src0)?, read!(src1)?, read!(src2)?));
                 registers[usize::from(dst)] = Some(value);
             }
             Instruction::VectorF16AluVop3 {
@@ -1137,18 +1267,18 @@ fn lift(
                 if stage == Stage::Pixel && dst < 2 {
                     return Err(error("pixel VGPRs 0 and 1 are reserved for interpolation"));
                 }
-                let first = read(src0)?;
-                let second = read(src1)?;
+                let first = read!(src0)?;
+                let second = read!(src1)?;
                 let value = if op == VectorF16Vop3Op::FmacF16 {
-                    let accumulator = read(dst)?;
-                    ir.push(Some(offset), Op::F16Fma(first, second, accumulator))
+                    let accumulator = read!(dst)?;
+                    push!(Some(offset), Op::F16Fma(first, second, accumulator))
                 } else {
                     let VectorLowering::Binary(binary) = op.base().lowering() else {
                         return Err(error(
                             "VOP3 binary16 form with a lane condition is unsupported",
                         ));
                     };
-                    ir.push(
+                    push!(
                         Some(offset),
                         Op::Binary(Binary::Vector(binary), first, second),
                     )
@@ -1171,12 +1301,12 @@ fn lift(
                 if stage == Stage::Pixel && dst < 2 {
                     return Err(error("pixel VGPRs 0 and 1 are reserved for interpolation"));
                 }
-                let value = ir.push(
+                let value = push!(
                     Some(offset),
                     Op::PackedF16 {
                         op,
-                        first: read(src0)?,
-                        second: read(src1)?,
+                        first: read!(src0)?,
+                        second: read!(src1)?,
                         third: None,
                         low_neg,
                         high_neg,
@@ -1198,13 +1328,13 @@ fn lift(
                 if stage == Stage::Pixel && dst < 2 {
                     return Err(error("pixel VGPRs 0 and 1 are reserved for interpolation"));
                 }
-                let value = ir.push(
+                let value = push!(
                     Some(offset),
                     Op::PackedF16 {
                         op: VectorPackedOp::FmaF16,
-                        first: read(src0)?,
-                        second: read(src1)?,
-                        third: Some(read(src2)?),
+                        first: read!(src0)?,
+                        second: read!(src1)?,
+                        third: Some(read!(src2)?),
                         low_neg,
                         high_neg,
                         select,
@@ -1222,12 +1352,12 @@ fn lift(
                 if stage == Stage::Pixel && dst < 2 {
                     return Err(error("pixel VGPRs 0 and 1 are reserved for interpolation"));
                 }
-                let value = ir.push(
+                let value = push!(
                     Some(offset),
                     Op::PackedInteger {
                         op,
-                        first: read(src0)?,
-                        second: read(src1)?,
+                        first: read!(src0)?,
+                        second: read!(src1)?,
                         third: None,
                         select,
                     },
@@ -1245,13 +1375,13 @@ fn lift(
                 if stage == Stage::Pixel && dst < 2 {
                     return Err(error("pixel VGPRs 0 and 1 are reserved for interpolation"));
                 }
-                let value = ir.push(
+                let value = push!(
                     Some(offset),
                     Op::PackedInteger {
                         op,
-                        first: read(src0)?,
-                        second: read(src1)?,
-                        third: Some(read(src2)?),
+                        first: read!(src0)?,
+                        second: read!(src1)?,
+                        third: Some(read!(src2)?),
                         select,
                     },
                 );
@@ -1267,9 +1397,9 @@ fn lift(
                 if stage == Stage::Pixel && dst < 2 {
                     return Err(error("pixel VGPRs 0 and 1 are reserved for interpolation"));
                 }
-                let value = ir.push(
+                let value = push!(
                     Some(offset),
-                    Op::PackedDot(op, read(src0)?, read(src1)?, read(src2)?),
+                    Op::PackedDot(op, read!(src0)?, read!(src1)?, read!(src2)?),
                 );
                 registers[usize::from(dst)] = Some(value);
             }
@@ -1278,9 +1408,9 @@ fn lift(
                     return Err(error("pixel VGPRs 0 and 1 are reserved for interpolation"));
                 }
                 let value = match src {
-                    VectorSource::Register(register) => read(register)?,
+                    VectorSource::Register(register) => read!(register)?,
                     VectorSource::Immediate(bits) if f32::from_bits(bits).is_finite() => {
-                        ir.push(Some(offset), Op::Constant(bits))
+                        push!(Some(offset), Op::Constant(bits))
                     }
                     VectorSource::Immediate(_) => {
                         return Err(error("graphics move requires finite FP32 bits"));
@@ -1292,7 +1422,7 @@ fn lift(
                             value
                         } else {
                             let bits = read_scalar(ScalarSource::Register(register))?;
-                            ir.push(Some(offset), Op::Constant(bits))
+                            push!(Some(offset), Op::Constant(bits))
                         }
                     }
                     VectorSource::Dpp(_) => {
@@ -1310,16 +1440,21 @@ fn lift(
                 && matches!(src0, VectorSource::Register(_) | VectorSource::Scalar(_))
                 && matches!(op.lowering(), VectorLowering::Binary(operation) if operation.is_float()) =>
             {
-                if stage != Stage::Vertex {
-                    return Err(error(
-                        "graphics binary32 arithmetic is supported in the vertex stage only",
-                    ));
-                }
                 let VectorLowering::Binary(operation) = op.lowering() else {
                     unreachable!("the guard selected a binary lowering");
                 };
+                if stage == Stage::Pixel {
+                    if dst < 2 {
+                        return Err(error("pixel VGPRs 0 and 1 are reserved for interpolation"));
+                    }
+                    if operation != VectorBinary::MulF32 {
+                        return Err(error(
+                            "graphics binary32 arithmetic other than multiplication is supported in the vertex stage only",
+                        ));
+                    }
+                }
                 let first = match src0 {
-                    VectorSource::Register(register) => read(register)?,
+                    VectorSource::Register(register) => read!(register)?,
                     VectorSource::Scalar(register) => {
                         if let Some(value) =
                             read_graphics_scalar_runtime(&scalars, register).map_err(error)?
@@ -1327,17 +1462,17 @@ fn lift(
                             value
                         } else {
                             let bits = read_scalar(ScalarSource::Register(register))?;
-                            ir.push(Some(offset), Op::Constant(bits))
+                            push!(Some(offset), Op::Constant(bits))
                         }
                     }
                     _ => unreachable!("the guard selected a VGPR or known SGPR source"),
                 };
                 let (left, right) = if op.swaps_sources() {
-                    (read(src1)?, first)
+                    (read!(src1)?, first)
                 } else {
-                    (first, read(src1)?)
+                    (first, read!(src1)?)
                 };
-                let value = ir.push(
+                let value = push!(
                     Some(offset),
                     Op::Binary(Binary::Vector(operation), left, right),
                 );
@@ -1358,15 +1493,15 @@ fn lift(
                     unreachable!("the guard selected a binary lowering");
                 };
                 let (left, right) = if op.swaps_sources() {
-                    (read(src1)?, read(src0)?)
+                    (read!(src1)?, read!(src0)?)
                 } else {
-                    (read(src0)?, read(src1)?)
+                    (read!(src0)?, read!(src1)?)
                 };
                 let value = if operation.is_accumulator() {
-                    let accumulator = read(dst)?;
-                    ir.push(Some(offset), Op::F16Fma(left, right, accumulator))
+                    let accumulator = read!(dst)?;
+                    push!(Some(offset), Op::F16Fma(left, right, accumulator))
                 } else {
-                    ir.push(
+                    push!(
                         Some(offset),
                         Op::Binary(Binary::Vector(operation), left, right),
                     )
@@ -1392,7 +1527,7 @@ fn lift(
                     unreachable!("the guard selected a binary lowering");
                 };
                 let first = match src0 {
-                    VectorSource::Register(register) => read(register)?,
+                    VectorSource::Register(register) => read!(register)?,
                     VectorSource::Scalar(register) => {
                         if let Some(value) =
                             read_graphics_scalar_runtime(&scalars, register).map_err(error)?
@@ -1400,18 +1535,18 @@ fn lift(
                             value
                         } else {
                             let bits = read_scalar(ScalarSource::Register(register))?;
-                            ir.push(Some(offset), Op::Constant(bits))
+                            push!(Some(offset), Op::Constant(bits))
                         }
                     }
                     _ => unreachable!("the guard selected a VGPR or known SGPR source"),
                 };
-                let second = read(src1)?;
+                let second = read!(src1)?;
                 let (left, right) = if op.swaps_sources() {
                     (second, first)
                 } else {
                     (first, second)
                 };
-                let value = ir.push(Some(offset), Op::IntegerBinary(operation, left, right));
+                let value = push!(Some(offset), Op::IntegerBinary(operation, left, right));
                 registers[usize::from(dst)] = Some(value);
             }
             Instruction::ScalarBufferLoad {
@@ -1467,7 +1602,7 @@ fn lift(
                             "SMEM constant-buffer load overwrites an incomplete scalar load",
                         ));
                     }
-                    let value = ir.push(
+                    let value = push!(
                         Some(offset),
                         Op::ConstantBufferLoad {
                             slot,
@@ -1517,7 +1652,7 @@ fn lift(
                     });
                 }
                 registers[usize::from(dst)] =
-                    Some(ir.push(Some(offset), Op::Interpolate(attribute, component)));
+                    Some(push!(Some(offset), Op::Interpolate(attribute, component)));
             }
             Instruction::ImageSampleLz {
                 dst,
@@ -1532,58 +1667,130 @@ fn lift(
                 resource,
                 sampler,
                 dmask,
+            }
+            | Instruction::ImageSampleD {
+                dst,
+                coord,
+                resource,
+                sampler,
+                dmask,
+            }
+            | Instruction::ImageGather4 {
+                dst,
+                coord,
+                resource,
+                sampler,
+                dmask,
             } if stage == Stage::Pixel && dst >= 2 && !exporting => {
-                // In synthetic binding ABI:
-                // resource s[0:7] maps to texture(0)
-                // sampler s[8:11] maps to sampler(0)
-                if (resource, sampler) != (0, 8) {
+                let texture_index = graphics_texture_slot(resource).ok_or_else(|| {
+                    error("sampling outside synthetic four-slot resource or sampler binding ABI")
+                })?;
+                let sampler_index = graphics_sampler_slot(sampler).ok_or_else(|| {
+                    error("sampling outside synthetic four-slot resource or sampler binding ABI")
+                })?;
+                if texture_index != sampler_index {
                     return Err(error(
-                        "sampling outside synthetic resource binding ABI s[0:7] and s[8:11]",
+                        "image sampling requires matching texture and sampler slots",
                     ));
                 }
-                let coord_end = coord
-                    .checked_add(1)
-                    .ok_or_else(|| error("image sample coordinate pair exceeds v255"))?;
-                if !(1..=15).contains(&dmask) {
-                    return Err(error("image sample requires a nonempty RGBA mask"));
+                let gather = matches!(instruction, Instruction::ImageGather4 { .. });
+                if !(1..=15).contains(&dmask) || (gather && !dmask.is_power_of_two()) {
+                    return Err(error("image sample requires a valid RGBA mask"));
                 }
+                let address_count = match instruction {
+                    Instruction::ImageSampleD { .. } => 6,
+                    Instruction::ImageSampleL { .. } => 3,
+                    _ => 2,
+                };
+                coord.checked_add(address_count - 1).ok_or_else(|| {
+                    error(match address_count {
+                        2 => "image sample coordinate pair exceeds v255",
+                        3 => "image sample coordinate triple exceeds v255",
+                        _ => "image sample coordinate tuple exceeds v255",
+                    })
+                })?;
+                let result_count = if gather { 4 } else { dmask.count_ones() as u8 };
                 let dst_end = dst
-                    .checked_add(dmask.count_ones() as u8 - 1)
+                    .checked_add(result_count - 1)
                     .ok_or_else(|| error("image sample result span exceeds v255"))?;
-                let u = read(coord)?;
-                let v = read(coord_end)?;
-                let lod = if matches!(instruction, Instruction::ImageSampleL { .. }) {
-                    let register = coord
-                        .checked_add(2)
-                        .ok_or_else(|| error("image sample coordinate triple exceeds v255"))?;
-                    Some(read(register)?)
-                } else {
-                    None
+                let (u, v, kind) = match instruction {
+                    Instruction::ImageSampleD { .. } => (
+                        read!(coord + 4)?,
+                        read!(coord + 5)?,
+                        SampleKind::Derivatives([
+                            read!(coord)?,
+                            read!(coord + 1)?,
+                            read!(coord + 2)?,
+                            read!(coord + 3)?,
+                        ]),
+                    ),
+                    Instruction::ImageSampleL { .. } => (
+                        read!(coord)?,
+                        read!(coord + 1)?,
+                        SampleKind::Lod(Some(read!(coord + 2)?)),
+                    ),
+                    Instruction::ImageGather4 { .. } => (
+                        read!(coord)?,
+                        read!(coord + 1)?,
+                        SampleKind::Gather(dmask.trailing_zeros() as u8),
+                    ),
+                    _ => (read!(coord)?, read!(coord + 1)?, SampleKind::Lod(None)),
                 };
                 sampled_since_wait = true;
-                let sample = ir.push(
+                let sample = push!(
                     Some(offset),
                     Op::Sample2d {
-                        lod,
+                        kind,
                         u,
                         v,
-                        texture_index: 0,
-                        sampler_index: 0,
-                    },
+                        texture_index,
+                        sampler_index
+                    }
                 );
-                let channels = (0..4).filter(|c| dmask & (1 << c) != 0);
+                let channels = (0..4).filter(|c| gather || dmask & (1 << c) != 0);
                 for (register, component) in registers[usize::from(dst)..=usize::from(dst_end)]
                     .iter_mut()
                     .zip(channels)
                 {
-                    *register =
-                        Some(ir.push(Some(offset), Op::SampleChannel { sample, component }));
+                    *register = Some(push!(Some(offset), Op::SampleChannel { sample, component }));
+                }
+            }
+            Instruction::ImageGetResInfo {
+                dst,
+                coord,
+                resource,
+                dmask,
+            } if stage == Stage::Pixel && dst >= 2 && !exporting => {
+                let texture_index = graphics_texture_slot(resource).ok_or_else(|| {
+                    error("resource information outside synthetic resource binding ABI")
+                })?;
+                if dmask != 0xf {
+                    return Err(error("resource-information queries require dmask:0xf"));
+                }
+                let dst_end = dst
+                    .checked_add(3)
+                    .ok_or_else(|| error("resource-information result span exceeds v255"))?;
+                let mip = read!(coord)?;
+                sampled_since_wait = true;
+                for (component, register) in registers[usize::from(dst)..=usize::from(dst_end)]
+                    .iter_mut()
+                    .enumerate()
+                {
+                    *register = Some(push!(
+                        Some(offset),
+                        Op::ResourceInfo {
+                            mip,
+                            texture_index,
+                            component: component as u8
+                        }
+                    ));
                 }
             }
             Instruction::Export {
                 target,
                 sources: [a, b, c, d],
             } => {
+                let values = [read!(a)?, read!(b)?, read!(c)?, read!(d)?];
                 let slot = match (stage, target) {
                     (Stage::Vertex, ExportTarget::Position0) => &mut ir.position,
                     (Stage::Vertex, ExportTarget::Parameter(index)) => {
@@ -1600,7 +1807,7 @@ fn lift(
                 }
                 *slot = Some(Export {
                     offset,
-                    values: [read(a)?, read(b)?, read(c)?, read(d)?],
+                    values,
                     done: matches!(
                         target,
                         ExportTarget::Position0
@@ -1649,17 +1856,27 @@ fn emit_values(stage: &StageIr, ir: &mut String, msl: &mut String) {
 
     for (index, &(offset, op)) in stage.values.iter().enumerate() {
         let value = Value(index);
+        let mut sampling_guard = None;
         let (operation, expression) = match op {
             Op::VertexInput(input, component) => {
                 let buffer = match input {
                     Float4Input::Position => "positions",
                     Float4Input::Color => "colors",
+                    Float4Input::Instance => "instances",
+                };
+                let index = match input {
+                    Float4Input::Instance => "instance_id",
+                    _ => "vertex_id",
                 };
                 (
                     format!("load.vertex.f32 {buffer}[{component}]"),
-                    format!("{buffer}[vertex_id][{component}]"),
+                    format!("{buffer}[{index}][{component}]"),
                 )
             }
+            Op::InstanceId => (
+                "load.instance_id.u32".to_string(),
+                "as_type<float>(instance_id)".to_string(),
+            ),
             Op::Constant(bits) => (
                 format!("const.f32 0x{bits:08x}"),
                 format!("as_type<float>(0x{bits:08x}u)"),
@@ -1827,23 +2044,77 @@ fn emit_values(stage: &StageIr, ir: &mut String, msl: &mut String) {
             Op::Sample2d {
                 u,
                 v,
-                lod,
+                kind,
                 texture_index,
                 sampler_index,
             } => {
                 let operands = format!("tex{texture_index}, samp{sampler_index}, ({u}, {v})");
-                let (description, level) = match lod {
-                    Some(value) => (
-                        format!("sample_l.2d.f32 {operands}, {value}"),
-                        value.to_string(),
+                let tex = format!("tex{texture_index}");
+                let samp = format!("samp{sampler_index}");
+                let bias = format!("xenora_lod_bias[{sampler_index}]");
+                let mut checks = vec![
+                    format!("xenora_graphics_finite({u})"),
+                    format!("xenora_graphics_finite({v})"),
+                ];
+                let (description, level) = match kind {
+                    SampleKind::Lod(Some(value)) => {
+                        checks.push(format!("xenora_graphics_finite({value})"));
+                        (
+                            format!("sample_l.2d.f32 {operands}, {value}"),
+                            value.to_string(),
+                        )
+                    }
+                    SampleKind::Lod(None) => {
+                        (format!("sample_lz.2d.f32 {operands}"), String::from("0.0f"))
+                    }
+                    SampleKind::Derivatives([dudx, dvdx, dudy, dvdy]) => {
+                        for derivative in [dudx, dvdx, dudy, dvdy] {
+                            checks.push(format!("xenora_graphics_finite({derivative})"));
+                        }
+                        let footprint = format!(
+                            "max(max(abs({dudx}) * float({tex}.get_width()), abs({dvdx}) * float({tex}.get_height())), max(abs({dudy}) * float({tex}.get_width()), abs({dvdy}) * float({tex}.get_height())))"
+                        );
+                        checks.push(format!("xenora_graphics_finite({footprint})"));
+                        (
+                            format!("sample_d.2d.f32 {operands}, ({dudx}, {dvdx}, {dudy}, {dvdy})"),
+                            format!("log2(max(1.17549435e-38f, {footprint}))"),
+                        )
+                    }
+                    SampleKind::Gather(component) => (
+                        format!("gather4.2d.f32 {operands}[{component}]"),
+                        String::new(),
                     ),
-                    None => (format!("sample_lz.2d.f32 {operands}"), String::from("0.0f")),
+                };
+                let expression = if let SampleKind::Gather(component) = kind {
+                    let component = ["x", "y", "z", "w"][usize::from(component)];
+                    format!(
+                        "{tex}.gather(xenora_gather_sampler{sampler_index}, float2({u}, {v}), int2(0), component::{component})"
+                    )
+                } else {
+                    let level = format!("{level} + {bias}");
+                    checks.push(format!("xenora_graphics_finite({level})"));
+                    format!("{tex}.sample({samp}, float2({u}, {v}), level({level}))")
+                };
+                sampling_guard = Some(checks.join(" && "));
+                (description, expression)
+            }
+            Op::ResourceInfo {
+                mip,
+                texture_index,
+                component,
+            } => {
+                let tex = format!("tex{texture_index}");
+                let mip = format!("as_type<uint>({mip})");
+                let value = match component {
+                    0 => format!("{tex}.get_width({mip})"),
+                    1 => format!("{tex}.get_height({mip})"),
+                    2 => "1u".to_string(),
+                    3 => format!("{tex}.get_num_mip_levels()"),
+                    _ => unreachable!("resource-information component"),
                 };
                 (
-                    description,
-                    format!(
-                        "tex{texture_index}.sample(samp{sampler_index}, float2({u}, {v}), level({level}))"
-                    ),
+                    format!("image_get_resinfo.2d.u32 {tex}[{component}], {mip}"),
+                    format!("as_type<float>(({mip} < {tex}.get_num_mip_levels()) ? {value} : 0u)"),
                 )
             }
             Op::SampleChannel { sample, component } => (
@@ -1861,7 +2132,14 @@ fn emit_values(stage: &StageIr, ir: &mut String, msl: &mut String) {
             "float"
         };
         if live[index] {
-            let _ = writeln!(msl, "    {ty} {value} = {expression};");
+            if let Some(guard) = sampling_guard {
+                let _ = writeln!(
+                    msl,
+                    "    float4 {value} = float4(0.0f);\n    if ({guard}) {{\n        {value} = {expression};\n    }} else {{\n        atomic_store_explicit(xenora_sampling_fault, 1u, memory_order_relaxed);\n    }}"
+                );
+            } else {
+                let _ = writeln!(msl, "    {ty} {value} = {expression};");
+            }
         }
     }
 }
@@ -2260,7 +2538,7 @@ mod tests {
             (
                 Some(SAMPLE_OFFSET),
                 Op::Sample2d {
-                    lod: None,
+                    kind: SampleKind::Lod(None),
                     u: Value(0),
                     v: Value(1),
                     texture_index: 0,
@@ -2289,7 +2567,7 @@ mod tests {
                 253,
                 255,
                 4,
-                "sampling outside synthetic resource binding ABI s[0:7] and s[8:11]",
+                "sampling outside synthetic four-slot resource or sampler binding ABI",
             ),
         ] {
             assert!(

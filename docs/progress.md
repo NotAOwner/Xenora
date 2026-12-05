@@ -18,8 +18,9 @@ reproducible tests, not by estimated game compatibility percentages.
 | native-compute | arm64 macOS | implemented | initial-native-suite-passed | verified on Apple M5 | A | Trusted MSL with bounded word buffers and an original native offscreen rendering test on Apple M5. |
 | synthetic-gfx1030 | gfx1030 Wave32 | three-fixture-demo-implemented | three-way-output-passed | verified on Apple M5 | A, B | Synthetic memory contract, statically resolved forward control flow, exact positive normal FP32 only. |
 | guest-compute-dispatch | gfx1030 Wave32, ARM64 macOS, synthetic PE32+ x86-64 guest | implemented | synthetic-guest-parity-passed | verified on Apple M1 Max | A | 32–256 threads in multiples of 32, 256 groups, 65,536 threads per dispatch, 256 KiB per buffer and one uniform CBV-driven countdown. Synthetic integer subset. Tested on one Apple M1 Max with Metal validation, maintainer acceptance pending. Game execution unsupported. Xbox ABI and other GPUs unverified. |
-| guest-graphics-path | arm64 macOS | implemented | guest-frame-readback-passed | verified on Apple M4 and Apple M1 Max | A | One instance per textured or indexed draw (a flat non-indexed draw of any positive instance count draws the image of one instance; zero instances draw nothing), a float4 position per vertex at the bound stride plus an optional float4 texture coordinate for a textured draw, R8G8B8A8 render targets and textures of at most 512 by 512 pixels, a point sampler with clamp addressing, and synchronous draw execution and readback. Flat, textured and indexed draws are triangle lists. The legacy translated-RDNA2 path supports one root b0 constant buffer and indexed multi-triangle draws with D32 depth test/write; the original 512 by 512 scene has exact reference and Metal validation on M1 Max. See translated-graphics-attachments for extended attachment, scissor and stencil support on M1 Max. Upload/readback heaps and render target views remain outside this ABI. |
-| translated-graphics-attachments | arm64 macOS and synthetic gfx1030 | implemented | guest-attachment-readback-passed | verified on Apple M1 Max | A | Bounded indexed triangle lists and translated synthetic shaders. The original 4 by 3 PE fixture has exact color, depth and stencil readback through both CPU execution engines on the software reference and native Metal on Apple M1 Max. One sampled RGBA8 texture with point-clamp sampler; synthetic guest pipeline and resource ABI. Independent acceptance, Xbox and game execution remain unverified. |
+| guest-graphics-path | arm64 macOS | implemented | guest-frame-readback-passed | verified on Apple M4 and Apple M1 Max | A | One instance per authored textured or indexed draw (a flat non-indexed draw of any positive instance count draws the image of one instance; zero instances draw nothing), a float4 position per vertex at the bound stride plus an optional float4 texture coordinate for a textured draw, R8G8B8A8 render targets and textures of at most 512 by 512 pixels, a point sampler with clamp addressing, and synchronous draw execution and readback. Flat, textured and indexed draws are triangle lists. The legacy translated-RDNA2 path supports one root b0 constant buffer and indexed multi-triangle draws with D32 depth test/write; the original 512 by 512 scene has exact reference and Metal validation on M1 Max. See translated-graphics-attachments and translated-instancing-sampling-indirect for extended translated draws on M1 Max. Upload/readback heaps and render target views remain outside this ABI. |
+| translated-graphics-attachments | arm64 macOS and synthetic gfx1030 | implemented | guest-attachment-readback-passed | verified on Apple M1 Max | A | Bounded indexed triangle lists and translated synthetic shaders. The original 4 by 3 PE fixture has exact color, depth and stencil readback through both CPU execution engines on the software reference and native Metal on Apple M1 Max. The original attachment witness uses one RGBA8 point-clamp texture. The translated instancing and sampling extension is recorded separately. Independent acceptance, Xbox and game execution remain unverified. |
+| translated-instancing-sampling-indirect | arm64 macOS, synthetic gfx1030 and x86-64 PE32+ guest | implemented | guest-cpu-metal-parity-passed | verified on Apple M1 Max | A | Synthetic ABI, 512x512 guest targets/textures, 1-8 mips, 1,024 vertices/instances, 4,096 indices, 65,536 index-instance pairs per draw and 64 records/262,144 pairs per indirect batch. Exact point/BC1 and one-LSB filtered RGB comparison in original fixtures. Canonical BC1 expansion handles measured native interpolation differences. Explicit synthetic derivative LOD rule, no implicit derivative generation, generalized edge precision, GPU-native indirect command submission, game execution or Xbox verification. Maintainer acceptance pending. |
 | guest-wic | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | Single-frame decoded RGBA8; 128 MiB encoded, 64 MiB decoded, dimensions at most 8192 per axis. Fixed synthetic 96 DPI, bilinear alias for Fant, no encoding or arbitrary codec plug-ins, progressive JPEG, unsupported color transforms, Windows comparison, native GPU imaging, Xbox hardware or game execution. Independent runtime rerun and maintainer acceptance pending. |
 | guest-dxgi-swapchain | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | synthetic-six-image-witness-passed | verified on Apple M1 Max | A | Two or three buffers, at most 512 by 512 pixels, logical RGBA8 surface aliases for RGBA8 and BGRA8 declarations, synthetic display/timing and waitable credits, bounded explicit capture history. Exact six-frame CPU and native Metal readback passed locally, with Metal API and shader validation. Independent acceptance pending. Game execution, Windows and Xbox comparison remain unsupported. |
 | guest-frame-pipeline | arm64 macOS | implemented | guest-scene-readback-passed | verified on Apple M1 Max | A | A synthetic ABI, not Direct3D 12, with three authored programs instead of translated console shaders; triangle lists, one colour target, a bounded stencil subset, D24S8 depth kept as float, targets up to 1920 by 1080, textures up to 2048 by 2048, 128 MiB per context and eight pending submissions. No game or Xbox execution. |
@@ -31,8 +32,21 @@ reproducible tests, not by estimated game compatibility percentages.
 | host-streaming | arm64 macOS | implemented | native-gpu-batch-suite-passed | verified on Apple M1 Max | A | Host middleware. The separate guest-dstorage-com row covers the memory-destination COM adapter; this row does not claim an authentic Xbox ABI, GPU-private or texture destination, LZ4-frame/GDeflate GPU decoding, recall of dispatched GPU work or commercial-title evidence. Independent acceptance remains pending. |
 | guest-dstorage-com | arm64 macOS | implemented | local-dbt-interpreter-and-metal-witness-passed | not-applicable |  | Public Windows DirectStorage layouts and identifiers only; memory and xenora_graphics.dll buffer/texture-region/multiple-subresources destinations through opaque graphics handles; source types memory and synthetic-VFS file; uncompressed, public GDeflate, zlib and raw LZ4 block plus LZ4 frame through Xenora custom-format slots; no TILES destination, Zstandard, GPU-private destinations, authentic Xbox IDStorage*X ABI, asynchronous worker scheduling, real title assets or commercial-title compatibility. xcrdapi.dll!DStorageGetFactory is an explicit E_NOTIMPL stub. Independent acceptance remains pending. |
 | host-media-av | arm64 macOS | implemented | native-hardware-av-sync-passed | verified on Apple M1 Max | A | Host-only original MOV/MP4/M4V and WAV fixtures. One H.264 video track, one frame per compressed sample, no independent pixel-value comparison, compressed audio, AAC, embedded MOV audio, seek, network input, Media Foundation ABI, guest registration, renderer integration, real-time guarantee, protected content, Windows or Xbox behavior. Independent acceptance remains pending. |
+| guest-process-ipc | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable |  | Bounded synthetic session with up to 64 concurrent scheduled processes and 1,024 lifetime child launches, one job per member, and no arbitrary executable launch, cross-session global namespace, remote pipes or Windows commit-charge accounting. Original PE32+ witness passed locally at quanta 1 and 64 under both CPU engines. Independent acceptance pending. Xbox and game execution unsupported. |
+| guest-cng-aes-pbkdf2 | arm64 macOS | implemented | local-dbt-and-interpreter-witness-passed | not-applicable |  | No CFB block padding, other CFB segment sizes, CCM, chained GCM, HMAC-MD5 PBKDF2, key import/export or algorithm pseudo-handles for these paths. PBKDF2 is bounded to 2^24 iteration-blocks per call. Padding failure status, padded-decrypt size queries and updated IV bytes are not compared with Windows. Cipher round keys and HMAC states are not wiped, and no side-channel claim is made. Independent acceptance remains pending. |
 | xbox-execution | Xbox Series X\|S | unsupported | untested | unverified | U | Game execution, proprietary guest containers and full guest execution-mask divergence are unsupported. The console launch ABI is unknown. |
 <!-- status:features:end -->
+
+## Guest process sessions and named IPC
+
+The [synthetic session runtime](runtime/session-ipc.md) extends same-image
+child creation with separate guest address spaces, deterministic process turns,
+shared named waitable objects and memory sections, local named pipes and job
+objects with assignment, accounting, memory and active-process limits.
+Termination and endpoint cleanup connect process exit to pipe errors and EOF.
+The original PE32+ witness passed locally under both execution engines at
+quanta 1 and 64, including a CRT `P_NOWAIT` producer/consumer pipeline and
+job memory caps. Independent acceptance is pending.
 
 ## Guest vectored exceptions and guard pages
 
@@ -247,6 +261,26 @@ overlay 256 MiB and 4096 files. Independent acceptance and the human
 host-filesystem security review are pending; there is no Windows or Xbox
 comparison and no authentic package format.
 
+## Translated indexed instancing and mip sampling
+
+The translated guest graphics ABI now supports paired per-vertex and
+per-instance input streams, absolute instance IDs, up to four sampled
+texture views, RGBA8/BC1 mip chains, sampler addressing and filtering,
+explicit-gradient sampling, gather and resource queries. Direct and
+count-buffer indirect indexed draws retain MRT, depth and stencil outputs.
+The original 8×3 PE witness and independent native tests passed on one Apple
+M1 Max with Metal API and shader validation. Both guest CPU engines ran the
+software reference, and the ARM64 DBT ran native Metal. The known-answer
+checks require exact point/BC1, depth, stencil, query and ID results and permit
+at most one UNORM8 LSB for filtered RGB. The measured native/reference report
+matched all 1,696 bytes after backend ID normalization. Interpolated BC1 palettes are
+canonically expanded before native upload when native compressed rounding
+would differ from the reference. The evidence is local class A
+(`CLAIM-GUEST-TRANSLATED-INSTANCING-METAL`,
+`CLAIM-TRANSLATED-MIP-INSTANCE-METAL`). Game execution, arbitrary shaders,
+Windows/Xbox comparison and independent maintainer acceptance remain outside
+these results. See [the translated guest ABI](runtime/guest-graphics.md#translated-instancing-mip-sampling-and-indexed-indirect-draws).
+
 ## Guest WASAPI events, clock and capture
 
 The bounded [WASAPI streams](runtime/xaudio2.md#wasapi-shared-streams) now
@@ -269,6 +303,18 @@ the DBT (class A, `CLAIM-GUEST-DBGHELP`). No PDB/DWARF or host-process access,
 Windows or Xbox comparison, or commercial game execution is supported.
 Independent maintainer acceptance remains pending. See
 [Guest DbgHelp diagnostics](runtime/dbghelp.md).
+
+## Guest CNG block ciphers and key derivation
+
+Guest programs can encrypt and decrypt with AES in ECB, CBC, CFB8 and CFB128,
+use PKCS#7 block padding in ECB and CBC, and derive keys with PBKDF2 over
+HMAC-SHA1, SHA256, SHA384 or SHA512 (#2916). Expected values are published NIST
+SP 800-38A and RFC 6070 and 7914 answers; padded, empty-input and wide-digest
+cases use values computed by LibreSSL and Python's `hashlib`. An original
+x86-64 PE program passed on the interpreter and the ARM64 translator in local
+runs on Apple Silicon. The [documented choices](interfaces.md#cng-aes-block-modes-and-pbkdf2)
+have not been compared with Windows or Xbox, and independent acceptance is
+pending.
 
 ## Remaining work
 

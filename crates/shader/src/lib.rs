@@ -67,8 +67,16 @@ pub struct CompiledShader {
     pub graphics_color_count: usize,
     /// Whether the fragment stage exports depth (MRTZ).
     pub graphics_writes_depth: bool,
-    /// Whether the fragment stage uses texture and sampler slot zero.
+    /// Whether the fragment stage uses any texture slot.
     pub graphics_uses_texture: bool,
+    /// Bit mask of required translated fragment texture slots (t0-t3).
+    pub graphics_texture_mask: u8,
+    /// Bit mask of required translated fragment sampler slots (s0-s3).
+    pub graphics_sampler_mask: u8,
+    /// Whether the vertex stage reads the optional instance attribute buffer.
+    pub graphics_uses_instance_attributes: bool,
+    /// Whether fragment sampling requires the per-sampler LOD bias buffer.
+    pub graphics_uses_lod_bias: bool,
 }
 
 /// Optional translation passes applied after verification.
@@ -3387,6 +3395,10 @@ pub fn compile_with(
         graphics_color_count: 0,
         graphics_writes_depth: false,
         graphics_uses_texture: false,
+        graphics_texture_mask: 0,
+        graphics_sampler_mask: 0,
+        graphics_uses_instance_attributes: false,
+        graphics_uses_lod_bias: false,
     })
 }
 
