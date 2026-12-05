@@ -1506,6 +1506,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     msvc_ostream_insert::register_wide(registry);
     msvc_streambuf::register(registry, locale_state);
     crate::exceptions::register(registry);
+    delayload::register(registry);
     crt_jump::register(registry);
 
     let s = state.clone();
