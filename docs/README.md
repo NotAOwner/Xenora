@@ -93,7 +93,7 @@ retired prototype's fixture and coverage record is in
 - [Middleware compatibility coverage](middleware/coverage.md) — Implemented, partial, unsupported and research-only networking, upscaling, acceleration-structure and media surfaces.
 - [Native video playback foundation](video-playback.md) — AVFoundation-backed lifecycle, frame timing, seeking, ownership and explicit codec/Bink limitations.
 - [Host GameInput-style input model](runtime/gameinput-host.md) — Deterministic synthetic devices, timestamped snapshots, callback dispatch, bounds and explicit ABI/HID limits.
-- [Host audio/video synchronization core](runtime/media-sync.md) — Bounded timestamp queues, exact sample-clock conversion, original PCM input, hardware VideoToolbox evidence and frame-exact host synchronization without a guest Media Foundation ABI.
+- [Host media synchronization and guest Media Foundation](runtime/media-sync.md) — Exact sample-clock conversion, bounded native H.264 and AAC/PCM decoding with presentation ordering and seek, synthetic-VFS source readers, and guest WASAPI/DXGI playback evidence.
 
 ## Testing, validation, and benchmarks
 

@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1186 |
+| Services with a declared ABI | 1195 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1171 |
-| Unique handler implementations | 1093 |
+| Generated adapters | 1180 |
+| Unique handler implementations | 1102 |
 | Implemented | 299 |
-| Partial | 881 |
+| Partial | 890 |
 | Stub | 6 |
-| Conformance-tested through guest dispatch | 1186 |
+| Conformance-tested through guest dispatch | 1195 |
 | API-set aliases (not services) | 969 |
 | Independently accepted | 0 |
 
@@ -1205,3 +1205,12 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `crypt32.dll!CertFindCertificateInStore` | `(store: handle, encoding: u32, find_flags: u32, find_type: u32, find_para: ptr, prev: ptr) -> ptr` | partial | with ERROR_NOT_SUPPORTED for find types other than CERT_FIND_ANY and CERT_FIND_SHA1_HASH and ERROR_INVALID_PARAMETER for malformed search criteria |
 | `crypt32.dll!CertDuplicateCertificateContext` | `(cert_context: ptr) -> ptr` | partial | with ERROR_INVALID_PARAMETER for a nonnull context the store never issued |
 | `crypt32.dll!CertFreeCertificateContext` | `(cert_context: ptr) -> bool32` | partial | never fails, exactly as documented |
+| `mfplat.dll!MFStartup` | `(version: u32, flags: u32) -> u32` | partial | MF_E_BAD_STARTUP_VERSION or E_INVALIDARG for unsupported version or flags |
+| `mfplat.dll!MFShutdown` | `() -> u32` | partial | MF_E_PLATFORM_NOT_INITIALIZED if the process startup count is zero |
+| `mfplat.dll!MFGetSystemTime` | `() -> u64` | partial | never |
+| `mfplat.dll!MFCreateMemoryBuffer` | `(max_length: u32, buffer: ptr) -> u32` | partial | E_POINTER for missing result or E_INVALIDARG for unsupported extent |
+| `mfplat.dll!MFCreateAlignedMemoryBuffer` | `(max_length: u32, alignment_mask: u32, buffer: ptr) -> u32` | partial | E_INVALIDARG for unsupported alignment or extent |
+| `mfplat.dll!MFCreateSample` | `(sample: ptr) -> u32` | partial | E_POINTER for missing result |
+| `mfplat.dll!MFCreateFile` | `(access: u32, open_mode: u32, flags: u32, path: ptr, stream: ptr) -> u32` | partial | E_NOTIMPL for unsupported modes or HRESULT for unavailable guest path |
+| `mfreadwrite.dll!MFCreateSourceReaderFromURL` | `(url: ptr, attributes: ptr, reader: ptr) -> u32` | partial | E_POINTER for missing arguments or HRESULT for unsupported media or guest path |
+| `mfreadwrite.dll!MFCreateSourceReaderFromByteStream` | `(stream: ptr, attributes: ptr, reader: ptr) -> u32` | partial | E_INVALIDARG for foreign or closed byte streams or HRESULT for unsupported media |

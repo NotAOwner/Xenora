@@ -559,22 +559,22 @@ uncertainty = "Original synthetic timestamp input on one local host only. No Med
 [[claim]]
 id = "CLAIM-HOST-MEDIA-NATIVE-M1"
 class = "A"
-claim = "Xenora's original host media primitives validated a bounded PCM16 WAV stream, decoded six original local H.264 frames through a hardware-required VideoToolbox session on Apple Silicon, verified IOSurface-backed output dimensions and timestamps, and produced zero-lateness audio-master present decisions at every exact 30 Hz frame boundary against the 48 kHz PCM stream."
-sources = ["crates/media/src/native.rs", "crates/media/src/pcm.rs", "crates/media/tests/native.rs", "crates/media/tests/pcm.rs", "fixtures/media/README.md", "docs/runtime/media-sync.md"]
-retrieved = "2026-12-03"
+claim = "Original synthetic media decoded through hardware-required VideoToolbox on Apple Silicon. Local tests verify six H.264 frames against a 48 kHz WAV master clock, arithmetic BGRA color expectations for embedded AAC/PCM fixtures and reordered H.264 in edited presentation order, AAC amplitude/frequency, all 9,600 original mono PCM samples, bounded cross-track seek and out-of-range refusal."
+sources = ["crates/media/src/native.rs", "crates/media/src/pcm.rs", "crates/media/tests/native.rs", "crates/media/tests/pcm.rs", "crates/media/tests/avdecode.rs", "fixtures/media/generate_echo_h264_aac.swift", "fixtures/media/README.md", "docs/runtime/media-sync.md"]
+retrieved = "2026-12-05"
 architecture = "Apple M1 Max, macOS 27.2.1, native ARM64, Rust 1.100.0"
 test = "cargo test --locked -p xenora-media"
-uncertainty = "Original synthetic local media on one host only. The test verifies hardware selection, decode success, dimensions, IOSurface backing and timestamps, but not independent decoded pixel values. No Media Foundation ABI, IMFSourceReader, IMFAttributes, compressed audio, AAC, embedded MOV audio, seeking, real-time guarantee, protected content, Windows behavior, Xbox hardware behavior, commercial-title compatibility or independent acceptance is claimed."
+uncertainty = "34 local tests passed. Original unprotected synthetic media on one host; H.264 color tolerance 16 per channel, AAC amplitude/frequency checks rather than bit-exactness, and no real-time guarantee. Native class A evidence is scoped to Apple M1 Max; Windows, Xbox hardware, commercial-title behavior and independent acceptance remain unverified."
 
 [[claim]]
 id = "CLAIM-GUEST-MEDIA-FOUNDATION-AV"
 class = "A"
-claim = "An original guest PE32+ witness running on Xenora's ARM64 dynamic binary translator and x86-64 interpreter opens the original clean-room H.264+AAC MP4 fixture through IMFSourceReader over the synthetic VFS, decodes every video frame into verified 32-bit RGB payloads inside the documented bounded tolerance of 16 per channel with exact 100-nanosecond timestamps, decodes the AAC track into PCM16 with energy conformance, reads the exact 0.2 s duration through GetPresentationAttribute, performs a bounded mid-stream seek repositioning the video track exactly, exercises stream selection and byte-stream reader creation, and observes the documented HRESULT refusals for non-VFS URLs, path traversal, missing media, invalid stream indexes, foreign media type objects and unbalanced MFShutdown."
-sources = ["crates/loader/src/services/mfreadwrite.rs", "crates/loader/src/services/media_foundation.rs", "crates/loader/tests/guest_media_foundation.rs", "fixtures/pe/guest-media-foundation.c", "fixtures/media/generate_echo_h264_aac.swift", "docs/runtime/media-sync.md"]
-retrieved = "2026-12-08"
-architecture = "Apple M1 Max, macOS 27.2.1, native ARM64, Rust 1.100.0"
-test = "cargo test --locked -p xenora-loader --test guest_media_foundation"
-uncertainty = "Local author-run evidence on one host only; independent acceptance remains pending. Decode output formats are fixed so media type negotiation validates rather than reconfigures; no DXGI/WASAPI presentation integration, network streaming, transforms, protected content, Windows behavior, Xbox hardware behavior or commercial-title compatibility is claimed."
+claim = "An original guest PE32+ witness uses Media Foundation source reader services to decode original H.264 and AAC on both the ARM64 dynamic binary translator and x86-64 interpreter, submits PCM through WASAPI and video through DXGI, and validates six headless frame presentations with native Metal API and shader validation on Apple M1 Max. It exercises public source reader media types, duration, sample timestamps, bounded seek, stream selection, ordered any-stream reads, strict optional media-type constraints, flush, byte streams and negative lifetime operations."
+sources = ["crates/loader/src/services/mfreadwrite.rs", "crates/loader/src/services/media_foundation.rs", "crates/loader/tests/guest_media_foundation.rs", "fixtures/pe/media-foundation/entry.c", "fixtures/media/generate_echo_h264_aac.swift", "docs/runtime/media-sync.md"]
+retrieved = "2026-12-05"
+architecture = "Apple M1 Max, macOS, native ARM64 host and original x86-64 PE32+ guest"
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_media_foundation -- --test-threads=1"
+uncertainty = "Final local CPU suite (three Media Foundation, one DXGI and five WASAPI tests) and all four GPU-feature witness tests passed, including the package-VFS witness. Native Metal and DBT software reported zero differing pixel bytes and zero differing captured PCM samples. One local host and original synthetic media only, headless texture and captured PCM checks. No physical audio/display timing, real-time guarantee, network, transforms, protected content, Windows, Xbox hardware or game compatibility. Independent maintainer acceptance remains pending."
 
 [[claim]]
 id = "CLAIM-GUEST-DXGI-PRESENT"

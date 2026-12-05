@@ -188,22 +188,23 @@ hardware_verification = "verified"
 hardware_target = "Apple M1 Max"
 claims = ["CLAIM-HOST-MEDIA-SYNC", "CLAIM-HOST-MEDIA-NATIVE-M1"]
 architecture = "arm64 macOS"
-semantics = "Original local PCM16 WAV input and MOV/MP4 containers: H.264 compressed-sample reading, hardware-required synchronous VideoToolbox decode into verified 32-bit BGRA pixels with exact timestamps, AAC/PCM embedded audio decode to interleaved PCM16 through uncompressed AVAssetReader output, and bounded atomic seek across both tracks, synchronized by an audio sample clock"
-metal_mapping = "Not applicable; native VideoToolbox decode rather than Metal rendering"
-limitations = "Host-only original MOV/MP4/M4V and WAV fixtures. One H.264 video track and one audio track, pixel verification inside the documented bounded limited-range-YUV tolerance of 16 per channel, no AAC bit-exactness guarantee (codec priming bounded by two packets), no network input, renderer integration, real-time guarantee, protected content, Windows or Xbox behavior. Independent acceptance remains pending."
+semantics = "Canonical PCM16 WAV input, and bounded local MOV/MP4/M4V with hardware-required H.264 BGRA decode in edited presentation order, AAC or PCM native audio decode to PCM16, and rational atomic cross-track seek"
+metal_mapping = "Host VideoToolbox decoding; guest presentation is covered separately"
+limitations = "Original synthetic fixtures; one H.264 video track with optional mono/stereo AAC or PCM at 8–384 kHz, bounded file/index/reorder/audio buffers, per-channel H.264 tolerance of 16, no AAC bit-exactness, network input, real-time guarantee, protected content, Windows or Xbox behavior. Local Apple M1 Max tests passed, with independent acceptance pending."
 test = "cargo test --locked -p xenora-media"
 
 [[feature]]
 id = "guest-media-foundation-av"
 implementation = "implemented"
-correctness = "local-dbt-and-interpreter-witness-passed"
-hardware_verification = "not-applicable"
-claims = []
-architecture = "arm64 macOS"
-semantics = "Original guest PE32+ witness exercises the Media Foundation mfplat/mfreadwrite subset over xenora-media: MFStartup FULL/NOSOCKET with process reference counting, IMFMediaBuffer/IMFSample/IMFMediaType/IMFByteStream COM objects with public vtable layouts, IMFSourceReader creation from synthetic-VFS URLs and VFS-backed byte streams, H.264 video decoded to 32-bit RGB payloads verified per-pixel inside the documented tolerance, AAC decoded to PCM16 with energy conformance, exact duration through GetPresentationAttribute, bounded SetCurrentPosition seek, stream selection, Flush, balanced and unbalanced startup/shutdown contracts"
-metal_mapping = "Not applicable; decoded pixels are delivered into guest memory buffers without a rendering path"
-limitations = "Public Microsoft Learn layouts and identifiers only; synthetic-VFS C:/P: sources with traversal and non-VFS schemes refused; decode output formats fixed (32-bit RGB video, PCM16 audio) so media type negotiation validates rather than reconfigures; only reader-created media type objects are introspectable; no guest IStream model (MFCreateMFByteStreamOnStream is an explicit E_NOTIMPL stub), no network streaming, work queues, transforms, protected content, DXGI/WASAPI presentation integration inside this witness, or commercial-title compatibility. Independent acceptance remains pending."
-test = "cargo test --locked -p xenora-loader --test guest_media_foundation"
+correctness = "local-dbt-interpreter-and-metal-witness-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-GUEST-MEDIA-FOUNDATION-AV"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "Bounded Media Foundation mfplat/mfreadwrite COM services read synthetic-VFS data, decode H.264 and AAC/PCM into a process-local cache, negotiate RGB32/ARGB32 and PCM16/FP32, report native/current media types and duration, and expose stream selection, timestamped reads, flush, seek and startup/shutdown accounting"
+metal_mapping = "Original guest routes decoded PCM to WASAPI and video into DXGI; headless native Metal presentation verifies texture readback through the existing translated textured draw/presentation adapter"
+limitations = "Public Windows interfaces and guest VFS C:/mounted P: only, 64 MiB input, 128 MiB aggregate byte-stream/decoded cache, one video and optional mono/stereo audio track. No scaling, resampling, guest IStream, asynchronous source reading, network, protected content, physical device timing, Windows/Xbox or game compatibility. Local CPU/Metal witness evidence on one Apple M1 Max; independent acceptance pending."
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_media_foundation -- --test-threads=1"
 
 [[feature]]
 id = "xbox-execution"
