@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Action-free subset of the public Microsoft FH4 compressed frame format.
-//! Supports bounded cleanup chains; catch selection, noexcept termination,
-//! and unsupported unwind phases remain explicit boundaries.
-use super::{at, fault, read_u64};
+//! Bounded Microsoft FH4 compressed-frame implementation.
+//! Supports validated cleanup chains, bounded catch selection and dispatch,
+//! simple non-virtual object adjustment, trivial or copy-constructor catch
+//! object construction, operandless rethrow through shared exception lifetime,
+//! and deterministic noexcept termination. Separated or BBT forms, virtual
+//! bases, collided/consolidated unwind dispositions, and asynchronous SEH
+//! remain explicit boundaries.
+use super::msvc_eh3::{self};
+use super::msvc_eh3_metadata as metadata;
+use super::{EH3_CATCH, Target, at, fault, lookup, read_u64, scratch_below, unwind};
 use crate::cpu::{CpuState, ExitReason, Register};
 use crate::imports::{ImportRegistry, ServiceStatus, Win64Args};
 use crate::memory::GuestMemory;
@@ -12,6 +18,10 @@ const LIMIT: u32 = 4096;
 const EHS: u8 = 0x20;
 const UNWIND_MAP: u8 = 0x08;
 const TRY_MAP: u8 = 0x10;
+const IS_CATCH: u8 = 0x01;
+const IS_SEPARATED: u8 = 0x02;
+const BBT: u8 = 0x04;
+const NO_EXCEPT: u8 = 0x40;
 
 /// A cursor confined to one image, including all multi-byte reads.
 struct Cursor<'a> {
@@ -71,10 +81,488 @@ impl<'a> Cursor<'a> {
     }
 }
 
+#[derive(Clone, Debug)]
+struct FuncInfo4 {
+    flags: u8,
+    unwind_map: Option<u32>,
+    try_map: Option<u32>,
+    ip_map: u32,
+    frame_offset: Option<u32>,
+}
+
+#[derive(Clone, Debug)]
+struct TryBlock4 {
+    low: i32,
+    high: i32,
+    handlers: u32,
+}
+
+#[derive(Clone, Debug)]
+struct Handler4 {
+    adjectives: u32,
+    type_descriptor: u64,
+    object_offset: Option<u32>,
+    funclet: u64,
+    continuations: Vec<u64>,
+}
+
+fn read_func_info4(
+    memory: &GuestMemory,
+    base: u64,
+    size: u64,
+    rva: u32,
+) -> Result<FuncInfo4, ExitReason> {
+    let mut c = Cursor::new(memory, base, size, rva)?;
+    let flags = c.byte()?;
+    if flags & !(IS_CATCH | IS_SEPARATED | BBT | UNWIND_MAP | TRY_MAP | EHS | NO_EXCEPT) != 0 {
+        return Err(BAD);
+    }
+    // Decode every compressed member, including forms whose execution is not
+    // yet supported. This keeps malformed table layout deterministic.
+    if flags & BBT != 0 {
+        let _ = c.compressed()?;
+    }
+    let unwind_map = (flags & UNWIND_MAP != 0).then(|| c.word()).transpose()?;
+    let try_map = (flags & TRY_MAP != 0).then(|| c.word()).transpose()?;
+    let ip_map = c.word()?;
+    let frame_offset = (flags & IS_CATCH != 0)
+        .then(|| c.compressed())
+        .transpose()?;
+    if flags & IS_SEPARATED != 0 || flags & BBT != 0 {
+        // Separated IP maps and branch-and-bound tables alter the meaning of
+        // state lookup. Refuse them rather than silently applying normal FH4.
+        return Err(BAD);
+    }
+    Ok(FuncInfo4 {
+        flags,
+        unwind_map,
+        try_map,
+        ip_map,
+        frame_offset,
+    })
+}
+
+fn rva_cursor<'a>(
+    memory: &'a GuestMemory,
+    base: u64,
+    size: u64,
+    rva: u32,
+) -> Result<Cursor<'a>, ExitReason> {
+    Cursor::new(memory, base, size, rva)
+}
+
+fn try_blocks(
+    memory: &GuestMemory,
+    base: u64,
+    size: u64,
+    info: &FuncInfo4,
+    states: u32,
+) -> Result<Vec<TryBlock4>, ExitReason> {
+    let Some(rva) = info.try_map else {
+        return Ok(Vec::new());
+    };
+    let mut map = rva_cursor(memory, base, size, rva)?;
+    let count = map.count()?;
+    let mut blocks = Vec::with_capacity(count as usize);
+    for _ in 0..count {
+        let low = map.compressed()?;
+        let high = map.compressed()?;
+        let catch_high = map.compressed()?;
+        let handlers = map.word()?;
+        if low > high || high >= catch_high || catch_high >= states || states == 0 || handlers == 0
+        {
+            return Err(BAD);
+        }
+        // Validate the handler-array RVA immediately; entries are decoded on
+        // demand in the bounded search loop.
+        let _ = rva_cursor(memory, base, size, handlers)?;
+        blocks.push(TryBlock4 {
+            low: low as i32,
+            high: high as i32,
+            handlers,
+        });
+    }
+    Ok(blocks)
+}
+
+fn handler_at(
+    memory: &GuestMemory,
+    base: u64,
+    size: u64,
+    function_begin: u64,
+    array_rva: u32,
+    index: u32,
+) -> Result<Handler4, ExitReason> {
+    let mut array = rva_cursor(memory, base, size, array_rva)?;
+    let count = array.count()?;
+    if index >= count {
+        return Err(BAD);
+    }
+    for i in 0..count {
+        let header = array.byte()?;
+        if header & 0xc0 != 0 || (header >> 4) & 3 == 3 {
+            return Err(BAD);
+        }
+        let adjectives = if header & 1 != 0 {
+            array.compressed()?
+        } else {
+            0
+        };
+        let type_rva = if header & 2 != 0 { array.word()? } else { 0 };
+        let object_offset = if header & 4 != 0 {
+            Some(array.compressed()?)
+        } else {
+            None
+        };
+        let funclet_rva = array.word()?;
+        let continuation_count = (header >> 4) & 3;
+        let continuation_is_rva = header & 8 != 0;
+        let mut continuations = Vec::with_capacity(continuation_count as usize);
+        for _ in 0..continuation_count {
+            let rva = if continuation_is_rva {
+                array.word()?
+            } else {
+                let offset = array.compressed()?;
+                let begin_rva = function_begin.checked_sub(base).ok_or(BAD)?;
+                u32::try_from(begin_rva)
+                    .ok()
+                    .and_then(|begin| begin.checked_add(offset))
+                    .ok_or(BAD)?
+            };
+            let address = at(base, u64::from(rva))?;
+            if rva == 0 || u64::from(rva) >= size {
+                return Err(BAD);
+            }
+            memory.fetch_instruction_byte(address).map_err(fault)?;
+            continuations.push(address);
+        }
+        if funclet_rva == 0 || u64::from(funclet_rva) >= size {
+            return Err(BAD);
+        }
+        let funclet = at(base, u64::from(funclet_rva))?;
+        memory.fetch_instruction_byte(funclet).map_err(fault)?;
+        if i == index {
+            let type_descriptor = if type_rva == 0 {
+                0
+            } else {
+                if u64::from(type_rva) >= size {
+                    return Err(BAD);
+                }
+                at(base, u64::from(type_rva))?
+            };
+            return Ok(Handler4 {
+                adjectives,
+                type_descriptor,
+                object_offset,
+                funclet,
+                continuations,
+            });
+        }
+    }
+    Err(BAD)
+}
+
+fn state_at(
+    memory: &GuestMemory,
+    base: u64,
+    size: u64,
+    info: &FuncInfo4,
+    function_begin: u64,
+    function_end: u64,
+    control_pc: u64,
+) -> Result<i32, ExitReason> {
+    if control_pc < function_begin || control_pc >= function_end {
+        return Err(BAD);
+    }
+    let mut ip = rva_cursor(memory, base, size, info.ip_map)?;
+    let entries = ip.count()?;
+    let mut offset = 0u64;
+    let mut state = -1i32;
+    let control_offset = control_pc - function_begin;
+    for index in 0..entries {
+        let delta = ip.compressed()?;
+        if index != 0 && delta == 0 {
+            return Err(BAD);
+        }
+        offset = offset.checked_add(u64::from(delta)).ok_or(BAD)?;
+        if control_offset < offset {
+            break;
+        }
+        let encoded = ip.compressed()?;
+        if encoded == 0 {
+            state = -1;
+        } else {
+            state = i32::try_from(encoded - 1).map_err(|_| BAD)?;
+        }
+    }
+    if entries == 0 { Err(BAD) } else { Ok(state) }
+}
+
+fn record_parameters(
+    memory: &GuestMemory,
+    record: u64,
+) -> Result<(u32, u32, Vec<u64>), ExitReason> {
+    let code = memory.read_u32(record).map_err(fault)?;
+    let flags = memory.read_u32(at(record, 4)?).map_err(fault)?;
+    let count = memory.read_u32(at(record, 0x18)?).map_err(fault)?;
+    if count > 15 {
+        return Err(BAD);
+    }
+    let mut parameters = Vec::with_capacity(count as usize);
+    for index in 0..count {
+        parameters.push(read_u64(memory, at(record, 0x20 + 8 * u64::from(index))?)?);
+    }
+    Ok((code, flags, parameters))
+}
+
+fn continue_search(
+    entry: &CpuState,
+    cpu: &mut CpuState,
+    memory: &mut GuestMemory,
+) -> Result<(), ExitReason> {
+    let rsp = entry.get(Register::Rsp);
+    cpu.rip = read_u64(memory, rsp)?;
+    cpu.set(Register::Rsp, at(rsp, 8)?);
+    cpu.set(Register::Rax, 1);
+    Ok(())
+}
+
+fn adjusted_object(object: u64, catchable: &metadata::CatchableType) -> Result<u64, ExitReason> {
+    if catchable.base_pointer_displacement != -1 || catchable.virtual_displacement != 0 {
+        return Err(BAD);
+    }
+    object
+        .checked_add_signed(i64::from(catchable.member_displacement))
+        .ok_or(BAD)
+}
+
+fn install_catch_object(
+    memory: &mut GuestMemory,
+    frame: u64,
+    handler: &Handler4,
+    catchable: &metadata::CatchableType,
+    object: u64,
+    canonical_scalar: Option<u64>,
+) -> Result<(u64, u64, u64), ExitReason> {
+    let Some(offset) = handler.object_offset else {
+        return Ok((0, 0, 0));
+    };
+    let address = at(frame, u64::from(offset))?;
+    let reference = handler.adjectives & 8 != 0;
+    if reference {
+        let value = if catchable.class_object {
+            adjusted_object(object, catchable)?
+        } else {
+            canonical_scalar.ok_or(BAD)?
+        };
+        memory.write_u64(address, value).map_err(fault)?;
+        return Ok((0, 0, 0));
+    }
+    if catchable.class_object {
+        let source = adjusted_object(object, catchable)?;
+        let size = catchable.size as usize;
+        memory.check_write(address, size).map_err(fault)?;
+        if catchable.copy_constructor != 0 {
+            memory
+                .fetch_instruction_byte(catchable.copy_constructor)
+                .map_err(fault)?;
+            return Ok((catchable.copy_constructor, source, address));
+        }
+        let mut bytes = vec![0; size];
+        memory.read_bytes(source, &mut bytes).map_err(fault)?;
+        memory.write_bytes(address, &bytes).map_err(fault)?;
+    } else {
+        let size = catchable.size as usize;
+        if size > 16 {
+            return Err(BAD);
+        }
+        let mut bytes = [0; 16];
+        memory
+            .read_bytes(canonical_scalar.ok_or(BAD)?, &mut bytes[..size])
+            .map_err(fault)?;
+        memory.write_bytes(address, &bytes[..size]).map_err(fault)?;
+    }
+    Ok((0, 0, 0))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn search(
+    entry: &CpuState,
+    cpu: &mut CpuState,
+    memory: &mut GuestMemory,
+    record: u64,
+    control_pc: u64,
+    image_base: u64,
+    size: u64,
+    establisher: u64,
+    function_begin: u64,
+    function_end: u64,
+    info: &FuncInfo4,
+) -> Result<(), ExitReason> {
+    let (code, _flags, parameters) = record_parameters(memory, record)?;
+    if code != metadata::CXX_EXCEPTION {
+        return continue_search(entry, cpu, memory);
+    }
+    if info.flags & NO_EXCEPT != 0 {
+        // Bounded noexcept behavior: a C++ exception reaching this frame
+        // terminates before catch selection or cleanup outside the boundary.
+        return Err(ExitReason::ProcessExit(3));
+    }
+    if parameters.len() != 4
+        || parameters[0] != metadata::CXX_MAGIC
+        || parameters[1] == 0
+        || parameters[2] == 0
+        || parameters[3] == 0
+    {
+        return Err(BAD);
+    }
+    let object = parameters[1];
+    let throw = metadata::throw_info_fh4(memory, parameters[2], parameters[3])?;
+    let state = state_at(
+        memory,
+        image_base,
+        size,
+        info,
+        function_begin,
+        function_end,
+        control_pc,
+    )?;
+    let blocks = try_blocks(
+        memory,
+        image_base,
+        size,
+        info,
+        info.unwind_map
+            .map(|rva| rva_cursor(memory, image_base, size, rva).and_then(|mut c| c.count()))
+            .transpose()?
+            .unwrap_or(0),
+    )?;
+    let object_frame = msvc_eh3::object_frame_at(memory, cpu.gs_base, control_pc, establisher)?;
+    for block in blocks {
+        if state < block.low || state > block.high {
+            continue;
+        }
+        let handler_total = rva_cursor(memory, image_base, size, block.handlers)?.count()?;
+        for index in 0..handler_total {
+            let handler = handler_at(
+                memory,
+                image_base,
+                size,
+                function_begin,
+                block.handlers,
+                index,
+            )?;
+            let catch_all = handler.type_descriptor == 0;
+            let mut selected = None;
+            if catch_all {
+                selected = Some(None);
+            } else {
+                for catchable in &throw.types {
+                    if metadata::qualifications_match(throw.attributes, handler.adjectives)
+                        && metadata::same_type(
+                            memory,
+                            handler.type_descriptor,
+                            catchable.type_descriptor,
+                        )?
+                    {
+                        selected = Some(Some(*catchable));
+                        break;
+                    }
+                }
+            }
+            let Some(catchable) = selected else {
+                continue;
+            };
+            if handler.object_offset.is_some() && catchable.is_none() {
+                return Err(BAD);
+            }
+            let mut canonical = None;
+            let mut copy = (0, 0, 0);
+            if let Some(ct) = &catchable {
+                if !ct.class_object {
+                    let size = ct.size as usize;
+                    let mut bytes = [0; 16];
+                    memory
+                        .read_bytes(object, &mut bytes[..size])
+                        .map_err(fault)?;
+                    let owned = memory
+                        .map_heap_allocation(crate::memory::PROCESS_HEAP, size)
+                        .map_err(|_| BAD)?;
+                    if let Err(error) = memory.write_bytes(owned, &bytes[..size]) {
+                        memory.release_heap_allocation(crate::memory::PROCESS_HEAP, owned);
+                        return Err(fault(error));
+                    }
+                    canonical = Some(owned);
+                }
+                copy = match install_catch_object(
+                    memory,
+                    object_frame,
+                    &handler,
+                    ct,
+                    object,
+                    canonical,
+                ) {
+                    Ok(copy) => copy,
+                    Err(error) => {
+                        if let Some(owned) = canonical {
+                            memory.release_heap_allocation(crate::memory::PROCESS_HEAP, owned);
+                        }
+                        return Err(error);
+                    }
+                };
+            }
+            let ct = catchable.as_ref();
+            memory.eh3_catches.insert(
+                (cpu.gs_base, establisher),
+                msvc_eh3::Eh3Catch {
+                    object_frame,
+                    funclet: handler.funclet,
+                    target_state: block.low,
+                    unwind_help: 0,
+                    owned_object: canonical,
+                    parent_context: None,
+                    catch_rsp: cpu.get(Register::Rsp),
+                    exception_object: object,
+                    exception_destructor: throw.destructor,
+                    throw_info: parameters[2],
+                    image_base: parameters[3],
+                    object_size: ct.map_or(0, |ct| ct.size),
+                    class_object: ct.is_some_and(|ct| ct.class_object),
+                    runtime_object: None,
+                    fh4_continuations: (!handler.continuations.is_empty())
+                        .then(|| handler.continuations.clone()),
+                    fh4: true,
+                },
+            );
+            cpu.set(Register::Rax, establisher);
+            cpu.set(Register::Rdx, metadata::CXX_EXCEPTION as u64);
+            cpu.set(Register::Rsp, establisher);
+            let rsp = entry.get(Register::Rsp);
+            let mut origin = entry.clone();
+            origin.rip = read_u64(memory, rsp)?;
+            origin.set(Register::Rsp, at(rsp, 8)?);
+            let scratch = scratch_below(rsp, memory)?;
+            let target = Target {
+                frame: establisher,
+                ip: EH3_CATCH,
+                value: establisher,
+            };
+            if copy.0 != 0 {
+                return msvc_eh3::begin_fh4_copy_constructor(
+                    copy.0, copy.2, copy.1, entry, origin, scratch, target, record, cpu, memory,
+                );
+            }
+            return unwind(origin, scratch, target, record, cpu, memory);
+        }
+    }
+    continue_search(entry, cpu, memory)
+}
+
 /// Verify an ordinary (non-catch, non-separated, non-noexcept) function.
 /// Empty try maps and empty unwind maps are allowed. Nonempty unwind maps
 /// are accepted only when every entry is a no-action state transition whose
 /// backward offset points to an earlier state or the pre-entry sentinel.
+#[cfg(test)]
 fn action_free(memory: &GuestMemory, base: u64, size: u64, info: u32) -> Result<(), ExitReason> {
     let mut c = Cursor::new(memory, base, size, info)?;
     let flags = c.byte()?;
@@ -138,14 +626,32 @@ fn personality(
     if args.rcx == 0 || args.r9 == 0 {
         return Err(BAD);
     }
-    // Validate exception record and phase. A target unwind or exit unwind can
-    // pass through a frame proven to have no actions; unknown flags cannot.
-    let _code = memory.read_u32(args.rcx).map_err(fault)?;
+    let entry = cpu.clone();
+    let code = memory.read_u32(args.rcx).map_err(fault)?;
     let flags = memory.read_u32(at(args.rcx, 4)?).map_err(fault)?;
     if flags & !0x7f != 0 || flags & 0x10 != 0 {
         return Err(BAD);
     }
+    if code != metadata::CXX_EXCEPTION {
+        return continue_search(&entry, cpu, memory);
+    }
+    let control_pc = read_u64(memory, args.r9)?;
     let base = read_u64(memory, at(args.r9, 8)?)?;
+    let Some((lookup_base, runtime_entry)) = lookup(memory, control_pc)? else {
+        return Err(BAD);
+    };
+    if lookup_base != base {
+        return Err(BAD);
+    }
+    let function_begin = at(
+        base,
+        u64::from(memory.read_u32(runtime_entry).map_err(fault)?),
+    )?;
+    let function_end = at(
+        base,
+        u64::from(memory.read_u32(at(runtime_entry, 4)?).map_err(fault)?),
+    )?;
+    let establisher = args.rdx;
     let data = read_u64(memory, at(args.r9, 0x38)?)?;
     let table = memory
         .function_tables
@@ -157,22 +663,29 @@ fn personality(
     if data < base || at(data, 4)? > end {
         return Err(BAD);
     }
-    let info = memory.read_u32(data).map_err(fault)?;
-    match action_free(memory, base, size, info) {
-        Ok(()) => {}
-        Err(ExitReason::InvalidUnwind) => {
-            return active_personality(args, cpu, memory, base, size, info, _code, flags);
-        }
-        Err(error) => return Err(error),
+    let info_rva = memory.read_u32(data).map_err(fault)?;
+    let info = read_func_info4(memory, base, size, info_rva)?;
+    if info.flags & IS_CATCH != 0 && info.frame_offset.unwrap_or(0) == 0 {
+        return Err(BAD);
     }
-    let rsp = cpu.get(Register::Rsp);
-    let rip = read_u64(memory, rsp)?;
-    let next = at(rsp, 8)?;
-    cpu.rip = rip;
-    cpu.set(Register::Rsp, next);
-    // EXCEPTION_DISPOSITION::ExceptionContinueSearch, not a filter result.
-    cpu.set(Register::Rax, 1);
-    Ok(())
+    if flags & (0x2 | 0x4) == 0 {
+        let result = search(
+            &entry,
+            cpu,
+            memory,
+            args.rcx,
+            control_pc,
+            base,
+            size,
+            establisher,
+            function_begin,
+            function_end,
+            &info,
+        );
+        // Search failures are returned unchanged.
+        return result;
+    }
+    active_personality(args, cpu, memory, base, size, info_rva, code, flags)
 }
 
 pub(super) fn register(registry: &mut ImportRegistry) {
@@ -409,6 +922,7 @@ fn cleanup_state(
     Ok(state)
 }
 
+#[cfg(test)]
 fn cleanup_plan(
     memory: &GuestMemory,
     base: u64,
@@ -418,24 +932,52 @@ fn cleanup_plan(
     function_end: u32,
     control_pc: u64,
 ) -> Result<Vec<(u64, u8, u64)>, ExitReason> {
+    cleanup_plan_to(
+        memory,
+        base,
+        size,
+        info,
+        function_begin,
+        function_end,
+        control_pc,
+        -1,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cleanup_plan_to(
+    memory: &GuestMemory,
+    base: u64,
+    size: u64,
+    info: u32,
+    function_begin: u32,
+    function_end: u32,
+    control_pc: u64,
+    target_state: i32,
+) -> Result<Vec<(u64, u8, u64)>, ExitReason> {
     let mut cursor = Cursor::new(memory, base, size, info)?;
     let flags = cursor.byte()?;
-    if flags & !(EHS | UNWIND_MAP | TRY_MAP) != 0 {
+    if flags & !(IS_CATCH | EHS | UNWIND_MAP | TRY_MAP | NO_EXCEPT) != 0 {
         return Err(BAD);
     }
     let entries = if flags & UNWIND_MAP != 0 {
-        cleanup_map(memory, base, size, cursor.word()?)?
+        let rva = cursor.word()?;
+        cleanup_map(memory, base, size, rva)?
     } else {
         Vec::new()
     };
-    if flags & TRY_MAP != 0 && Cursor::new(memory, base, size, cursor.word()?)?.count()? != 0 {
-        return Err(BAD);
+    if flags & TRY_MAP != 0 {
+        // Try-map entries govern the catch state selected during search, not
+        // whether cleanup may run. Decode and bound them here so corrupt
+        // tables are still deterministic.
+        let _ = cursor.word()?;
     }
+    let ip_rva = cursor.word()?;
     let mut state = cleanup_state(
         memory,
         base,
         size,
-        cursor.word()?,
+        ip_rva,
         entries.len(),
         function_begin,
         function_end,
@@ -443,6 +985,9 @@ fn cleanup_plan(
     )?;
     let mut plan = Vec::new();
     while let Some(index) = state {
+        if target_state >= 0 && index <= usize::try_from(target_state).map_err(|_| BAD)? {
+            break;
+        }
         let entry = entries.get(index).ok_or(BAD)?;
         if let Some(action) = entry.action {
             plan.push(action);
@@ -463,8 +1008,8 @@ fn active_personality(
     code: u32,
     flags: u32,
 ) -> Result<(), ExitReason> {
-    // Target unwind, nested call and collided unwind need the full EH runtime.
-    if flags & (0x10 | 0x20 | 0x40) != 0 {
+    // Collided unwinds require consolidation support outside this slice.
+    if flags & 0x40 != 0 {
         return Err(BAD);
     }
     let function = read_u64(memory, at(args.r9, 0x10)?)?;
@@ -485,18 +1030,24 @@ fn active_personality(
     }
     let begin = memory.read_u32(function).map_err(fault)?;
     let end = memory.read_u32(at(function, 4)?).map_err(fault)?;
-    let plan = cleanup_plan(memory, base, size, info, begin, end, pc)?;
+    let target_state = memory
+        .eh3_catches
+        .get(&(cpu.gs_base, frame))
+        .map_or(-1, |catch| catch.target_state);
+    let plan = cleanup_plan_to(memory, base, size, info, begin, end, pc, target_state)?;
     // No catch map was accepted. Search must not execute any destructors.
     let header = memory.read_u8(at(base, u64::from(info))?).map_err(fault)?;
     if flags & 6 == 0 || (header & EHS != 0 && code != 0xe06d_7363) {
-        return super::msvc_eh3::begin_eh4_cleanup(cpu, memory, frame, Vec::new());
+        let cleanup_frame = super::msvc_eh3::object_frame_at(memory, cpu.gs_base, pc, frame)?;
+        return super::msvc_eh3::begin_eh4_cleanup(cpu, memory, cleanup_frame, Vec::new());
     }
     // Validate every action target before the first side effect. Object
     // pointers are read at invocation time, not before earlier destructors.
     for &(entry, _, _) in &plan {
         memory.fetch_instruction_byte(entry).map_err(fault)?;
     }
-    super::msvc_eh3::begin_eh4_cleanup(cpu, memory, frame, plan)
+    let cleanup_frame = super::msvc_eh3::object_frame_at(memory, cpu.gs_base, pc, frame)?;
+    super::msvc_eh3::begin_eh4_cleanup(cpu, memory, cleanup_frame, plan)
 }
 
 #[cfg(test)]

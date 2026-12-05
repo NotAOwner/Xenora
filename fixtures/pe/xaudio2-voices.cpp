@@ -216,7 +216,7 @@ static void round_trip(bool first) {
     expect(x->v->CreateMasteringVoice(x, &m, 2, 48000, 0, nullptr, nullptr, 6) == S_OK && m);
     IXAudio2MasteringVoice *m2 = nullptr;
     expect(x->v->CreateMasteringVoice(x, &m2, 2, 48000, 0, nullptr, nullptr, 6) == INVALID_CALL);
-    expect(m->v->SetEffectChain(m, (Any)0x1000) == E_NOTIMPL);
+    expect(m->v->SetEffectChain(m, (Any)0x1000) == E_POINTER);  // unreadable chain
     expect(x->v->CreateSubmixVoice(x, &submix, 2, 48000, 0, 1, nullptr, nullptr) == S_OK && submix);
     IXAudio2Voice *mix = (IXAudio2Voice *)submix;
     float levels[2] = {0.5f, 1.0f}, result_levels[2] = {};

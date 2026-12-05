@@ -20,7 +20,9 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 use xenora_loader::services::{MockClock, ServicesState, register_standard_services};
-use xenora_loader::startup::{StartupLayout, run_synthetic_startup_scheduled};
+use xenora_loader::startup::{
+    StartupLayout, run_synthetic_startup_scheduled, run_synthetic_startup_scheduled_parallel,
+};
 use xenora_loader::{ExitReason, ImportRegistry};
 
 const WORKER_COUNTS: [u32; 4] = [1, 2, 4, 8];
@@ -127,13 +129,18 @@ fn run(workers: u32, quantum: usize) -> Sample {
                 std::process::abort();
             }
         });
-        let sample = run_checked(bytes, workers, quantum);
+        let sample = run_checked(bytes, workers, quantum, None);
         drop(finished);
         sample
     })
 }
 
-fn run_checked(bytes: &[u8], workers: u32, quantum: usize) -> Sample {
+fn run_checked(
+    bytes: &[u8],
+    workers: u32,
+    quantum: usize,
+    parallel_workers: Option<usize>,
+) -> Sample {
     let reports = Arc::new(Mutex::new(Reports::default()));
     let state = Arc::new(ServicesState::new(Arc::new(MockClock::new(0))));
     let mut imports = ImportRegistry::new();
@@ -171,15 +178,28 @@ fn run_checked(bytes: &[u8], workers: u32, quantum: usize) -> Sample {
     });
 
     let start = Instant::now();
-    let result = run_synthetic_startup_scheduled(
-        bytes,
-        LAYOUT,
-        imports,
-        Arc::clone(&state),
-        BUDGET,
-        quantum,
-        |_| {},
-    )
+    let result = if let Some(parallel_workers) = parallel_workers {
+        run_synthetic_startup_scheduled_parallel(
+            bytes,
+            LAYOUT,
+            imports,
+            Arc::clone(&state),
+            BUDGET,
+            quantum,
+            parallel_workers,
+            |_| {},
+        )
+    } else {
+        run_synthetic_startup_scheduled(
+            bytes,
+            LAYOUT,
+            imports,
+            Arc::clone(&state),
+            BUDGET,
+            quantum,
+            |_| {},
+        )
+    }
     .expect("start workload guest");
     let elapsed = start.elapsed();
 
@@ -238,6 +258,37 @@ fn fixed_total_work_is_correct_for_every_guest_worker_count() {
 }
 
 #[test]
+fn parallel_workers_preserve_fixed_total_work() {
+    for workers in WORKER_COUNTS {
+        let bytes = fixture();
+        let sample = thread::scope(|scope| {
+            let (finished, waiting) = mpsc::channel::<()>();
+            let deadline = Instant::now() + GUEST_TIMEOUT;
+            scope.spawn(move || {
+                if waiting.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    == Err(mpsc::RecvTimeoutError::Timeout)
+                {
+                    eprintln!("parallel guest run exceeded {GUEST_TIMEOUT:?}: {workers} workers");
+                    std::process::abort();
+                }
+            });
+            let sample = run_checked(
+                bytes,
+                workers,
+                QUANTUM,
+                Some(usize::try_from(workers).unwrap()),
+            );
+            drop(finished);
+            sample
+        });
+        println!(
+            "parallel native workers: {workers} guest workers, {ITEMS} items, {} guest instructions, {:?}",
+            sample.instructions, sample.elapsed
+        );
+    }
+}
+
+#[test]
 #[ignore = "opt-in timing sample; run release on an otherwise idle machine"]
 fn cooperative_wall_clock_distribution() {
     const SAMPLES: usize = 5;
@@ -258,6 +309,55 @@ fn cooperative_wall_clock_distribution() {
         times.sort_unstable();
         println!(
             "{workers} workers: {ITEMS} items, {SAMPLES} samples, min {:?}, median {:?}, max {:?}, guest instruction counts {instructions:?}",
+            times[0],
+            times[SAMPLES / 2],
+            times[SAMPLES - 1]
+        );
+    }
+}
+
+#[test]
+#[ignore = "opt-in timing sample; run release on an otherwise idle machine"]
+fn parallel_wall_clock_distribution() {
+    const SAMPLES: usize = 5;
+    match std::thread::available_parallelism() {
+        Ok(capacity) => println!("host available parallelism: {capacity}"),
+        Err(error) => println!("host available parallelism could not be detected: {error}"),
+    }
+    println!("parallel scheduler with the conservative shared-memory boundary; startup included");
+    for workers in WORKER_COUNTS {
+        let bytes = fixture();
+        let parallel_workers = usize::try_from(workers).unwrap();
+        let run_parallel = || {
+            thread::scope(|scope| {
+                let (finished, waiting) = mpsc::channel::<()>();
+                let deadline = Instant::now() + GUEST_TIMEOUT;
+                scope.spawn(move || {
+                    if waiting.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                        == Err(mpsc::RecvTimeoutError::Timeout)
+                    {
+                        eprintln!(
+                            "parallel timing run exceeded {GUEST_TIMEOUT:?}: {workers} workers"
+                        );
+                        std::process::abort();
+                    }
+                });
+                let sample = run_checked(bytes, workers, QUANTUM, Some(parallel_workers));
+                drop(finished);
+                sample
+            })
+        };
+        let _warmup = run_parallel();
+        let mut times = Vec::with_capacity(SAMPLES);
+        let mut instructions = Vec::with_capacity(SAMPLES);
+        for _ in 0..SAMPLES {
+            let sample = run_parallel();
+            times.push(sample.elapsed);
+            instructions.push(sample.instructions);
+        }
+        times.sort_unstable();
+        println!(
+            "{workers} native workers: {ITEMS} items, {SAMPLES} samples, min {:?}, median {:?}, max {:?}, guest instruction counts {instructions:?}",
             times[0],
             times[SAMPLES / 2],
             times[SAMPLES - 1]

@@ -7,13 +7,14 @@
 //! in the order of the public interfaces, and the loader writes them into
 //! guest memory when it creates an object.
 
-use super::xaudio2::{Method, fault};
+use super::xaudio2::{Method, XAudio2, fault, read_struct};
 use crate::cpu::{CpuState, ExitReason};
 use crate::imports::Win64Args;
 use crate::memory::GuestMemory;
 use crate::runtime::Call;
 use crate::services::ServicesState;
-use xenora_xaudio2::hresult::{E_INVALIDARG, E_NOTIMPL, E_POINTER, S_OK, XAUDIO2_E_INVALID_CALL};
+use xenora_xaudio2::hresult::{E_INVALIDARG, E_POINTER, S_OK, XAUDIO2_E_INVALID_CALL};
+use xenora_xaudio2::{Error, FilterParameters, FilterType, VoiceId};
 
 /// The voice methods the source voice and the mastering voice share.
 pub(crate) const VOICE_METHODS: [(&str, Method); 19] = [
@@ -62,7 +63,10 @@ fn get_voice_details(
     };
     // XAUDIO2_VOICE_DETAILS: the creation flags, the active flags, the
     // channel count and the sample rate of the voice.
+    let flags = xaudio2.runtime.voice_flags(voice).unwrap_or(0);
     let mut bytes = [0u8; 16];
+    bytes[..4].copy_from_slice(&flags.to_le_bytes());
+    bytes[4..8].copy_from_slice(&flags.to_le_bytes());
     bytes[8..12].copy_from_slice(&channels.to_le_bytes());
     bytes[12..16].copy_from_slice(&sample_rate.to_le_bytes());
     if memory.write_bytes(args.rdx, &bytes).is_err() {
@@ -88,118 +92,245 @@ fn set_output_voices(
         Err(error) => return Ok(error.hresult() as u64),
     };
     Ok(hresult(
-        audio.runtime.set_output_voices(voice, sends.as_deref()),
+        audio.runtime.set_output_sends(voice, sends.as_deref()),
     ))
+}
+
+/// The result a method reports, counted when the call is refused.
+fn report(audio: &mut XAudio2, result: Result<(), Error>) -> u64 {
+    let Err(error) = result else {
+        return S_OK as u64;
+    };
+    match error {
+        Error::NotImplemented(_) => audio.diagnostics.not_implemented += 1,
+        Error::Pointer(_) => audio.diagnostics.pointer += 1,
+        Error::InvalidCall(_) => audio.diagnostics.invalid_call += 1,
+        _ => {}
+    }
+    error.hresult() as u64
+}
+
+/// Runs a method of a live voice that reports a result code.
+fn voice_call(
+    state: &ServicesState,
+    this: u64,
+    call: impl FnOnce(&mut XAudio2, VoiceId) -> Result<(), Error>,
+) -> u64 {
+    let mut audio = state.xaudio2();
+    let result = match audio.any_voice_of(this) {
+        Some(voice) => call(&mut audio, voice),
+        None => Err(Error::InvalidCall("the voice is not live")),
+    };
+    report(&mut audio, result)
+}
+
+/// Runs a method without a result code, which writes nothing when refused.
+fn voice_query(
+    state: &ServicesState,
+    this: u64,
+    query: impl FnOnce(&XAudio2, VoiceId) -> Option<()>,
+) -> u64 {
+    let mut audio = state.xaudio2();
+    if audio
+        .any_voice_of(this)
+        .and_then(|voice| query(&audio, voice))
+        .is_none()
+    {
+        audio.diagnostics.silent += 1;
+    }
+    0
+}
+
+/// The destination a guest names: null selects the only send of the voice.
+fn destination_of(audio: &XAudio2, address: u64) -> Result<Option<VoiceId>, Error> {
+    if address == 0 {
+        return Ok(None);
+    }
+    audio
+        .any_voice_of(address)
+        .map(Some)
+        .ok_or(Error::InvalidCall("the destination voice is not live"))
+}
+
+/// Reads a packed XAUDIO2_FILTER_PARAMETERS.
+fn read_filter(memory: &GuestMemory, address: u64) -> Result<FilterParameters, Error> {
+    let bytes =
+        read_struct::<12>(memory, address).ok_or(Error::Pointer("invalid filter parameters"))?;
+    let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four bytes"));
+    Ok(FilterParameters {
+        filter_type: FilterType::from_raw(word(0))?,
+        frequency: f32::from_bits(word(4)),
+        one_over_q: f32::from_bits(word(8)),
+    })
+}
+
+fn write_filter(memory: &mut GuestMemory, address: u64, filter: FilterParameters) -> Option<()> {
+    let mut bytes = [0u8; 12];
+    bytes[..4].copy_from_slice(&filter.filter_type.raw().to_le_bytes());
+    bytes[4..8].copy_from_slice(&filter.frequency.to_le_bytes());
+    bytes[8..].copy_from_slice(&filter.one_over_q.to_le_bytes());
+    (address != 0 && memory.write_bytes(address, &bytes).is_ok()).then_some(())
 }
 
 /// IXAudio2Voice::SetEffectChain.
 fn set_effect_chain(
     state: &ServicesState,
-    _memory: &mut GuestMemory,
-    _args: &Win64Args,
-    _cpu: &CpuState,
+    memory: &mut GuestMemory,
+    args: &Win64Args,
+    cpu: &CpuState,
 ) -> Result<u64, ExitReason> {
-    state.xaudio2().diagnostics.not_implemented += 1;
-    Ok(E_NOTIMPL as u64)
+    let result = voice_call(state, args.rcx, |audio, voice| {
+        let chain = audio.read_effect_chain(memory, args.rdx)?;
+        audio.operation_context(cpu.gs_base, |runtime| {
+            runtime.set_effect_chain(voice, chain.as_deref())
+        })
+    });
+    // Effects that only the previous chain held are gone now.
+    state.xaudio2().sweep_effects(memory);
+    Ok(result)
 }
 
 /// IXAudio2Voice::EnableEffect.
 fn enable_effect(
     state: &ServicesState,
     _memory: &mut GuestMemory,
-    _args: &Win64Args,
-    _cpu: &CpuState,
+    args: &Win64Args,
+    cpu: &CpuState,
 ) -> Result<u64, ExitReason> {
-    state.xaudio2().diagnostics.not_implemented += 1;
-    Ok(E_NOTIMPL as u64)
+    Ok(voice_call(state, args.rcx, |audio, voice| {
+        audio.operation_context(cpu.gs_base, |runtime| {
+            runtime.enable_effect(voice, args.rdx as u32 as usize, args.r8 as u32)
+        })
+    }))
 }
 
 /// IXAudio2Voice::DisableEffect.
 fn disable_effect(
     state: &ServicesState,
     _memory: &mut GuestMemory,
-    _args: &Win64Args,
-    _cpu: &CpuState,
+    args: &Win64Args,
+    cpu: &CpuState,
 ) -> Result<u64, ExitReason> {
-    state.xaudio2().diagnostics.not_implemented += 1;
-    Ok(E_NOTIMPL as u64)
+    Ok(voice_call(state, args.rcx, |audio, voice| {
+        audio.operation_context(cpu.gs_base, |runtime| {
+            runtime.disable_effect(voice, args.rdx as u32 as usize, args.r8 as u32)
+        })
+    }))
 }
 
 /// IXAudio2Voice::GetEffectState.
 fn get_effect_state(
     state: &ServicesState,
-    _memory: &mut GuestMemory,
-    _args: &Win64Args,
+    memory: &mut GuestMemory,
+    args: &Win64Args,
     _cpu: &CpuState,
 ) -> Result<u64, ExitReason> {
-    state.xaudio2().diagnostics.silent += 1;
-    Ok(0)
+    Ok(voice_query(state, args.rcx, |audio, voice| {
+        let enabled = audio
+            .runtime
+            .effect_enabled(voice, args.rdx as u32 as usize)
+            .ok()?;
+        let value = u32::from(enabled).to_le_bytes();
+        (args.r8 != 0 && memory.write_bytes(args.r8, &value).is_ok()).then_some(())
+    }))
 }
 
 /// IXAudio2Voice::SetEffectParameters.
 fn set_effect_parameters(
     state: &ServicesState,
-    _memory: &mut GuestMemory,
-    _args: &Win64Args,
-    _cpu: &CpuState,
+    memory: &mut GuestMemory,
+    args: &Win64Args,
+    cpu: &CpuState,
 ) -> Result<u64, ExitReason> {
-    state.xaudio2().diagnostics.not_implemented += 1;
-    Ok(E_NOTIMPL as u64)
+    let operation_set = args.get(4, memory).map_err(fault)? as u32;
+    let request = (
+        args.rdx as u32 as usize,
+        args.r8,
+        args.r9 as u32,
+        operation_set,
+    );
+    Ok(voice_call(state, args.rcx, |audio, voice| {
+        audio.set_effect_parameters(memory, cpu.gs_base, voice, request)
+    }))
 }
 
 /// IXAudio2Voice::GetEffectParameters.
 fn get_effect_parameters(
     state: &ServicesState,
-    _memory: &mut GuestMemory,
-    _args: &Win64Args,
+    memory: &mut GuestMemory,
+    args: &Win64Args,
     _cpu: &CpuState,
 ) -> Result<u64, ExitReason> {
-    state.xaudio2().diagnostics.not_implemented += 1;
-    Ok(E_NOTIMPL as u64)
+    Ok(voice_call(state, args.rcx, |audio, voice| {
+        audio.get_effect_parameters(
+            memory,
+            voice,
+            args.rdx as u32 as usize,
+            args.r8,
+            args.r9 as u32,
+        )
+    }))
 }
 
 /// IXAudio2Voice::SetFilterParameters.
 fn set_filter_parameters(
     state: &ServicesState,
-    _memory: &mut GuestMemory,
-    _args: &Win64Args,
-    _cpu: &CpuState,
+    memory: &mut GuestMemory,
+    args: &Win64Args,
+    cpu: &CpuState,
 ) -> Result<u64, ExitReason> {
-    state.xaudio2().diagnostics.not_implemented += 1;
-    Ok(E_NOTIMPL as u64)
+    Ok(voice_call(state, args.rcx, |audio, voice| {
+        let filter = read_filter(memory, args.rdx)?;
+        audio.operation_context(cpu.gs_base, |runtime| {
+            runtime.set_filter_parameters(voice, filter, args.r8 as u32)
+        })
+    }))
 }
 
 /// IXAudio2Voice::GetFilterParameters.
 fn get_filter_parameters(
     state: &ServicesState,
-    _memory: &mut GuestMemory,
-    _args: &Win64Args,
+    memory: &mut GuestMemory,
+    args: &Win64Args,
     _cpu: &CpuState,
 ) -> Result<u64, ExitReason> {
-    state.xaudio2().diagnostics.silent += 1;
-    Ok(0)
+    Ok(voice_query(state, args.rcx, |audio, voice| {
+        let filter = audio.runtime.filter_parameters(voice).ok()?;
+        write_filter(memory, args.rdx, filter)
+    }))
 }
 
 /// IXAudio2Voice::SetOutputFilterParameters.
 fn set_output_filter_parameters(
     state: &ServicesState,
-    _memory: &mut GuestMemory,
-    _args: &Win64Args,
-    _cpu: &CpuState,
+    memory: &mut GuestMemory,
+    args: &Win64Args,
+    cpu: &CpuState,
 ) -> Result<u64, ExitReason> {
-    state.xaudio2().diagnostics.not_implemented += 1;
-    Ok(E_NOTIMPL as u64)
+    Ok(voice_call(state, args.rcx, |audio, voice| {
+        let destination = destination_of(audio, args.rdx)?;
+        let filter = read_filter(memory, args.r8)?;
+        audio.operation_context(cpu.gs_base, |runtime| {
+            runtime.set_output_filter_parameters(voice, destination, filter, args.r9 as u32)
+        })
+    }))
 }
 
 /// IXAudio2Voice::GetOutputFilterParameters.
 fn get_output_filter_parameters(
     state: &ServicesState,
-    _memory: &mut GuestMemory,
-    _args: &Win64Args,
+    memory: &mut GuestMemory,
+    args: &Win64Args,
     _cpu: &CpuState,
 ) -> Result<u64, ExitReason> {
-    state.xaudio2().diagnostics.silent += 1;
-    Ok(0)
+    Ok(voice_query(state, args.rcx, |audio, voice| {
+        let destination = destination_of(audio, args.rdx).ok()?;
+        let filter = audio
+            .runtime
+            .output_filter_parameters(voice, destination)
+            .ok()?;
+        write_filter(memory, args.r8, filter)
+    }))
 }
 
 /// IXAudio2Voice::SetVolume.
@@ -263,7 +394,7 @@ fn set_channel_volumes(
         return Ok(XAUDIO2_E_INVALID_CALL as u64);
     };
     let count = args.rdx as u32;
-    if audio.runtime.voice_format(voice).map(|format| format.0) != Ok(count) {
+    if audio.runtime.voice_output_channels(voice) != Ok(count) {
         return Ok(E_INVALIDARG as u64);
     }
     let values = match read_floats(memory, args.r8, count as usize) {
@@ -402,7 +533,7 @@ fn write_floats(memory: &mut GuestMemory, pointer: u64, values: &[f32]) -> bool 
 /// IXAudio2Voice::DestroyVoice.
 fn destroy_voice(
     state: &ServicesState,
-    _memory: &mut GuestMemory,
+    memory: &mut GuestMemory,
     args: &Win64Args,
     cpu: &CpuState,
 ) -> Result<u64, ExitReason> {
@@ -425,6 +556,7 @@ fn destroy_voice(
         return Ok(0);
     }
     xaudio2.source_callbacks.remove(&voice);
+    xaudio2.sweep_effects(memory);
     // The guest object stays allocated as a tombstone, so a later call
     // through its vtable is refused instead of touching freed memory.
     if let Some(object) = xaudio2.objects.get_mut(&args.rcx) {

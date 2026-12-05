@@ -12,12 +12,12 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 2137 |
-| Typed registry services | 1167 |
-| Manual code registrations | 970 |
+| Canonical services | 2201 |
+| Typed registry services | 1169 |
+| Manual code registrations | 1032 |
 | Canonical libraries | 68 |
-| Implemented | 428 |
-| Partial | 1630 |
+| Implemented | 435 |
+| Partial | 1687 |
 | Stub | 79 |
 | Data-import services | 24 |
 | Aliases of every kind | 1214 |
@@ -69,7 +69,7 @@ independent acceptance or compatibility claims.
 | <code>wintypes.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>ws2_32.dll</code> | <code>windows-networking</code> | 70 | 3 | 67 | 0 | 7 | 63 | 0 | 6 |
 | <code>xapu.dll</code> | <code>other</code> | 5 | 0 | 5 | 0 | 0 | 5 | 0 | 0 |
-| <code>xaudio2_9.dll</code> | <code>other</code> | 2 | 2 | 0 | 0 | 0 | 2 | 0 | 0 |
+| <code>xaudio2_9.dll</code> | <code>other</code> | 4 | 4 | 0 | 0 | 0 | 4 | 0 | 0 |
 | <code>xboxbvhbuilder.dll</code> | <code>other</code> | 7 | 0 | 7 | 0 | 0 | 7 | 0 | 0 |
 | <code>xcrdapi.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>xenora_audio_fixture.dll</code> | <code>xenora-fixture</code> | 19 | 0 | 19 | 0 | 0 | 19 | 0 | 0 |
@@ -80,8 +80,8 @@ independent acceptance or compatibility claims.
 | <code>xenora_d3d_blob.dll</code> | <code>xenora-fixture</code> | 5 | 0 | 5 | 0 | 0 | 5 | 0 | 0 |
 | <code>xenora_dstorage_identity.dll</code> | <code>xenora-fixture</code> | 3 | 0 | 3 | 0 | 0 | 3 | 0 | 0 |
 | <code>xenora_fixture.dll</code> | <code>xenora-fixture</code> | 22 | 20 | 2 | 0 | 22 | 0 | 0 | 0 |
-| <code>xenora_gameinput_v0.dll</code> | <code>xenora-fixture</code> | 22 | 0 | 22 | 0 | 0 | 22 | 0 | 0 |
-| <code>xenora_graphics.dll</code> | <code>xenora-fixture</code> | 81 | 0 | 81 | 0 | 81 | 0 | 0 | 0 |
+| <code>xenora_gameinput_v0.dll</code> | <code>xenora-fixture</code> | 74 | 0 | 74 | 0 | 0 | 74 | 0 | 0 |
+| <code>xenora_graphics.dll</code> | <code>xenora-fixture</code> | 88 | 0 | 88 | 0 | 88 | 0 | 0 | 0 |
 | <code>xenora_mf_attributes.dll</code> | <code>xenora-fixture</code> | 38 | 0 | 38 | 0 | 0 | 16 | 22 | 0 |
 | <code>xenora_mf_pcm.dll</code> | <code>xenora-fixture</code> | 91 | 0 | 91 | 0 | 0 | 40 | 51 | 0 |
 | <code>xenora_msvc_class_exception.dll</code> | <code>xenora-fixture</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
@@ -90,7 +90,7 @@ independent acceptance or compatibility claims.
 | <code>xenora_shape_fixture.dll</code> | <code>xenora-fixture</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>xenora_texture_layout_fixture.dll</code> | <code>xenora-fixture</code> | 4 | 0 | 4 | 0 | 4 | 0 | 0 | 0 |
 | <code>xenora_wasapi.dll</code> | <code>xenora-fixture</code> | 35 | 0 | 35 | 0 | 0 | 35 | 0 | 0 |
-| <code>xenora_xaudio2.dll</code> | <code>xenora-fixture</code> | 44 | 0 | 44 | 0 | 0 | 44 | 0 | 0 |
+| <code>xenora_xaudio2.dll</code> | <code>xenora-fixture</code> | 47 | 0 | 47 | 0 | 0 | 47 | 0 | 0 |
 | <code>xenora_xg_linear_computer.dll</code> | <code>xenora-fixture</code> | 12 | 0 | 12 | 0 | 0 | 12 | 0 | 0 |
 | <code>xg_xs.dll</code> | <code>other</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>xgameruntime.dll</code> | <code>xbox-gaming</code> | 56 | 11 | 45 | 0 | 7 | 49 | 0 | 0 |

@@ -59,3 +59,21 @@ pub const XAUDIO2_DEFAULT_PROCESSOR: u32 = 1;
 
 /// The quantum denominator that a sample rate must be a multiple of.
 pub const XAUDIO2_QUANTUM_DENOMINATOR: u32 = 100;
+
+/// Source and submix voice creation flag that adds a voice filter.
+pub const XAUDIO2_VOICE_USEFILTER: u32 = 0x8;
+
+/// Send descriptor flag that adds a filter to one output of a voice.
+pub const XAUDIO2_SEND_USEFILTER: u32 = 0x80;
+
+/// Largest filter frequency coefficient.
+pub const XAUDIO2_MAX_FILTER_FREQUENCY: f32 = 1.0;
+
+/// Largest filter damping, the reciprocal of the resonance.
+pub const XAUDIO2_MAX_FILTER_ONEOVERQ: f32 = 1.5;
+
+/// Lowest processing rate the built-in reverb accepts, in hertz.
+pub const XAUDIO2FX_REVERB_MIN_FRAMERATE: u32 = 20_000;
+
+/// Highest processing rate the built-in reverb accepts, in hertz.
+pub const XAUDIO2FX_REVERB_MAX_FRAMERATE: u32 = 48_000;

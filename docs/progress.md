@@ -17,10 +17,10 @@ reproducible tests, not by estimated game compatibility percentages.
 | --- | --- | --- | --- | --- | --- | --- |
 | native-compute | arm64 macOS | implemented | initial-native-suite-passed | verified on Apple M5 | A | Trusted MSL with bounded word buffers and an original native offscreen rendering test on Apple M5. |
 | synthetic-gfx1030 | gfx1030 Wave32 | three-fixture-demo-implemented | three-way-output-passed | verified on Apple M5 | A, B | Synthetic memory contract, statically resolved forward control flow, exact positive normal FP32 only. |
-| guest-graphics-path | arm64 macOS | implemented | guest-frame-readback-passed | verified on Apple M4 | A | One instance per textured or indexed draw (a flat non-indexed draw of any positive instance count draws the image of one instance; zero instances draw nothing), a float4 position per vertex at the bound stride plus an optional float4 texture coordinate for a textured draw, R8G8B8A8 render targets and textures of at most 64 by 64 pixels, a point sampler with clamp addressing, and synchronous draw execution and readback. Flat, textured and indexed draws are triangle lists. This command path does not expose constant buffers, upload and readback heaps, render target views or depth views; the separate synthetic frame pipeline (guest-frame-pipeline) does. |
+| guest-graphics-path | arm64 macOS | implemented | guest-frame-readback-passed | verified on Apple M4 and Apple M1 Max | A | One instance per textured or indexed draw (a flat non-indexed draw of any positive instance count draws the image of one instance; zero instances draw nothing), a float4 position per vertex at the bound stride plus an optional float4 texture coordinate for a textured draw, R8G8B8A8 render targets and textures of at most 512 by 512 pixels, a point sampler with clamp addressing, and synchronous draw execution and readback. Flat, textured and indexed draws are triangle lists. A bounded translated-RDNA2 pipeline path also supports one root b0 constant buffer, one complete indexed multi-triangle draw per command list with D32 depth test/write, and exact 512 by 512 software-reference and native-Metal validation; scissor composition, stencil, upload/readback heaps and render target views remain outside this command path. |
 | guest-frame-pipeline | arm64 macOS | implemented | guest-scene-readback-passed | verified on Apple M1 Max | A | A synthetic ABI, not Direct3D 12, with three authored programs instead of translated console shaders; triangle lists, one colour target, a bounded stencil subset, D24S8 depth kept as float, targets up to 1920 by 1080, textures up to 2048 by 2048, 128 MiB per context and eight pending submissions. No game or Xbox execution. |
-| guest-cpp-path | arm64 macOS | implemented | guest-cpp-program-passed | not-applicable | A | The hosted program uses the Itanium C++ ABI guard services for thread-safe function-local statics. C++ exceptions and stack unwinding are not implemented and are not exercised; the program is built with -fno-exceptions and -fno-rtti. One worker thread, one guest at a time under the deterministic cooperative scheduler, and a bounded command-line and file environment. |
-| guest-audio-path | arm64 macOS | implemented | native-guest-audio-suite-passed | verified on Apple M1 Max | A | Bounded Windows audio interfaces and codecs; no effects, capture, XMA decoding, physical waveform measurement or Xbox execution. Independent acceptance remains pending. |
+| guest-cpp-path | arm64 macOS | implemented | guest-cpp-program-passed | not-applicable | A | The hosted program uses the Itanium C++ ABI guard services for thread-safe function-local statics. That program itself is built with -fno-exceptions and -fno-rtti; Microsoft FH4 exception witnesses are covered separately and remain bounded. One worker thread, one guest at a time under the deterministic cooperative scheduler, and a bounded command-line and file environment. |
+| guest-audio-path | arm64 macOS | implemented | native-guest-audio-suite-passed | verified on Apple M1 Max | A | Bounded Windows audio interfaces and codecs. Voice and send filters and a built-in volume meter and reverb are covered by local CPU tests only, outside the native claims of this row, and were not compared with Windows or Xbox audio. No XAPOs implemented by a guest, capture, XMA decoding, physical waveform measurement or Xbox execution. Independent acceptance remains pending. |
 | host-streaming | arm64 macOS | implemented | native-gpu-batch-suite-passed | verified on Apple M1 Max | A | Host middleware only; no COM or guest registration, authentic Xbox ABI, GPU-private or texture destination, LZ4-frame/GDeflate GPU decoding, recall of dispatched GPU work or commercial-title evidence. Independent acceptance remains pending. |
 | host-media-av | arm64 macOS | implemented | native-hardware-av-sync-passed | verified on Apple M1 Max | A | Host-only original MOV/MP4/M4V and WAV fixtures. One H.264 video track, one frame per compressed sample, no independent pixel-value comparison, compressed audio, AAC, embedded MOV audio, seek, network input, Media Foundation ABI, guest registration, renderer integration, real-time guarantee, protected content, Windows or Xbox behavior. Independent acceptance remains pending. |
 | xbox-execution | Xbox Series X\|S | unsupported | untested | unverified | U | Game execution, proprietary guest containers and full guest execution-mask divergence are unsupported. The console launch ABI is unknown. |
@@ -47,6 +47,22 @@ scripts/audit/dependencies.sh
 
 The independent CPU validation tests are part of the workspace. The native suite and optional LLVM oracle run separately so CPU-only CI can report them accurately. Final local logs are under ignored `artifacts/`. Keep the historical lab and candidate logs separate.
 
+
+## GameInput v0 input path
+
+The guest GameInput v0 COM subset is implemented over the deterministic
+`xenora-gameinput` host model: current, next, previous and temporal readings
+for synthetic gamepad, keyboard and mouse devices; device metadata and
+app-local-id lookup; reference-counted reading/device objects; and explicit
+scheduler-reentrant dispatcher callbacks with stop/unregister behavior. An
+original freestanding PE32+ fixture checks exact public layouts, connection
+enumeration, callback payloads and negative results under both the interpreter
+and the ARM64 dynamic binary translator. The XInput slots mirror into the same
+host model, and the session input publish path mirrors keyboard and mouse
+state. This is synthetic host-input plumbing only: no physical HID
+interception, Windows comparison, keyboard-layout translation, raw HID report,
+haptic playback, force-feedback effect or commercial-title behavior is claimed.
+
 ## Synthetic frame pipeline
 
 The [guest frame pipeline](runtime/guest-frame.md) is a second, synthetic guest
@@ -68,6 +84,30 @@ only: no Xbox Live authentication, cloud synchronization, service UI, real
 XUIDs, authentic console container format or commercial-title compatibility is
 implemented or claimed.
 
+## Metal ray tracing foundation
+
+`xenora_metal::raytracing` detects `MTLDevice.supportsRaytracing`, builds
+bounded triangle and instance acceleration structures and traces ray batches
+from compute. On one Apple M1 Max with Metal API and shader validation, eight
+native tests matched an independently written CPU reference within the
+[documented tolerance](interfaces.md#native-metal-ray-tracing-xenora_metalraytracing).
+It is a host interface for authored geometry: no guest or loader path uses it,
+no other GPU was tested, nothing here shows dedicated ray tracing hardware or
+Xbox behaviour, and independent acceptance is pending (#2868).
+
 ## Remaining work
+
+- Native parallel guest execution is present only as an experimental opt-in
+  integration (`Scheduler::run_parallel`, `--parallel-workers`). It uses
+  worker-local DBT arenas and a conservative process-wide checked-memory
+  boundary; pure register-only translated work can overlap, but memory,
+  atomics, translation probes and service calls serialize. Correctness
+  witnesses now pass with one, two, four and eight workers, while local release
+  medians on one Apple M1 Max show the memory-writing fixed workload slowing
+  from about 22-23 ms cooperatively to about 36/66/65 ms with 2/4/8 native
+  workers. Before it can be treated as a production multicore runtime it still
+  needs a realtime in-block executable-memory mutation retirement gate, a
+  page-granular memory model, audio integration, package startup support,
+  priority/affinity modeling and independent validation.
 
 See the [current limitations](../README.md#current-limitations) for the outstanding items. The active research steps are: finish the remaining RDNA2 wave execution and mesh stages, translated texture sampling, broader resource binding and synchronization. Close independent claims, status, history and review findings against the current candidates, and verify the [runtime redistribution blockers](licenses.md#runtime-redistribution-review) before closing the redistribution gate (G11).

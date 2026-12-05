@@ -52,6 +52,7 @@ before creating the object.
 | `XenoraCreateCommandList` | `device`, `allocator`, `listType`, `ppList` | Creates a recording command list. `listType` must be `0`. |
 | `XenoraCreateBuffer` | `device`, `guestAddr`, `byteLength`, `ppResource` | Creates a buffer whose contents are the `byteLength` guest bytes at `guestAddr`. |
 | `XenoraCreateRenderTarget` | `device`, `width`, `height`, `ppResource` | Creates an `R8G8B8A8_UNORM` two-dimensional render target. |
+| `XenoraCreateDepthStencil` | `device`, `width`, `height`, `ppResource` | Creates a `D32_FLOAT` depth resource with each dimension in `1..=512`. Stencil bits, stencil operations and other depth formats are not supported. |
 | `XenoraCreateTexture2D` | `device`, `width`, `height`, `format`, `guestAddr`, `ppResource` | Creates a single-level 2D texture from tightly packed `R8G8B8A8_UNORM` texels (28) or `BC1_UNORM` blocks (71) at `guestAddr`. `guestAddr` may be `0` for a texture with no guest backing. |
 | `XenoraCreateTexture2DFromDesc` | `device`, `guestDesc`, `ppResource` | Creates a 2D texture with one to eight mip levels from an 8-byte aligned, 64-byte guest block: the Win64 `D3D12_RESOURCE_DESC` (56 bytes) followed by Xenora's extension, the `u64` guest address of the tightly packed mip chain, level 0 first (`0` for none). See [Mip chains](#mip-chains). |
 | `XenoraSetVertexBuffer` | `list`, `slot`, `resource`, `offset`, `stride` | Binds a vertex buffer at `slot`, which must be `0`. `stride` is the size of one vertex record in bytes and must be at least 16. |
@@ -70,10 +71,16 @@ before creating the object.
 | `XenoraCreateSampler` | `device`, `heap`, `slot`, `filter`, `addressU`, `addressV`, `addressW` | Writes a sampler into the heap slot. The filter must be `0` (point). U and V each accept clamp (`1` or `3`), mirror (`2`), or mirror-once (`5`); W must be clamp. |
 | `XenoraCreateSamplerFromDesc` | `device`, `heap`, `slot`, `guestDesc` | Reads one aligned 52-byte `D3D12_SAMPLER_DESC` from guest memory. Unlike the legacy call, U/V value `1` means wrap; border (`4`) uses the supplied colour. |
 | `XenoraCreateRootSignature` | `device`, `srvParameter`, `samplerParameter`, `ppRootSignature` | Creates a root signature with exactly two pixel-stage descriptor tables: one for the shader resource view at root parameter index `srvParameter` and one for the sampler at `samplerParameter`. The two indices must differ. |
-| `XenoraCreateRootSignatureRts0` | `device`, `payloadAddress`, `payloadBytes`, `ppRootSignature` | Creates a root signature by decoding a standalone RTS0 payload from guest memory. The payload address must be 4-byte aligned and the length must be a nonzero whole-DWORD length of at most 64 KiB. The runtime requires an unambiguous pixel-visible SRV binding for `t0` and sampler binding for `s0` in register space 0. Descriptor tables may use bounded multi-descriptor SRV or sampler ranges, explicit offsets or `APPEND`, and unused tables for other stages; every range must fit the 64-descriptor heap bound. Root constants, root descriptors, CBV/UAV ranges, static samplers, nonzero root flags and descriptor-range flags are rejected rather than ignored. |
+| `XenoraCreateRootSignatureRts0` | `device`, `payloadAddress`, `payloadBytes`, `ppRootSignature` | Creates a root signature by decoding a standalone RTS0 payload from guest memory. The payload address must be 4-byte aligned and the length must be a nonzero whole-DWORD length of at most 64 KiB. The runtime requires an unambiguous pixel-visible SRV binding for `t0` and sampler binding for `s0` in register space 0. Descriptor tables may use bounded multi-descriptor SRV or sampler ranges, explicit offsets or `APPEND`, and unused tables for other stages; every range must fit the 64-descriptor heap bound. Root constants, root descriptors other than one direct vertex-or-all-visible b0 CBV, CBV/UAV ranges, static samplers, nonzero root flags and descriptor-range flags are rejected rather than ignored. |
 | `XenoraSetDescriptorHeaps` | `list`, `srvHeap`, `samplerHeap` | Binds at most one heap of each type. A heap of `0` means no heap of that type. |
 | `XenoraSetGraphicsRootSignature` | `list`, `rootSignature` | Binds the root signature. |
 | `XenoraSetGraphicsRootDescriptorTable` | `list`, `rootParameterIndex`, `heap`, `slot` | Binds the descriptor table for one root parameter. |
+| `XenoraCreateGraphicsPipelineState` | `device`, `rootSignature`, `vsAddress`, `vsBytes`, `psAddress`, `psBytes`, `ppPipeline` | Compiles the bounded gfx1030 vertex/pixel pair with `xenora-shader` at creation time and writes a pipeline handle. Each shader image is a nonzero whole-DWORD guest span of 4 through 1,024 bytes. Shader verification or compilation failure returns `E_INVALIDARG`; nothing is deferred silently to draw time. |
+| `XenoraSetPipelineState` | `list`, `pipeline` | Binds a translated graphics pipeline. |
+| `XenoraSetGraphicsRootConstantBufferView` | `list`, `rootParameterIndex`, `address` | Binds a direct root `b0` constant buffer view. The address must be nonzero and 256-byte aligned. Execution reads only the byte extent proven by shader compilation, rounded to a 256-byte binding and bounded by 4 KiB. |
+| `XenoraSetDepthStencilTarget` | `list`, `resource` | Binds a `D32_FLOAT` depth target; `0` unbinds it. |
+| `XenoraClearDepthStencilView` | `list`, `resource`, `depthBits` | Clears depth to the `f32` bit pattern in `depthBits`; the value must be in `0..=1`. Stencil clearing is unsupported. |
+| `XenoraSetDepthStencilState` | `list`, `test`, `write` | Selects depth testing (`Less` when enabled, otherwise `Always`) and depth writes for translated draws. |
 | `XenoraDestroyResource` | `resource` | Destroys a resource. |
 | `XenoraDestroyCommandList` | `list` | Destroys a command list. |
 | `XenoraDestroyCommandAllocator` | `allocator` | Destroys a command allocator. |
@@ -150,7 +157,7 @@ sees a host pointer. A slot beyond the heap's descriptor count is refused.
 `XenoraCreateTexture2DFromDesc` reads the public Win64 resource description.
 Xenora accepts dimension `TEXTURE2D`, alignment `0` or 65536, one array slice,
 one sample, unknown layout, no flags, format `R8G8B8A8_UNORM` (28) or
-`BC1_UNORM` (71), at most 64 by 64 texels, and `MipLevels` from 1 to the full
+`BC1_UNORM` (71), at most 512 by 512 texels, and `MipLevels` from 1 to the full
 chain of the size (never more than 8). `MipLevels` 0, which asks Direct3D 12 for
 the full chain, is refused. Every level of a BC1 texture must have dimensions
 that are multiples of four, so an 8 by 8 BC1 texture may have two levels but not
@@ -164,6 +171,33 @@ guest layout, not a Direct3D 12 subresource footprint.
 `0xFFFFFFFF` for the rest. A textured draw samples the view's most detailed mip.
 The draw path samples at level zero only, so the other levels of a view are
 never selected by level of detail.
+
+
+## Translated pipelines, constant buffers and depth
+
+A bounded guest path now executes one complete indexed triangle-list draw
+through RDNA2 shaders translated by `xenora-shader`, rather than the fixed
+three-position shader used by the legacy guest path. The root signature still
+needs the pixel-visible `t0` SRV and `s0` sampler tables; it may additionally
+contain one direct root CBV descriptor for `b0`, whose visibility is vertex or
+all. The pipeline creation call compiles and verifies both shader binaries
+immediately. A compiled pipeline using a nonzero byte extent in `b1`-`b3`, a
+missing root `b0` binding, a misaligned CBV address, a non-point sampler, a
+non-RGBA8 texture, a mismatched depth target or a scissor rectangle is
+rejected explicitly.
+
+Positions are a `float4` at the start of each vertex record and translated
+vertex attributes (texture coordinates in the validated fixture) are the next
+`float4`, so the stride must be at least 32 bytes. The draw executes as one
+indexed scene in API order, preserving depth ordering across triangles. The
+validated scene uses the RDNA2 `x9-mvp-vs` and `x9-sample-ps` fixtures, a
+256-byte matrix constant buffer whose first 64 bytes are read through scalar
+constant-cache loads, a 2×2 RGBA8 texture, a 512×512 RGBA8 target and a
+512×512 `D32_FLOAT` depth attachment. The software-reference integration test
+checks every one of the 262,144 color texels and 262,144 depth words against
+independently derived analytic values. Depth is per-draw persistent inside
+the scene; multiple translated draws in one command list, stencil and arbitrary
+render-pass composition remain unsupported.
 
 ## The execution path
 
@@ -195,15 +229,18 @@ reference rasteriser remains the default on hosts without a GPU.
   instance of a triangle list, discarding a trailing partial triangle.
 - Vertex records are a `float4` position, plus a `float4` texture coordinate
   for a textured draw.
-- Render targets remain `R8G8B8A8_UNORM`. Sampled textures can also use `BC1_UNORM`, with both dimensions divisible by four. Both targets and textures are limited to 64 by 64 texels.
+- Render targets remain `R8G8B8A8_UNORM`. Sampled textures can also use `BC1_UNORM`, with both dimensions divisible by four. Both targets and textures are limited to 512 by 512 texels.
 - The 2D point sampler supports clamp, mirror and mirror-once. Value `1` retains its legacy guest meaning of clamp, not wrap. The descriptor entry point additionally supports wrap and border on U/V; W remains clamp. It requires point filtering, zero bias and minimum LOD, finite nonnegative maximum LOD, anisotropy 1 and comparison NEVER. Border colours are transparent black, opaque black and opaque white.
 - Descriptor heaps, shader resource views, samplers and root signatures are
   reachable. Root signatures can be built either through the legacy positional
   helper or a validated standalone RTS0 payload. The executable contract still
   samples only pixel-stage `t0` and `s0`, but RTS0 tables may contain bounded
-  multi-descriptor SRV/sampler ranges, offsets and unused tables. Root
-  constants, root CBVs, CBV/UAV ranges, upload or readback heaps, render
-  target views and depth views are not reachable.
+  multi-descriptor SRV/sampler ranges, offsets and unused tables. One direct
+  root CBV descriptor for vertex-or-all-visible `b0` is reachable by the
+  translated pipeline path. Root constants, other root descriptors, CBV/UAV
+  ranges, upload or readback heaps and render target views are not reachable;
+  depth is reachable only as the bounded `D32_FLOAT` target described above,
+  without stencil.
 - Draw execution and readback are synchronous. Fences order work across guest
   queues.
 - The `x86_64` guest architecture is decoded by Xenora; the guest is not an

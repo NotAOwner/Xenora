@@ -21,8 +21,8 @@ use xenora_loader::module_store::{MAX_PROVISIONED_MODULES, MAX_PROVISIONED_TOTAL
 use xenora_loader::scheduler::DEFAULT_QUANTUM;
 use xenora_loader::services::gaming_runtime::register_synthetic_lifecycle;
 use xenora_loader::startup::{
-    StartupEvent, StartupLayout, run_synthetic_startup_scheduled_with_budget,
-    run_synthetic_startup_with_observer,
+    StartupEvent, StartupLayout, run_synthetic_startup_scheduled_parallel_with_budget,
+    run_synthetic_startup_scheduled_with_budget, run_synthetic_startup_with_observer,
 };
 use xenora_loader::{
     ExitReason, ImportRegistry, InitializationOutcome, PackageStartupError, ParsedPe,
@@ -59,7 +59,7 @@ const DEADLINE_GRACE: Duration = Duration::from_secs(2);
 /// the guest.
 const DEADLINE_CODE: u8 = 124;
 const FAILURE_CODE: u8 = 125;
-const USAGE: &str = "usage: xenora run --pe <executable> --experimental [--package <module>]... [--module <name>=<path>]... [--system-fixture <name>=<path>]... [--runtime-image <name>=<path>]... [--env <name>=<value>]... [--trace] [--startup-report] [--max-steps <n>] [--wall-seconds <1..=3600>] [--sha256 <64 hex digits>] [--max-executable-bytes <n>] [--max-mapped-image-bytes <n>] [--graphics-backend <reference|metal>] [--save-root <directory>] [--export-guest-file <guest-path> <host-path>] [-- <program argument>...]
+const USAGE: &str = "usage: xenora run --pe <executable> --experimental [--package <module>]... [--module <name>=<path>]... [--system-fixture <name>=<path>]... [--runtime-image <name>=<path>]... [--env <name>=<value>]... [--trace] [--startup-report] [--max-steps <n>] [--parallel-workers <1..=64>] [--wall-seconds <1..=3600>] [--sha256 <64 hex digits>] [--max-executable-bytes <n>] [--max-mapped-image-bytes <n>] [--graphics-backend <reference|metal>] [--save-root <directory>] [--export-guest-file <guest-path> <host-path>] [-- <program argument>...]
        --package names another explicit image to load beside the entry executable; it may be repeated and is never searched for on the host
        --module admits a bounded logical name for a regular-file image held in the closed-world provisioned store; it is not loaded until a later runtime-load step
        --system-fixture admits an independently authored snapshot in the synthetic system location
@@ -117,6 +117,9 @@ struct Options {
     modules: Vec<ProvisionedModuleArg>,
     environment: EnvironmentOptions,
     max_steps: Option<usize>,
+    /// Opt-in native workers for guest-thread execution; absent selects the
+    /// deterministic cooperative scheduler.
+    parallel_workers: Option<usize>,
     wall_seconds: Option<u64>,
     executable_budget: u64,
     mapped_image_budget: u64,
@@ -163,6 +166,7 @@ impl Options {
         let mut modules = Vec::new();
         let mut environment = EnvironmentOptions::default();
         let mut max_steps = None;
+        let mut parallel_workers = None;
         let mut digest = None;
         let mut arguments = Vec::new();
         let (mut experimental, mut trace, mut hud, mut worker) = (false, false, false, false);
@@ -200,6 +204,14 @@ impl Options {
                         args.next()
                             .and_then(|arg| arg.to_str()?.parse::<usize>().ok())
                             .ok_or("--max-steps needs a number")?,
+                    );
+                }
+                Some("--parallel-workers") if parallel_workers.is_none() => {
+                    parallel_workers = Some(
+                        args.next()
+                            .and_then(|arg| arg.to_str()?.parse::<usize>().ok())
+                            .filter(|&workers| (1..=64).contains(&workers))
+                            .ok_or("--parallel-workers needs a number in 1..=64")?,
                     );
                 }
                 Some("--wall-seconds") if wall_seconds.is_none() => {
@@ -299,6 +311,9 @@ impl Options {
         if worker && !program && !environment.is_empty() {
             return Err("--env applies to a hosted program".into());
         }
+        if parallel_workers.is_some() && !package.is_empty() {
+            return Err("--parallel-workers does not yet apply to --package execution".into());
+        }
         environment.validate()?;
         if (worker && startup_report) || (!worker && report_fd.is_some()) {
             return Err("invalid startup report option for this runner".into());
@@ -320,6 +335,7 @@ impl Options {
             modules,
             environment,
             max_steps,
+            parallel_workers,
             wall_seconds,
             executable_budget: executable_budget.unwrap_or(DEFAULT_EXECUTABLE_BUDGET),
             mapped_image_budget: mapped_image_budget
@@ -393,6 +409,7 @@ pub fn command(args: impl IntoIterator<Item = OsString>) -> ExitCode {
         options.program
     } else {
         options.digest.is_some()
+            || options.parallel_workers.is_some()
             || !options.arguments.is_empty()
             || !options.package.is_empty()
             || !options.modules.is_empty()
@@ -472,6 +489,9 @@ fn launch_worker(
         command
             .arg("--max-executable-bytes")
             .arg(options.executable_budget.to_string());
+        if let Some(workers) = options.parallel_workers {
+            command.arg("--parallel-workers").arg(workers.to_string());
+        }
         if options.trace {
             command.arg("--trace");
         }
@@ -951,26 +971,50 @@ fn run_program(
         // so a program that creates threads with CreateThread runs them all,
         // one guest thread at a time. A program that creates none behaves as
         // before: its main thread takes every turn.
-        run_synthetic_startup_scheduled_with_budget(
-            &bytes,
-            StartupLayout {
-                image_base: IMAGE_BASE,
-                stack_top: 0x200010000,
-                tls_base: 0x300000000,
-            },
-            imports,
-            Arc::clone(&state),
-            steps,
-            DEFAULT_QUANTUM,
-            options.mapped_image_budget,
-            |event| {
-                entered |= matches!(event, StartupEvent::Entering { .. });
-                reporter.observed(&event);
-                if options.trace {
-                    eprintln!("{}", startup_line(&event));
-                }
-            },
-        )
+        if let Some(parallel_workers) = options.parallel_workers {
+            run_synthetic_startup_scheduled_parallel_with_budget(
+                &bytes,
+                StartupLayout {
+                    image_base: IMAGE_BASE,
+                    stack_top: 0x200010000,
+                    tls_base: 0x300000000,
+                },
+                imports,
+                Arc::clone(&state),
+                steps,
+                DEFAULT_QUANTUM,
+                parallel_workers,
+                options.mapped_image_budget,
+                |event| {
+                    entered |= matches!(event, StartupEvent::Entering { .. });
+                    reporter.observed(&event);
+                    if options.trace {
+                        eprintln!("{}", startup_line(&event));
+                    }
+                },
+            )
+        } else {
+            run_synthetic_startup_scheduled_with_budget(
+                &bytes,
+                StartupLayout {
+                    image_base: IMAGE_BASE,
+                    stack_top: 0x200010000,
+                    tls_base: 0x300000000,
+                },
+                imports,
+                Arc::clone(&state),
+                steps,
+                DEFAULT_QUANTUM,
+                options.mapped_image_budget,
+                |event| {
+                    entered |= matches!(event, StartupEvent::Entering { .. });
+                    reporter.observed(&event);
+                    if options.trace {
+                        eprintln!("{}", startup_line(&event));
+                    }
+                },
+            )
+        }
         .map(|startup| startup.execution)
     } else {
         let mut package = Vec::with_capacity(1 + companions.len());
@@ -1429,6 +1473,40 @@ mod tests {
         assert!(parse(&["--save-root", "one", "--save-root", "two"]).is_err());
         let embedded = parse(&["--save-root", "saves"]).unwrap();
         assert!(embedded.limits(false).is_err());
+    }
+
+    #[test]
+    fn parallel_worker_options_are_checked() {
+        let parse = |extra: &[&str]| {
+            Options::parse(
+                ["--pe", "fixture.exe", "--experimental"]
+                    .into_iter()
+                    .chain(extra.iter().copied())
+                    .map(OsString::from),
+            )
+        };
+        assert_eq!(
+            parse(&["--parallel-workers", "2"])
+                .unwrap()
+                .parallel_workers,
+            Some(2)
+        );
+        assert_eq!(
+            parse(&["--worker", "--program", "--parallel-workers", "64"])
+                .unwrap()
+                .parallel_workers,
+            Some(64)
+        );
+        for invalid in [
+            &["--parallel-workers"][..],
+            &["--parallel-workers", "0"][..],
+            &["--parallel-workers", "65"][..],
+            &["--parallel-workers", "two"][..],
+            &["--parallel-workers", "2", "--parallel-workers", "2"][..],
+            &["--parallel-workers", "2", "--package", "dll.dll"][..],
+        ] {
+            assert!(parse(invalid).is_err(), "{invalid:?}");
+        }
     }
 
     #[test]

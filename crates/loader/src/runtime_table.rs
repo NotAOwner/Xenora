@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1167] = [
+pub static SERVICES: [ServiceMetadata; 1169] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -3378,6 +3378,28 @@ pub static SERVICES: [ServiceMetadata; 1167] = [
         failure: "E_POINTER for a null or an unwritable out pointer; E_NOTIMPL for a nonzero flag; the out pointer is set to null before a call that fails",
         reference: "xaudio2.h XAudio2Create; Microsoft Learn, XAudio2Create function",
         tests: &["xaudio2_create_reports_pointer_and_flag_failures"],
+    },
+    ServiceMetadata {
+        library: "xaudio2_9.dll",
+        symbol: "CreateAudioVolumeMeter",
+        parameters: &[Parameter { name: "apo", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_POINTER for a null or an unwritable out pointer; E_OUTOFMEMORY at the effect limit; the out pointer is set to null before a call that fails",
+        reference: "xaudio2fx.h CreateAudioVolumeMeter, called by the inline XAudio2CreateVolumeMeter; Microsoft Learn, XAudio2CreateVolumeMeter function",
+        tests: &["guest_xaudio2_effects::guest_effects_render_identically_under_both_engines"],
+    },
+    ServiceMetadata {
+        library: "xaudio2_9.dll",
+        symbol: "CreateAudioReverb",
+        parameters: &[Parameter { name: "apo", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_POINTER for a null or an unwritable out pointer; E_OUTOFMEMORY at the effect limit; the out pointer is set to null before a call that fails",
+        reference: "xaudio2fx.h CreateAudioReverb, called by the inline XAudio2CreateReverb; Microsoft Learn, XAudio2CreateReverb function",
+        tests: &["guest_xaudio2_effects::guest_effects_render_identically_under_both_engines"],
     },
     ServiceMetadata {
         library: "xaudio2_9.dll",
@@ -15563,6 +15585,22 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a2 = call.u32(2)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: i32 = handlers::xaudio2_create(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("xaudio2_9.dll", "CreateAudioVolumeMeter", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::create_audio_volume_meter(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("xaudio2_9.dll", "CreateAudioReverb", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::create_audio_reverb(&mut context, a0)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();

@@ -578,7 +578,7 @@ fn unsupported_objects_fail_at_creation() {
     unsupported(
         ctx.create_committed_texture2d(
             device,
-            65,
+            513,
             4,
             DXGI_FORMAT_R8G8B8A8_UNORM,
             ResourceStates::COMMON,
@@ -1512,7 +1512,7 @@ fn texture_shape_and_state_are_checked() {
 #[test]
 fn software_reference_rejects_oversized_viewports() {
     let texels = texture_a();
-    for viewport in [(usize::MAX, 2), (65, 64), (0, 4)] {
+    for viewport in [(usize::MAX, 2), (513, 512), (0, 4)] {
         let draw = xenora_loader::graphics::TexturedDraw {
             positions: VERTICES.map(|v| [v[0], v[1], v[2], v[3]]),
             texcoords: VERTICES.map(|v| [v[4], v[5], v[6], v[7]]),

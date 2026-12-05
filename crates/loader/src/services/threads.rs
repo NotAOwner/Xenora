@@ -18,7 +18,7 @@ use crate::cpu::{CpuState, ExitReason, Register};
 use crate::imports::{CallbackStart, CallbackStep, CallbackTask, ImportRegistry, ServiceStatus};
 use crate::memory::{ALLOCATION_GRANULARITY, GuestMemory, MemoryError, MemoryPermissions};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Most guest threads alive at once, the main thread included.
@@ -97,6 +97,10 @@ const SWITCH_YIELD: u8 = 2;
 pub(crate) struct SchedulerHooks {
     attached: AtomicBool,
     switch: AtomicU8,
+    /// Monotonic count of service-side signal/yield notifications. Unlike the
+    /// cooperative switch latch, parallel workers only observe this and never
+    /// consume another worker's notification.
+    wake_generation: AtomicU64,
 }
 
 impl SchedulerHooks {
@@ -107,12 +111,18 @@ impl SchedulerHooks {
     /// An object other threads may wait for changed.
     pub(super) fn signal(&self) {
         if self.is_attached() {
+            self.wake_generation.fetch_add(1, Ordering::SeqCst);
             self.switch.fetch_max(SWITCH_SIGNAL, Ordering::SeqCst);
         }
     }
 
     pub(crate) fn yield_turn(&self) {
+        self.wake_generation.fetch_add(1, Ordering::SeqCst);
         self.switch.store(SWITCH_YIELD, Ordering::SeqCst);
+    }
+
+    pub(crate) fn wake_generation(&self) -> u64 {
+        self.wake_generation.load(Ordering::SeqCst)
     }
 
     /// Whether the dispatcher should stop the current thread after the call.
@@ -405,6 +415,12 @@ impl ThreadTable {
         self.threads
             .values_mut()
             .find(|thread| Arc::ptr_eq(&thread.object, object))
+    }
+
+    /// Deadline of one thread's pending wait, if it has one.
+    pub(crate) fn deadline_of(&self, id: u32) -> Option<u64> {
+        let thread = self.threads.get(&id)?;
+        self.waits.get(&thread.teb)?.deadline()
     }
 
     /// Earliest deadline of any wait that is not suspended away.
