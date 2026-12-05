@@ -119,6 +119,13 @@ def rust_operation(name: str) -> str:
     return "Op::" + name[:1].upper() + name[1:]
 
 
+# Applied at an offset with Pattern.match, so the scan never copies the rest
+# of the file.
+_RAW_STRING = re.compile(r"(?:br|r)(#*)\"")
+_CHAR_LITERAL = re.compile(r"'(?:\\(?:[^u]|u\{[0-9a-fA-F]+\})|[^\\'])'")
+_ATTRIBUTE_OPEN = re.compile(r"#\s*\[")
+
+
 def _blank_comments_and_strings(text: str) -> str:
     """A same-length copy of the Rust source with the insides of comments,
     strings, raw strings and char literals replaced by spaces (newlines
@@ -137,13 +144,12 @@ def _blank_comments_and_strings(text: str) -> str:
 
     while pos < size:
         char = text[pos]
-        rest = text[pos:]
-        if rest.startswith("//"):
+        if text.startswith("//", pos):
             end = text.find("\n", pos)
             end = size if end < 0 else end
             blank(pos, end)
             pos = end
-        elif rest.startswith("/*"):
+        elif text.startswith("/*", pos):
             depth = 0
             end = pos
             while end < size:
@@ -159,8 +165,8 @@ def _blank_comments_and_strings(text: str) -> str:
                     end += 1
             blank(pos, end)
             pos = end
-        elif char == 'r' or (char == 'b' and rest[1:2] == 'r'):
-            raw = re.match(r"(?:br|r)(#*)\"", rest)
+        elif char == 'r' or (char == 'b' and text.startswith('r', pos + 1)):
+            raw = _RAW_STRING.match(text, pos)
             if raw:
                 hashes = raw.group(1)
                 close = '"' + hashes
@@ -169,7 +175,7 @@ def _blank_comments_and_strings(text: str) -> str:
                 end = size if end < 0 else end + len(close)
                 blank(pos, end)
                 pos = end
-            elif char == 'b' and rest[1:2] == '"':
+            elif char == 'b' and text.startswith('"', pos + 1):
                 end = pos + 2
                 while end < size:
                     if text[end] == "\\":
@@ -196,7 +202,7 @@ def _blank_comments_and_strings(text: str) -> str:
             blank(pos, end)
             pos = end
         elif char == "'":
-            literal = re.match(r"'(?:\\(?:[^u]|u\{[0-9a-fA-F]+\})|[^\\'])'", rest)
+            literal = _CHAR_LITERAL.match(text, pos)
             if literal:
                 blank(pos, pos + len(literal.group(0)))
                 pos += len(literal.group(0))
@@ -225,7 +231,7 @@ def strip_test_gated_items(text: str) -> str:
         while True:
             while pos < len(structure) and structure[pos].isspace():
                 pos += 1
-            chained = re.match(r"#\s*\[", structure[pos:])
+            chained = _ATTRIBUTE_OPEN.match(structure, pos)
             if chained:
                 close = structure.find("]", pos)
                 if close < 0:

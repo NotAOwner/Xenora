@@ -11,12 +11,33 @@ from qa.cpu_coverage import (
     dumps_report,
     scan_imports,
     scan_opcodes,
+    strip_test_gated_items,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
+class CountingSource(str):
+    """A source text that records how many characters slicing copies out of it."""
+
+    copied = 0
+
+    def __getitem__(self, key):
+        piece = super().__getitem__(key)
+        if isinstance(key, slice):
+            self.copied += len(piece)
+        return piece
+
+
 class CpuCoverage(unittest.TestCase):
+    def test_stripping_does_not_copy_the_rest_of_the_file_at_every_character(self):
+        # Regression: slicing the remainder at each character made the cost grow
+        # with the square of the file size, minutes for the largest sources.
+        text = 'fn f<\'a>() { let _ = (br"x", r#"y"#, b"z", \'c\'); } // note /* a */\n' * 200
+        source = CountingSource(text)
+        self.assertEqual(strip_test_gated_items(source), text)
+        self.assertLessEqual(source.copied, len(text))
+
     def test_scan_opcodes_reads_the_declarative_registry(self):
         text = """
         schema = 1
