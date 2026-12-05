@@ -4927,3 +4927,24 @@ parts and rebuilds stripped shader containers with fresh checksums. HLSL
 source compilation returns E_NOTIMPL with an optional diagnostic blob. See
 [DXBC shader bytecode and D3DCompiler](runtime/dxbc-sm5.md) for the
 supported binding layouts, execution limits, evidence and remaining research.
+
+## Guest OLE Automation safe arrays
+
+`oleaut32.dll` exports the `SAFEARRAY` family as 25 typed runtime services.
+Descriptors and element storage are allocated on the OLE Automation private
+heap, recorded by descriptor address, and released only through the matching
+destructor. A guest compiled against `<oleauto.h>` reads `cDims`, `fFeatures`,
+`cbElements`, `cLocks`, `pvData` and `rgsabound[i]` directly, so the Win64
+layout is part of the contract: 24 bytes of header, then eight bytes per
+dimension.
+
+Element storage is deep-owned for `VT_BSTR` and `VT_VARIANT`, so
+`SafeArrayPutElement` duplicates and `SafeArrayGetElement` hands back a fresh
+`BSTR` or a copied `VARIANT`. Scalars copy `cbElements` bytes. `VariantClear`
+destroys an owned array, `VariantCopy` clones it and `VariantCopyInd`
+dereferences `VT_BYREF | VT_ARRAY` once before copying the array by value.
+Descriptors Xenora did not create are refused rather than interpreted.
+
+See [OLE Automation safe arrays](runtime/oleaut32-safearray.md) for the
+dimension-order rule, the supported element types, the 4096-descriptor, 16
+dimension and 16 MiB limits, the redimension semantics and the local evidence.
