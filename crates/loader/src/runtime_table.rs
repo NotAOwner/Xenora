@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1206] = [
+pub static SERVICES: [ServiceMetadata; 1228] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -13013,9 +13013,9 @@ pub static SERVICES: [ServiceMetadata; 1206] = [
         parameters: &[Parameter { name: "provider", kind: "ptr" }, Parameter { name: "encoding", kind: "u32" }, Parameter { name: "crypt_prov", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "para", kind: "ptr" }],
         result: "handle",
         status: ServiceStatus::Partial,
-        // opens bounded in-memory certificate stores for the memory provider and the documented system provider names, which are empty local memory stores because Xenora exposes no macOS or Windows system certificate database; unknown external providers fail with ERROR_NOT_SUPPORTED
+        // opens bounded memory stores and explicit session-local ROOT or Disallowed stores, without accessing the host certificate database
         aliases: &[],
-        failure: "with ERROR_NOT_SUPPORTED for external providers Xenora does not implement and ERROR_INVALID_PARAMETER for nonzero provider-instance parameters",
+        failure: "with ERROR_NOT_SUPPORTED for unknown providers or store names and ERROR_INVALID_PARAMETER for unsupported provider-instance parameters",
         reference: "wincrypt.h CertOpenStore",
         tests: &["guest_crypt32::dbt_string_dpapi_memory_and_certstore_workflow", "guest_crypt32::interpreter_string_dpapi_memory_and_certstore_workflow"],
     },
@@ -13061,9 +13061,9 @@ pub static SERVICES: [ServiceMetadata; 1206] = [
         parameters: &[Parameter { name: "store", kind: "handle" }, Parameter { name: "encoding", kind: "u32" }, Parameter { name: "find_flags", kind: "u32" }, Parameter { name: "find_type", kind: "u32" }, Parameter { name: "find_para", kind: "ptr" }, Parameter { name: "prev", kind: "ptr" }],
         result: "ptr",
         status: ServiceStatus::Partial,
-        // implements CERT_FIND_ANY and CERT_FIND_SHA1_HASH over the encoded certificate bytes; every other find type fails with ERROR_NOT_SUPPORTED
+        // implements CERT_FIND_ANY, CERT_FIND_SHA1_HASH, CERT_FIND_SUBJECT_STR_A/W and CERT_FIND_ISSUER_NAME over local encoded certificate bytes
         aliases: &[],
-        failure: "with ERROR_NOT_SUPPORTED for find types other than CERT_FIND_ANY and CERT_FIND_SHA1_HASH and ERROR_INVALID_PARAMETER for malformed search criteria",
+        failure: "with ERROR_NOT_SUPPORTED for unsupported find types and ERROR_INVALID_PARAMETER for malformed search criteria",
         reference: "wincrypt.h CertFindCertificateInStore",
         tests: &["guest_crypt32::dbt_string_dpapi_memory_and_certstore_workflow", "guest_crypt32::interpreter_string_dpapi_memory_and_certstore_workflow"],
     },
@@ -13299,6 +13299,248 @@ pub static SERVICES: [ServiceMetadata; 1206] = [
         failure: "0 with ERROR_INVALID_HANDLE or ERROR_PIPE_NOT_CONNECTED",
         reference: "namedpipeapi.h DisconnectNamedPipe",
         tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "CertGetCertificateChain",
+        parameters: &[Parameter { name: "engine", kind: "handle" }, Parameter { name: "cert", kind: "ptr" }, Parameter { name: "time", kind: "ptr" }, Parameter { name: "additional", kind: "handle" }, Parameter { name: "para", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "reserved", kind: "ptr" }, Parameter { name: "out", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE on invalid arguments or allocation failure; trust failures are recorded in the chain context",
+        reference: "wincrypt.h CertGetCertificateChain",
+        tests: &["guest_tls_x509_sspi::tls_x509_sspi_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "CertFreeCertificateChain",
+        parameters: &[Parameter { name: "chain", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "invalid chain pointer sets ERROR_INVALID_PARAMETER",
+        reference: "wincrypt.h CertFreeCertificateChain",
+        tests: &["guest_tls_x509_sspi::tls_x509_sspi_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "CertVerifyCertificateChainPolicy",
+        parameters: &[Parameter { name: "policy", kind: "ptr" }, Parameter { name: "chain", kind: "ptr" }, Parameter { name: "para", kind: "ptr" }, Parameter { name: "out", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE on unsupported policy or invalid arguments; policy HRESULT stored in status",
+        reference: "wincrypt.h CertVerifyCertificateChainPolicy",
+        tests: &["guest_tls_x509_sspi::tls_x509_sspi_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "CertGetNameStringA",
+        parameters: &[Parameter { name: "cert", kind: "ptr" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "para", kind: "ptr" }, Parameter { name: "out", kind: "ptr" }, Parameter { name: "capacity", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid arguments, bounded simple-display and DNS names",
+        reference: "wincrypt.h CertGetNameStringA",
+        tests: &["guest_tls_x509_sspi::tls_x509_sspi_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "CertGetNameStringW",
+        parameters: &[Parameter { name: "cert", kind: "ptr" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "para", kind: "ptr" }, Parameter { name: "out", kind: "ptr" }, Parameter { name: "capacity", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid arguments, bounded simple-display and DNS names",
+        reference: "wincrypt.h CertGetNameStringW",
+        tests: &["guest_tls_x509_sspi::tls_x509_sspi_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "CryptVerifyMessageSignature",
+        parameters: &[Parameter { name: "para", kind: "ptr" }, Parameter { name: "signer", kind: "u32" }, Parameter { name: "blob", kind: "ptr" }, Parameter { name: "len", kind: "u32" }, Parameter { name: "decoded", kind: "ptr" }, Parameter { name: "decoded_len", kind: "ptr" }, Parameter { name: "signer_out", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with a trust, size or argument error for invalid signed data",
+        reference: "wincrypt.h CryptVerifyMessageSignature",
+        tests: &["guest_tls_x509_sspi::tls_x509_sspi_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "CryptVerifyDetachedMessageSignature",
+        parameters: &[Parameter { name: "para", kind: "ptr" }, Parameter { name: "signer", kind: "u32" }, Parameter { name: "blob", kind: "ptr" }, Parameter { name: "len", kind: "u32" }, Parameter { name: "count", kind: "u32" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "lengths", kind: "ptr" }, Parameter { name: "signer_out", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with a trust or argument error for invalid detached signed data",
+        reference: "wincrypt.h CryptVerifyDetachedMessageSignature",
+        tests: &["guest_tls_x509_sspi::tls_x509_sspi_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "wintrust.dll",
+        symbol: "WinVerifyTrust",
+        parameters: &[Parameter { name: "hwnd", kind: "handle" }, Parameter { name: "action", kind: "ptr" }, Parameter { name: "data", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "trust HRESULT for unsupported action, malformed, untrusted, expired or altered content",
+        reference: "wintrust.h WinVerifyTrust",
+        tests: &["guest_tls_x509_sspi::tls_x509_sspi_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "xenora_fixture.dll",
+        symbol: "XenoraAttachTlsPrivateKey",
+        parameters: &[Parameter { name: "cert", kind: "ptr" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "len", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for unsupported, mismatched or invalid synthetic credentials",
+        reference: "Xenora original fixture API",
+        tests: &["guest_tls_x509_sspi::tls_x509_sspi_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "secur32.dll",
+        symbol: "AcquireCredentialsHandleA",
+        parameters: &[Parameter { name: "principal", kind: "ptr" }, Parameter { name: "package", kind: "ptr" }, Parameter { name: "usage", kind: "u32" }, Parameter { name: "logon_id", kind: "ptr" }, Parameter { name: "auth_data", kind: "ptr" }, Parameter { name: "get_key_fn", kind: "ptr" }, Parameter { name: "get_key_arg", kind: "ptr" }, Parameter { name: "credentials", kind: "ptr" }, Parameter { name: "expiry", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["schannel.dll", "sspicli.dll"],
+        failure: "SEC_E_* for unsupported or invalid credentials",
+        reference: "sspi.h AcquireCredentialsHandleA",
+        tests: &["guest_tls_x509_sspi::tls_x509_sspi_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "secur32.dll",
+        symbol: "InitializeSecurityContextA",
+        parameters: &[Parameter { name: "credentials", kind: "ptr" }, Parameter { name: "old_context", kind: "ptr" }, Parameter { name: "target_name", kind: "ptr" }, Parameter { name: "requirements", kind: "u32" }, Parameter { name: "reserved1", kind: "u32" }, Parameter { name: "target_data_rep", kind: "u32" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "reserved2", kind: "u32" }, Parameter { name: "new_context", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "attributes", kind: "ptr" }, Parameter { name: "expiry", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["schannel.dll", "sspicli.dll"],
+        failure: "SEC_E_* for invalid descriptors, untrusted peer or incomplete input",
+        reference: "sspi.h InitializeSecurityContextA",
+        tests: &["guest_tls_x509_sspi::tls_x509_sspi_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "secur32.dll",
+        symbol: "QueryContextAttributesA",
+        parameters: &[Parameter { name: "context", kind: "ptr" }, Parameter { name: "attribute", kind: "u32" }, Parameter { name: "buffer", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["schannel.dll", "sspicli.dll"],
+        failure: "SEC_E_* for invalid context or unsupported attribute",
+        reference: "sspi.h QueryContextAttributesA",
+        tests: &["guest_tls_x509_sspi::tls_x509_sspi_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "secur32.dll",
+        symbol: "AcquireCredentialsHandleW",
+        parameters: &[Parameter { name: "principal", kind: "ptr" }, Parameter { name: "package", kind: "ptr" }, Parameter { name: "usage", kind: "u32" }, Parameter { name: "logon_id", kind: "ptr" }, Parameter { name: "auth_data", kind: "ptr" }, Parameter { name: "get_key_fn", kind: "ptr" }, Parameter { name: "get_key_arg", kind: "ptr" }, Parameter { name: "credentials", kind: "ptr" }, Parameter { name: "expiry", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["schannel.dll", "sspicli.dll"],
+        failure: "SEC_E_* for unsupported or invalid credentials",
+        reference: "sspi.h AcquireCredentialsHandleW",
+        tests: &["guest_tls_x509_sspi::tls_x509_sspi_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "secur32.dll",
+        symbol: "InitializeSecurityContextW",
+        parameters: &[Parameter { name: "credentials", kind: "ptr" }, Parameter { name: "old_context", kind: "ptr" }, Parameter { name: "target_name", kind: "ptr" }, Parameter { name: "requirements", kind: "u32" }, Parameter { name: "reserved1", kind: "u32" }, Parameter { name: "target_data_rep", kind: "u32" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "reserved2", kind: "u32" }, Parameter { name: "new_context", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "attributes", kind: "ptr" }, Parameter { name: "expiry", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["schannel.dll", "sspicli.dll"],
+        failure: "SEC_E_* for invalid descriptors, untrusted peer or incomplete input",
+        reference: "sspi.h InitializeSecurityContextW",
+        tests: &["guest_tls_x509_sspi::tls_x509_sspi_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "secur32.dll",
+        symbol: "QueryContextAttributesW",
+        parameters: &[Parameter { name: "context", kind: "ptr" }, Parameter { name: "attribute", kind: "u32" }, Parameter { name: "buffer", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["schannel.dll", "sspicli.dll"],
+        failure: "SEC_E_* for invalid context or unsupported attribute",
+        reference: "sspi.h QueryContextAttributesW",
+        tests: &["guest_tls_x509_sspi::tls_x509_sspi_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "secur32.dll",
+        symbol: "AcceptSecurityContext",
+        parameters: &[Parameter { name: "credentials", kind: "ptr" }, Parameter { name: "old_context", kind: "ptr" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "requirements", kind: "u32" }, Parameter { name: "target_data_rep", kind: "u32" }, Parameter { name: "new_context", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "attributes", kind: "ptr" }, Parameter { name: "expiry", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["schannel.dll", "sspicli.dll"],
+        failure: "SEC_E_* for invalid descriptors, credentials or incomplete input",
+        reference: "sspi.h AcceptSecurityContext",
+        tests: &["guest_tls_x509_sspi::tls_x509_sspi_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "secur32.dll",
+        symbol: "EncryptMessage",
+        parameters: &[Parameter { name: "context", kind: "ptr" }, Parameter { name: "qop", kind: "u32" }, Parameter { name: "message", kind: "ptr" }, Parameter { name: "seq", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["schannel.dll", "sspicli.dll"],
+        failure: "SEC_E_* for invalid context, buffer or message",
+        reference: "sspi.h EncryptMessage",
+        tests: &["guest_tls_x509_sspi::tls_x509_sspi_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "secur32.dll",
+        symbol: "DecryptMessage",
+        parameters: &[Parameter { name: "context", kind: "ptr" }, Parameter { name: "message", kind: "ptr" }, Parameter { name: "seq", kind: "u32" }, Parameter { name: "qop", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["schannel.dll", "sspicli.dll"],
+        failure: "SEC_E_INCOMPLETE_MESSAGE for truncated input or SEC_E_DECRYPT_FAILURE for invalid authenticated record",
+        reference: "sspi.h DecryptMessage",
+        tests: &["guest_tls_x509_sspi::tls_x509_sspi_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "secur32.dll",
+        symbol: "ApplyControlToken",
+        parameters: &[Parameter { name: "context", kind: "ptr" }, Parameter { name: "input", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["schannel.dll", "sspicli.dll"],
+        failure: "SEC_E_* for invalid context or control token",
+        reference: "sspi.h ApplyControlToken",
+        tests: &["guest_tls_x509_sspi::tls_x509_sspi_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "secur32.dll",
+        symbol: "DeleteSecurityContext",
+        parameters: &[Parameter { name: "context", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["schannel.dll", "sspicli.dll"],
+        failure: "SEC_E_INVALID_HANDLE for foreign or already deleted context",
+        reference: "sspi.h DeleteSecurityContext",
+        tests: &["guest_tls_x509_sspi::tls_x509_sspi_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "secur32.dll",
+        symbol: "FreeCredentialsHandle",
+        parameters: &[Parameter { name: "credentials", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["schannel.dll", "sspicli.dll"],
+        failure: "SEC_E_INVALID_HANDLE for invalid or already released credentials",
+        reference: "sspi.h FreeCredentialsHandle",
+        tests: &["guest_tls_x509_sspi::tls_x509_sspi_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "secur32.dll",
+        symbol: "FreeContextBuffer",
+        parameters: &[Parameter { name: "buffer", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["schannel.dll", "sspicli.dll"],
+        failure: "SEC_E_INVALID_HANDLE for unknown context allocations",
+        reference: "sspi.h FreeContextBuffer",
+        tests: &["guest_tls_x509_sspi::tls_x509_sspi_on_both_engines"],
     },
 ];
 
@@ -24320,6 +24562,279 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a0 = call.u64(0)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: bool = handlers::disconnect_named_pipe(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "CertGetCertificateChain", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::cert_get_certificate_chain(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "CertFreeCertificateChain", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::cert_free_certificate_chain(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "CertVerifyCertificateChainPolicy", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::cert_verify_certificate_chain_policy(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "CertGetNameStringA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::cert_get_name_string_a(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "CertGetNameStringW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::cert_get_name_string_w(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "CryptVerifyMessageSignature", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::crypt_verify_message_signature(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "CryptVerifyDetachedMessageSignature", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::crypt_verify_detached_message_signature(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("wintrust.dll", "WinVerifyTrust", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::win_verify_trust(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    if !registry.is_image_provider("xenora_fixture.dll") {
+    let s = state.clone();
+    registry.register_with_status("xenora_fixture.dll", "XenoraAttachTlsPrivateKey", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::xenora_attach_tls_private_key(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    }
+    let s = state.clone();
+    registry.register_with_status("secur32.dll", "AcquireCredentialsHandleA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::acquire_credentials_handle_a(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("secur32.dll", "InitializeSecurityContextA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u32(7)?;
+        let a8 = call.u64(8)?;
+        let a9 = call.u64(9)?;
+        let a10 = call.u64(10)?;
+        let a11 = call.u64(11)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::initialize_security_context_a(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("secur32.dll", "QueryContextAttributesA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::query_context_attributes_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("secur32.dll", "AcquireCredentialsHandleW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::acquire_credentials_handle_w(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("secur32.dll", "InitializeSecurityContextW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u32(7)?;
+        let a8 = call.u64(8)?;
+        let a9 = call.u64(9)?;
+        let a10 = call.u64(10)?;
+        let a11 = call.u64(11)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::initialize_security_context_w(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("secur32.dll", "QueryContextAttributesW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::query_context_attributes_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("secur32.dll", "AcceptSecurityContext", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::accept_security_context(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("secur32.dll", "EncryptMessage", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::encrypt_message(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("secur32.dll", "DecryptMessage", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::decrypt_message(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("secur32.dll", "ApplyControlToken", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::apply_control_token(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("secur32.dll", "DeleteSecurityContext", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::delete_security_context(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("secur32.dll", "FreeCredentialsHandle", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::free_credentials_handle(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("secur32.dll", "FreeContextBuffer", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::free_context_buffer(&mut context, a0)?;
         Ok(result.place(cpu))
     });
     for service in &SERVICES {

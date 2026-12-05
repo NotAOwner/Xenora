@@ -231,6 +231,18 @@ limitations = "No CFB block padding, other CFB segment sizes, CCM, chained GCM, 
 test = "cargo test --locked -p xenora-loader --test runtime_bcrypt_aes --test runtime_bcrypt_pbkdf2 --test guest_cng_cipher"
 
 [[feature]]
+id = "guest-tls-x509-sspi"
+implementation = "implemented"
+correctness = "local-core-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-LOCAL-TLS-X509"]
+architecture = "ARM64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Explicit session-local certificate paths, SHA-256 signed messages, PE32+ Authenticode and a TLS 1.2 client/server stream adapter with P-256 ECDHE and AES-128-GCM"
+metal_mapping = "Not applicable; CPU-only runtime services"
+limitations = "Bounded DER, X.509, PKCS#7, PE and SSPI profiles. Original synthetic credentials and peers. Variable-time asymmetric arithmetic, no host trust or external sockets, network revocation, general-purpose TLS library, Windows or Xbox comparison, protected content or game execution. Independent acceptance pending."
+test = "cargo test --locked -p xenora-tls; cargo test --locked -p xenora-loader --test guest_tls_x509_sspi --test guest_crypt32 --test runtime_services"
+
+[[feature]]
 id = "xbox-execution"
 implementation = "unsupported"
 correctness = "untested"

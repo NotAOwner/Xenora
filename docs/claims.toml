@@ -595,3 +595,13 @@ retrieved = "2026-12-05"
 architecture = "Apple M1 Max, macOS 27.2.1, ARM64 native host and x86-64 guest"
 test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test dxgi_swapchain_present -- --nocapture --test-threads=1"
 uncertainty = "One synthetic guest and one Apple GPU. The command queue and surface aliases use Xenora's graphics ABI; adapter identity, output and timing are synthetic. BGRA8 descriptors retain canonical logical RGBA8 resource bytes. The adapter uses CPU-visible transfer and headless texture readback. A scoped presentation-adapter leak check reported zero leaks; the whole guest native test reported 74 outstanding allocations in the pre-existing GameInput registration path and no DXGI or Metal roots. Independent static review covered claims and semantics, but independent runtime reruns and maintainer acceptance are pending. Physical display timing, other devices, Windows and Xbox compatibility, and commercial games remain unverified."
+
+[[claim]]
+id = "CLAIM-LOCAL-TLS-X509"
+class = "A"
+claim = "Xenora's native ARM64 TLS core passes 19 known-answer, certificate-path, signed-data, parser-robustness and in-memory TLS 1.2 tests for the bounded profile. The original PE32+ witness passes under the ARM64 dynamic binary translator at quanta 1 and 64 and under the x86-64 interpreter, including the public guest certificate structures, both TLS suites, signed-file and memory verification, and negative cases. A separate deterministic-clock run verifies expired Authenticode content."
+sources = ["crates/tls/tests/protocol_loopback.rs", "crates/tls/tests/parser_robustness.rs", "crates/loader/tests/guest_tls_x509_sspi.rs", "fixtures/pe/tls-x509-sspi/witness.c", "fixtures/pki/generate.py", "docs/runtime/tls-x509-sspi.md"]
+retrieved = "2026-12-05"
+architecture = "ARM64 macOS, native Rust debug tests"
+test = "cargo test --locked -p xenora-tls; cargo test --locked -p xenora-loader --test guest_tls_x509_sspi"
+uncertainty = "Original synthetic certificates and protocol fixtures. Shared implementation loopback does not establish independent TLS interoperability. No production security validation, Windows or Xbox execution, external network, real game or independent acceptance."

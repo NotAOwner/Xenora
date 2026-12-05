@@ -197,6 +197,8 @@ pub fn get_compat_modules_for_canonical(canonical: &str) -> &'static [&'static s
     match canonical {
         "ucrtbase.dll" => &["msvcrt.dll"],
         "combase.dll" => &["ole32.dll"],
+        // Explicit Xenora SSPI compatibility aliases for registered TLS entries.
+        "secur32.dll" => &["schannel.dll", "sspicli.dll"],
         // kernelbase.dll is the modern implementation module: on real Windows
         // it genuinely exports the entry points kernel32 forwards, so serving
         // it with the same implementation is exact, not an approximation.

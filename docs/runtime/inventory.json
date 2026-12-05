@@ -12083,6 +12083,266 @@
     {
       "api_set": false,
       "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "AcceptSecurityContext",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "AcceptSecurityContext"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "AcquireCredentialsHandleA",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "AcquireCredentialsHandleA"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "AcquireCredentialsHandleW",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "AcquireCredentialsHandleW"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "ApplyControlToken",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "ApplyControlToken"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "DecryptMessage",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "DecryptMessage"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "DeleteSecurityContext",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "DeleteSecurityContext"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "EncryptMessage",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "EncryptMessage"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "FreeContextBuffer",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "FreeContextBuffer"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "FreeCredentialsHandle",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "FreeCredentialsHandle"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "InitializeSecurityContextA",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "InitializeSecurityContextA"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "InitializeSecurityContextW",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "InitializeSecurityContextW"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "QueryContextAttributesA",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "QueryContextAttributesA"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "QueryContextAttributesW",
+      "kind": "name",
+      "library": "schannel.dll",
+      "status": "partial",
+      "symbol": "QueryContextAttributesW"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "AcceptSecurityContext",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "AcceptSecurityContext"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "AcquireCredentialsHandleA",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "AcquireCredentialsHandleA"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "AcquireCredentialsHandleW",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "AcquireCredentialsHandleW"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "ApplyControlToken",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "ApplyControlToken"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "DecryptMessage",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "DecryptMessage"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "DeleteSecurityContext",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "DeleteSecurityContext"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "EncryptMessage",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "EncryptMessage"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "FreeContextBuffer",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "FreeContextBuffer"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "FreeCredentialsHandle",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "FreeCredentialsHandle"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "InitializeSecurityContextA",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "InitializeSecurityContextA"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "InitializeSecurityContextW",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "InitializeSecurityContextW"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "QueryContextAttributesA",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "QueryContextAttributesA"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "secur32.dll",
+      "canonical_symbol": "QueryContextAttributesW",
+      "kind": "name",
+      "library": "sspicli.dll",
+      "status": "partial",
+      "symbol": "QueryContextAttributesW"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
       "canonical_library": "ucrtbase.dll",
       "canonical_symbol": "__C_specific_handler",
       "kind": "name",
@@ -14361,6 +14621,16 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "CertFreeCertificateChain"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "CertFreeCertificateContext"
     },
     {
@@ -14371,7 +14641,47 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "CertGetCertificateChain"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CertGetNameStringA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CertGetNameStringW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "CertOpenStore"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CertVerifyCertificateChainPolicy"
     },
     {
       "data_import": false,
@@ -14452,6 +14762,26 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "CryptUnprotectMemory"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CryptVerifyDetachedMessageSignature"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CryptVerifyMessageSignature"
     },
     {
       "data_import": false,
@@ -24265,6 +24595,136 @@
     },
     {
       "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "AcceptSecurityContext"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "AcquireCredentialsHandleA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "AcquireCredentialsHandleW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ApplyControlToken"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "DecryptMessage"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "DeleteSecurityContext"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "EncryptMessage"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "FreeContextBuffer"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "FreeCredentialsHandle"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "InitializeSecurityContextA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "InitializeSecurityContextW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "QueryContextAttributesA"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "secur32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "QueryContextAttributesW"
+    },
+    {
+      "data_import": false,
       "family": "c-runtime",
       "kind": "name",
       "library": "ucrtbase.dll",
@@ -28767,6 +29227,16 @@
       "data_import": false,
       "family": "other",
       "kind": "name",
+      "library": "wintrust.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "WinVerifyTrust"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
       "library": "wintypes.dll",
       "source": "typed",
       "status": "partial",
@@ -31892,6 +32362,16 @@
       "status": "implemented",
       "status_explicit": true,
       "symbol": "WriteFixtureSave"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_fixture.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "XenoraAttachTlsPrivateKey"
     },
     {
       "data_import": false,
@@ -37415,21 +37895,21 @@
     }
   ],
   "summary": {
-    "aliases": 1252,
+    "aliases": 1278,
     "api_set_aliases": 1027,
-    "canonical_services": 2470,
+    "canonical_services": 2492,
     "data_import_services": 24,
     "duplicate_registrations": 0,
     "implemented": 467,
     "implicit_status_services": 19,
-    "libraries": 74,
+    "libraries": 76,
     "manual_services": 1264,
     "ordinal_aliases": 36,
-    "partial": 1923,
+    "partial": 1945,
     "structural_consistency_findings": 6,
     "stub": 80,
-    "typed_registry_entries": 1206,
-    "typed_services": 1206,
+    "typed_registry_entries": 1228,
+    "typed_services": 1228,
     "wanted_imports": null,
     "wanted_missing": null
   },
