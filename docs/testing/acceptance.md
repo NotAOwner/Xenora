@@ -197,7 +197,8 @@ The check covers each boundary the run exposes:
 
 - the shared static compatibility report (`compat_report_json`) for each image,
   whose unknown imports must be exactly the package export and the opt-in
-  Gaming Runtime calls, plus the deliberately unsupported one in that variant;
+  Gaming Runtime calls, plus the Gaming Runtime title-id call that no service
+  provides in the unsupported variant;
 - XTRE's milestones in order, the guest's journal of startup and teardown, the
   values computed from two different configurations, presentations, open
   handles, and an identical report on replay;
