@@ -77,7 +77,8 @@ strict `TP_CALLBACK_ENVIRON_V3` memory validation, cleanup groups, simple
 submissions, timer and wait extension forms, transient callback instances and
 return finalizers for events, mutexes, semaphores, critical sections and
 runtime-loaded libraries. Cleanup-group close can drain queued members or
-cancel them deterministically with their cancellation callbacks. Ready callbacks
+cancel them deterministically with their cancellation callbacks; the `Ex` forms
+report documented pending-callback recall results. Ready callbacks
 advance at explicit threadpool waits and at cooperative service wait/yield
 boundaries, so a callback can signal an event that the submitting thread is
 already waiting on; timer and finite wait deadlines participate in scheduler

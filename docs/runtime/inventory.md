@@ -13,8 +13,8 @@ independent acceptance or compatibility claims.
 | Measure | Count |
 | --- | --- |
 | Canonical services | 2759 |
-| Typed registry services | 1217 |
-| Manual code registrations | 1542 |
+| Typed registry services | 1247 |
+| Manual code registrations | 1512 |
 | Canonical libraries | 77 |
 | Implemented | 467 |
 | Partial | 2211 |
@@ -49,7 +49,7 @@ independent acceptance or compatibility claims.
 | <code>dxgi.dll</code> | <code>other</code> | 3 | 0 | 3 | 0 | 0 | 3 | 0 | 0 |
 | <code>gameinput.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>iphlpapi.dll</code> | <code>other</code> | 27 | 27 | 0 | 0 | 20 | 7 | 0 | 0 |
-| <code>kernel32.dll</code> | <code>windows-system</code> | 431 | 343 | 88 | 0 | 20 | 405 | 6 | 4 |
+| <code>kernel32.dll</code> | <code>windows-system</code> | 431 | 373 | 58 | 0 | 20 | 405 | 6 | 4 |
 | <code>libgcc_s_seh-1.dll</code> | <code>c++-support</code> | 1 | 0 | 1 | 0 | 1 | 0 | 0 | 0 |
 | <code>libhttpclient.gdk.dll</code> | <code>other</code> | 58 | 0 | 58 | 0 | 0 | 58 | 0 | 0 |
 | <code>libstdc++-6.dll</code> | <code>c++-support</code> | 18 | 3 | 15 | 0 | 15 | 3 | 0 | 0 |

@@ -13,18 +13,13 @@
 //! callback sequencing, but it is not a Windows thread-pool implementation.
 
 use super::events::{TICKS_PER_MILLI, WAIT_TIMEOUT};
-use super::{ERROR_INVALID_PARAMETER, ERROR_NOT_ENOUGH_MEMORY, KERNEL32, ServicesState};
+use super::{ERROR_INVALID_PARAMETER, ERROR_NOT_ENOUGH_MEMORY, ServicesState};
 use crate::cpu::{CpuState, ExitReason};
-use crate::imports::{
-    CallbackStart, CallbackStep, CallbackTask, ImportRegistry, ServiceStatus, Win64Args,
-};
+use crate::imports::{CallbackStart, CallbackStep, CallbackTask, ImportRegistry};
 use crate::memory::GuestMemory;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
-const THREADPOOL_API: &str = "api-ms-win-core-threadpool-l1-1-0.dll";
-const THREADPOOL_API_2: &str = "api-ms-win-core-threadpool-l1-2-0.dll";
-const THREADPOOL_API_DOWNLEVEL: &str = "api-ms-win-downlevel-kernel32-l1-1-0.dll";
 const MAX_POOLS: usize = 64;
 const MAX_CLEANUP_GROUPS: usize = 64;
 const MAX_OBJECTS: usize = 1024;
@@ -35,13 +30,25 @@ const ENVIRON_SIZE: u32 = 72;
 const ENVIRON_VERSION: u32 = 3;
 const TP_CALLBACK_PRIORITY_NORMAL: u32 = 1;
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 struct Environment {
     pool: u64,
     cleanup_group: u64,
     cleanup_cancel: u64,
     priority: u32,
     long_function: bool,
+}
+
+impl Default for Environment {
+    fn default() -> Self {
+        Self {
+            pool: 0,
+            cleanup_group: 0,
+            cleanup_cancel: 0,
+            priority: TP_CALLBACK_PRIORITY_NORMAL,
+            long_function: false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -83,7 +90,6 @@ struct WaitObject {
     callback: u64,
     context: u64,
     wait_handle: Option<u64>,
-    timeout_ms: Option<u32>,
     timeout_deadline: Option<u64>,
     pending: u32,
     running: u32,
@@ -290,10 +296,11 @@ impl ThreadpoolState {
         Some(id)
     }
 
-    fn set_timer(&mut self, id: u64, due: Option<u64>, period_ms: u32) -> bool {
+    fn set_timer(&mut self, id: u64, due: Option<u64>, period_ms: u32) -> Option<bool> {
         let Some(timer) = self.timers.get_mut(&id) else {
-            return false;
+            return None;
         };
+        let cancelled = timer.pending > 0;
         timer.due = due;
         timer.period_ms = period_ms;
         timer.pending = 0;
@@ -303,7 +310,7 @@ impl ThreadpoolState {
             self.timer_queue.push_back(id);
         }
         self.maybe_remove_timer(id);
-        true
+        Some(cancelled)
     }
 
     fn cancel_timer_pending(&mut self, id: u64) {
@@ -398,7 +405,6 @@ impl ThreadpoolState {
                 callback,
                 context,
                 wait_handle: None,
-                timeout_ms: None,
                 timeout_deadline: None,
                 pending: 0,
                 running: 0,
@@ -409,17 +415,16 @@ impl ThreadpoolState {
         Some(id)
     }
 
-    fn set_wait(&mut self, id: u64, handle: u64, timeout_ms: Option<u32>, now: u64) -> bool {
+    /// Arm or disarm one wait and report whether a queued callback was
+    /// recalled. `timeout_deadline` is already on the guest performance-clock
+    /// base; `None` means no timeout, not a zero timeout.
+    fn set_wait(&mut self, id: u64, handle: u64, timeout_deadline: Option<u64>) -> Option<bool> {
         let Some(wait) = self.waits.get_mut(&id) else {
-            return false;
+            return None;
         };
+        let cancelled = wait.pending > 0;
         wait.wait_handle = if handle == 0 { None } else { Some(handle) };
-        wait.timeout_ms = timeout_ms;
-        wait.timeout_deadline = match timeout_ms.unwrap_or(super::events::INFINITE) {
-            super::events::INFINITE => None,
-            0 => Some(now),
-            ms => Some(now.saturating_add(u64::from(ms).saturating_mul(TICKS_PER_MILLI))),
-        };
+        wait.timeout_deadline = timeout_deadline;
         wait.pending = 0;
         self.wait_queue.retain(|queued| *queued != id);
         if handle != 0 {
@@ -427,7 +432,7 @@ impl ThreadpoolState {
             self.wait_queue.push_back(id);
         }
         self.maybe_remove_wait(id);
-        true
+        Some(cancelled)
     }
 
     fn cancel_wait_pending(&mut self, id: u64) {
@@ -515,7 +520,6 @@ impl ThreadpoolState {
         };
         wait.running = wait.running.saturating_sub(1);
         wait.wait_handle = None;
-        wait.timeout_ms = None;
         wait.timeout_deadline = None;
         self.maybe_remove_wait(id);
     }
@@ -530,7 +534,7 @@ impl ThreadpoolState {
             id,
             PoolObject {
                 minimum: 0,
-                maximum: 1,
+                maximum: 500,
                 closed: false,
             },
         );
@@ -732,12 +736,11 @@ impl ThreadpoolState {
         Some(id)
     }
 
-    pub(crate) fn finish_instance(&mut self, instance: u64) -> Vec<Finalizer> {
-        let Some(mut instance) = self.instances.remove(&instance) else {
-            return Vec::new();
+    pub(crate) fn finish_instance(&mut self, instance: u64) -> (Vec<Finalizer>, bool) {
+        let Some(instance) = self.instances.remove(&instance) else {
+            return (Vec::new(), false);
         };
-        instance.active = false;
-        instance.finalizers
+        (instance.finalizers, instance.disassociated)
     }
 
     fn finish_invocation(&mut self, invocation: Invocation, now: u64) {
@@ -1121,12 +1124,21 @@ impl PumpTask {
 
     fn finish_active(&mut self) {
         if let Some((invocation, instance)) = self.active.take() {
-            let finalizers = {
+            let (finalizers, disassociated) = {
                 let mut tp = self.state.threadpool().lock().expect("threadpool state");
                 tp.finish_instance(instance)
             };
             self.finalizers.extend(finalizers);
-            self.finishing = Some(invocation);
+            if disassociated {
+                // Microsoft documents disassociation as the point at which the
+                // object no longer waits for this callback. Finalizers still
+                // belong to the callback instance and run before it returns.
+                let now = self.state.clock.performance_count();
+                let mut tp = self.state.threadpool().lock().expect("threadpool state");
+                tp.finish_invocation(invocation, now);
+            } else {
+                self.finishing = Some(invocation);
+            }
         }
     }
 
@@ -1213,10 +1225,9 @@ impl CallbackTask for PumpTask {
 
 fn start_work_wait(
     state: &Arc<ServicesState>,
-    args: &Win64Args,
+    work: u64,
+    cancel: bool,
 ) -> Result<CallbackStart, ExitReason> {
-    let work = args.rcx;
-    let cancel = args.rdx != 0;
     if work == 0 {
         return Ok(CallbackStart::Return(0));
     }
@@ -1236,11 +1247,10 @@ fn start_work_wait(
 
 fn start_timer_wait(
     state: &Arc<ServicesState>,
-    args: &Win64Args,
+    timer: u64,
+    cancel: bool,
     teb: u64,
 ) -> Result<CallbackStart, ExitReason> {
-    let timer = args.rcx;
-    let cancel = args.rdx != 0;
     if timer == 0 {
         return Ok(CallbackStart::Return(0));
     }
@@ -1302,11 +1312,10 @@ fn start_timer_wait(
 
 fn start_wait_wait(
     state: &Arc<ServicesState>,
-    args: &Win64Args,
+    wait: u64,
+    cancel: bool,
     teb: u64,
 ) -> Result<CallbackStart, ExitReason> {
-    let wait = args.rcx;
-    let cancel = args.rdx != 0;
     if wait == 0 {
         return Ok(CallbackStart::Return(0));
     }
@@ -1417,12 +1426,11 @@ impl CallbackTask for CleanupTask {
 
 fn start_close_cleanup_group_members(
     state: &Arc<ServicesState>,
-    args: &Win64Args,
+    group: u64,
+    cancel: bool,
+    cleanup_context: u64,
     teb: u64,
 ) -> Result<CallbackStart, ExitReason> {
-    let group = args.rcx;
-    let cancel = args.rdx != 0;
-    let cleanup_context = args.r8;
     if group == 0 {
         return Ok(CallbackStart::Return(0));
     }
@@ -1473,10 +1481,10 @@ fn start_close_cleanup_group_members(
     start_invocation_with_finish(state, Drain::Any, next, Some(group))
 }
 
-/// `__std_create_threadpool_work`: exact forwarding to the Win32 work-object
-/// state. The callback environment is accepted and ignored under Xenora's
-/// existing partial scheduler model.
-pub(super) fn std_create_threadpool_work(
+// Typed-service entry points. These functions carry the same implementation
+// whether the generated kernel32 adapters or the MSVCP forwarding services
+// call them; keeping them here prevents two divergent object models.
+pub(crate) fn create_work_service(
     state: &ServicesState,
     memory: &GuestMemory,
     teb: u64,
@@ -1501,9 +1509,7 @@ pub(super) fn std_create_threadpool_work(
     Ok(id)
 }
 
-/// `__std_submit_threadpool_work`: queue one callback through the shared
-/// work-object state.
-pub(super) fn std_submit_threadpool_work(
+pub(crate) fn submit_work_service(
     state: &ServicesState,
     teb: u64,
     work: u64,
@@ -1513,6 +1519,374 @@ pub(super) fn std_submit_threadpool_work(
         state.fail(teb, ERROR_INVALID_PARAMETER, ())?;
     }
     Ok(())
+}
+
+pub(crate) fn close_work_service(
+    state: &ServicesState,
+    teb: u64,
+    work: u64,
+) -> Result<(), ExitReason> {
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    if work == 0 || !tp.works.contains_key(&work) {
+        state.fail(teb, ERROR_INVALID_PARAMETER, ())?;
+    } else {
+        tp.close_work(work);
+    }
+    Ok(())
+}
+
+pub(crate) fn create_timer_service(
+    state: &ServicesState,
+    memory: &GuestMemory,
+    teb: u64,
+    callback: u64,
+    context: u64,
+    pcbe: u64,
+) -> Result<u64, ExitReason> {
+    if callback == 0 {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
+    }
+    let environment = match read_environment(memory, pcbe)? {
+        Ok(environment) => environment,
+        Err(code) => return state.fail(teb, code, 0),
+    };
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    if !validate_environment(&tp, &environment) {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
+    }
+    let Some(id) = tp.create_timer(callback, context, environment) else {
+        return state.fail(teb, ERROR_NOT_ENOUGH_MEMORY, 0);
+    };
+    Ok(id)
+}
+
+pub(crate) fn set_timer_service(
+    state: &ServicesState,
+    memory: &GuestMemory,
+    teb: u64,
+    timer: u64,
+    due_filetime: u64,
+    period_ms: u32,
+) -> Result<(), ExitReason> {
+    if timer == 0 {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, ());
+    }
+    let due = read_filetime_due(state, memory, due_filetime)?;
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    if tp.set_timer(timer, due, period_ms).is_none() {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, ());
+    }
+    Ok(())
+}
+
+pub(crate) fn set_timer_ex_service(
+    state: &ServicesState,
+    memory: &GuestMemory,
+    teb: u64,
+    timer: u64,
+    due_filetime: u64,
+    period_ms: u32,
+) -> Result<bool, ExitReason> {
+    if timer == 0 {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, false);
+    }
+    let due = read_filetime_due(state, memory, due_filetime)?;
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    let Some(cancelled) = tp.set_timer(timer, due, period_ms) else {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, false);
+    };
+    Ok(cancelled)
+}
+
+pub(crate) fn close_timer_service(
+    state: &ServicesState,
+    teb: u64,
+    timer: u64,
+) -> Result<(), ExitReason> {
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    if timer == 0 || !tp.timers.contains_key(&timer) {
+        state.fail(teb, ERROR_INVALID_PARAMETER, ())?;
+    } else {
+        tp.close_timer(timer);
+    }
+    Ok(())
+}
+
+pub(crate) fn is_timer_set_service(
+    state: &ServicesState,
+    teb: u64,
+    timer: u64,
+) -> Result<bool, ExitReason> {
+    let tp = state.threadpool().lock().expect("threadpool state");
+    if timer == 0 || !tp.timers.contains_key(&timer) {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, false);
+    }
+    Ok(tp
+        .timers
+        .get(&timer)
+        .is_some_and(|timer| timer.due.is_some()))
+}
+
+pub(crate) fn create_wait_service(
+    state: &ServicesState,
+    memory: &GuestMemory,
+    teb: u64,
+    callback: u64,
+    context: u64,
+    pcbe: u64,
+) -> Result<u64, ExitReason> {
+    if callback == 0 {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
+    }
+    let environment = match read_environment(memory, pcbe)? {
+        Ok(environment) => environment,
+        Err(code) => return state.fail(teb, code, 0),
+    };
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    if !validate_environment(&tp, &environment) {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
+    }
+    let Some(id) = tp.create_wait(callback, context, environment) else {
+        return state.fail(teb, ERROR_NOT_ENOUGH_MEMORY, 0);
+    };
+    Ok(id)
+}
+
+pub(crate) fn set_wait_service(
+    state: &ServicesState,
+    memory: &GuestMemory,
+    teb: u64,
+    wait: u64,
+    handle: u64,
+    timeout_filetime: u64,
+) -> Result<(), ExitReason> {
+    if wait == 0 {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, ());
+    }
+    let deadline = read_filetime_due(state, memory, timeout_filetime)?;
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    if tp.set_wait(wait, handle, deadline).is_none() {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, ());
+    }
+    Ok(())
+}
+
+pub(crate) fn set_wait_ex_service(
+    state: &ServicesState,
+    memory: &GuestMemory,
+    teb: u64,
+    wait: u64,
+    handle: u64,
+    timeout_filetime: u64,
+    reserved: u64,
+) -> Result<bool, ExitReason> {
+    if wait == 0 || reserved != 0 {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, false);
+    }
+    let deadline = read_filetime_due(state, memory, timeout_filetime)?;
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    let Some(cancelled) = tp.set_wait(wait, handle, deadline) else {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, false);
+    };
+    Ok(cancelled)
+}
+
+pub(crate) fn close_wait_service(
+    state: &ServicesState,
+    teb: u64,
+    wait: u64,
+) -> Result<(), ExitReason> {
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    if wait == 0 || !tp.waits.contains_key(&wait) {
+        state.fail(teb, ERROR_INVALID_PARAMETER, ())?;
+    } else {
+        tp.close_wait(wait);
+    }
+    Ok(())
+}
+
+pub(crate) fn create_pool_service(
+    state: &ServicesState,
+    teb: u64,
+    reserved: u64,
+) -> Result<u64, ExitReason> {
+    if reserved != 0 {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
+    }
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    let Some(id) = tp.create_pool() else {
+        return state.fail(teb, ERROR_NOT_ENOUGH_MEMORY, 0);
+    };
+    Ok(id)
+}
+
+pub(crate) fn close_pool_service(state: &ServicesState, pool: u64) {
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    if let Some(pool) = tp.pools.get_mut(&pool) {
+        pool.closed = true;
+    }
+}
+
+pub(crate) fn set_pool_maximum_service(
+    state: &ServicesState,
+    teb: u64,
+    pool: u64,
+    maximum: u32,
+) -> Result<(), ExitReason> {
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    let valid = maximum != 0
+        && tp
+            .pools
+            .get(&pool)
+            .is_some_and(|pool| !pool.closed && (pool.minimum == 0 || maximum >= pool.minimum));
+    if valid && let Some(pool) = tp.pools.get_mut(&pool) {
+        pool.maximum = maximum;
+    } else {
+        state.fail(teb, ERROR_INVALID_PARAMETER, ())?;
+    }
+    Ok(())
+}
+
+pub(crate) fn set_pool_minimum_service(
+    state: &ServicesState,
+    teb: u64,
+    pool: u64,
+    minimum: u32,
+) -> Result<bool, ExitReason> {
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    let valid = minimum != 0
+        && tp
+            .pools
+            .get(&pool)
+            .is_some_and(|pool| !pool.closed && minimum <= pool.maximum);
+    if valid && let Some(pool) = tp.pools.get_mut(&pool) {
+        pool.minimum = minimum;
+        return Ok(true);
+    }
+    state.fail(teb, ERROR_INVALID_PARAMETER, false)
+}
+
+pub(crate) fn create_cleanup_group_service(
+    state: &ServicesState,
+    teb: u64,
+) -> Result<u64, ExitReason> {
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    let Some(id) = tp.create_cleanup_group() else {
+        return state.fail(teb, ERROR_NOT_ENOUGH_MEMORY, 0);
+    };
+    Ok(id)
+}
+
+pub(crate) fn close_cleanup_group_service(state: &ServicesState, group: u64) {
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    if let Some(group) = tp.cleanup_groups.get_mut(&group) {
+        group.closed = true;
+    }
+}
+
+pub(crate) fn try_submit_callback_service(
+    state: &ServicesState,
+    memory: &GuestMemory,
+    teb: u64,
+    callback: u64,
+    context: u64,
+    pcbe: u64,
+) -> Result<bool, ExitReason> {
+    if callback == 0 {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, false);
+    }
+    let environment = match read_environment(memory, pcbe)? {
+        Ok(environment) => environment,
+        Err(code) => return state.fail(teb, code, false),
+    };
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    if !validate_environment(&tp, &environment) {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, false);
+    }
+    if !tp.queue_simple(callback, context, environment) {
+        return state.fail(teb, ERROR_NOT_ENOUGH_MEMORY, false);
+    }
+    Ok(true)
+}
+
+pub(crate) fn add_instance_finalizer_service(
+    state: &ServicesState,
+    teb: u64,
+    instance: u64,
+    finalizer: Finalizer,
+) -> Result<(), ExitReason> {
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    let valid_argument = match finalizer {
+        Finalizer::Semaphore(_, count) => count != 0 && count <= i32::MAX as u32,
+        Finalizer::Event(handle)
+        | Finalizer::Mutex(handle)
+        | Finalizer::CriticalSection(handle)
+        | Finalizer::Library(handle) => handle != 0,
+    };
+    let Some(instance) = tp.instances.get_mut(&instance) else {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, ());
+    };
+    if !instance.active || !valid_argument || instance.finalizers.len() >= MAX_FINALIZERS {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, ());
+    }
+    instance.finalizers.push(finalizer);
+    Ok(())
+}
+
+pub(crate) fn callback_may_run_long_service(
+    state: &ServicesState,
+    teb: u64,
+    instance: u64,
+) -> Result<bool, ExitReason> {
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    let Some(instance) = tp.instances.get_mut(&instance) else {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, false);
+    };
+    if !instance.active {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, false);
+    }
+    instance.may_run_long = true;
+    Ok(true)
+}
+
+pub(crate) fn disassociate_current_thread_service(
+    state: &ServicesState,
+    teb: u64,
+    instance: u64,
+) -> Result<(), ExitReason> {
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    if let Some(instance) = tp.instances.get_mut(&instance)
+        && instance.active
+    {
+        instance.disassociated = true;
+    } else {
+        state.fail(teb, ERROR_INVALID_PARAMETER, ())?;
+    }
+    Ok(())
+}
+
+/// `__std_create_threadpool_work`: exact forwarding to the Win32 work-object
+/// state. The callback environment is accepted and ignored under Xenora's
+/// existing partial scheduler model.
+pub(super) fn std_create_threadpool_work(
+    state: &ServicesState,
+    memory: &GuestMemory,
+    teb: u64,
+    callback: u64,
+    context: u64,
+    pcbe: u64,
+) -> Result<u64, ExitReason> {
+    create_work_service(state, memory, teb, callback, context, pcbe)
+}
+
+/// `__std_submit_threadpool_work`: queue one callback through the shared
+/// work-object state.
+pub(super) fn std_submit_threadpool_work(
+    state: &ServicesState,
+    teb: u64,
+    work: u64,
+) -> Result<(), ExitReason> {
+    submit_work_service(state, teb, work)
 }
 
 /// `__std_bulk_submit_threadpool_work`: queue a guest-sized submission count
@@ -1537,12 +1911,7 @@ pub(super) fn std_close_threadpool_work(
     teb: u64,
     work: u64,
 ) -> Result<(), ExitReason> {
-    let mut tp = state.threadpool().lock().expect("threadpool state");
-    if work == 0 || !tp.works.contains_key(&work) {
-        state.fail(teb, ERROR_INVALID_PARAMETER, ())?;
-    }
-    tp.close_work(work);
-    Ok(())
+    close_work_service(state, teb, work)
 }
 
 /// `__std_wait_for_threadpool_work_callbacks`: enter the same callback drain
@@ -1552,585 +1921,47 @@ pub(super) fn std_wait_for_threadpool_work_callbacks(
     work: u64,
     cancel: bool,
 ) -> Result<CallbackStart, ExitReason> {
-    start_work_wait(
-        state,
-        &Win64Args {
-            rcx: work,
-            rdx: u64::from(cancel),
-            r8: 0,
-            r9: 0,
-            rsp: 0,
-        },
-    )
+    start_work_wait(state, work, cancel)
+}
+
+pub(crate) fn start_work_wait_typed(
+    state: &Arc<ServicesState>,
+    work: u64,
+    cancel: bool,
+) -> Result<CallbackStart, ExitReason> {
+    start_work_wait(state, work, cancel)
+}
+
+pub(crate) fn start_timer_wait_typed(
+    state: &Arc<ServicesState>,
+    timer: u64,
+    cancel: bool,
+    teb: u64,
+) -> Result<CallbackStart, ExitReason> {
+    start_timer_wait(state, timer, cancel, teb)
+}
+
+pub(crate) fn start_wait_wait_typed(
+    state: &Arc<ServicesState>,
+    wait: u64,
+    cancel: bool,
+    teb: u64,
+) -> Result<CallbackStart, ExitReason> {
+    start_wait_wait(state, wait, cancel, teb)
+}
+
+pub(crate) fn start_close_cleanup_group_members_typed(
+    state: &Arc<ServicesState>,
+    group: u64,
+    cancel: bool,
+    cleanup_context: u64,
+    teb: u64,
+) -> Result<CallbackStart, ExitReason> {
+    start_close_cleanup_group_members(state, group, cancel, cleanup_context, teb)
 }
 
 pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
-    {
-        let mut tp = state.threadpool().lock().expect("threadpool state");
-        tp.module_catalog = registry.module_catalog.clone();
-        tp.trampolines = registry.dynamic_trampolines();
-    }
-    let s = Arc::clone(state);
-    registry.register_with_status(
-        KERNEL32,
-        "CreateThreadpoolWork",
-        ServiceStatus::Partial,
-        move |args, cpu, memory| {
-            let callback = args.rcx;
-            let context = args.rdx;
-            if callback == 0 {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            let environment = match read_environment(memory, args.r8)? {
-                Ok(environment) => environment,
-                Err(code) => return s.fail(cpu.gs_base, code, 0),
-            };
-            let mut tp = s.threadpool().lock().expect("threadpool state");
-            if !validate_environment(&tp, &environment) {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            let Some(id) = tp.create_work(callback, context, environment) else {
-                return s.fail(cpu.gs_base, ERROR_NOT_ENOUGH_MEMORY, 0);
-            };
-            Ok(id)
-        },
-    );
-
-    let s = Arc::clone(state);
-    registry.register_with_status(
-        KERNEL32,
-        "SubmitThreadpoolWork",
-        ServiceStatus::Partial,
-        move |args, cpu, _memory| {
-            let work = args.rcx;
-            if work == 0 {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            let mut tp = s.threadpool().lock().expect("threadpool state");
-            if !tp.submit_work(work, 1) {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            Ok(cpu.get(crate::cpu::Register::Rax))
-        },
-    );
-
-    let s = Arc::clone(state);
-    registry.register_callback_task(
-        KERNEL32,
-        "WaitForThreadpoolWorkCallbacks",
-        ServiceStatus::Partial,
-        move |args, _teb, _cpu, _memory| start_work_wait(&s, args),
-    );
-
-    let s = Arc::clone(state);
-    registry.register_with_status(
-        KERNEL32,
-        "CloseThreadpoolWork",
-        ServiceStatus::Partial,
-        move |args, cpu, _memory| {
-            let work = args.rcx;
-            if work == 0 {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            let mut tp = s.threadpool().lock().expect("threadpool state");
-            if !tp.works.contains_key(&work) {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            tp.close_work(work);
-            Ok(cpu.get(crate::cpu::Register::Rax))
-        },
-    );
-
-    // Timers
-    let s = Arc::clone(state);
-    registry.register_with_status(
-        KERNEL32,
-        "CreateThreadpoolTimer",
-        ServiceStatus::Partial,
-        move |args, cpu, memory| {
-            let callback = args.rcx;
-            let context = args.rdx;
-            if callback == 0 {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            let environment = match read_environment(memory, args.r8)? {
-                Ok(environment) => environment,
-                Err(code) => return s.fail(cpu.gs_base, code, 0),
-            };
-            let mut tp = s.threadpool().lock().expect("threadpool state");
-            if !validate_environment(&tp, &environment) {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            let Some(id) = tp.create_timer(callback, context, environment) else {
-                return s.fail(cpu.gs_base, ERROR_NOT_ENOUGH_MEMORY, 0);
-            };
-            Ok(id)
-        },
-    );
-
-    let s = Arc::clone(state);
-    registry.register_with_status(
-        KERNEL32,
-        "SetThreadpoolTimer",
-        ServiceStatus::Partial,
-        move |args, cpu, memory| {
-            let timer = args.rcx;
-            let pft = args.rdx;
-            let period_ms = args.r8 as u32;
-            let _window_ms = args.r9 as u32;
-            if timer == 0 {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            let due = read_filetime_due(&s, memory, pft)?;
-            let mut tp = s.threadpool().lock().expect("threadpool state");
-            if !tp.timers.contains_key(&timer) {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            tp.set_timer(timer, due, period_ms);
-            Ok(cpu.get(crate::cpu::Register::Rax))
-        },
-    );
-
-    let s = Arc::clone(state);
-    registry.register_callback_task(
-        KERNEL32,
-        "WaitForThreadpoolTimerCallbacks",
-        ServiceStatus::Partial,
-        move |args, teb, _cpu, _memory| start_timer_wait(&s, args, teb),
-    );
-
-    let s = Arc::clone(state);
-    registry.register_with_status(
-        KERNEL32,
-        "CloseThreadpoolTimer",
-        ServiceStatus::Partial,
-        move |args, cpu, _memory| {
-            let timer = args.rcx;
-            if timer == 0 {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            let mut tp = s.threadpool().lock().expect("threadpool state");
-            if !tp.timers.contains_key(&timer) {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            tp.close_timer(timer);
-            Ok(cpu.get(crate::cpu::Register::Rax))
-        },
-    );
-
-    // Waits
-    let s = Arc::clone(state);
-    registry.register_with_status(
-        KERNEL32,
-        "CreateThreadpoolWait",
-        ServiceStatus::Partial,
-        move |args, cpu, memory| {
-            let callback = args.rcx;
-            let context = args.rdx;
-            if callback == 0 {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            let environment = match read_environment(memory, args.r8)? {
-                Ok(environment) => environment,
-                Err(code) => return s.fail(cpu.gs_base, code, 0),
-            };
-            let mut tp = s.threadpool().lock().expect("threadpool state");
-            if !validate_environment(&tp, &environment) {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            let Some(id) = tp.create_wait(callback, context, environment) else {
-                return s.fail(cpu.gs_base, ERROR_NOT_ENOUGH_MEMORY, 0);
-            };
-            Ok(id)
-        },
-    );
-
-    let s = Arc::clone(state);
-    registry.register_with_status(
-        KERNEL32,
-        "SetThreadpoolWait",
-        ServiceStatus::Partial,
-        move |args, cpu, memory| {
-            let wait = args.rcx;
-            let handle = args.rdx;
-            let pft = args.r8;
-            if wait == 0 {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            let timeout_ms = if pft == 0 {
-                None
-            } else {
-                let raw = memory.read_u64(pft).map_err(ExitReason::MemoryFault)? as i64;
-                if raw == 0 {
-                    Some(0)
-                } else if raw < 0 {
-                    Some(((-raw) as u64 / TICKS_PER_MILLI) as u32)
-                } else {
-                    let now_ft = s.clock.now_filetime() as i64;
-                    let delta = (raw - now_ft).max(0) as u64;
-                    Some((delta / TICKS_PER_MILLI) as u32)
-                }
-            };
-            let mut tp = s.threadpool().lock().expect("threadpool state");
-            if !tp.waits.contains_key(&wait) {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            tp.set_wait(wait, handle, timeout_ms, s.clock.performance_count());
-            Ok(cpu.get(crate::cpu::Register::Rax))
-        },
-    );
-
-    let s = Arc::clone(state);
-    registry.register_callback_task(
-        KERNEL32,
-        "WaitForThreadpoolWaitCallbacks",
-        ServiceStatus::Partial,
-        move |args, teb, _cpu, _memory| start_wait_wait(&s, args, teb),
-    );
-
-    let s = Arc::clone(state);
-    registry.register_with_status(
-        KERNEL32,
-        "CloseThreadpoolWait",
-        ServiceStatus::Partial,
-        move |args, cpu, _memory| {
-            let wait = args.rcx;
-            if wait == 0 {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            let mut tp = s.threadpool().lock().expect("threadpool state");
-            if !tp.waits.contains_key(&wait) {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            tp.close_wait(wait);
-            Ok(cpu.get(crate::cpu::Register::Rax))
-        },
-    );
-
-    // Pools. The pool object's min/max metadata is validated and retained;
-    // Xenora's cooperative scheduler does not create host worker threads.
-    let s = Arc::clone(state);
-    registry.register_with_status(
-        KERNEL32,
-        "CreateThreadpool",
-        ServiceStatus::Partial,
-        move |args, cpu, _memory| {
-            if args.rcx != 0 {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            let mut tp = s.threadpool().lock().expect("threadpool state");
-            let Some(id) = tp.create_pool() else {
-                return s.fail(cpu.gs_base, ERROR_NOT_ENOUGH_MEMORY, 0);
-            };
-            Ok(id)
-        },
-    );
-
-    let s = Arc::clone(state);
-    registry.register_with_status(
-        KERNEL32,
-        "CloseThreadpool",
-        ServiceStatus::Partial,
-        move |args, cpu, _memory| {
-            let mut tp = s.threadpool().lock().expect("threadpool state");
-            if let Some(pool) = tp.pools.get_mut(&args.rcx) {
-                pool.closed = true;
-            }
-            Ok(cpu.get(crate::cpu::Register::Rax))
-        },
-    );
-
-    let s = Arc::clone(state);
-    registry.register_with_status(
-        KERNEL32,
-        "SetThreadpoolThreadMaximum",
-        ServiceStatus::Partial,
-        move |args, cpu, _memory| {
-            let maximum = args.rdx as u32;
-            let mut tp = s.threadpool().lock().expect("threadpool state");
-            let valid = maximum != 0
-                && tp.pools.get(&args.rcx).is_some_and(|pool| {
-                    !pool.closed && (pool.minimum == 0 || maximum >= pool.minimum)
-                });
-            if valid && let Some(pool) = tp.pools.get_mut(&args.rcx) {
-                pool.maximum = maximum;
-            } else {
-                let _ = s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            Ok(cpu.get(crate::cpu::Register::Rax))
-        },
-    );
-
-    let s = Arc::clone(state);
-    registry.register_with_status(
-        KERNEL32,
-        "SetThreadpoolThreadMinimum",
-        ServiceStatus::Partial,
-        move |args, cpu, _memory| {
-            let minimum = args.rdx as u32;
-            let mut tp = s.threadpool().lock().expect("threadpool state");
-            let valid = minimum != 0
-                && tp
-                    .pools
-                    .get(&args.rcx)
-                    .is_some_and(|pool| !pool.closed && minimum <= pool.maximum);
-            if valid && let Some(pool) = tp.pools.get_mut(&args.rcx) {
-                pool.minimum = minimum;
-                return Ok(1);
-            }
-            s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0)
-        },
-    );
-
-    // Cleanup groups.
-    let s = Arc::clone(state);
-    registry.register_with_status(
-        KERNEL32,
-        "CreateThreadpoolCleanupGroup",
-        ServiceStatus::Partial,
-        move |_args, cpu, _memory| {
-            let mut tp = s.threadpool().lock().expect("threadpool state");
-            let Some(id) = tp.create_cleanup_group() else {
-                return s.fail(cpu.gs_base, ERROR_NOT_ENOUGH_MEMORY, 0);
-            };
-            Ok(id)
-        },
-    );
-
-    let s = Arc::clone(state);
-    registry.register_with_status(
-        KERNEL32,
-        "CloseThreadpoolCleanupGroup",
-        ServiceStatus::Partial,
-        move |args, cpu, _memory| {
-            let mut tp = s.threadpool().lock().expect("threadpool state");
-            if let Some(group) = tp.cleanup_groups.get_mut(&args.rcx) {
-                group.closed = true;
-            }
-            Ok(cpu.get(crate::cpu::Register::Rax))
-        },
-    );
-
-    let s = Arc::clone(state);
-    registry.register_callback_task(
-        KERNEL32,
-        "CloseThreadpoolCleanupGroupMembers",
-        ServiceStatus::Partial,
-        move |args, teb, _memory, _scratch| start_close_cleanup_group_members(&s, args, teb),
-    );
-
-    // One-shot simple callbacks.
-    let s = Arc::clone(state);
-    registry.register_with_status(
-        KERNEL32,
-        "TrySubmitThreadpoolCallback",
-        ServiceStatus::Partial,
-        move |args, cpu, memory| {
-            if args.rcx == 0 {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            let environment = match read_environment(memory, args.r8)? {
-                Ok(environment) => environment,
-                Err(code) => return s.fail(cpu.gs_base, code, 0),
-            };
-            let mut tp = s.threadpool().lock().expect("threadpool state");
-            if !validate_environment(&tp, &environment) {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            if !tp.queue_simple(args.rcx, args.rdx, environment) {
-                return s.fail(cpu.gs_base, ERROR_NOT_ENOUGH_MEMORY, 0);
-            }
-            Ok(1)
-        },
-    );
-
-    // Instance finalizer registration. A valid instance exists only while its
-    // callback invocation is active; after return the opaque value is dead.
-    for (symbol, kind) in [
-        ("SetEventWhenCallbackReturns", 0u8),
-        ("ReleaseMutexWhenCallbackReturns", 1),
-        ("ReleaseSemaphoreWhenCallbackReturns", 2),
-        ("LeaveCriticalSectionWhenCallbackReturns", 3),
-        ("FreeLibraryWhenCallbackReturns", 4),
-    ] {
-        let s = Arc::clone(state);
-        registry.register_with_status(
-            KERNEL32,
-            symbol,
-            ServiceStatus::Partial,
-            move |args, cpu, _memory| {
-                let mut tp = s.threadpool().lock().expect("threadpool state");
-                let valid_argument = match kind {
-                    0 | 1 | 3 | 4 => args.rdx != 0,
-                    2 => args.rdx != 0 && args.r8 != 0 && args.r8 <= i32::MAX as u64,
-                    _ => false,
-                };
-                let Some(instance) = tp.instances.get_mut(&args.rcx) else {
-                    let _ = s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-                    return Ok(cpu.get(crate::cpu::Register::Rax));
-                };
-                if !instance.active
-                    || !valid_argument
-                    || instance.finalizers.len() >= MAX_FINALIZERS
-                {
-                    let _ = s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-                    return Ok(cpu.get(crate::cpu::Register::Rax));
-                }
-                let finalizer = match kind {
-                    0 => Finalizer::Event(args.rdx),
-                    1 => Finalizer::Mutex(args.rdx),
-                    2 => Finalizer::Semaphore(args.rdx, args.r8 as u32),
-                    3 => Finalizer::CriticalSection(args.rdx),
-                    _ => Finalizer::Library(args.rdx),
-                };
-                instance.finalizers.push(finalizer);
-                Ok(cpu.get(crate::cpu::Register::Rax))
-            },
-        );
-    }
-
-    let s = Arc::clone(state);
-    registry.register_with_status(
-        KERNEL32,
-        "CallbackMayRunLong",
-        ServiceStatus::Partial,
-        move |args, cpu, _memory| {
-            let mut tp = s.threadpool().lock().expect("threadpool state");
-            let Some(instance) = tp.instances.get_mut(&args.rcx) else {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            };
-            if !instance.active {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            instance.may_run_long = true;
-            Ok(1)
-        },
-    );
-
-    let s = Arc::clone(state);
-    registry.register_with_status(
-        KERNEL32,
-        "DisassociateCurrentThreadFromCallback",
-        ServiceStatus::Partial,
-        move |args, cpu, _memory| {
-            let mut tp = s.threadpool().lock().expect("threadpool state");
-            if let Some(instance) = tp.instances.get_mut(&args.rcx)
-                && instance.active
-            {
-                instance.disassociated = true;
-            } else {
-                let _ = s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            Ok(cpu.get(crate::cpu::Register::Rax))
-        },
-    );
-
-    // Ex forms and timer state query.
-    let s = Arc::clone(state);
-    registry.register_with_status(
-        KERNEL32,
-        "IsThreadpoolTimerSet",
-        ServiceStatus::Partial,
-        move |args, cpu, _memory| {
-            let tp = s.threadpool().lock().expect("threadpool state");
-            if args.rcx == 0 || !tp.timers.contains_key(&args.rcx) {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            Ok(u64::from(
-                tp.timers
-                    .get(&args.rcx)
-                    .is_some_and(|timer| timer.due.is_some()),
-            ))
-        },
-    );
-
-    let s = Arc::clone(state);
-    registry.register_with_status(
-        KERNEL32,
-        "SetThreadpoolTimerEx",
-        ServiceStatus::Partial,
-        move |args, cpu, memory| {
-            let timer = args.rcx;
-            if timer == 0 {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            let due = read_filetime_due(&s, memory, args.rdx)?;
-            let mut tp = s.threadpool().lock().expect("threadpool state");
-            if !tp.timers.contains_key(&timer) {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            tp.set_timer(timer, due, args.r8 as u32);
-            Ok(1)
-        },
-    );
-
-    let s = Arc::clone(state);
-    registry.register_with_status(
-        KERNEL32,
-        "SetThreadpoolWaitEx",
-        ServiceStatus::Partial,
-        move |args, cpu, memory| {
-            let wait = args.rcx;
-            if wait == 0 {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            let timeout_ms = if args.r8 == 0 {
-                None
-            } else {
-                let raw = memory.read_u64(args.r8).map_err(ExitReason::MemoryFault)? as i64;
-                if raw == 0 {
-                    Some(0)
-                } else if raw < 0 {
-                    Some(((-raw) as u64 / TICKS_PER_MILLI) as u32)
-                } else {
-                    let now_ft = s.clock.now_filetime() as i64;
-                    Some((((raw - now_ft).max(0) as u64) / TICKS_PER_MILLI) as u32)
-                }
-            };
-            let mut tp = s.threadpool().lock().expect("threadpool state");
-            if !tp.waits.contains_key(&wait) {
-                return s.fail(cpu.gs_base, ERROR_INVALID_PARAMETER, 0);
-            }
-            tp.set_wait(wait, args.rdx, timeout_ms, s.clock.performance_count());
-            Ok(1)
-        },
-    );
-
-    for symbol in [
-        "CreateThreadpoolWork",
-        "SubmitThreadpoolWork",
-        "WaitForThreadpoolWorkCallbacks",
-        "CloseThreadpoolWork",
-        "CreateThreadpoolTimer",
-        "SetThreadpoolTimer",
-        "WaitForThreadpoolTimerCallbacks",
-        "CloseThreadpoolTimer",
-        "CreateThreadpoolWait",
-        "SetThreadpoolWait",
-        "WaitForThreadpoolWaitCallbacks",
-        "CloseThreadpoolWait",
-        "CreateThreadpool",
-        "CloseThreadpool",
-        "SetThreadpoolThreadMaximum",
-        "SetThreadpoolThreadMinimum",
-        "CreateThreadpoolCleanupGroup",
-        "CloseThreadpoolCleanupGroup",
-        "CloseThreadpoolCleanupGroupMembers",
-        "TrySubmitThreadpoolCallback",
-        "SetEventWhenCallbackReturns",
-        "ReleaseMutexWhenCallbackReturns",
-        "ReleaseSemaphoreWhenCallbackReturns",
-        "LeaveCriticalSectionWhenCallbackReturns",
-        "FreeLibraryWhenCallbackReturns",
-        "CallbackMayRunLong",
-        "DisassociateCurrentThreadFromCallback",
-        "IsThreadpoolTimerSet",
-        "SetThreadpoolTimerEx",
-        "SetThreadpoolWaitEx",
-    ] {
-        for api in [THREADPOOL_API, THREADPOOL_API_2, THREADPOOL_API_DOWNLEVEL] {
-            registry.alias(api, KERNEL32, symbol);
-        }
-        registry.set_status(KERNEL32, symbol, ServiceStatus::Partial);
-    }
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    tp.module_catalog = registry.module_catalog.clone();
+    tp.trampolines = registry.dynamic_trampolines();
 }

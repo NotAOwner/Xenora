@@ -6,15 +6,15 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1217 |
+| Services with a declared ABI | 1247 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1202 |
-| Unique handler implementations | 1126 |
+| Generated adapters | 1232 |
+| Unique handler implementations | 1156 |
 | Implemented | 299 |
-| Partial | 912 |
+| Partial | 942 |
 | Stub | 6 |
-| Conformance-tested through guest dispatch | 1217 |
-| API-set aliases (not services) | 979 |
+| Conformance-tested through guest dispatch | 1247 |
+| API-set aliases (not services) | 1069 |
 | Independently accepted | 0 |
 
 | Service | Signature | Status | Failure |
@@ -358,6 +358,36 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `msvcp140.dll!_Cnd_do_broadcast_at_thread_exit` | `() -> u64` | implemented | never of its own: the drain delivers each registered notification, exactly as the documented thread-exit behavior requires |
 | `msvcp140_atomic_wait.dll!__std_atomic_wait_get_deadline` | `(timeout: u64) -> u64` | partial | never: the arithmetic always answers, the infinite sentinel passing through unchanged |
 | `msvcp140_atomic_wait.dll!__std_atomic_wait_get_remaining_timeout` | `(deadline: u64) -> u64` | partial | never: the saturating arithmetic always answers, the infinite sentinel answering the documented maximum |
+| `kernel32.dll!CreateThreadpool` | `(reserved: ptr) -> ptr` | partial | null with ERROR_INVALID_PARAMETER for a non-null reserved argument or ERROR_NOT_ENOUGH_MEMORY at the bounded pool capacity |
+| `kernel32.dll!CloseThreadpool` | `(pool: ptr) -> void` | partial | never of its own; an invalid handle is outside the documented contract |
+| `kernel32.dll!SetThreadpoolThreadMaximum` | `(pool: ptr, maximum: u32) -> void` | partial | sets ERROR_INVALID_PARAMETER for a zero or inconsistent maximum or an unknown pool |
+| `kernel32.dll!SetThreadpoolThreadMinimum` | `(pool: ptr, minimum: u32) -> bool32` | partial | FALSE with ERROR_INVALID_PARAMETER for a zero or inconsistent minimum or an unknown pool |
+| `kernel32.dll!CreateThreadpoolCleanupGroup` | `() -> ptr` | partial | null with ERROR_NOT_ENOUGH_MEMORY at the bounded cleanup-group capacity |
+| `kernel32.dll!CloseThreadpoolCleanupGroup` | `(group: ptr) -> void` | partial | never of its own; an invalid handle is outside the documented contract |
+| `kernel32.dll!CloseThreadpoolCleanupGroupMembers` | `(group: ptr, cancel: bool32, cleanup_context: ptr) -> void` | partial | never of its own; an invalid handle is outside the documented contract |
+| `kernel32.dll!TrySubmitThreadpoolCallback` | `(callback: ptr, context: ptr, environment: ptr) -> bool32` | partial | FALSE with ERROR_INVALID_PARAMETER for a null callback or malformed environment and ERROR_NOT_ENOUGH_MEMORY at the bounded queue capacity |
+| `kernel32.dll!CreateThreadpoolWork` | `(callback: ptr, context: ptr, environment: ptr) -> ptr` | partial | null with ERROR_INVALID_PARAMETER for a null callback or malformed environment and ERROR_NOT_ENOUGH_MEMORY at the bounded object capacity |
+| `kernel32.dll!SubmitThreadpoolWork` | `(work: ptr) -> void` | partial | sets ERROR_INVALID_PARAMETER for a null or unknown work object |
+| `kernel32.dll!WaitForThreadpoolWorkCallbacks` | `(work: ptr, cancel: bool32) -> void` | partial | never of its own: a null or unknown object has no callbacks to drain |
+| `kernel32.dll!CloseThreadpoolWork` | `(work: ptr) -> void` | partial | sets ERROR_INVALID_PARAMETER for a null or unknown work object |
+| `kernel32.dll!CreateThreadpoolTimer` | `(callback: ptr, context: ptr, environment: ptr) -> ptr` | partial | null with ERROR_INVALID_PARAMETER for a null callback or malformed environment and ERROR_NOT_ENOUGH_MEMORY at the bounded object capacity |
+| `kernel32.dll!SetThreadpoolTimer` | `(timer: ptr, due_time: ptr, period_ms: u32, window_ms: u32) -> void` | partial | sets ERROR_INVALID_PARAMETER for a null or unknown timer object |
+| `kernel32.dll!WaitForThreadpoolTimerCallbacks` | `(timer: ptr, cancel: bool32) -> void` | partial | never of its own: a null or unknown object has no callbacks to drain |
+| `kernel32.dll!CloseThreadpoolTimer` | `(timer: ptr) -> void` | partial | sets ERROR_INVALID_PARAMETER for a null or unknown timer object |
+| `kernel32.dll!IsThreadpoolTimerSet` | `(timer: ptr) -> bool32` | partial | FALSE with ERROR_INVALID_PARAMETER for a null or unknown timer object |
+| `kernel32.dll!SetThreadpoolTimerEx` | `(timer: ptr, due_time: ptr, period_ms: u32, window_ms: u32) -> bool32` | partial | FALSE with ERROR_INVALID_PARAMETER for a null or unknown timer object; otherwise the recall result follows the documented previous state |
+| `kernel32.dll!CreateThreadpoolWait` | `(callback: ptr, context: ptr, environment: ptr) -> ptr` | partial | null with ERROR_INVALID_PARAMETER for a null callback or malformed environment and ERROR_NOT_ENOUGH_MEMORY at the bounded object capacity |
+| `kernel32.dll!SetThreadpoolWait` | `(wait: ptr, handle: handle, timeout: ptr) -> void` | partial | sets ERROR_INVALID_PARAMETER for a null or unknown wait object |
+| `kernel32.dll!WaitForThreadpoolWaitCallbacks` | `(wait: ptr, cancel: bool32) -> void` | partial | never of its own: a null or unknown object has no callbacks to drain |
+| `kernel32.dll!CloseThreadpoolWait` | `(wait: ptr) -> void` | partial | sets ERROR_INVALID_PARAMETER for a null or unknown wait object |
+| `kernel32.dll!SetThreadpoolWaitEx` | `(wait: ptr, handle: handle, timeout: ptr, reserved: ptr) -> bool32` | partial | FALSE with ERROR_INVALID_PARAMETER for a null or unknown object or non-null reserved argument; otherwise the recall result follows the documented previous state |
+| `kernel32.dll!SetEventWhenCallbackReturns` | `(instance: ptr, event: handle) -> void` | partial | sets ERROR_INVALID_PARAMETER outside a live callback instance, for a null object or at the bounded finalizer capacity |
+| `kernel32.dll!ReleaseMutexWhenCallbackReturns` | `(instance: ptr, mutex: handle) -> void` | partial | sets ERROR_INVALID_PARAMETER outside a live callback instance, for a null object or at the bounded finalizer capacity |
+| `kernel32.dll!ReleaseSemaphoreWhenCallbackReturns` | `(instance: ptr, semaphore: handle, count: u32) -> void` | partial | sets ERROR_INVALID_PARAMETER outside a live callback instance, for a null object, invalid count or at the bounded finalizer capacity |
+| `kernel32.dll!LeaveCriticalSectionWhenCallbackReturns` | `(instance: ptr, critical_section: ptr) -> void` | partial | sets ERROR_INVALID_PARAMETER outside a live callback instance, for a null object or at the bounded finalizer capacity |
+| `kernel32.dll!FreeLibraryWhenCallbackReturns` | `(instance: ptr, module: handle) -> void` | partial | sets ERROR_INVALID_PARAMETER outside a live callback instance, for a null module or at the bounded finalizer capacity |
+| `kernel32.dll!CallbackMayRunLong` | `(instance: ptr) -> bool32` | partial | FALSE with ERROR_INVALID_PARAMETER outside a live callback instance |
+| `kernel32.dll!DisassociateCurrentThreadFromCallback` | `(instance: ptr) -> void` | partial | sets ERROR_INVALID_PARAMETER outside a live callback instance |
 | `msvcp140_atomic_wait.dll!__std_create_threadpool_work` | `(callback: ptr, context: ptr, environment: ptr) -> ptr` | partial | answers null with ERROR_INVALID_PARAMETER for a null callback and null with ERROR_NOT_ENOUGH_MEMORY at the bounded object capacity |
 | `msvcp140_atomic_wait.dll!__std_submit_threadpool_work` | `(work: ptr) -> void` | partial | sets ERROR_INVALID_PARAMETER for an unknown or null work object, changing no queued work |
 | `msvcp140_atomic_wait.dll!__std_bulk_submit_threadpool_work` | `(work: ptr, count: u64) -> void` | partial | sets ERROR_INVALID_PARAMETER for an unknown or null work object or pending-count overflow, checking overflow before changing queued work |

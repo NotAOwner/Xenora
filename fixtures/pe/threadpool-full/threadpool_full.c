@@ -52,7 +52,7 @@ IMPORT u32 IsThreadpoolTimerSet(void *);
 IMPORT u32 SetThreadpoolTimerEx(void *, u64 *, u32, u32);
 IMPORT void CloseThreadpoolTimer(void *);
 IMPORT void *CreateThreadpoolWait(void (*)(void *, void *, void *, u32), void *, void *);
-IMPORT u32 SetThreadpoolWaitEx(void *, void *, u64 *);
+IMPORT u32 SetThreadpoolWaitEx(void *, void *, u64 *, void *);
 IMPORT void CloseThreadpoolWait(void *);
 IMPORT u32 CallbackMayRunLong(void *);
 IMPORT void DisassociateCurrentThreadFromCallback(void *);
@@ -325,13 +325,21 @@ void entry(void) {
     need(IsThreadpoolTimerSet(timer) == 0, 27);
     u64 due = 0;
     put_filetime_relative_100ns(&due, 1);
-    need(SetThreadpoolTimerEx(timer, &due, 0, 0) != 0, 28);
+    need(SetThreadpoolTimerEx(timer, &due, 0, 0) == 0, 28);
     need(IsThreadpoolTimerSet(timer) != 0, 29);
     need(WaitForSingleObject((void *)event_timer_done, 5000) == WAIT_OBJECT_0, 30);
     need(timer_seen == 1, 34);
     need(timer_instance != 0, 48);
-    need(SetThreadpoolTimerEx(timer, 0, 0, 0) != 0, 35);
+    need(SetThreadpoolTimerEx(timer, 0, 0, 0) == 0, 35);
     need(IsThreadpoolTimerSet(timer) == 0, 36);
+    CloseThreadpoolTimer(timer);
+
+    /* Ex forms report TRUE when they recall a still-pending callback. */
+    timer = CreateThreadpoolTimer(timer_callback, (void *)0x712e1234, &environment);
+    need(timer != 0, 110);
+    put_filetime_relative_100ns(&due, 50 * TICKS_PER_MILLI);
+    need(SetThreadpoolTimerEx(timer, &due, 0, 0) == 0, 111);
+    need(SetThreadpoolTimerEx(timer, 0, 0, 0) != 0, 112);
     CloseThreadpoolTimer(timer);
 
     /* WaitEx observes a signaled event through the cooperative scheduler. */
@@ -340,7 +348,7 @@ void entry(void) {
     need(wait_source != 0 && event_wait_done != 0, 37);
     void *wait = CreateThreadpoolWait(wait_callback, (void *)0x7a171234, &environment);
     need(wait != 0, 38);
-    need(SetThreadpoolWaitEx(wait, wait_source, 0) != 0, 39);
+    need(SetThreadpoolWaitEx(wait, wait_source, 0, 0) == 0, 39);
     need(SetEvent(wait_source) != 0, 40);
     need(WaitForSingleObject((void *)event_wait_done, 5000) == WAIT_OBJECT_0, 45);
     need(wait_seen == 1, 46);
@@ -357,7 +365,7 @@ void entry(void) {
     wait = CreateThreadpoolWait(timeout_wait_callback, (void *)0x7a171235, &environment);
     need(wait != 0, 125);
     put_filetime_relative_100ns(&due, TICKS_PER_MILLI);
-    need(SetThreadpoolWaitEx(wait, wait_source, &due) != 0, 128);
+    need(SetThreadpoolWaitEx(wait, wait_source, &due, 0) == 0, 128);
     need(WaitForSingleObject((void *)event_wait_done, 5000) == WAIT_OBJECT_0, 129);
     CloseThreadpoolWait(wait);
     CloseHandle(wait_source);
@@ -412,6 +420,16 @@ void entry(void) {
     need(CreateThreadpoolWork(0, 0, &environment) == 0, 92);
     need(CallbackMayRunLong(0) == 0, 93);
     SetEventWhenCallbackReturns(0, (void *)event_simple);
+    need(CreateThreadpool((void *)1) == 0, 95);
+    TP_ENV_V3 malformed_environment = environment;
+    malformed_environment.size = TP_SIZE - 4;
+    SetLastError(0);
+    need(CreateThreadpoolWork(finalizer_callback, 0, &malformed_environment) == 0, 96);
+    need(GetLastError() == ERROR_INVALID_PARAMETER, 97);
+    need(TrySubmitThreadpoolCallback(simple_callback, 0, &malformed_environment) == 0, 98);
+    SetLastError(0);
+    need(SetThreadpoolWaitEx(0, 0, 0, (void *)1) == 0, 99);
+    need(GetLastError() == ERROR_INVALID_PARAMETER, 100);
     DestroyThreadpoolEnvironment(&environment);
     need(environment.size == TP_SIZE, 94);
     CloseThreadpoolCleanupGroup(group);

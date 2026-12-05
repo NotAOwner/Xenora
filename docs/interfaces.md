@@ -2275,10 +2275,10 @@ ordering. Nothing was compared with Windows.
 
 The Win32 threadpool object family is registered as a bounded partial
 synthetic service through `kernel32.dll` and the documented threadpool API
-sets. The kernel32 threadpool surface is handwritten rather than emitted by
-the typed leaf-service generator because its correctness depends on callback
-tasks, blocked-service retry state and cooperative scheduler injection. Xenora
-models pool handles and their minimum/maximum metadata,
+sets. The kernel32 threadpool surface is declared in the typed runtime-service
+registry, while object membership, instances, deadlines and callback scheduling
+remain in the handwritten scheduler-coupled implementation behind those thin
+adapters. Xenora models pool handles and their minimum/maximum metadata,
 `TP_CALLBACK_ENVIRON_V3` (`Size == 72`, version 3), cleanup groups,
 `TrySubmitThreadpoolCallback`, work/timer/wait objects, `SetThreadpoolTimerEx`,
 `IsThreadpoolTimerSet`, `SetThreadpoolWaitEx`, transient callback instances and
@@ -2287,9 +2287,11 @@ sections and runtime-loaded libraries. `CallbackMayRunLong` and
 `DisassociateCurrentThreadFromCallback` update bounded instance metadata.
 `CloseThreadpoolCleanupGroupMembers` either drains queued members before
 returning or, when cancellation is requested, cancels them deterministically and
-invokes their cancellation callbacks. The environment manipulation operations
-remain inline guest-side helpers as on Windows; they are not invented kernel32
-exports.
+invokes their cancellation callbacks. The `Ex` timer/wait forms return whether a
+still-pending callback was recalled, and `DisassociateCurrentThreadFromCallback`
+completes the object's wait accounting before the callback's return finalizers.
+The environment manipulation operations remain inline guest-side helpers as on
+Windows; they are not invented kernel32 exports.
 
 Callbacks still execute cooperatively on a guest scheduler thread rather than
 on a host worker pool. In addition to explicit `WaitForThreadpool*Callbacks`,
@@ -2301,8 +2303,9 @@ synthetic model. High/normal/low priority metadata orders ready callbacks within
 the simple, work and timer classes, but there is no preemption, no host worker
 concurrency, no parallel callback execution and no Windows-compatible pool load
 balancing. The original PE32+ witness covers environments, finalizers,
-cooperative event waits, timer/wait extension forms, cleanup drain/cancellation, wait-timeout handling,
-runtime-library unload and negative cases on the ARM64 DBT and interpreter.
+cooperative event waits, timer/wait extension forms, cleanup drain/cancellation,
+wait-timeout handling, runtime-library unload and negative cases on the ARM64 DBT
+and interpreter.
 No Windows comparison, game execution, or independent acceptance is claimed.
 
 ### Guest modules
