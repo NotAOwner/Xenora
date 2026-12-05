@@ -1419,3 +1419,207 @@ fn translated_draw_adapter_preserves_loaded_colors_and_fractional_blend() {
             .collect::<Vec<_>>()
     );
 }
+#[test]
+fn translated_draw_adapter_stencil_operations_and_comparisons() {
+    use xenora_ref::depth::CompareFunction;
+    use xenora_ref::graphics::{
+        RefAttachment, RefColorTarget, RefConstantBuffer, RefDepthTarget, RefStencilFace,
+        RefStencilOperation, RefStencilTarget, RefTranslatedDraw,
+    };
+    use xenora_ref::indexed::RefIndices;
+
+    let vs = include_bytes!("../../../../fixtures/rdna2/x9-varying-vs.bin");
+    let ps = include_bytes!("../../../../fixtures/rdna2/x9-mrt-sample-ps.bin");
+    let compiled = compile_graphics(Architecture::Gfx1030, vs, ps).unwrap();
+    let gpu = context();
+    let texels = [173, 41, 251, 79];
+    let green = [0, 255, 0, 255];
+    let mut cbv = [0; 256];
+    for (component, value) in [0.0_f32, 1.0, 0.0, 1.0].into_iter().enumerate() {
+        cbv[16 + component * 4..20 + component * 4].copy_from_slice(&value.to_le_bytes());
+    }
+    let draw = RefTranslatedDraw {
+        vertex_shader: vs,
+        pixel_shader: ps,
+        extent: [4, 2],
+        positions: &POSITIONS,
+        attributes: &[[0.5, 0.5, 0.0, 1.0]; 3],
+        indices: RefIndices::U16(&[0, 1, 2]),
+        start_index: 0,
+        index_count: 3,
+        base_vertex: 0,
+        texture: Some((&texels, 1, 1)),
+        vertex_constant_buffers: &[],
+        pixel_constant_buffers: &[RefConstantBuffer {
+            slot: 1,
+            bytes: &cbv,
+        }],
+        colors: &[RefColorTarget {
+            initial: RefAttachment::Clear(CLEAR),
+            blend: None,
+            mask: [true; 4],
+        }; 2],
+        depth: Some(RefDepthTarget {
+            initial: RefAttachment::Clear(1.0),
+            compare: CompareFunction::Less,
+            write: true,
+        }),
+        stencil: None,
+        scissor: None,
+        front_counter_clockwise: true,
+    };
+    let render = |draw: &RefTranslatedDraw<'_>| {
+        gpu.render_translated_draw(
+            &compiled.msl,
+            ENTRIES,
+            draw,
+            compiled.graphics_vertex_constant_buffer_bytes,
+            compiled.graphics_fragment_constant_buffer_bytes,
+            compiled.graphics_writes_depth,
+        )
+        .expect("native stencil draw")
+    };
+    let initial = [0x00, 0xff, 0x3f, 0x40, 0x7f, 0x80, 0xa5, 0x5a];
+    // Explicit known answers include both boundaries, carry and borrow across
+    // a nibble, and nontrivial bits. All fragments pass depth and stencil.
+    use RefStencilOperation as Op;
+    for (operation, expected) in [
+        (Op::Keep, [0x00, 0xff, 0x3f, 0x40, 0x7f, 0x80, 0xa5, 0x5a]),
+        (Op::Zero, [0x00; 8]),
+        (Op::Replace, [0x63; 8]),
+        (
+            Op::IncrementClamp,
+            [0x01, 0xff, 0x40, 0x41, 0x80, 0x81, 0xa6, 0x5b],
+        ),
+        (
+            Op::DecrementClamp,
+            [0x00, 0xfe, 0x3e, 0x3f, 0x7e, 0x7f, 0xa4, 0x59],
+        ),
+        (Op::Invert, [0xff, 0x00, 0xc0, 0xbf, 0x80, 0x7f, 0x5a, 0xa5]),
+        (
+            Op::IncrementWrap,
+            [0x01, 0x00, 0x40, 0x41, 0x80, 0x81, 0xa6, 0x5b],
+        ),
+        (
+            Op::DecrementWrap,
+            [0xff, 0xfe, 0x3e, 0x3f, 0x7e, 0x7f, 0xa4, 0x59],
+        ),
+    ] {
+        let face = RefStencilFace {
+            compare: CompareFunction::Always,
+            fail: Op::Keep,
+            depth_fail: Op::Keep,
+            pass: operation,
+        };
+        let actual = render(&RefTranslatedDraw {
+            stencil: Some(RefStencilTarget {
+                initial: RefAttachment::Load(&initial),
+                reference: 0x63,
+                read_mask: 0xff,
+                write_mask: 0xff,
+                front: face,
+                back: face,
+            }),
+            ..draw
+        });
+        assert_eq!(
+            actual.colors,
+            vec![vec![texels; 8], vec![green; 8]],
+            "{operation:?}"
+        );
+        assert_eq!(actual.depth.unwrap(), [0.5; 8], "{operation:?}");
+        assert_eq!(actual.stencil.unwrap(), expected, "{operation:?}");
+    }
+
+    // Reference 0x63 compares only its low nibble against 2, 3, 4, 3
+    // in each row. The top row passes depth and the bottom row fails it.
+    // Each stencil branch changes only the upper nibble, with distinct
+    // operations: zero on stencil failure, invert on depth failure and
+    // replace on success. Depth/colour readback also distinguishes the paths.
+    let initial = [0xa2, 0xb3, 0xc4, 0xd3, 0xa2, 0xb3, 0xc4, 0xd3];
+    let initial_depth = [1.0, 1.0, 1.0, 1.0, 0.25, 0.25, 0.25, 0.25];
+    use CompareFunction as Compare;
+    for (compare, passes, expected_stencil) in [
+        (
+            Compare::Never,
+            [false, false, false, false],
+            [0x02, 0x03, 0x04, 0x03, 0x02, 0x03, 0x04, 0x03],
+        ),
+        (
+            Compare::Less,
+            [false, false, true, false],
+            [0x02, 0x03, 0x64, 0x03, 0x02, 0x03, 0x34, 0x03],
+        ),
+        (
+            Compare::Equal,
+            [false, true, false, true],
+            [0x02, 0x63, 0x04, 0x63, 0x02, 0x43, 0x04, 0x23],
+        ),
+        (
+            Compare::LessEqual,
+            [false, true, true, true],
+            [0x02, 0x63, 0x64, 0x63, 0x02, 0x43, 0x34, 0x23],
+        ),
+        (
+            Compare::Greater,
+            [true, false, false, false],
+            [0x62, 0x03, 0x04, 0x03, 0x52, 0x03, 0x04, 0x03],
+        ),
+        (
+            Compare::NotEqual,
+            [true, false, true, false],
+            [0x62, 0x03, 0x64, 0x03, 0x52, 0x03, 0x34, 0x03],
+        ),
+        (
+            Compare::GreaterEqual,
+            [true, true, false, true],
+            [0x62, 0x63, 0x04, 0x63, 0x52, 0x43, 0x04, 0x23],
+        ),
+        (
+            Compare::Always,
+            [true, true, true, true],
+            [0x62, 0x63, 0x64, 0x63, 0x52, 0x43, 0x34, 0x23],
+        ),
+    ] {
+        let face = RefStencilFace {
+            compare,
+            fail: Op::Zero,
+            depth_fail: Op::Invert,
+            pass: Op::Replace,
+        };
+        let actual = render(&RefTranslatedDraw {
+            depth: Some(RefDepthTarget {
+                initial: RefAttachment::Load(&initial_depth),
+                ..draw.depth.unwrap()
+            }),
+            stencil: Some(RefStencilTarget {
+                initial: RefAttachment::Load(&initial),
+                reference: 0x63,
+                read_mask: 0x0f,
+                write_mask: 0xf0,
+                front: face,
+                back: face,
+            }),
+            ..draw
+        });
+        let color = |pixel| {
+            (0..8)
+                .map(|i| if i < 4 && passes[i] { pixel } else { CLEAR })
+                .collect::<Vec<_>>()
+        };
+        let expected_depth = std::array::from_fn::<_, 8, _>(|i| {
+            if i < 4 && passes[i] {
+                0.5
+            } else {
+                initial_depth[i]
+            }
+        });
+        assert_eq!(
+            actual.colors,
+            vec![color(texels), color(green)],
+            "{compare:?}"
+        );
+        assert_eq!(actual.depth.unwrap(), expected_depth, "{compare:?}");
+        assert_eq!(actual.stencil.unwrap(), expected_stencil, "{compare:?}");
+    }
+}
