@@ -15,6 +15,53 @@ use std::{
 pub(crate) const ALLOCATION_GRANULARITY: u64 = 65_536;
 pub(crate) const SPARSE_PAGE_SIZE: usize = 4096;
 
+/// Mutation epoch of one guest address space. Every write to a page with
+/// execute permission and every memory-structure mutation bumps it with
+/// release ordering, after the mutation itself. Translated-code chains in any
+/// worker compare their link validation stamps against the live value, so a
+/// mutation invalidates every in-flight chain within one link transfer. Live
+/// epochs start at 1; 0 stays reserved for retired link targets.
+#[derive(Debug)]
+pub(crate) struct MutationEpoch(std::sync::atomic::AtomicU64);
+
+impl Default for MutationEpoch {
+    fn default() -> Self {
+        // Every address space owns a disjoint stride of the epoch value
+        // space, so a link validation stamp written against one memory can
+        // never compare equal to the live epoch of another memory an engine
+        // is switched to — within a space values only move forward. A stride
+        // of 2^32 bumps per space cannot be exhausted in any real run, and 0
+        // stays reserved for retired link targets.
+        static STRIDE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let base = STRIDE.fetch_add(1u64 << 32, std::sync::atomic::Ordering::Relaxed);
+        Self(std::sync::atomic::AtomicU64::new(base + 1))
+    }
+}
+
+impl MutationEpoch {
+    /// Current value. Acquire pairing with the release bump is only needed
+    /// where the caller validates against memory contents; chain guards may
+    /// treat it as a plain coherent value because properly synchronized guest
+    /// cross-modifying code already carries the ordering edge.
+    pub(crate) fn load(&self) -> u64 {
+        self.0.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Invalidate every chain validated before this point. The caller must
+    /// sequence the bump after the mutating write itself.
+    pub(crate) fn bump(&self) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    }
+
+    /// Raw address of the epoch word, for translated chain guards. Reads of
+    /// it from emitted code are plain aligned 64-bit loads, which are
+    /// single-copy atomic on AArch64; the correctness ordering for guest
+    /// cross-modifying code is carried by the guest's own synchronization.
+    pub(crate) fn epoch_word(&self) -> *const u64 {
+        std::ptr::from_ref(&self.0).cast::<u64>()
+    }
+}
+
 /// Sparse 4 KiB page-backed storage supporting 64-bit logical lengths without
 /// materializing untouched zero gaps. Shared across synthetic drive files and
 /// live file-mapping sections.
@@ -700,6 +747,9 @@ struct RuntimeTlsSlot {
 #[derive(Default, Clone)]
 pub struct GuestMemory {
     regions: Vec<MappedRegion>,
+    /// Address-space mutation epoch shared with every engine executing this
+    /// memory; see [`MutationEpoch`].
+    pub(crate) mutation_epoch: Arc<MutationEpoch>,
     /// Exact requested size of each live heap allocation, keyed by owning
     /// heap and base. Heap commits are page granular (see
     /// `map_heap_allocation`), so the region length is the commit, not the
@@ -1655,6 +1705,9 @@ impl GuestMemory {
         permissions: MemoryPermissions,
         guard: bool,
     ) -> Result<(MemoryPermissions, bool), ProtectionError> {
+        // Structure mutations invalidate every translated-code chain in
+        // every worker of this address space within one link transfer.
+        self.mutation_epoch.bump();
         let len = usize::try_from(end - start).map_err(|_| ProtectionError::Overflow)?;
         let pieces = self
             .resolve(start, len, None)
@@ -1939,11 +1992,16 @@ impl GuestMemory {
         }
         self.wave50_check_new_pages(new_pages)?;
         done = 0;
+        let mut executable = false;
         for (index, offset, take) in pieces {
+            executable |= self.regions[index].permissions.execute;
             self.regions[index]
                 .data
                 .write(offset, &src[done..done + take]);
             done += take;
+        }
+        if executable {
+            self.mutation_epoch.bump();
         }
         Ok(())
     }
@@ -1998,8 +2056,13 @@ impl GuestMemory {
                 .ok_or(MemoryError::Overflow)?;
         }
         self.wave50_check_new_pages(needed)?;
+        let mut executable = false;
         for (index, offset, take) in pieces {
+            executable |= self.regions[index].permissions.execute;
             self.regions[index].data.wave51_fill(offset, take, byte);
+        }
+        if executable {
+            self.mutation_epoch.bump();
         }
         Ok(())
     }
@@ -2013,6 +2076,11 @@ impl GuestMemory {
             let new_pages = self.regions[index].data.wave50_new_pages(range.start, src);
             self.wave50_check_new_pages(new_pages)?;
             self.regions[index].data.write(range.start, src);
+            // The write is complete before the epoch moves, so a validator
+            // that observes the bump can never still read the pre-write bytes.
+            if self.regions[index].permissions.execute {
+                self.mutation_epoch.bump();
+            }
             return Ok(());
         }
         let result = self.write_checked(address, src, Some("write"));
@@ -2301,6 +2369,9 @@ impl GuestMemory {
         allocation_protect: u32,
         requirements: Option<(u64, u64, u64)>,
     ) -> Result<u64, VirtualError> {
+        // Structure mutations invalidate every translated-code chain in
+        // every worker of this address space within one link transfer.
+        self.mutation_epoch.bump();
         const PAGE: u64 = SPARSE_PAGE_SIZE as u64;
         if size == 0 {
             return Err(VirtualError::InvalidParameter);
@@ -2387,6 +2458,9 @@ impl GuestMemory {
         permissions: MemoryPermissions,
         guard: bool,
     ) -> Result<u64, VirtualError> {
+        // Structure mutations invalidate every translated-code chain in
+        // every worker of this address space within one link transfer.
+        self.mutation_epoch.bump();
         const PAGE: u64 = SPARSE_PAGE_SIZE as u64;
         if size == 0 {
             return Err(VirtualError::InvalidParameter);
@@ -2539,6 +2613,9 @@ impl GuestMemory {
         guard: bool,
         requirements: Option<(u64, u64, u64)>,
     ) -> Result<u64, VirtualError> {
+        // Structure mutations invalidate every translated-code chain in
+        // every worker of this address space within one link transfer.
+        self.mutation_epoch.bump();
         const PAGE: u64 = SPARSE_PAGE_SIZE as u64;
         if size == 0 {
             return Err(VirtualError::InvalidParameter);
@@ -2573,6 +2650,9 @@ impl GuestMemory {
     }
 
     pub(crate) fn virtual_decommit(&mut self, address: u64, size: u64) -> Result<(), VirtualError> {
+        // Structure mutations invalidate every translated-code chain in
+        // every worker of this address space within one link transfer.
+        self.mutation_epoch.bump();
         const PAGE: u64 = SPARSE_PAGE_SIZE as u64;
         let (reservation_base, start, end) = if size == 0 {
             let Some(r) = self
@@ -2654,6 +2734,9 @@ impl GuestMemory {
     }
 
     pub(crate) fn virtual_release(&mut self, address: u64, size: u64) -> Result<(), VirtualError> {
+        // Structure mutations invalidate every translated-code chain in
+        // every worker of this address space within one link transfer.
+        self.mutation_epoch.bump();
         if size != 0 {
             return Err(VirtualError::InvalidParameter);
         }
@@ -2889,6 +2972,9 @@ impl GuestMemory {
     }
 
     pub(crate) fn unmap_view(&mut self, base: u64) -> bool {
+        // Structure mutations invalidate every translated-code chain in
+        // every worker of this address space within one link transfer.
+        self.mutation_epoch.bump();
         let before = self.regions.len();
         self.regions.retain(|region| {
             !(region.base == base && region.allocation == AllocationKind::MappedView)

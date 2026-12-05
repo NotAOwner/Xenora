@@ -40,7 +40,11 @@ fn fixture() -> &'static [u8] {
         std::fs::create_dir_all(&output).expect("create workload output directory");
         let script = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/pe/disjoint-write-workload/build.sh");
-        let build = Command::new("sh").arg(script).arg(&output).output().unwrap();
+        let build = Command::new("sh")
+            .arg(script)
+            .arg(&output)
+            .output()
+            .unwrap();
         assert!(
             build.status.success(),
             "stdout: {}\nstderr: {}",
