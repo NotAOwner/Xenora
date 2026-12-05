@@ -294,6 +294,16 @@ test = "cargo test --locked -p xenora-loader --test guest_cpp_path -- --nocaptur
 uncertainty = "One original guest program with one worker thread, built with -fno-rtti and -fno-exceptions, on one Apple host. C++ exceptions and stack unwinding are not implemented and are not exercised. No Xbox hardware was observed and no commercial-title compatibility is claimed."
 
 [[claim]]
+id = "CLAIM-GUEST-VEH-PAGEGUARD-M1"
+class = "A"
+claim = "Original freestanding PE32+ vectored-exception and PAGE_GUARD witnesses ran to their expected outcomes through both the ARM64 dynamic binary translator and the x86-64 interpreter. The positive witness checked handler insertion order, bounded registration, removal including removal during dispatch, vectored continue ordering, nested exceptions inside a vectored handler, mutated RIP/RAX continuation, divide-by-zero, access-violation parameters, breakpoint, illegal instruction, one-shot read/write/execute guard faults, re-arming and VirtualQuery reporting; the negative witness refused a continuation at an unfetchable RIP."
+sources = ["crates/loader/tests/guest_veh_pageguard.rs", "fixtures/pe/veh-pageguard/veh_pageguard.c", "fixtures/pe/veh-pageguard/veh_invalid_rip.c", "docs/interfaces.md"]
+retrieved = "2026-12-05"
+architecture = "Apple M1 Max, macOS 27.2.1, native ARM64, Rust 1.100.0, Homebrew clang 23.1.6"
+test = "cargo test --locked -p xenora-loader --test guest_veh_pageguard"
+uncertainty = "Two original synthetic freestanding guests on one Apple host. No Windows or Xbox system was compared, no debugger or Windows Error Reporting behavior is claimed, and independent acceptance remains pending."
+
+[[claim]]
 id = "CLAIM-AUDIO-M1-NATIVE-PULL"
 class = "A"
 claim = "A scheduled original PE32+ XAudio2 guest produced expected nonzero PCM and the native CoreAudio render callback consumed frames from the output ring."

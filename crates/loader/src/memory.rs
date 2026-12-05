@@ -751,6 +751,16 @@ pub struct GuestMemory {
     /// The filter `SetUnhandledExceptionFilter` stored, or 0 for none. One
     /// filter serves every guest thread of the process.
     pub(crate) unhandled_filter: u64,
+    /// Process-wide vectored exception and continue chains in dispatch order.
+    /// They live in the address space because fault dispatch has access to the
+    /// memory but not to the services object.
+    pub(crate) vectored_exception_handlers: Vec<crate::exceptions::VectoredHandler>,
+    pub(crate) vectored_continue_handlers: Vec<crate::exceptions::VectoredHandler>,
+    pub(crate) next_vectored_handle: u64,
+    /// Vectored handler invocations waiting for their sentinel return, by TEB
+    /// and stack slot.
+    pub(crate) vectored_frames:
+        std::collections::BTreeMap<(u64, u64), crate::exceptions::VectoredDispatch>,
     /// The guest time-stamp counter: the value the next RDTSC/RDTSCP reads. One
     /// counter serves every guest thread of the process. It lives here, not in
     /// `CpuState`, because exception dispatch restores earlier register
@@ -2016,8 +2026,13 @@ impl GuestMemory {
             return Ok(());
         }
         let result = self.write_checked(address, src, Some("write"));
-        if let Err(MemoryError::UnmappedAddress(at)) = result {
-            self.write_fault = Some(at);
+        match result {
+            Err(MemoryError::UnmappedAddress(at))
+            | Err(MemoryError::PermissionViolation {
+                address: at,
+                required: "guard",
+            }) => self.write_fault = Some(at),
+            _ => {}
         }
         result
     }
@@ -2689,6 +2704,7 @@ impl GuestMemory {
                 (false, false, false) => 0x01,
                 (true, false, false) => 0x02,
                 (true, true, false) => 0x04,
+                (false, false, true) => 0x10,
                 (true, false, true) => 0x20,
                 (true, true, true) => 0x40,
                 _ => 0,

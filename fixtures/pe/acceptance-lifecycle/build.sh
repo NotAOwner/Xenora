@@ -13,7 +13,7 @@ esac
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 native_check=$here/../../../scripts/check-native-tool.sh
 clang=${CLANG:-/opt/homebrew/opt/llvm/bin/clang}
-linker=${LLD_LINK:-/opt/homebrew/bin/lld-link}
+linker=$(sh "$here/../../../scripts/find-win64-linker.sh")
 if [ -z "${CLANG:-}" ] && [ ! -x "$clang" ]; then
     clang=$(command -v clang)
 fi
@@ -35,18 +35,25 @@ compile -DUNSUPPORTED -c "$here/app.c" -o app_unsupported.obj
 compile -DREADFILE_INPUT -c "$here/app.c" -o app_readfile.obj
 compile -c "$here/engine.c" -o engine.obj
 
+run_link() {
+    case "${linker##*/}" in
+        rust-lld) arch -arm64 "$linker" -flavor link "$@" ;;
+        *) arch -arm64 "$linker" "$@" ;;
+    esac
+}
+
 names=$(sed -n 's/^IMPORT .*[ *]\([A-Za-z][A-Za-z0-9]*\)(.*/\1/p' "$here/app.c" "$here/engine.c" \
     | sort -u | grep -v '^EngineLog$')
 library() {
     { echo "LIBRARY $1"; echo EXPORTS; sed 's/^/    /'; } > "$2.def"
-    arch -arm64 "$linker" /lib /machine:x64 /def:"$2.def" /out:"$2.lib"
+    run_link /lib /machine:x64 /def:"$2.def" /out:"$2.lib"
 }
 echo "$names" | grep '^X[GT]' | library xgameruntime.dll xgame
 echo "$names" | grep '^Xenora' | library xenora_graphics.dll graphics
 echo "$names" | grep -v '^X' | library kernel32.dll kernel32
 echo EngineLog | library engine.dll engine
 
-link() { arch -arm64 "$linker" /nodefaultlib /timestamp:0 /machine:x64 "$@"; }
+link() { run_link /nodefaultlib /timestamp:0 /machine:x64 "$@"; }
 link /dll /entry:DllMain /out:engine.dll engine.obj kernel32.lib
 for variant in app app_unsupported app_readfile; do
     link /entry:entry /subsystem:console /out:"$variant.exe" "$variant.obj" \

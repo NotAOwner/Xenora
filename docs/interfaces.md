@@ -1278,8 +1278,12 @@ query rights or retain a child's address space. The canonical Win32 entry
 and the `api-ms-win-core-memory-l1-1-0.dll` binding share this implementation.
 [Microsoft VirtualQueryEx](https://learn.microsoft.com/windows/win32/api/memoryapi/nf-memoryapi-virtualqueryex)
 
-`VirtualProtect` supports the non-executable base protections Xenora already
-models: `PAGE_NOACCESS`, `PAGE_READONLY` and `PAGE_READWRITE`. The affected
+`VirtualProtect` supports the base protections Xenora models:
+`PAGE_NOACCESS`, `PAGE_READONLY`, `PAGE_READWRITE`, `PAGE_EXECUTE`,
+`PAGE_EXECUTE_READ` and `PAGE_EXECUTE_READWRITE`, together with the documented
+`PAGE_GUARD` modifier on accessible pages. `PAGE_GUARD` combined
+with `PAGE_NOACCESS` is refused with `ERROR_INVALID_PARAMETER`; applying it to
+a supported committed range records one guard bit per 4 KiB page. The affected
 range is rounded to whole pages as documented, including a two-byte range
 straddling a page boundary. Complete committed coverage and one allocation
 ownership domain are validated before mutation; an invalid range leaves all
@@ -1288,9 +1292,10 @@ page is written before the change, so the output variable may itself lie in a
 range being made inaccessible. Split regions preserve the original allocation
 identity, keeping adjacent independent allocations distinct.
 
-Executable protection values, guard pages and mapped-file access modes remain
-unsupported because translated-code invalidation and those ownership models
-are outside the current slice. Heap, thread and Xmem-owned allocations are
+`PAGE_EXECUTE_WRITECOPY` and mapped-file access modes remain unsupported
+because copy-on-write execution ownership is outside the current slice; the
+DBT validates cached translations against current execute permission before
+reusing them. Heap, thread and Xmem-owned allocations are
 likewise refused rather than confused with `VirtualAlloc` ownership. The
 registrations remain partial; no Windows comparison, independent acceptance
 or game execution is claimed.
@@ -1308,14 +1313,43 @@ exception code in EAX. The scope-table layout is derived from compiled
 programs, not from a public specification; `docs/research/exception-handling.md`
 records it.
 
-A fault raised by a guest instruction becomes an exception the guest can
-catch when the process has an exception directory:
+A fault raised by a guest instruction enters exception dispatch. Frame-based
+SEH lookup still requires an exception directory, but process-wide vectored
+handlers are not frame-based and run even when no function table exists:
 
 | CPU fault (`ExitReason`) | Exception |
 | --- | --- |
 | `DivideError` | `STATUS_INTEGER_DIVIDE_BY_ZERO` (`0xC0000094`), also for a quotient overflow |
 | `MemoryFault` with an address | `STATUS_ACCESS_VIOLATION` (`0xC0000005`), parameters 0 read / 1 write / 8 instruction fetch, then the address |
 | `IllegalInstruction` at UD2 | `STATUS_ILLEGAL_INSTRUCTION` (`0xC000001D`) |
+| verified INT3 fetch | `STATUS_BREAKPOINT` (`0x80000003`) |
+| first access to a `PAGE_GUARD` page | `STATUS_GUARD_PAGE_VIOLATION` (`0x80000001`), parameters 0 read / 1 write / 8 execute, then the exact faulting address |
+
+The first guarded access does not retire: the page's one-shot guard bit is
+cleared before the exception dispatch starts, so a continuation re-executes
+the faulting instruction against the now unguarded page unless a handler
+re-arms the protection. Adjacent pages in one allocation retain their guard
+bits. Executable virtual allocations can therefore demonstrate the execute
+form directly.
+
+Before frame-based SEH, the process-wide vectored exception chain is invoked
+in registration order. `First != 0` inserts at the head and `First == 0` at
+the tail for `AddVectoredExceptionHandler`; `AddVectoredContinueHandler` uses
+the same ordering. Each chain is process-local to the guest address space and
+bounded at 64 entries. The kernel32 exports and documented ntdll `Rtl*`
+entry points are registered. A vectored exception handler receives a guest
+`EXCEPTION_POINTERS`; `EXCEPTION_CONTINUE_SEARCH` advances the chain and
+`EXCEPTION_CONTINUE_EXECUTION` enters the vectored continue chain and then
+resumes with the possibly mutated x64 `CONTEXT` (integer registers, RIP,
+flags and XMM state) under both the ARM64 DBT and the interpreter. Removal is
+handle based, including removal while another handler is dispatching; no host
+lock is held across guest handler execution. A mutated RIP outside executable
+guest memory is refused. References include Microsoft's public
+[vectored exception handling](https://learn.microsoft.com/windows/win32/debug/vectored-exception-handling),
+[`AddVectoredExceptionHandler`](https://learn.microsoft.com/windows/win32/api/errhandlingapi/nf-errhandlingapi-addvectoredexceptionhandler),
+[`AddVectoredContinueHandler`](https://learn.microsoft.com/windows/win32/api/errhandlingapi/nf-errhandlingapi-addvectoredcontinuehandler),
+[handler return contract](https://learn.microsoft.com/windows/win32/api/winnt/nc-winnt-pvectored_exception_handler)
+and [memory protection constants](https://learn.microsoft.com/windows/win32/memory/memory-protection-constants).
 
 Every other fault still stops the guest: `GeneralProtection`, `SimdException`,
 `IllegalInstruction` at any other opcode (it may be a valid instruction Xenora
