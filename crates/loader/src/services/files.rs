@@ -2796,7 +2796,7 @@ impl super::ObjectState {
     /// entry when missing. Harness support for witnesses that must read
     /// fixture content strictly through the guest path grammar.
     pub(crate) fn install_drive_file(&mut self, path: &str, bytes: &[u8]) {
-        let key = path.to_ascii_lowercase();
+        let key = path.replace('/', "\\").to_ascii_lowercase();
         let storage = self
             .files
             .entry(key.clone())

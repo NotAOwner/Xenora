@@ -35,6 +35,7 @@ LIBRARY user32.dll
 EXPORTS
     RegisterClassExW
     CreateWindowExW
+    DefWindowProcW
 DEF
 cat > dxgi.def <<'DEF'
 LIBRARY dxgi.dll
@@ -51,14 +52,20 @@ LIBRARY d2d1.dll
 EXPORTS
     D2D1CreateFactory
 DEF
-for module in kernel32 user32 dxgi dwrite d2d1; do
+cat > xenora_graphics.def <<'DEF'
+LIBRARY xenora_graphics.dll
+EXPORTS
+    XenoraCreateDevice
+    XenoraCreateCommandQueue
+DEF
+for module in kernel32 user32 dxgi dwrite d2d1 xenora_graphics; do
     link /lib "/def:$module.def" /machine:x64 "/out:$module.lib"
 done
 arch -arm64 "$clang" --target=x86_64-pc-windows-msvc -O1 -Wall -Wextra -Werror \
     -ffreestanding -fno-builtin -fno-stack-protector -fno-vectorize -fno-slp-vectorize \
     -c "$here/guest-d2d-dwrite.c" -o guest.obj
 link /entry:mainCRTStartup /subsystem:console /nodefaultlib /timestamp:0 /machine:x64 \
-    /out:guest-d2d-dwrite.exe guest.obj kernel32.lib user32.lib dxgi.lib dwrite.lib d2d1.lib
+    /out:guest-d2d-dwrite.exe guest.obj kernel32.lib user32.lib dxgi.lib dwrite.lib d2d1.lib xenora_graphics.lib
 if "$check"; then
     cmp guest-d2d-dwrite.exe "$here/guest-d2d-dwrite.exe"
 else

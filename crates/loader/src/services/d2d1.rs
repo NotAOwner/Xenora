@@ -335,7 +335,7 @@ fn create_rect_geometry(
     _: &mut crate::cpu::CpuState,
     memory: &mut GuestMemory,
 ) -> u64 {
-    let Some(rect) = read_rect(memory, args.rcx) else {
+    let Some(rect) = read_rect(memory, args.rdx) else {
         return E_POINTER;
     };
     if !write_output_null(memory, args.r8) {
@@ -358,7 +358,7 @@ fn create_ellipse_geometry(
 ) -> u64 {
     // D2D1_ELLIPSE: point (8) + radiusX (4) + radiusY (4)
     let mut bytes = [0u8; 16];
-    if memory.read_bytes(args.rcx, &mut bytes).is_err() {
+    if memory.read_bytes(args.rdx, &mut bytes).is_err() {
         return E_POINTER;
     }
     let f = |at: usize| f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as f64;
@@ -386,7 +386,7 @@ fn create_rounded_rect_geometry(
     memory: &mut GuestMemory,
 ) -> u64 {
     let mut bytes = [0u8; 24];
-    if memory.read_bytes(args.rcx, &mut bytes).is_err() {
+    if memory.read_bytes(args.rdx, &mut bytes).is_err() {
         return E_POINTER;
     }
     let f = |at: usize| f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as f64;
@@ -410,7 +410,7 @@ fn create_path_geometry(
     _: &mut crate::cpu::CpuState,
     memory: &mut GuestMemory,
 ) -> u64 {
-    if !write_output_null(memory, args.rcx) {
+    if !write_output_null(memory, args.rdx) {
         return E_POINTER;
     }
     let kind = ObjectKind::PathGeometry {
@@ -421,7 +421,7 @@ fn create_path_geometry(
     };
     match d.create(memory, kind) {
         Ok(address) => {
-            if write_output(memory, args.rcx, address) { S_OK } else { E_POINTER }
+            if write_output(memory, args.rdx, address) { S_OK } else { E_POINTER }
         }
         Err(error) => error,
     }
@@ -436,7 +436,7 @@ fn create_stroke_style(
 ) -> u64 {
     // D2D1_STROKE_STYLE_PROPERTIES: 7 u32/f32 fields
     let mut bytes = [0u8; 28];
-    if memory.read_bytes(args.rcx, &mut bytes).is_err() {
+    if memory.read_bytes(args.rdx, &mut bytes).is_err() {
         return E_POINTER;
     }
     let u = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
@@ -464,13 +464,10 @@ fn create_stroke_style(
         dash,
         dash_offset: ff(20),
     };
-    let out = args.r8;
-    let _ = args.r8;
-    let out_ptr = args.r9; // (props, dashes, count, out)
-    if !write_output_null(memory, out_ptr) {
+    let out_ptr = stack_arg(args, memory, 4).unwrap_or(0); // (props, dashes, count, out)
+    if out_ptr == 0 || !write_output_null(memory, out_ptr) {
         return E_POINTER;
     }
-    let _ = out;
     match d.create(memory, ObjectKind::StrokeStyle { style }) {
         Ok(address) => {
             if write_output(memory, out_ptr, address) { S_OK } else { E_POINTER }
@@ -487,11 +484,11 @@ fn create_dxgi_surface_rt(
     memory: &mut GuestMemory,
 ) -> u64 {
     // (surface, renderTargetProperties, out)
-    let surface = args.rcx;
+    let surface = args.rdx;
     if surface == 0 {
         return E_INVALIDARG;
     }
-    let out = args.r8;
+    let out = args.r9;
     if !write_output_null(memory, out) {
         return E_POINTER;
     }
@@ -609,14 +606,15 @@ fn sink_begin_figure(
     _: &mut crate::cpu::CpuState,
     memory: &mut GuestMemory,
 ) -> u64 {
-    let Some((x, y)) = read_f32x2(memory, args.rdx) else {
-        return 0;
-    };
+    // BeginFigure takes the start point BY VALUE: two f32 packed in rdx.
+    let x = f32::from_bits(args.rdx as u32) as f64;
+    let y = f32::from_bits((args.rdx >> 32) as u32) as f64;
+    let _ = memory;
     let _ = with_sink_path(d, args.rcx, |contours, closed| {
         if contours.len() < MAX_FIGURE_POINTS && closed.len() == contours.len() {
             // BeginFigure while one is open is an error the Close reports;
             // the figure simply does not open here.
-            contours.push(vec![Point::new(x as f64, y as f64)]);
+            contours.push(vec![Point::new(x, y)]);
         }
     });
     0
@@ -1115,16 +1113,16 @@ fn rt_create_solid_brush(
     _: &mut crate::cpu::CpuState,
     memory: &mut GuestMemory,
 ) -> u64 {
-    let Some(color) = read_color(memory, args.rcx) else {
+    let Some(color) = read_color(memory, args.rdx) else {
         return E_POINTER;
     };
-    let out = args.r8; // (color, props-or-null, out) -> props at rdx, out r8
+    let out = args.r9; // (color, props-or-null, out)
     if !write_output_null(memory, out) {
         return E_POINTER;
-    }
-    let opacity = if args.rdx != 0 {
+    };
+    let opacity = if args.r8 != 0 {
         let mut b = [0u8; 4];
-        if memory.read_bytes(args.rdx + 24, &mut b).is_ok() {
+        if memory.read_bytes(args.r8 + 24, &mut b).is_ok() {
             f32::from_le_bytes(b) as f64
         } else {
             1.0
@@ -1148,14 +1146,14 @@ fn rt_create_stop_collection(
     memory: &mut GuestMemory,
 ) -> u64 {
     // (stops, count, gamma, extendMode, out)
-    let count = args.rdx as usize;
+    let count = args.r8 as usize;
     if count == 0 || count > 256 {
         return E_INVALIDARG;
     }
     let mut stops = Vec::with_capacity(count);
     for i in 0..count {
         let mut bytes = [0u8; 20];
-        if memory.read_bytes(args.rcx + i as u64 * 20, &mut bytes).is_err() {
+        if memory.read_bytes(args.rdx + i as u64 * 20, &mut bytes).is_err() {
             return E_POINTER;
         }
         let f = |at: usize| f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as f64;
@@ -1164,8 +1162,8 @@ fn rt_create_stop_collection(
             color: Color::new(f(4), f(8), f(12), f(16)),
         });
     }
-    let out = args.r9;
-    if !write_output_null(memory, out) {
+    let out = stack_arg(args, memory, 5).unwrap_or(0);
+    if out == 0 || !write_output_null(memory, out) {
         return E_POINTER;
     }
     match d.create(memory, ObjectKind::StopCollection { stops }) {
@@ -1185,18 +1183,18 @@ fn rt_create_linear_gradient(
 ) -> u64 {
     // (props{start,end}, brushProps, stops, out)
     let mut bytes = [0u8; 16];
-    if memory.read_bytes(args.rcx, &mut bytes).is_err() {
+    if memory.read_bytes(args.rdx, &mut bytes).is_err() {
         return E_POINTER;
     }
     let f = |at: usize| f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as f64;
     let start = Point::new(f(0), f(4));
     let end = Point::new(f(8), f(12));
-    let stops = match d.live(args.r8).map(|o| &o.kind) {
+    let stops = match d.live(args.r9).map(|o| &o.kind) {
         Some(ObjectKind::StopCollection { stops }) => stops.clone(),
         _ => return E_INVALIDARG,
     };
-    let out = args.r9;
-    if !write_output_null(memory, out) {
+    let out = stack_arg(args, memory, 4).unwrap_or(0);
+    if out == 0 || !write_output_null(memory, out) {
         return E_POINTER;
     }
     match d.create(memory, ObjectKind::LinearGradientBrush { start, end, stops }) {
@@ -1215,12 +1213,12 @@ fn rt_create_bitmap(
     memory: &mut GuestMemory,
 ) -> u64 {
     // (sizeU{w,h}, srcData, pitch, props, out)
-    let width = args.rcx as u32;
-    let height = (args.rcx >> 32) as u32;
+    let width = args.rdx as u32;
+    let height = (args.rdx >> 32) as u32;
     if width == 0 || height == 0 || width > 4096 || height > 4096 {
         return E_INVALIDARG;
     }
-    let pitch = args.r8 as usize;
+    let pitch = args.r9 as usize;
     let needed = pitch.saturating_mul(height as usize);
     let mut pixels = vec![0u8; width as usize * height as usize * 4];
     if pitch < width as usize * 4 || needed > 64 * 1024 * 1024 {
@@ -1229,18 +1227,15 @@ fn rt_create_bitmap(
     for row in 0..height as usize {
         let mut line = vec![0u8; width as usize * 4];
         if memory
-            .read_bytes(args.rdx + (row * pitch) as u64, &mut line)
+            .read_bytes(args.r8 + (row * pitch) as u64, &mut line)
             .is_err()
         {
             return E_POINTER;
         }
         pixels[row * width as usize * 4..(row + 1) * width as usize * 4].copy_from_slice(&line);
     }
-    let out = stack_arg(args, memory, 4).unwrap_or(0);
-    if out == 0 {
-        return E_POINTER;
-    }
-    if !write_output_null(memory, out) {
+    let out = stack_arg(args, memory, 5).unwrap_or(0);
+    if out == 0 || !write_output_null(memory, out) {
         return E_POINTER;
     }
     match d.create(memory, ObjectKind::Bitmap { width, height, pixels }) {
