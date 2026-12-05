@@ -1436,6 +1436,19 @@ chains, chained unwind data and host stacks are not interpreted. A null hash
 pointer suppresses the hash, and an unwritable output address faults before any
 pointer is stored.
 
+### Guest DbgHelp diagnostics
+
+The standard service registry provides partial `dbghelp.dll` exports for
+current-process symbol sessions, PE module metadata, reentrant enumeration,
+ANSI/wide named export lookups and MSVC demangling. `StackWalk64` and
+`SymFunctionTableAccess64` use the existing registered AMD64 PE exception
+metadata and checked guest stack reads. `MiniDumpWriteDump` serializes a
+bounded current-thread `MiniDumpNormal` file into a writable synthetic VFS
+handle. The record layouts, option effects, callback restrictions, error
+boundaries and reproduction commands are described in
+[Guest DbgHelp diagnostics](runtime/dbghelp.md). PDB/DWARF, host inspection,
+Windows comparison and Xbox execution remain outside the supported scope.
+
 ### CRT strings and byte memory
 
 The standard registry provides `strlen` and `strnlen` under UCRT and the CRT
