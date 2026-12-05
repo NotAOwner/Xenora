@@ -354,6 +354,16 @@ test = "cargo test --locked -p xenora-loader --test guest_dbghelp"
 uncertainty = "One original synthetic EXE/DLL pair and bounded diagnostic ABI on a single host. No external symbols, full process dumps, cross-thread snapshots, Windows debugger comparison, Xbox hardware comparison or real game execution. Independent maintainer acceptance remains pending."
 
 [[claim]]
+id = "CLAIM-GUEST-WINHTTP-ASYNC"
+class = "A"
+claim = "An original freestanding PE32+ x86-64 guest opened a WINHTTP_FLAG_ASYNC session and checked status callback order, context values and status information for HTTP send, write, receive, query and read, WebSocket send, receive, shutdown and close, REQUEST_ERROR results for a refused connection, a dropped response, a truncated body and a dropped WebSocket, cancellation on close, mask filtering and unchanged synchronous refusals. It passed under the ARM64 DBT at quanta 1 and 64 and under the x86-64 interpreter against a scripted server on 127.0.0.1."
+sources = ["fixtures/pe/winhttp-async/async.c", "fixtures/pe/winhttp-async/build.sh", "crates/loader/tests/runtime_winhttp_callbacks.rs"]
+retrieved = "2026-12-05"
+architecture = "Apple M1 Max, macOS 27.2.1, native aarch64-apple-darwin, Rust 1.100.0, Apple clang 21.0.0, rust-lld"
+test = "cargo test --locked -p xenora-loader --test runtime_winhttp_callbacks"
+uncertainty = "Expectations follow Microsoft Learn; delivery on the calling thread is a Xenora design that differs from Windows worker threads. The WebSocket dwResult values are undocumented. Cleartext loopback only on one host. No Windows or Xbox comparison, commercial-title compatibility or game execution. Independent acceptance remains pending."
+
+[[claim]]
 id = "CLAIM-GUEST-CPP-PATH"
 class = "A"
 claim = "An original mingw-w64 C++ guest program ran through the loader and the ARM64 dynamic binary translation at four optimisation levels, created a second guest thread, read a thread-local variable per thread, wrote and read back a file, and ended with its own exit status."

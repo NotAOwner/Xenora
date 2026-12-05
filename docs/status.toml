@@ -169,6 +169,18 @@ limitations = "Bounded Windows audio interfaces and codecs. Voice and send filte
 test = "cargo test --locked -p xenora-loader --test guest_audio_stream; explicit CoreAudio tests in guest_xaudio2_callbacks and guest_audio_stream; local CPU tests guest_wasapi_capture and wasapi_services"
 
 [[feature]]
+id = "guest-winhttp-async"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-WINHTTP-ASYNC"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "WINHTTP_FLAG_ASYNC sessions reporting HTTP and WebSocket completions, request errors and cancellation through the guest status callback"
+metal_mapping = "Not applicable; guest runtime networking services"
+limitations = "Cleartext loopback peers only. Transfers run on the calling guest thread without worker threads, so a call returns after its I/O and a transfer in progress cannot be cancelled. No progress notifications, TLS, proxy, Windows or Xbox comparison or commercial game execution; independent maintainer acceptance pending."
+test = "cargo test --locked -p xenora-loader --test runtime_winhttp_callbacks"
+
+[[feature]]
 id = "host-streaming"
 implementation = "implemented"
 correctness = "native-gpu-batch-suite-passed"
