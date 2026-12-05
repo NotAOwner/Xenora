@@ -23,7 +23,7 @@ out=${1:?usage: build.sh OUTPUT_DIRECTORY}
 mkdir -p "$out"
 out=$(cd -- "$out" && pwd)
 clang=${CLANG_FH4:?set CLANG_FH4 to a native compiler with FH4 support}
-host=${HOST_CLANG:-$(xcrun --find clang++)}
+host=${HOST_CLANG:-$(command -v clang++)}
 linker=$(sh "$here/../../../scripts/find-win64-linker.sh")
 python=${PYTHON3:-$(command -v python3)}
 readobj=${LLVM_READOBJ:-}
@@ -58,7 +58,7 @@ link() {
 
 compile() {
     "$clang" --target=x86_64-pc-windows-msvc -std=c++20 -O1 -Wall -Wextra -Werror \
-        -ffreestanding -fno-builtin -fno-stack-protector -frtti \
+        -D_WIN32 -ffreestanding -fno-builtin -fno-stack-protector -frtti \
         -fexceptions -fcxx-exceptions -fms-cxx-eh4 -c "$here/witness.cpp" "$@"
 }
 
@@ -104,6 +104,8 @@ done
     "$here/../msvc-eh3-scalar/inert_type_info_vtable.s" -o type-info.obj
 compile -o "$out/hierarchy.obj"
 compile -DNORMAL_WITNESS -o "$out/control.obj"
+compile -DCOPY_WITNESS -Wno-unused-function -o "$out/copy.obj"
+compile -DNOEXCEPT_WITNESS -Wno-unused-function -o "$out/noexcept.obj"
 
 inspect() {
     name=$1
@@ -125,7 +127,11 @@ inspect() {
     grep -Fq 'IMAGE_FILE_MACHINE_AMD64' "$out/$name-pe.txt"
     grep -Fq 'Magic: 0x20B' "$out/$name-pe.txt"
     grep -Fq '.pdata' "$out/$name-pe.txt"
-    grep -Fq 'Symbol: ExitProcess' "$out/$name-pe.txt"
+    # The noexcept witness's only statically reachable path throws before it
+    # can return to ExitProcess, so the linker need not retain that import.
+    if [ "$name" != noexcept ]; then
+        grep -Fq 'Symbol: ExitProcess' "$out/$name-pe.txt"
+    fi
     if [ "$name" = hierarchy ]; then
         grep -Fq 'vcruntime140_1.dll' "$out/$name-pe.txt"
         for symbol in __CxxFrameHandler4 _CxxThrowException __RTDynamicCast __RTtypeid; do
@@ -140,8 +146,14 @@ inspect() {
 
 inspect hierarchy
 inspect control
+inspect copy
+inspect noexcept
 "$python" "$here/inspect_fh4.py" "$out/hierarchy.exe" > "$out/hierarchy-fh4-metadata.txt"
 cat "$out/hierarchy-fh4-metadata.txt"
+"$python" "$here/inspect_fh4.py" --structural "$out/copy.exe" > "$out/copy-fh4-metadata.txt"
+"$python" "$here/inspect_fh4.py" --structural "$out/noexcept.exe" > "$out/noexcept-fh4-metadata.txt"
+grep -Fq 'fh4: ' "$out/copy-fh4-metadata.txt"
+grep -Fq 'flags=0x60' "$out/noexcept-fh4-metadata.txt"
 if "$python" "$here/inspect_fh4.py" "$out/control.exe" > "$out/control-fh4-refusal.txt" 2>&1; then
     printf '%s\n' 'The normal control unexpectedly satisfied the EH4 hierarchy verifier' >&2
     exit 1
