@@ -510,22 +510,30 @@ fn refuses_runtime_mask_memory_and_uninitialized_destinations() {
     vcc_saveexec.extend(literal(5, 0));
     vcc_saveexec.extend(store_v5());
 
-    for code in [
-        write_new_register,
-        memory_after_mask,
-        unsupported_saveexec,
-        scalar_arithmetic,
-        backward_runtime,
-        backward_scc,
-        backward_vcc,
-        backward_else,
-        vcc_saveexec,
+    for (name, code) in [
+        ("write-new-register", write_new_register),
+        ("memory-after-mask", memory_after_mask),
+        ("unsupported-saveexec", unsupported_saveexec),
+        ("scalar-arithmetic", scalar_arithmetic),
+        ("backward-runtime", backward_runtime),
+        ("backward-scc", backward_scc),
+        ("backward-vcc", backward_vcc),
+        ("backward-else", backward_else),
+        ("vcc-saveexec", vcc_saveexec),
     ] {
         let code = words(&code);
-        assert!(compile(Architecture::Gfx1030, &code).is_err());
+        assert!(compile(Architecture::Gfx1030, &code).is_err(), "{name}");
         for input in [vec![0; 32], vec![1; 32]] {
-            assert!(xenora_ref::execute(&code, &input).is_err());
-            assert!(independent_ref::execute(&code, &input).is_err());
+            assert!(
+                xenora_ref::execute(&code, &input).is_err(),
+                "{name} input {:?}",
+                input[0]
+            );
+            assert!(
+                independent_ref::execute(&code, &input).is_err(),
+                "{name} input {:?}",
+                input[0]
+            );
         }
     }
 }

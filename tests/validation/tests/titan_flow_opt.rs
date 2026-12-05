@@ -252,9 +252,9 @@ fn rejects_runtime_memory_and_backward_mask_branch_for_all_modes() {
             UNBOUNDED,
             "backward mask branch",
             0x1c,
-            "a run-time branch requires a forward target",
-            "a run-time branch requires a forward target",
-            "run-time branch requires a forward target",
+            "runtime loop termination is not provable in the structured subset",
+            "runtime loop termination is not provable in the structured subset",
+            "runtime loop termination is not provable in the structured subset",
         ),
     ] {
         for (mode, opts) in OPTIONS {
@@ -264,7 +264,7 @@ fn rejects_runtime_memory_and_backward_mask_branch_for_all_modes() {
                 "{name} {mode}: {error}"
             );
         }
-        for input in [[0, 0], [0, 1]] {
+        for input in [[1, 0], [0, 1]] {
             let error = xenora_ref::execute(code, &input).expect_err(name);
             assert_eq!(error.offset, offset, "{name}");
             assert_eq!(error.detail, reference_reason, "{name}");
