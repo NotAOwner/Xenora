@@ -620,6 +620,7 @@ impl<'a> Emitter<'a> {
             ir: self.ir,
             msl,
             compute_output: Some(ComputeOutputMemory::LaneLocal),
+            graphics_constant_buffer_bytes: [0; 4],
         })
     }
 
