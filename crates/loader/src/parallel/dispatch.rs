@@ -224,6 +224,36 @@ impl Dispatch {
         Ok(())
     }
 
+    /// Seal admission only when no lease is running and no admitted guest is
+    #[allow(dead_code)] // Integration tests include this file directly for private-state tests.
+    /// ready. The parallel runner uses this after establishing that every
+    /// service-side thread creation has been mirrored into dispatch.
+    pub fn seal_if_idle(&self) -> Result<bool, DispatchError> {
+        let mut state = self.lock()?;
+        // A timed retry can become runnable and then create more guests, so it
+        // is not terminal admission quiescence. Only an idle dispatch whose
+        // waiters all need an external wake can be sealed conservatively.
+        let timed = state
+            .guests
+            .values()
+            .any(|guest| matches!(guest.phase, Phase::Blocked { deadline: Some(_) }));
+        if state.active == 0 && state.ready.is_empty() && !timed {
+            state.sealed = true;
+            self.changed.notify_all();
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Whether no lease is running and no admitted guest is ready. This is an
+    #[allow(dead_code)] // Integration tests include this file directly for private-state tests.
+    /// observation only: unlike sealing, a later wake or timeout can admit more
+    /// service-side work without being closed out.
+    pub fn idle(&self) -> Result<bool, DispatchError> {
+        let state = self.lock()?;
+        Ok(state.active == 0 && state.ready.is_empty())
+    }
+
     /// Stop new claims. Existing leases must be returned before cancellation
     /// is quiescent; execution itself must honor its own bounded run quantum.
     pub fn cancel(&self) -> Result<(), DispatchError> {

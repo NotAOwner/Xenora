@@ -12,6 +12,7 @@ use crate::consts::{
     XAUDIO2_MAX_QUEUED_BUFFERS, XAUDIO2_MAX_SAMPLE_RATE, XAUDIO2_MIN_SAMPLE_RATE,
     XAUDIO2_PLAY_TAILS, XAUDIO2_VOICE_NOSAMPLESPLAYED,
 };
+use crate::effects::Effect;
 use crate::engine::Engine;
 use crate::hresult::Error;
 use crate::operations::Operation;
@@ -128,6 +129,8 @@ pub struct Diagnostics {
     pub source_voices: usize,
     /// Number of live submix voices.
     pub submix_voices: usize,
+    /// Number of live effect instances.
+    pub effects: usize,
     /// The number of queued buffers over all source voices.
     pub queued_buffers: usize,
     /// The number of queued audio bytes over all source voices.
@@ -144,6 +147,7 @@ pub struct Diagnostics {
 pub struct Runtime {
     pub(crate) engines: SlotTable<Engine>,
     pub(crate) voices: SlotTable<Voice>,
+    pub(crate) effects: SlotTable<Effect>,
     pub(crate) interpolation: crate::mixer::Interpolation,
     pub(crate) callback_operation_context: bool,
 }
@@ -160,6 +164,7 @@ impl Runtime {
         Runtime {
             engines: SlotTable::new(),
             voices: SlotTable::new(),
+            effects: SlotTable::new(),
             interpolation: crate::mixer::Interpolation::default(),
             callback_operation_context: false,
         }
@@ -213,18 +218,22 @@ impl Runtime {
         if flags != 0 {
             return Err(Error::InvalidArg("start flags are not implemented"));
         }
-        self.schedule(Operation::Start(voice, true), operation_set)
+        self.schedule(Operation::Start(voice), operation_set)
     }
 
     /// Stops a source voice.
     ///
     /// The voice keeps the buffer it was playing and the sample count it
-    /// reached, so a later start resumes where the voice stopped.
+    /// reached, so a later start resumes where the voice stopped. With
+    /// XAUDIO2_PLAY_TAILS the voice stops reading buffers but keeps
+    /// processing silence through its filters and effects. Without it their
+    /// memory is discarded.
     pub fn stop(&mut self, voice: VoiceId, flags: u32, operation_set: u32) -> Result<(), Error> {
         if flags & !XAUDIO2_PLAY_TAILS != 0 {
             return Err(Error::InvalidArg("unknown stop flags"));
         }
-        self.schedule(Operation::Start(voice, false), operation_set)
+        let tails = flags & XAUDIO2_PLAY_TAILS != 0;
+        self.schedule(Operation::Stop(voice, tails), operation_set)
     }
 
     /// Removes the buffers of a source voice that are not playing.
@@ -407,6 +416,7 @@ impl Runtime {
     pub fn diagnostics(&self) -> Diagnostics {
         let mut diagnostics = Diagnostics {
             engines: self.engines.live(),
+            effects: self.effects.live(),
             ..Diagnostics::default()
         };
         for voice in self.voices.values() {

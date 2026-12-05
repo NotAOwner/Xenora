@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Original PE32+ loopback guests using the production import registry and
-//! cooperative guest-thread scheduler. No host network connections are needed.
+//! cooperative or explicitly opt-in parallel guest-thread schedulers. No host
+//! network connections are needed.
 
 use std::path::Path;
 use std::process::Command;
@@ -9,7 +10,8 @@ use std::sync::Arc;
 
 use xenora_loader::probe::{ProbeConfig, probe_pe_bytes};
 use xenora_loader::startup::{
-    StartupLayout, run_synthetic_startup_scheduled, run_synthetic_startup_scheduled_interpreter,
+    StartupLayout, run_synthetic_startup_interpreted_scheduled, run_synthetic_startup_scheduled,
+    run_synthetic_startup_scheduled_parallel,
 };
 use xenora_loader::{
     ExitReason, ImportRegistry, MockClock, ServicesState, register_standard_services,
@@ -78,19 +80,34 @@ const EXTENSION_IMPORTS: &[(&str, &str)] = &[
     ("ws2_32.dll", "WSACleanup"),
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Execution {
+    Dbt,
+    Interpreter,
+    ParallelDbt,
+}
+
 fn run_guest(
     image: &str,
     quantum: usize,
     required_imports: impl IntoIterator<Item = (&'static str, &'static str)>,
 ) {
-    run_guest_engine(image, quantum, required_imports, false);
+    run_guest_engine(image, quantum, required_imports, Execution::Dbt);
+}
+
+fn run_guest_parallel(
+    image: &str,
+    quantum: usize,
+    required_imports: impl IntoIterator<Item = (&'static str, &'static str)>,
+) {
+    run_guest_engine(image, quantum, required_imports, Execution::ParallelDbt);
 }
 
 fn run_guest_engine(
     image: &str,
     quantum: usize,
     required_imports: impl IntoIterator<Item = (&'static str, &'static str)>,
-    interpreter: bool,
+    execution: Execution,
 ) {
     let out = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("{image}-q{quantum}-{}", std::process::id()));
@@ -129,8 +146,8 @@ fn run_guest_engine(
         stack_top: 0x2_0001_0000,
         tls_base: 0x3_0000_0000,
     };
-    let result = if interpreter {
-        run_synthetic_startup_scheduled_interpreter(
+    let result = match execution {
+        Execution::Interpreter => run_synthetic_startup_interpreted_scheduled(
             &bytes,
             layout,
             registry,
@@ -138,9 +155,18 @@ fn run_guest_engine(
             1_000_000,
             quantum,
             |_| {},
-        )
-    } else {
-        run_synthetic_startup_scheduled(
+        ),
+        Execution::ParallelDbt => run_synthetic_startup_scheduled_parallel(
+            &bytes,
+            layout,
+            registry,
+            Arc::clone(&state),
+            1_000_000,
+            quantum,
+            2,
+            |_| {},
+        ),
+        Execution::Dbt => run_synthetic_startup_scheduled(
             &bytes,
             layout,
             registry,
@@ -148,7 +174,7 @@ fn run_guest_engine(
             1_000_000,
             quantum,
             |_| {},
-        )
+        ),
     }
     .unwrap_or_else(|error| panic!("{image} at quantum {quantum}: {error}"));
     assert_eq!(
@@ -157,7 +183,7 @@ fn run_guest_engine(
         "{image} at quantum {quantum}, after {} guest instructions",
         result.execution.instructions_executed
     );
-    if !interpreter {
+    if execution == Execution::Dbt {
         assert!(result.dbt_metrics.native_bytes_emitted > 0);
     }
     assert_eq!(state.exit_status(), Some(0));
@@ -231,7 +257,7 @@ fn socket_iocp_interpreter_quantum_1() {
         "winsock-overlapped-witness.exe",
         1,
         OVERLAPPED_IMPORTS.iter().copied(),
-        true,
+        Execution::Interpreter,
     );
 }
 
@@ -241,7 +267,7 @@ fn socket_iocp_interpreter_quantum_64() {
         "winsock-overlapped-witness.exe",
         64,
         OVERLAPPED_IMPORTS.iter().copied(),
-        true,
+        Execution::Interpreter,
     );
 }
 
@@ -251,7 +277,7 @@ fn socket_extensions_interpreter_quantum_1() {
         "winsock-extension-witness.exe",
         1,
         EXTENSION_IMPORTS.iter().copied(),
-        true,
+        Execution::Interpreter,
     );
 }
 
@@ -261,7 +287,43 @@ fn socket_extensions_interpreter_quantum_64() {
         "winsock-extension-witness.exe",
         64,
         EXTENSION_IMPORTS.iter().copied(),
-        true,
+        Execution::Interpreter,
+    );
+}
+
+#[test]
+fn socket_iocp_parallel_quantum_1() {
+    run_guest_parallel(
+        "winsock-overlapped-witness.exe",
+        1,
+        OVERLAPPED_IMPORTS.iter().copied(),
+    );
+}
+
+#[test]
+fn socket_iocp_parallel_quantum_64() {
+    run_guest_parallel(
+        "winsock-overlapped-witness.exe",
+        64,
+        OVERLAPPED_IMPORTS.iter().copied(),
+    );
+}
+
+#[test]
+fn socket_extensions_parallel_quantum_1() {
+    run_guest_parallel(
+        "winsock-extension-witness.exe",
+        1,
+        EXTENSION_IMPORTS.iter().copied(),
+    );
+}
+
+#[test]
+fn socket_extensions_parallel_quantum_64() {
+    run_guest_parallel(
+        "winsock-extension-witness.exe",
+        64,
+        EXTENSION_IMPORTS.iter().copied(),
     );
 }
 

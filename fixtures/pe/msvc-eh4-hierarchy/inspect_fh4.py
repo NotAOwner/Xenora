@@ -321,7 +321,7 @@ def is_fh4_handler(image, address, imports):
     return imports.get(slot) == FH4_IMPORT
 
 
-def inspect_image(path):
+def inspect_image(path, structural=False):
     with path.open("rb") as stream:
         data = stream.read(MAX_FILE_SIZE + 1)
     require(len(data) <= MAX_FILE_SIZE, "image exceeds inspection budget")
@@ -395,6 +395,10 @@ def inspect_image(path):
                       f"continuations={[hex(pc) for pc in continuations]}")
     for key, count in counts.items():
         print(f"{key}: {count}")
+    if structural:
+        require(counts["fh4"] > 0, "witness lacks FH4 metadata")
+        print("FH4 structural metadata: verified")
+        return
     for key in ("fh4", "catch_funclets", "unwind_maps", "unwind_rows", "cleanup_actions",
                 "try_maps", "try_rows",
                 "ip_maps", "ip_rows", "typed_handlers", "catch_all_handlers"):
@@ -412,9 +416,11 @@ def inspect_image(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path, help="linked hierarchy.exe produced by build.sh")
+    parser.add_argument("--structural", action="store_true",
+                        help="validate FH4 structure without hierarchy-specific contents")
     args = parser.parse_args()
     try:
-        inspect_image(args.image)
+        inspect_image(args.image, args.structural)
     except (InvalidImage, OSError, UnicodeError, struct.error) as error:
         print(f"FH4 metadata refusal: {error}", file=sys.stderr)
         return 1

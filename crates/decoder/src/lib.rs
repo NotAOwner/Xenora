@@ -1381,9 +1381,12 @@ fn decode_gfx1030(bytes: &[u8], offset: usize) -> Result<(Instruction, u8), Deco
     if first == S_WAITCNT_LGKMCNT_0 {
         return Ok((Instruction::WaitScalarLoad, 4));
     }
-    if let Some(dwords) = scalar_buffer_load_dwords(first) {
+    if let Some((dwords, buffer_descriptor)) = scalar_buffer_load_dwords(first) {
         let second = word(bytes, 8)?;
-        return Ok((scalar_buffer_load(first, second, dwords)?, 8));
+        return Ok((
+            scalar_buffer_load(first, second, dwords, buffer_descriptor)?,
+            8,
+        ));
     }
     if let Some(op) = SoppControlOp::from_word(first) {
         let immediate = first as u16;
@@ -1665,23 +1668,34 @@ const S_WAITCNT_LGKMCNT_0: u32 = 0xbf8c_c07f;
 
 /// Words loaded by an SMEM `s_buffer_load_dword`, `_x2` or `_x4` (guide Tables
 /// 73 and 74: encoding in bits 26-31, opcode in bits 18-25).
-fn scalar_buffer_load_dwords(first: u32) -> Option<u8> {
+fn scalar_buffer_load_dwords(first: u32) -> Option<(u8, bool)> {
     match first >> 18 {
-        0x3d08 => Some(1),
-        0x3d09 => Some(2),
-        0x3d0a => Some(4),
+        0x3d00 => Some((1, false)),
+        0x3d01 => Some((2, false)),
+        0x3d02 => Some((4, false)),
+        0x3d08 => Some((1, true)),
+        0x3d09 => Some((2, true)),
+        0x3d0a => Some((4, true)),
         _ => None,
     }
 }
 
 /// Guide 7.1 and 7.5: SBASE names an SGPR pair and must be even, SDATA is
 /// aligned to the number of words, and the offset must be positive.
-fn scalar_buffer_load(first: u32, second: u32, dwords: u8) -> Result<Instruction, DecodeErrorKind> {
+fn scalar_buffer_load(
+    first: u32,
+    second: u32,
+    dwords: u8,
+    buffer_descriptor: bool,
+) -> Result<Instruction, DecodeErrorKind> {
     const NULL: u8 = 125;
-    let mnemonic = match dwords {
-        1 => "s_buffer_load_dword",
-        2 => "s_buffer_load_dwordx2",
-        _ => "s_buffer_load_dwordx4",
+    let mnemonic = match (dwords, buffer_descriptor) {
+        (1, true) => "s_buffer_load_dword",
+        (2, true) => "s_buffer_load_dwordx2",
+        (4, true) => "s_buffer_load_dwordx4",
+        (1, false) => "s_load_dword",
+        (2, false) => "s_load_dwordx2",
+        _ => "s_load_dwordx4",
     };
     // Bits 13-17 hold DLC, GLC and reserved bits; 21-24 of the second word are
     // reserved.
@@ -1693,10 +1707,15 @@ fn scalar_buffer_load(first: u32, second: u32, dwords: u8) -> Result<Instruction
     }
     let base = (first & 0x3f) as u8;
     let resource = base * 2;
-    if !base.is_multiple_of(2) || resource > 102 {
+    let resource_limit = if buffer_descriptor { 102 } else { 104 };
+    if (buffer_descriptor && !base.is_multiple_of(2)) || resource > resource_limit {
         return Err(unsupported(
             mnemonic,
-            "resource descriptor must be four aligned normal SGPRs",
+            if buffer_descriptor {
+                "resource descriptor must be four aligned normal SGPRs"
+            } else {
+                "resource address must be an aligned normal SGPR pair"
+            },
         ));
     }
     let dst = ((first >> 6) & 0x7f) as u8;
@@ -1723,13 +1742,23 @@ fn scalar_buffer_load(first: u32, second: u32, dwords: u8) -> Result<Instruction
             ));
         }
     };
-    Ok(Instruction::ScalarBufferLoad {
-        dst,
-        resource,
-        offset,
-        soffset,
-        dwords,
-    })
+    if buffer_descriptor {
+        Ok(Instruction::ScalarBufferLoad {
+            dst,
+            resource,
+            offset,
+            soffset,
+            dwords,
+        })
+    } else {
+        Ok(Instruction::ScalarMemoryLoad {
+            dst,
+            resource,
+            offset,
+            soffset,
+            dwords,
+        })
+    }
 }
 
 fn typed_buffer_operands(first: u32, second: u32) -> Result<(Instruction, u8), DecodeErrorKind> {

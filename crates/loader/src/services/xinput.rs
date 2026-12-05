@@ -11,6 +11,9 @@ use crate::import_table::ImportName;
 use crate::imports::{ImportRegistry, ServiceStatus};
 use crate::memory::GuestMemory;
 use std::sync::{Arc, Mutex};
+use xenora_gameinput::{
+    DeviceDescriptor, DeviceKind, GamepadState, InputState, KeyboardState, MouseState,
+};
 
 const ERROR_BAD_ARGUMENTS: u32 = 160;
 const ERROR_DEVICE_NOT_CONNECTED: u32 = 1167;
@@ -127,7 +130,186 @@ impl Slot {
     }
 }
 
+fn gameinput_buttons(xinput: u16) -> u32 {
+    let mut buttons = 0;
+    for (xinput_bit, gameinput_bit) in [
+        (12, 0),
+        (13, 1),
+        (14, 2),
+        (15, 3),
+        (8, 4),
+        (9, 5),
+        (4, 6),
+        (5, 7),
+        (6, 8),
+        (7, 9),
+        (0, 10),
+        (1, 11),
+        (2, 12),
+        (3, 13),
+    ] {
+        if xinput & (1 << xinput_bit) != 0 {
+            buttons |= 1 << gameinput_bit;
+        }
+    }
+    buttons
+}
+
+fn gameinput_state(state: XInputControllerState) -> GamepadState {
+    GamepadState {
+        buttons: gameinput_buttons(state.buttons),
+        left_trigger: u16::from(state.left_trigger) * 257,
+        right_trigger: u16::from(state.right_trigger) * 257,
+        left_thumb_x: state.left_x,
+        left_thumb_y: state.left_y,
+        right_thumb_x: state.right_x,
+        right_thumb_y: state.right_y,
+    }
+}
+
 impl ServicesState {
+    /// Access the deterministic host GameInput model for synthetic tests and
+    /// host adapters. It performs no physical HID interception itself.
+    pub fn gameinput_host(&self) -> &xenora_gameinput::GameInputHost {
+        &self.gameinput
+    }
+
+    fn mirror_xinput_gameinput(&self, index: u32, state: Option<XInputControllerState>) {
+        let mut mirrors = self
+            .gameinput_xinput
+            .lock()
+            .expect("GameInput XInput mirrors");
+        let slot = &mut mirrors[index as usize];
+        match state {
+            Some(state) => {
+                if slot.is_none() {
+                    let descriptor = DeviceDescriptor::new(
+                        DeviceKind::Gamepad,
+                        0x045e,
+                        0x0b12,
+                        format!("XInput controller {}", index + 1),
+                    );
+                    *slot = self.gameinput.connect_device(descriptor).ok();
+                }
+                if let Some(device) = *slot {
+                    let timestamp = self.clock.performance_count() / 10;
+                    let timestamp = timestamp.max(1);
+                    // Duplicate neutral publications are valid timestamped snapshots;
+                    // the host model itself enforces monotonicity per device.
+                    let _ = self.gameinput.publish_reading(
+                        device,
+                        timestamp,
+                        InputState::Gamepad(gameinput_state(state)),
+                    );
+                }
+            }
+            None => {
+                if let Some(device) = slot.take() {
+                    let _ = self.gameinput.disconnect_device(device);
+                }
+            }
+        }
+    }
+
+    /// Publish one host keyboard bitmap as a deterministic GameInput keyboard
+    /// reading. Repeated identical snapshots do not create duplicate history.
+    pub fn publish_gameinput_keyboard_state(&self, keys: [u64; 4], timestamp_us: u64) -> bool {
+        let timestamp_us = timestamp_us.max(1);
+        let mut virtual_devices = self
+            .gameinput_virtual
+            .lock()
+            .expect("GameInput virtual devices");
+        if virtual_devices.keyboard_device.is_none() {
+            virtual_devices.keyboard_device = self
+                .gameinput
+                .connect_device(DeviceDescriptor::new(
+                    DeviceKind::Keyboard,
+                    0,
+                    0,
+                    "Host keyboard",
+                ))
+                .ok();
+        }
+        let Some(device) = virtual_devices.keyboard_device else {
+            return false;
+        };
+        let state = KeyboardState { keys };
+        if virtual_devices.keyboard == state {
+            return true;
+        }
+        virtual_devices.keyboard = state;
+        self.gameinput
+            .publish_reading(device, timestamp_us, InputState::Keyboard(state))
+            .is_ok()
+    }
+
+    /// Publish one host mouse snapshot as a deterministic GameInput mouse
+    /// reading. Repeated identical snapshots do not create duplicate history.
+    pub fn publish_gameinput_mouse_state(
+        &self,
+        x: i32,
+        y: i32,
+        wheel: i32,
+        buttons: u8,
+        timestamp_us: u64,
+    ) -> bool {
+        let timestamp_us = timestamp_us.max(1);
+        let mut virtual_devices = self
+            .gameinput_virtual
+            .lock()
+            .expect("GameInput virtual devices");
+        if virtual_devices.mouse_device.is_none() {
+            virtual_devices.mouse_device = self
+                .gameinput
+                .connect_device(DeviceDescriptor::new(DeviceKind::Mouse, 0, 0, "Host mouse"))
+                .ok();
+        }
+        let Some(device) = virtual_devices.mouse_device else {
+            return false;
+        };
+        let state = MouseState {
+            x,
+            y,
+            wheel,
+            buttons,
+        };
+        if virtual_devices.mouse == state {
+            return true;
+        }
+        virtual_devices.mouse = state;
+        self.gameinput
+            .publish_reading(device, timestamp_us, InputState::Mouse(state))
+            .is_ok()
+    }
+
+    /// Apply bounded low/high frequency rumble evidence through the mirrored
+    /// XInput slot for one GameInput device. Unknown or unmirrorable devices
+    /// are ignored because GameInput output capability is host-dependent.
+    pub(crate) fn set_gameinput_rumble(
+        &self,
+        device: xenora_gameinput::DeviceId,
+        low_frequency: f32,
+        high_frequency: f32,
+    ) {
+        let mirrors = self
+            .gameinput_xinput
+            .lock()
+            .expect("GameInput XInput mirrors");
+        let Some((index, _)) = mirrors
+            .iter()
+            .enumerate()
+            .find(|(_, mirrored)| **mirrored == Some(device))
+        else {
+            return;
+        };
+        let motor = |value: f32| (value.clamp(0.0, 1.0) * 65535.0) as u16;
+        let mut slots = self.xinput.lock().unwrap();
+        let slot = &mut slots[index];
+        slot.left_motor = motor(low_frequency);
+        slot.right_motor = motor(high_frequency);
+        slot.vibration_sequence = slot.vibration_sequence.wrapping_add(1);
+    }
+
     /// Read the latest vibration command accepted for a slot. The sequence
     /// increments for every accepted command, including repeated motor values.
     pub fn xinput_vibration(&self, index: u32) -> Option<(u32, u16, u16, bool)> {
@@ -179,7 +361,17 @@ impl ServicesState {
         if index >= XUSER_MAX_COUNT {
             return false;
         }
-        self.xinput.lock().unwrap()[index as usize].set(state, vibration_supported, battery);
+        let changed = {
+            let mut slots = self.xinput.lock().unwrap();
+            let slot = &mut slots[index as usize];
+            let changed =
+                slot.connected != state.is_some() || state.is_some_and(|next| slot.state != next);
+            slot.set(state, vibration_supported, battery);
+            changed
+        };
+        if changed {
+            self.mirror_xinput_gameinput(index, state);
+        }
         true
     }
 }

@@ -11,10 +11,14 @@ use std::collections::VecDeque;
 use crate::consts::{
     XAUDIO2_MAX_AUDIO_CHANNELS, XAUDIO2_MAX_FREQ_RATIO, XAUDIO2_MAX_SAMPLE_RATE,
     XAUDIO2_MIN_FREQ_RATIO, XAUDIO2_MIN_SAMPLE_RATE, XAUDIO2_QUANTUM_DENOMINATOR,
+    XAUDIO2_VOICE_USEFILTER,
 };
+use crate::effects::EffectDescriptor;
+use crate::filter::Filter;
 use crate::format::WaveFormat;
 use crate::hresult::Error;
 use crate::operations::Operation;
+use crate::routing::SendDescriptor;
 use crate::runtime::Runtime;
 use crate::voice::{MasteringState, SourceState, SubmixState, Voice, VoiceId, VoiceKind};
 use crate::{MAX_ENGINES, MAX_SOURCE_VOICES};
@@ -46,6 +50,10 @@ impl EngineId {
     }
 }
 
+fn voice_filter(flags: u32) -> Option<Filter> {
+    (flags & XAUDIO2_VOICE_USEFILTER != 0).then(Filter::default)
+}
+
 /// The state of one engine.
 pub(crate) struct Engine {
     /// The audio processor the guest asked for.
@@ -63,6 +71,8 @@ pub(crate) struct Engine {
     /// Committed commands waiting for the next processing pass.
     pub next_pass: Vec<Operation>,
     pub processing_pass: bool,
+    /// Counts processing passes, so that meters can add up their segments.
+    pub pass_serial: u64,
     /// Device-rate timeline retained across render spans.
     pub rendered_frames: u64,
 }
@@ -89,6 +99,7 @@ impl Runtime {
             pending: Vec::new(),
             next_pass: Vec::new(),
             processing_pass: false,
+            pass_serial: 0,
             rendered_frames: 0,
         };
         let (slot, generation) = self.engines.insert(engine);
@@ -108,11 +119,10 @@ impl Runtime {
                 state.mastering,
             )
         };
-        for source in sources.into_iter().chain(submixes) {
-            self.voices.remove(source.slot());
-        }
-        if let Some(mastering) = mastering {
-            self.voices.remove(mastering.slot());
+        for voice in sources.into_iter().chain(submixes).chain(mastering) {
+            if let Some(state) = self.voices.remove(voice.slot()) {
+                self.retire_chain(state.effects);
+            }
         }
         self.engines.remove(engine.slot);
         Ok(())
@@ -215,9 +225,9 @@ impl Runtime {
         {
             return Err(Error::InvalidCall("the engine has no mastering voice"));
         }
-        if flags != 0 {
+        if flags & !XAUDIO2_VOICE_USEFILTER != 0 {
             return Err(Error::NotImplemented(
-                "source voice flags are not implemented",
+                "source voice flags other than XAUDIO2_VOICE_USEFILTER are not implemented",
             ));
         }
         if callback != 0 || send_list != 0 || effect_chain != 0 {
@@ -237,6 +247,7 @@ impl Runtime {
             return Err(Error::OutOfMemory("the source voice limit is reached"));
         }
         let state = SourceState {
+            tails: false,
             format: *format,
             max_frequency_ratio,
             frequency_ratio: 1.0f32.min(max_frequency_ratio),
@@ -251,11 +262,9 @@ impl Runtime {
             previous_frame: None,
             queue: VecDeque::new(),
         };
-        let (slot, generation) = self.voices.insert(Voice::new(
-            VoiceKind::Source(state),
-            engine,
-            u32::from(format.channels),
-        ));
+        let mut voice = Voice::new(VoiceKind::Source(state), engine, u32::from(format.channels));
+        voice.filter = voice_filter(flags);
+        let (slot, generation) = self.voices.insert(voice);
         let handle = VoiceId::new(slot, generation);
         engine_state.sources.push(handle);
         self.set_output_voices(handle, None)?;
@@ -271,8 +280,10 @@ impl Runtime {
         flags: u32,
         stage: u32,
     ) -> Result<VoiceId, Error> {
-        if flags != 0 {
-            return Err(Error::NotImplemented("submix flags are not implemented"));
+        if flags & !XAUDIO2_VOICE_USEFILTER != 0 {
+            return Err(Error::NotImplemented(
+                "submix flags other than XAUDIO2_VOICE_USEFILTER are not implemented",
+            ));
         }
         if channels == 0
             || channels > XAUDIO2_MAX_AUDIO_CHANNELS
@@ -299,9 +310,9 @@ impl Runtime {
             sample_rate,
             stage,
         };
-        let (slot, generation) =
-            self.voices
-                .insert(Voice::new(VoiceKind::Submix(submix), engine, channels));
+        let mut voice = Voice::new(VoiceKind::Submix(submix), engine, channels);
+        voice.filter = voice_filter(flags);
+        let (slot, generation) = self.voices.insert(voice);
         let handle = VoiceId::new(slot, generation);
         state.submixes.push(handle);
         self.set_output_voices(handle, None)?;
@@ -331,7 +342,7 @@ impl Runtime {
                 "a live voice still sends to this destination",
             ));
         }
-        self.voices.remove(voice.slot());
+        let removed = self.voices.remove(voice.slot()).expect("live voice");
         engine_state
             .pending
             .retain(|(_, operation)| !operation.references(voice));
@@ -344,7 +355,133 @@ impl Runtime {
             engine_state.sources.retain(|source| *source != voice);
             engine_state.submixes.retain(|submix| *submix != voice);
         }
+        self.retire_chain(removed.effects);
         Ok(())
+    }
+
+    /// Creates a source voice with a send list and an effect chain. The chain
+    /// fixes the channel count the voice produces. Nothing is created when any
+    /// argument is refused.
+    pub fn create_source_voice_with(
+        &mut self,
+        engine: EngineId,
+        format: &WaveFormat,
+        flags: u32,
+        max_frequency_ratio: f32,
+        sends: Option<&[SendDescriptor]>,
+        effects: Option<&[EffectDescriptor]>,
+    ) -> Result<VoiceId, Error> {
+        let voice =
+            self.create_source_voice(engine, format, flags, max_frequency_ratio, 0, 0, 0)?;
+        self.configure_or_destroy(voice, sends, effects)
+    }
+
+    /// Creates a submix voice with a send list and an effect chain.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_submix_voice_with(
+        &mut self,
+        engine: EngineId,
+        channels: u32,
+        sample_rate: u32,
+        flags: u32,
+        stage: u32,
+        sends: Option<&[SendDescriptor]>,
+        effects: Option<&[EffectDescriptor]>,
+    ) -> Result<VoiceId, Error> {
+        let voice = self.create_submix_voice(engine, channels, sample_rate, flags, stage)?;
+        self.configure_or_destroy(voice, sends, effects)
+    }
+
+    /// Creates a mastering voice with an effect chain, which must produce the
+    /// channel count of the voice.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_mastering_voice_with(
+        &mut self,
+        engine: EngineId,
+        channels: u32,
+        sample_rate: u32,
+        flags: u32,
+        device_id: u64,
+        stream_category: u32,
+        effects: Option<&[EffectDescriptor]>,
+    ) -> Result<VoiceId, Error> {
+        let voice = self.create_mastering_voice(
+            engine,
+            channels,
+            sample_rate,
+            flags,
+            device_id,
+            0,
+            stream_category,
+        )?;
+        if let Some(effects) = effects {
+            let (channels, rate) = self.voice_format(voice)?;
+            let installed = self
+                .validate_chain(Some(voice), effects, channels, rate)
+                .and_then(|produced| {
+                    if produced != channels {
+                        return Err(Error::InvalidArg(
+                            "a mastering chain must keep the channel count",
+                        ));
+                    }
+                    self.install_chain(voice, effects)
+                });
+            if let Err(error) = installed {
+                self.destroy_voice(voice)?;
+                return Err(error);
+            }
+        }
+        Ok(voice)
+    }
+
+    fn configure_or_destroy(
+        &mut self,
+        voice: VoiceId,
+        sends: Option<&[SendDescriptor]>,
+        effects: Option<&[EffectDescriptor]>,
+    ) -> Result<VoiceId, Error> {
+        if let Err(error) = self.configure_new_voice(voice, sends, effects) {
+            self.destroy_voice(voice)?;
+            return Err(error);
+        }
+        Ok(voice)
+    }
+
+    fn configure_new_voice(
+        &mut self,
+        voice: VoiceId,
+        sends: Option<&[SendDescriptor]>,
+        effects: Option<&[EffectDescriptor]>,
+    ) -> Result<(), Error> {
+        // The sends decide the processing rate of a source voice.
+        self.set_output_sends(voice, sends)?;
+        let Some(effects) = effects else {
+            return Ok(());
+        };
+        let input = self.voice_format(voice)?.0;
+        let rate = self.processing_rate(voice)?;
+        let output = self.validate_chain(Some(voice), effects, input, rate)?;
+        let state = self.voice_mut(voice)?;
+        state.output_channels = output;
+        state.channel_volumes = vec![1.0; output as usize];
+        state.requested_channel_volumes = vec![1.0; output as usize];
+        self.install_chain(voice, effects)?;
+        // The default matrices depend on the produced channel count.
+        self.set_output_sends(voice, sends)
+    }
+
+    /// The creation flags of a voice that the model keeps.
+    pub fn voice_flags(&self, voice: VoiceId) -> Result<u32, Error> {
+        Ok(self
+            .voice(voice)?
+            .filter
+            .as_ref()
+            .map_or(0, |_| XAUDIO2_VOICE_USEFILTER))
+    }
+
+    /// The channel count a voice produces after its effect chain.
+    pub fn voice_output_channels(&self, voice: VoiceId) -> Result<u32, Error> {
+        Ok(self.voice(voice)?.output_channels)
     }
 
     /// The engine a voice belongs to.

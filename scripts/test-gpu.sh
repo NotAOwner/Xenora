@@ -36,6 +36,8 @@ timeout 30s cargo test --locked -p xenora-metal --test sampler_address_modes -- 
 cargo test --locked -p xenora --lib --no-run
 timeout 30s cargo test --locked -p xenora --lib hosted_sampler -- \
     --ignored --nocapture --test-threads=1
+timeout 30s cargo test --locked -p xenora --lib production_translated_adapter -- \
+    --ignored --nocapture --test-threads=1
 
 # Packed and aligned block-compressed uploads must return the expected Metal pixels.
 cargo test --locked -p xenora-metal --features gpu-tests --test packed_bc_upload --no-run
@@ -45,6 +47,11 @@ timeout 30s cargo test --locked -p xenora-metal --features gpu-tests --test pack
 # Placement heap buffers/textures, MTLResidencySet residency, and cleanup (#2035).
 cargo test --locked -p xenora-metal --features gpu-tests --test heap_resources --no-run
 timeout 30s cargo test --locked -p xenora-metal --features gpu-tests --test heap_resources -- \
+    --nocapture --test-threads=1
+
+# Metal ray tracing builds and traces against an independent CPU reference (#2868).
+cargo test --locked -p xenora-metal --features gpu-tests --test raytracing --no-run
+timeout 120s cargo test --locked -p xenora-metal --features gpu-tests --test raytracing -- \
     --nocapture --test-threads=1
 
 cargo test --locked -p xenora-loader --features gpu-tests --test dbt_render --no-run
@@ -134,7 +141,7 @@ timeout 30s cargo test --locked -p xenora-loader --features gpu-tests --test gra
 # Native fences, compiled guest frames, submission lifetimes and threaded draws.
 for target in graphics_fences guest_graphics_fences guest_graphics_path \
     guest_textured_path hosted_graphics_path shared_resource_lifecycle \
-    threaded_guest_application; do
+    threaded_guest_application translated_guest_path; do
     cargo test --locked -p xenora-loader --features gpu-tests --test "$target" --no-run
     timeout 30s cargo test --locked -p xenora-loader --features gpu-tests --test "$target" -- \
         --nocapture --test-threads=1

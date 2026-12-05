@@ -13,12 +13,15 @@ use xenora_loader::graphics::{
     D3D12_TEXTURE_ADDRESS_MODE_BORDER, D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
     D3D12_TEXTURE_ADDRESS_MODE_MIRROR, D3D12_TEXTURE_ADDRESS_MODE_MIRROR_ONCE,
     D3D12_TEXTURE_ADDRESS_MODE_WRAP, FenceOperation, GraphicsBackendId, GraphicsError, NativeFence,
-    SamplerDesc as GuestSamplerDesc, TextureFormat, TexturedDraw,
+    SamplerDesc as GuestSamplerDesc, TextureFormat, TexturedDraw, TranslatedDraw,
 };
-use xenora_metal::NativeCompute;
 use xenora_metal::frame::MetalFrameBackend;
 use xenora_metal::sampler::MetalSampler;
 use xenora_metal::texture_pipeline::{MetalRgba8Texture, Rgba8MipLevel, Rgba8TextureDesc};
+use xenora_metal::{
+    DepthCompare, IndexBuffer, NativeCompute, TranslatedConstantBuffer, TranslatedDepth,
+    TranslatedIndexedScene,
+};
 use xenora_shader::{Architecture, PIXEL_ENTRY_POINT, VERTEX_ENTRY_POINT, compile_graphics};
 use xenora_texture::{AddressMode, Bc1Upload, Bc1UploadDesc, BorderColor, SamplerDesc};
 
@@ -139,6 +142,8 @@ fn install_metal_backend(
             render_sampled(&sampled_gpu, &sampled_msl, draw).map(|pixels| (pixels, None))
         })
     });
+    let translated_gpu = Arc::clone(&gpu);
+    graphics.set_metal_translated_backend(move |draw| render_translated(&translated_gpu, draw));
     Ok(())
 }
 
@@ -230,6 +235,74 @@ fn render_sampled(
             .map_err(backend_error)
         }
     }
+}
+
+/// Submit one complete translated indexed draw through the production Metal device.
+fn render_translated(
+    gpu: &NativeCompute,
+    draw: &TranslatedDraw<'_>,
+) -> Result<xenora_loader::graphics::TranslatedDrawOutput, GraphicsError> {
+    let texture = draw
+        .texture
+        .map(|view| {
+            let desc = Rgba8TextureDesc::new(view.width as usize, view.height as usize, 1)
+                .map_err(backend_error)?;
+            let level =
+                Rgba8MipLevel::new_packed(0, view.width as usize, view.height as usize, view.bytes);
+            MetalRgba8Texture::upload(gpu.device(), desc, &[level]).map_err(backend_error)
+        })
+        .transpose()?;
+    let sampler =
+        MetalSampler::new(gpu.device(), SamplerDesc::nearest_clamp()).map_err(backend_error)?;
+    let texture_binding = texture.as_ref().map(|texture| (texture, &sampler));
+    let constants = draw.constant_buffer.map(|bytes| {
+        [
+            TranslatedConstantBuffer { slot: 0, bytes },
+            TranslatedConstantBuffer { slot: 0, bytes },
+        ]
+    });
+    let (vertex_constants, fragment_constants) = if let Some(constants) = &constants {
+        (&constants[..1], &constants[1..])
+    } else {
+        (&[][..], &[][..])
+    };
+    let indices = match (draw.indices16, draw.indices32) {
+        (Some(indices), None) => IndexBuffer::U16(indices),
+        (None, Some(indices)) => IndexBuffer::U32(indices),
+        _ => {
+            return Err(GraphicsError::InvalidDescriptor);
+        }
+    };
+    let output = gpu
+        .render_translated_indexed(&TranslatedIndexedScene {
+            source: draw.msl,
+            entries: [VERTEX_ENTRY_POINT, PIXEL_ENTRY_POINT],
+            extent: draw.extent,
+            clear_color: draw.clear_color,
+            positions: draw.positions,
+            attributes: draw.attributes,
+            indices,
+            start_index: draw.start_index,
+            index_count: draw.index_count,
+            base_vertex: draw.base_vertex,
+            texture: texture_binding,
+            vertex_constants,
+            fragment_constants,
+            depth: draw.depth.map(|(clear, test, write)| TranslatedDepth {
+                clear,
+                compare: if test {
+                    DepthCompare::Less
+                } else {
+                    DepthCompare::Always
+                },
+                write,
+            }),
+        })
+        .map_err(backend_error)?;
+    Ok(xenora_loader::graphics::TranslatedDrawOutput {
+        color: output.color,
+        depth: output.depth,
+    })
 }
 
 fn backend_error(error: impl std::fmt::Display) -> GraphicsError {
@@ -391,6 +464,91 @@ mod sampler_tests {
                 );
             }
         }
+    }
+
+    /// Exercise the production loader-to-Metal translated indexed adapter,
+    /// including texture upload, both constant-buffer stage bindings, the
+    /// index type conversion and depth-state mapping. The geometric oracle is
+    /// independent: the oversized transformed triangle covers the whole 16×16
+    /// target at depth 0.5 and samples the white texel everywhere.
+    #[test]
+    #[ignore = "requires native Metal on Apple Silicon"]
+    fn production_translated_adapter_matches_reference_and_analytic_output() {
+        let gpu = NativeCompute::new().expect("native Metal device");
+        let positions = vec![
+            [-2.0, -2.0, 0.5, 1.0],
+            [6.0, -2.0, 0.5, 1.0],
+            [-2.0, 6.0, 0.5, 1.0],
+        ];
+        let attributes = vec![[0.75, 0.75, 0.0, 1.0]; 3];
+        let indices = [0_u16, 1, 2];
+        let texture = [255_u8, 255, 255, 255].repeat(4);
+        let mut constants = vec![0_u8; 256];
+        for (index, value) in [
+            0.5_f32, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ]
+        .iter()
+        .enumerate()
+        {
+            constants[index * 4..index * 4 + 4].copy_from_slice(&(*value).to_le_bytes());
+        }
+        let draw = TranslatedDraw {
+            msl: &compile_graphics(
+                Architecture::Gfx1030,
+                include_bytes!("../../../fixtures/rdna2/x9-mvp-vs.bin"),
+                include_bytes!("../../../fixtures/rdna2/x9-sample-ps.bin"),
+            )
+            .expect("translated fixture")
+            .msl,
+            extent: [16, 16],
+            clear_color: [0, 0, 0, 255],
+            positions: &positions,
+            attributes: &attributes,
+            indices16: Some(&indices),
+            indices32: None,
+            start_index: 0,
+            index_count: 3,
+            base_vertex: 0,
+            texture: Some(TextureView {
+                format: TextureFormat::Rgba8Unorm,
+                width: 2,
+                height: 2,
+                bytes: &texture,
+            }),
+            constant_buffer: Some(&constants),
+            depth: Some((1.0, true, true)),
+        };
+        let actual = render_translated(&gpu, &draw).expect("production Metal adapter");
+
+        let reference =
+            xenora_ref::graphics::render_translated(&xenora_ref::graphics::RefTranslatedScene {
+                vertex_shader: include_bytes!("../../../fixtures/rdna2/x9-mvp-vs.bin"),
+                pixel_shader: include_bytes!("../../../fixtures/rdna2/x9-sample-ps.bin"),
+                extent: [16, 16],
+                clear_color: [0, 0, 0, 255],
+                positions: &positions,
+                attributes: &attributes,
+                indices: xenora_ref::indexed::RefIndices::U16(&indices),
+                start_index: 0,
+                index_count: 3,
+                base_vertex: 0,
+                texture: Some((&texture, 2, 2)),
+                constant_buffers: &[xenora_ref::graphics::RefConstantBuffer {
+                    slot: 0,
+                    bytes: &constants,
+                }],
+                depth: Some(xenora_ref::graphics::RefTranslatedDepth {
+                    clear: 1.0,
+                    compare: xenora_ref::depth::CompareFunction::Less,
+                    write: true,
+                }),
+            })
+            .expect("software reference");
+        let reference_color = reference.color.into_iter().flatten().collect::<Vec<_>>();
+        assert_eq!(actual.color, reference_color);
+        assert_eq!(actual.depth, reference.depth);
+        assert_eq!(actual.color, [255, 255, 255, 255].repeat(16 * 16));
+        assert_eq!(actual.depth, Some(vec![0.5; 16 * 16]));
     }
 
     /// BORDER (#2085): coordinate -0.375 is texel index -2, outside the

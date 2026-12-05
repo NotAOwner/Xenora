@@ -1,16 +1,19 @@
 # Guest frame pipeline
 
-The [guest graphics command path](guest-graphics.md) draws fixed triangles into
-a 64 by 64 target. The frame pipeline is a second, richer path in the same
-`xenora_graphics.dll`: a guest creates upload, default and readback buffers,
-render-target textures, constant buffer and render target views, pipeline states
-and command lists, then renders and reads the result back.
+The legacy portion of the [guest graphics command path](guest-graphics.md)
+draws fixed triangles into small targets; that command path now also has the
+bounded translated-RDNA2 pipeline documented there. The frame pipeline is a
+second, richer path in the same `xenora_graphics.dll`: a guest creates upload,
+default and readback buffers, render-target textures, constant buffer and
+render target views, pipeline states and command lists, then renders and reads
+the result back.
 
 It is a **synthetic** interface. Its names, heap types, resource states and
 structures follow Direct3D 12, but the ABI is Xenora's own and the shaders are
 fixed programs authored for Xenora. It runs no console shader and establishes
-nothing about Xbox hardware. The translated gfx1030 graphics stages do not read
-constant buffers yet, so guest-supplied shader code cannot use this path.
+nothing about Xbox hardware. Although the separate translated command path can
+bind one root constant buffer, this frame pipeline does not consume translated
+RDNA2 shaders or their constant-buffer ABI.
 
 Devices, command queues and fences are the objects of the command path: a guest
 creates them with the existing `XenoraCreateDevice`, `XenoraCreateCommandQueue`

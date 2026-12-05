@@ -35,7 +35,8 @@ pub const MAX_SESSION_NAME_BYTES: usize = 60;
 const SESSIONS_DIRECTORY: &str = "sessions";
 const MAX_NAME_DEPTH: usize = 32;
 const SNAPSHOT_MAGIC: &[u8; 8] = b"XNSAVE01";
-const SNAPSHOT_VERSION: u32 = 1;
+const SNAPSHOT_VERSION_V1: u32 = 1;
+const SNAPSHOT_VERSION: u32 = 2;
 const SNAPSHOT_HEADER_BYTES: usize = 36;
 const SNAPSHOT_FILE: &str = "container.xnsv";
 
@@ -136,6 +137,13 @@ fn valid_session_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
+fn valid_display_name(name: &str) -> bool {
+    // Public documentation does not define a display-name grammar. The host
+    // snapshot conservatively stores bounded UTF-8 without control characters;
+    // the container's stable machine name remains the authoritative key.
+    name.len() <= MAX_CONTAINER_NAME_BYTES && !name.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlobInfo {
     pub name: String,
@@ -163,6 +171,7 @@ pub struct Quota {
 #[derive(Clone, Debug, Default)]
 struct Snapshot {
     generation: u64,
+    display_name: String,
     blobs: BTreeMap<String, Vec<u8>>,
 }
 
@@ -212,12 +221,18 @@ fn serialize_snapshot(snapshot: &Snapshot) -> Result<Vec<u8>> {
     if data_bytes > MAX_CONTAINER_BYTES {
         return Err(SaveError::ContainerTooLarge);
     }
-    let entry_bytes = snapshot.blobs.iter().try_fold(0u64, |total, (name, data)| {
-        total
-            .checked_add(6)
-            .and_then(|value| value.checked_add(name.len() as u64))
-            .and_then(|value| value.checked_add(data.len() as u64))
-    });
+    if !valid_display_name(&snapshot.display_name) {
+        return Err(SaveError::InvalidContainerName);
+    }
+    let entry_bytes = snapshot.blobs.iter().try_fold(
+        2u64.saturating_add(snapshot.display_name.len() as u64),
+        |total, (name, data)| {
+            total
+                .checked_add(6)
+                .and_then(|value| value.checked_add(name.len() as u64))
+                .and_then(|value| value.checked_add(data.len() as u64))
+        },
+    );
     let entry_bytes = entry_bytes.ok_or(SaveError::ContainerTooLarge)?;
     let total_bytes = entry_bytes
         .checked_add(SNAPSHOT_HEADER_BYTES as u64)
@@ -226,6 +241,8 @@ fn serialize_snapshot(snapshot: &Snapshot) -> Result<Vec<u8>> {
         return Err(SaveError::ContainerTooLarge);
     }
     let mut entries = Vec::with_capacity(entry_bytes as usize);
+    entries.extend_from_slice(&(snapshot.display_name.len() as u16).to_le_bytes());
+    entries.extend_from_slice(snapshot.display_name.as_bytes());
     for (name, data) in &snapshot.blobs {
         entries.extend_from_slice(&(name.len() as u16).to_le_bytes());
         entries.extend_from_slice(&(data.len() as u32).to_le_bytes());
@@ -259,9 +276,11 @@ fn parse_snapshot(name: &str, bytes: &[u8]) -> Result<Snapshot> {
     if bytes.len() > MAX_CONTAINER_BYTES as usize || bytes.len() < SNAPSHOT_HEADER_BYTES {
         return Err(corrupt());
     }
-    if bytes[..8] != SNAPSHOT_MAGIC[..]
-        || u32::from_le_bytes(bytes[8..12].try_into().unwrap()) != SNAPSHOT_VERSION
-    {
+    if bytes[..8] != SNAPSHOT_MAGIC[..] {
+        return Err(corrupt());
+    }
+    let version = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
+    if version != SNAPSHOT_VERSION && version != SNAPSHOT_VERSION_V1 {
         return Err(corrupt());
     }
     let generation = u64::from_le_bytes(bytes[12..20].try_into().unwrap());
@@ -275,6 +294,21 @@ fn parse_snapshot(name: &str, bytes: &[u8]) -> Result<Snapshot> {
         return Err(corrupt());
     }
     let mut entries = &bytes[SNAPSHOT_HEADER_BYTES..];
+    let display_name = if version == SNAPSHOT_VERSION {
+        let display_len = take(&mut entries, 2)
+            .map(|x| u16::from_le_bytes(x.try_into().unwrap()) as usize)
+            .ok_or_else(corrupt)?;
+        let display_bytes = take(&mut entries, display_len).ok_or_else(corrupt)?;
+        let display = std::str::from_utf8(display_bytes)
+            .map_err(|_| corrupt())?
+            .to_owned();
+        if !valid_display_name(&display) {
+            return Err(corrupt());
+        }
+        display
+    } else {
+        name.to_owned()
+    };
     let mut blobs = BTreeMap::new();
     for _ in 0..blob_count {
         let name_len = take(&mut entries, 2)
@@ -299,7 +333,11 @@ fn parse_snapshot(name: &str, bytes: &[u8]) -> Result<Snapshot> {
     if !entries.is_empty() {
         return Err(corrupt());
     }
-    Ok(Snapshot { generation, blobs })
+    Ok(Snapshot {
+        generation,
+        display_name,
+        blobs,
+    })
 }
 
 fn containers_root(root: &Path) -> PathBuf {
@@ -520,7 +558,7 @@ fn scan_containers(root: &Path) -> Result<Vec<(String, Snapshot, SystemTime)>> {
 fn container_info(name: &str, snapshot: &Snapshot, modified: SystemTime) -> ContainerInfo {
     ContainerInfo {
         name: name.to_owned(),
-        display_name: name.to_owned(),
+        display_name: snapshot.display_name.clone(),
         blob_count: snapshot.blobs.len() as u32,
         total_size: snapshot.data_bytes(),
         last_modified: modified,
@@ -823,6 +861,22 @@ impl SaveContainer {
             container: self.clone_binding()?,
             actions: BTreeMap::new(),
             written_bytes: 0,
+            display_name: None,
+        })
+    }
+
+    /// Create an update which also atomically replaces the container display
+    /// name. The stable container name remains the identity and storage key.
+    pub fn create_update_with_display_name(&self, display_name: &str) -> Result<SaveUpdate> {
+        self.check_active()?;
+        if !valid_display_name(display_name) {
+            return Err(SaveError::InvalidContainerName);
+        }
+        Ok(SaveUpdate {
+            container: self.clone_binding()?,
+            actions: BTreeMap::new(),
+            written_bytes: 0,
+            display_name: Some(display_name.to_owned()),
         })
     }
 
@@ -859,6 +913,7 @@ pub struct SaveUpdate {
     container: SaveContainer,
     actions: BTreeMap<String, BlobAction>,
     written_bytes: usize,
+    display_name: Option<String>,
 }
 
 impl SaveUpdate {
@@ -910,7 +965,13 @@ impl SaveUpdate {
         let provider = &self.container.provider;
         let _guard = provider.commit_guard()?;
         let existing = load_snapshot(&provider.root, &self.container.name)?;
+        let has_existing = existing.is_some();
         let mut snapshot = existing.map(|(snapshot, _)| snapshot).unwrap_or_default();
+        if let Some(display_name) = &self.display_name {
+            snapshot.display_name = display_name.clone();
+        } else if !has_existing {
+            snapshot.display_name = self.container.name.clone();
+        }
         snapshot.generation = snapshot.generation.saturating_add(1);
         let old_container_bytes = snapshot.data_bytes();
         for (name, action) in &self.actions {

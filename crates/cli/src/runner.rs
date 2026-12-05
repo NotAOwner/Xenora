@@ -19,9 +19,10 @@ use xenora::worker_endpoint::validate_endpoint;
 use xenora_loader::module_graph::{MAX_PACKAGE_MODULES, ModuleGraphError, PackageModule};
 use xenora_loader::module_store::{MAX_PROVISIONED_MODULES, MAX_PROVISIONED_TOTAL_BYTES};
 use xenora_loader::scheduler::DEFAULT_QUANTUM;
+use xenora_loader::services::gaming_runtime::register_synthetic_lifecycle;
 use xenora_loader::startup::{
-    StartupEvent, StartupLayout, run_synthetic_startup_scheduled_with_budget,
-    run_synthetic_startup_with_observer,
+    StartupEvent, StartupLayout, run_synthetic_startup_scheduled_parallel_with_budget,
+    run_synthetic_startup_scheduled_with_budget, run_synthetic_startup_with_observer,
 };
 use xenora_loader::{
     ExitReason, ImportRegistry, InitializationOutcome, PackageStartupError, ParsedPe,
@@ -58,7 +59,7 @@ const DEADLINE_GRACE: Duration = Duration::from_secs(2);
 /// the guest.
 const DEADLINE_CODE: u8 = 124;
 const FAILURE_CODE: u8 = 125;
-const USAGE: &str = "usage: xenora run --pe <executable> --experimental [--package <module>]... [--module <name>=<path>]... [--system-fixture <name>=<path>]... [--runtime-image <name>=<path>]... [--env <name>=<value>]... [--trace] [--startup-report] [--max-steps <n>] [--wall-seconds <1..=3600>] [--sha256 <64 hex digits>] [--max-executable-bytes <n>] [--max-mapped-image-bytes <n>] [--graphics-backend <reference|metal>] [--export-guest-file <guest-path> <host-path>] [-- <program argument>...]
+const USAGE: &str = "usage: xenora run --pe <executable> --experimental [--package <module>]... [--module <name>=<path>]... [--system-fixture <name>=<path>]... [--runtime-image <name>=<path>]... [--env <name>=<value>]... [--trace] [--startup-report] [--max-steps <n>] [--parallel-workers <1..=64>] [--wall-seconds <1..=3600>] [--sha256 <64 hex digits>] [--max-executable-bytes <n>] [--max-mapped-image-bytes <n>] [--graphics-backend <reference|metal>] [--save-root <directory>] [--export-guest-file <guest-path> <host-path>] [-- <program argument>...]
        --package names another explicit image to load beside the entry executable; it may be repeated and is never searched for on the host
        --module admits a bounded logical name for a regular-file image held in the closed-world provisioned store; it is not loaded until a later runtime-load step
        --system-fixture admits an independently authored snapshot in the synthetic system location
@@ -66,6 +67,7 @@ const USAGE: &str = "usage: xenora run --pe <executable> --experimental [--packa
        --env supplies one variable to the isolated guest environment and may be repeated
        companion snapshots and provisioned module snapshots each have a 256 MiB aggregate limit, in addition to the per-image limit
        --graphics-backend selects hosted graphics; reference is the default, and metal enables flat draws and native fences
+       --save-root selects the host directory below which local XGameSave data persists; without it saves use this process's temporary namespace
        a hosted export copies up to 16 MiB from the synthetic C: drive to a new UTF-8 filename in an existing directory
        an embedded fixture takes --metal-hud instead of --wall-seconds, and its --max-steps is in 1..=10000";
 
@@ -115,6 +117,9 @@ struct Options {
     modules: Vec<ProvisionedModuleArg>,
     environment: EnvironmentOptions,
     max_steps: Option<usize>,
+    /// Opt-in native workers for guest-thread execution; absent selects the
+    /// deterministic cooperative scheduler.
+    parallel_workers: Option<usize>,
     wall_seconds: Option<u64>,
     executable_budget: u64,
     mapped_image_budget: u64,
@@ -127,6 +132,7 @@ struct Options {
     report_fd: Option<RawFd>,
     export: Option<GuestExport>,
     graphics_backend: Option<graphics::Backend>,
+    save_root: Option<PathBuf>,
     hud: bool,
     /// If given, the file runs only when its SHA-256 is this.
     digest: Option<[u8; 32]>,
@@ -160,6 +166,7 @@ impl Options {
         let mut modules = Vec::new();
         let mut environment = EnvironmentOptions::default();
         let mut max_steps = None;
+        let mut parallel_workers = None;
         let mut digest = None;
         let mut arguments = Vec::new();
         let (mut experimental, mut trace, mut hud, mut worker) = (false, false, false, false);
@@ -168,6 +175,7 @@ impl Options {
         let mut report_fd = None;
         let mut export = None;
         let mut graphics_backend = None;
+        let mut save_root = None;
         let mut wall_seconds = None;
         let mut executable_budget = None;
         let mut mapped_image_budget = None;
@@ -196,6 +204,14 @@ impl Options {
                         args.next()
                             .and_then(|arg| arg.to_str()?.parse::<usize>().ok())
                             .ok_or("--max-steps needs a number")?,
+                    );
+                }
+                Some("--parallel-workers") if parallel_workers.is_none() => {
+                    parallel_workers = Some(
+                        args.next()
+                            .and_then(|arg| arg.to_str()?.parse::<usize>().ok())
+                            .filter(|&workers| (1..=64).contains(&workers))
+                            .ok_or("--parallel-workers needs a number in 1..=64")?,
                     );
                 }
                 Some("--wall-seconds") if wall_seconds.is_none() => {
@@ -240,6 +256,13 @@ impl Options {
                             .and_then(|arg| graphics::Backend::parse(arg.to_str()?))
                             .ok_or("--graphics-backend needs reference or metal")?,
                     );
+                }
+                Some("--save-root") if save_root.is_none() => {
+                    let root = args.next().ok_or("missing --save-root directory")?;
+                    if root.is_empty() {
+                        return Err("--save-root needs a nonempty directory".into());
+                    }
+                    save_root = Some(PathBuf::from(root));
                 }
                 Some("--guest-file-export-worker") if export.is_none() => {
                     export = Some(GuestExport::Worker {
@@ -288,6 +311,9 @@ impl Options {
         if worker && !program && !environment.is_empty() {
             return Err("--env applies to a hosted program".into());
         }
+        if parallel_workers.is_some() && !package.is_empty() {
+            return Err("--parallel-workers does not yet apply to --package execution".into());
+        }
         environment.validate()?;
         if (worker && startup_report) || (!worker && report_fd.is_some()) {
             return Err("invalid startup report option for this runner".into());
@@ -309,6 +335,7 @@ impl Options {
             modules,
             environment,
             max_steps,
+            parallel_workers,
             wall_seconds,
             executable_budget: executable_budget.unwrap_or(DEFAULT_EXECUTABLE_BUDGET),
             mapped_image_budget: mapped_image_budget
@@ -320,6 +347,7 @@ impl Options {
             report_fd,
             export,
             graphics_backend,
+            save_root,
             hud,
             digest,
             arguments,
@@ -343,6 +371,9 @@ impl Options {
             }
             if self.graphics_backend.is_some() {
                 return Err("--graphics-backend applies to a hosted program".into());
+            }
+            if self.save_root.is_some() {
+                return Err("--save-root applies to a hosted program".into());
             }
             return Ok((steps, WALL_LIMIT));
         }
@@ -378,6 +409,7 @@ pub fn command(args: impl IntoIterator<Item = OsString>) -> ExitCode {
         options.program
     } else {
         options.digest.is_some()
+            || options.parallel_workers.is_some()
             || !options.arguments.is_empty()
             || !options.package.is_empty()
             || !options.modules.is_empty()
@@ -457,6 +489,9 @@ fn launch_worker(
         command
             .arg("--max-executable-bytes")
             .arg(options.executable_budget.to_string());
+        if let Some(workers) = options.parallel_workers {
+            command.arg("--parallel-workers").arg(workers.to_string());
+        }
         if options.trace {
             command.arg("--trace");
         }
@@ -465,6 +500,9 @@ fn launch_worker(
         }
         if let Some(backend) = options.graphics_backend {
             command.arg("--graphics-backend").arg(backend.name());
+        }
+        if let Some(root) = &options.save_root {
+            command.arg("--save-root").arg(root);
         }
     } else {
         command.args(["--trace", "--metal-hud"]);
@@ -828,6 +866,11 @@ fn run_program(
         None
     };
     let state = Arc::new(ServicesState::new(Arc::new(SystemClock)));
+    if let Some(root) = &options.save_root
+        && !state.set_save_root(root)
+    {
+        return Err("the XGameSave root could not be installed before guest startup".into());
+    }
     let finishing = Arc::new(Mutex::new(()));
     start_deadline(
         wall,
@@ -893,6 +936,10 @@ fn run_program(
     state.set_standard_input(&input);
     let mut imports = ImportRegistry::new();
     register_standard_services(&mut imports, Arc::clone(&state));
+    // A program run is one synthetic linked Gaming Runtime library. This
+    // explicit opt-in preserves the loader's default profile while allowing
+    // ordinary GDK guests to initialize XUser/XGameSave and task queues.
+    register_synthetic_lifecycle(&mut imports, Arc::clone(&state));
 
     let ModuleSnapshots {
         companions,
@@ -924,26 +971,50 @@ fn run_program(
         // so a program that creates threads with CreateThread runs them all,
         // one guest thread at a time. A program that creates none behaves as
         // before: its main thread takes every turn.
-        run_synthetic_startup_scheduled_with_budget(
-            &bytes,
-            StartupLayout {
-                image_base: IMAGE_BASE,
-                stack_top: 0x200010000,
-                tls_base: 0x300000000,
-            },
-            imports,
-            Arc::clone(&state),
-            steps,
-            DEFAULT_QUANTUM,
-            options.mapped_image_budget,
-            |event| {
-                entered |= matches!(event, StartupEvent::Entering { .. });
-                reporter.observed(&event);
-                if options.trace {
-                    eprintln!("{}", startup_line(&event));
-                }
-            },
-        )
+        if let Some(parallel_workers) = options.parallel_workers {
+            run_synthetic_startup_scheduled_parallel_with_budget(
+                &bytes,
+                StartupLayout {
+                    image_base: IMAGE_BASE,
+                    stack_top: 0x200010000,
+                    tls_base: 0x300000000,
+                },
+                imports,
+                Arc::clone(&state),
+                steps,
+                DEFAULT_QUANTUM,
+                parallel_workers,
+                options.mapped_image_budget,
+                |event| {
+                    entered |= matches!(event, StartupEvent::Entering { .. });
+                    reporter.observed(&event);
+                    if options.trace {
+                        eprintln!("{}", startup_line(&event));
+                    }
+                },
+            )
+        } else {
+            run_synthetic_startup_scheduled_with_budget(
+                &bytes,
+                StartupLayout {
+                    image_base: IMAGE_BASE,
+                    stack_top: 0x200010000,
+                    tls_base: 0x300000000,
+                },
+                imports,
+                Arc::clone(&state),
+                steps,
+                DEFAULT_QUANTUM,
+                options.mapped_image_budget,
+                |event| {
+                    entered |= matches!(event, StartupEvent::Entering { .. });
+                    reporter.observed(&event);
+                    if options.trace {
+                        eprintln!("{}", startup_line(&event));
+                    }
+                },
+            )
+        }
         .map(|startup| startup.execution)
     } else {
         let mut package = Vec::with_capacity(1 + companions.len());
@@ -1384,6 +1455,58 @@ mod tests {
         let guest = parse(&["--", "--export-guest-file", "source", "output"]).unwrap();
         assert!(guest.export.is_none());
         assert_eq!(guest.arguments, ["--export-guest-file", "source", "output"]);
+    }
+
+    #[test]
+    fn save_root_is_a_program_option_and_is_parsed_once() {
+        fn parse(extra: &[&str]) -> Result<Options, String> {
+            Options::parse(
+                ["--pe", "program.exe", "--experimental"]
+                    .into_iter()
+                    .chain(extra.iter().copied())
+                    .map(OsString::from),
+            )
+        }
+
+        let options = parse(&["--save-root", "saves", "--", "run-as-program"]).unwrap();
+        assert_eq!(options.save_root, Some(std::path::PathBuf::from("saves")));
+        assert!(parse(&["--save-root", "one", "--save-root", "two"]).is_err());
+        let embedded = parse(&["--save-root", "saves"]).unwrap();
+        assert!(embedded.limits(false).is_err());
+    }
+
+    #[test]
+    fn parallel_worker_options_are_checked() {
+        let parse = |extra: &[&str]| {
+            Options::parse(
+                ["--pe", "fixture.exe", "--experimental"]
+                    .into_iter()
+                    .chain(extra.iter().copied())
+                    .map(OsString::from),
+            )
+        };
+        assert_eq!(
+            parse(&["--parallel-workers", "2"])
+                .unwrap()
+                .parallel_workers,
+            Some(2)
+        );
+        assert_eq!(
+            parse(&["--worker", "--program", "--parallel-workers", "64"])
+                .unwrap()
+                .parallel_workers,
+            Some(64)
+        );
+        for invalid in [
+            &["--parallel-workers"][..],
+            &["--parallel-workers", "0"][..],
+            &["--parallel-workers", "65"][..],
+            &["--parallel-workers", "two"][..],
+            &["--parallel-workers", "2", "--parallel-workers", "2"][..],
+            &["--parallel-workers", "2", "--package", "dll.dll"][..],
+        ] {
+            assert!(parse(invalid).is_err(), "{invalid:?}");
+        }
     }
 
     #[test]

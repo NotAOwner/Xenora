@@ -131,6 +131,7 @@ fn release(
     if remaining == 0 {
         let _ = xaudio2.runtime.release_engine(engine);
         xaudio2.free_objects(memory, engine);
+        xaudio2.sweep_effects(memory);
     }
     Ok(u64::from(remaining))
 }
@@ -226,14 +227,17 @@ fn create_source_voice(
         Ok(sends) => sends,
         Err(error) => return Ok(error.hresult() as u64),
     };
-    let voice = match xaudio2.runtime.create_source_voice(
+    let effects = match xaudio2.read_effect_chain(memory, effect_chain) {
+        Ok(effects) => effects,
+        Err(error) => return Ok(error.hresult() as u64),
+    };
+    let voice = match xaudio2.runtime.create_source_voice_with(
         engine,
         &format,
         flags,
         max_ratio,
-        0,
-        0,
-        effect_chain,
+        sends.as_deref(),
+        effects.as_deref(),
     ) {
         Ok(voice) => voice,
         Err(error) => return Ok(error.hresult() as u64),
@@ -241,10 +245,6 @@ fn create_source_voice(
     if callback != 0
         && let Err(error) = xaudio2.runtime.set_source_callbacks(voice, true)
     {
-        let _ = xaudio2.runtime.destroy_voice(voice);
-        return Ok(error.hresult() as u64);
-    }
-    if let Err(error) = xaudio2.runtime.set_output_voices(voice, sends.as_deref()) {
         let _ = xaudio2.runtime.destroy_voice(voice);
         return Ok(error.hresult() as u64);
     }
@@ -304,26 +304,26 @@ fn create_submix_voice(
         xaudio2.diagnostics.invalid_call += 1;
         return Ok(XAUDIO2_E_INVALID_CALL as u64);
     }
-    if effect_chain != 0 {
-        xaudio2.diagnostics.not_implemented += 1;
-        return Ok(E_NOTIMPL as u64);
-    }
     let sends = match xaudio2.read_sends(memory, send_list) {
         Ok(sends) => sends,
         Err(error) => return Ok(error.hresult() as u64),
     };
-    let voice =
-        match xaudio2
-            .runtime
-            .create_submix_voice(engine, channels, sample_rate, flags, stage)
-        {
-            Ok(voice) => voice,
-            Err(error) => return Ok(error.hresult() as u64),
-        };
-    if let Err(error) = xaudio2.runtime.set_output_voices(voice, sends.as_deref()) {
-        let _ = xaudio2.runtime.destroy_voice(voice);
-        return Ok(error.hresult() as u64);
-    }
+    let effects = match xaudio2.read_effect_chain(memory, effect_chain) {
+        Ok(effects) => effects,
+        Err(error) => return Ok(error.hresult() as u64),
+    };
+    let voice = match xaudio2.runtime.create_submix_voice_with(
+        engine,
+        channels,
+        sample_rate,
+        flags,
+        stage,
+        sends.as_deref(),
+        effects.as_deref(),
+    ) {
+        Ok(voice) => voice,
+        Err(error) => return Ok(error.hresult() as u64),
+    };
     let vtable = xaudio2.voice_vtable;
     let Some(address) = xaudio2.allocate(memory, &vtable) else {
         let _ = xaudio2.runtime.destroy_voice(voice);
@@ -381,14 +381,18 @@ fn create_mastering_voice(
         xaudio2.diagnostics.invalid_call += 1;
         return Ok(XAUDIO2_E_INVALID_CALL as u64);
     }
-    let voice = match xaudio2.runtime.create_mastering_voice(
+    let effects = match xaudio2.read_effect_chain(memory, effect_chain) {
+        Ok(effects) => effects,
+        Err(error) => return Ok(error.hresult() as u64),
+    };
+    let voice = match xaudio2.runtime.create_mastering_voice_with(
         engine,
         channels,
         sample_rate,
         flags,
         device,
-        effect_chain,
         stream_category,
+        effects.as_deref(),
     ) {
         Ok(voice) => voice,
         Err(error) => return Ok(error.hresult() as u64),

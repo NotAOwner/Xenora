@@ -2,9 +2,20 @@
 
 //! Validated voice sends and channel mapping.
 
+use crate::effects::chain_supports_rate;
+use crate::filter::Filter;
 use crate::hresult::Error;
 use crate::runtime::Runtime;
 use crate::voice::{Send, VoiceId, VoiceKind};
+
+/// One entry of a send list, as in XAUDIO2_SEND_DESCRIPTOR.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SendDescriptor {
+    /// The submix or mastering voice that receives the output.
+    pub destination: VoiceId,
+    /// Whether the send has its own filter (XAUDIO2_SEND_USEFILTER).
+    pub use_filter: bool,
+}
 
 impl Runtime {
     /// Replaces a source or submix voice's sends. `None` selects the mastering
@@ -13,6 +24,26 @@ impl Runtime {
         &mut self,
         voice: VoiceId,
         destinations: Option<&[VoiceId]>,
+    ) -> Result<(), Error> {
+        let sends: Option<Vec<SendDescriptor>> = destinations.map(|destinations| {
+            destinations
+                .iter()
+                .map(|&destination| SendDescriptor {
+                    destination,
+                    use_filter: false,
+                })
+                .collect()
+        });
+        self.set_output_sends(voice, sends.as_deref())
+    }
+
+    /// Replaces the sends of a voice as `set_output_voices` does, and lets
+    /// each send ask for its own filter. New sends start with default
+    /// matrices and default filter settings.
+    pub fn set_output_sends(
+        &mut self,
+        voice: VoiceId,
+        descriptors: Option<&[SendDescriptor]>,
     ) -> Result<(), Error> {
         let state = self.voice(voice)?;
         if matches!(state.kind, VoiceKind::Mastering(_)) {
@@ -25,15 +56,22 @@ impl Runtime {
         let mastering = engine
             .mastering
             .ok_or(Error::InvalidCall("no mastering voice"))?;
-        let default = [mastering];
-        let destinations = destinations.unwrap_or(&default);
-        if destinations.len() > crate::MAX_SENDS {
+        let default = [SendDescriptor {
+            destination: mastering,
+            use_filter: false,
+        }];
+        let descriptors = descriptors.unwrap_or(&default);
+        if descriptors.len() > crate::MAX_SENDS {
             return Err(Error::InvalidArg("too many voice sends"));
         }
-        let (source_channels, _) = self.voice_format(voice)?;
-        let mut sends = Vec::with_capacity(destinations.len());
+        let source_channels = state.output_channels;
+        let mut sends = Vec::with_capacity(descriptors.len());
         let mut output_rate = None;
-        for destination in destinations {
+        for SendDescriptor {
+            destination,
+            use_filter,
+        } in descriptors
+        {
             let target = self.voice(*destination)?;
             if target.engine != state.engine || matches!(target.kind, VoiceKind::Source(_)) {
                 return Err(Error::InvalidCall(
@@ -73,22 +111,27 @@ impl Runtime {
                 destination: *destination,
                 requested_matrix: matrix.clone(),
                 matrix,
+                filter: use_filter.then(Filter::default),
             });
         }
-        // Changing sends discards old matrices, including uncommitted ones.
-        // Reject this while a matrix operation is pending so a commit can never
-        // silently apply its coefficients to a different routing graph.
-        if engine
-            .pending
-            .iter()
-            .any(|(_, operation)| operation.is_matrix_for(voice))
-            || engine
-                .next_pass
-                .iter()
-                .any(|operation| operation.is_matrix_for(voice))
+        if matches!(state.kind, VoiceKind::Source(_))
+            && !chain_supports_rate(
+                &state.effects,
+                output_rate.unwrap_or(crate::mixer::OUTPUT_RATE),
+            )
         {
             return Err(Error::InvalidCall(
-                "commit pending output matrices before changing sends",
+                "the reverb does not run at the destination rate",
+            ));
+        }
+        // Changing sends discards old matrices and output filters, including
+        // uncommitted ones. Reject this while such an operation is pending so a
+        // commit can never silently apply it to a different routing graph.
+        if self.has_pending(state.engine, |operation| {
+            operation.is_send_setting_for(voice)
+        }) {
+            return Err(Error::InvalidCall(
+                "commit pending output settings before changing sends",
             ));
         }
         self.voice_mut(voice)?.sends = sends;

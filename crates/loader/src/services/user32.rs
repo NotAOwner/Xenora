@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Synthetic USER32 windows and posted messages within a guest process.
+//! Synthetic USER32 windows, posted messages, timers and message retrieval.
 
 use super::{ERROR_INVALID_PARAMETER, ERROR_NOACCESS, ERROR_NOT_SUPPORTED, ServicesState};
 use crate::cpu::ExitReason;
@@ -8,6 +8,9 @@ use crate::imports::{ImportRegistry, ServiceStatus};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
+mod geometry;
+mod properties;
+mod timers;
 mod windows;
 
 const MODULE: &str = "user32.dll";
@@ -20,6 +23,7 @@ const WM_CLOSE: u32 = 0x0010;
 const WM_USER: u32 = 0x0400;
 const WM_APP_LAST: u32 = 0xbfff;
 const WM_QUIT: u32 = 0x0012;
+const WM_TIMER: u32 = 0x0113;
 const PM_REMOVE: u32 = 0x0001;
 const PM_NOYIELD: u32 = 0x0002;
 // WinUser.h defines the category selectors as QS flags in the high word.
@@ -32,6 +36,7 @@ const PM_QS_PAINT: u32 = 0x0020_0000;
 const PM_QS_SENDMESSAGE: u32 = 0x0040_0000;
 const PM_QUEUE_CATEGORIES: u32 = PM_QS_POSTMESSAGE | PM_QS_INPUT | PM_QS_PAINT | PM_QS_SENDMESSAGE;
 
+#[derive(Clone, Copy)]
 struct PostedMessage {
     hwnd: u64,
     message: u32,
@@ -41,6 +46,19 @@ struct PostedMessage {
 }
 
 impl PostedMessage {
+    /// `PostQuitMessage` records a flag, not a queued record. The synthetic
+    /// `WM_QUIT` is produced once the queue has no other matching message,
+    /// carries the exit code in `wParam` and has no window.
+    fn quit(exit_code: u32, time: u32) -> Self {
+        Self {
+            hwnd: 0,
+            message: WM_QUIT,
+            wparam: u64::from(exit_code),
+            lparam: 0,
+            time,
+        }
+    }
+
     fn encode(&self) -> [u8; MSG_SIZE] {
         // The x64 MSG has an eight-byte HWND, alignment padding after the
         // message, two pointer-sized parameters, a timestamp and a POINT.
@@ -69,30 +87,129 @@ impl PostedMessage {
 
 type MessageQueues = BTreeMap<u32, VecDeque<PostedMessage>>;
 
+/// Per-thread queues, the quit flags set by `PostQuitMessage`, and the timers
+/// that synthesize `WM_TIMER` records from the deterministic guest clock.
+#[derive(Default)]
+pub(super) struct MessageState {
+    queues: MessageQueues,
+    quit: BTreeMap<u32, u32>,
+    timers: BTreeMap<timers::TimerKey, timers::Timer>,
+    next_timer_id: u64,
+}
+
+/// A message selected for retrieval, before the caller's buffer is written.
+/// Nothing is consumed until that write succeeds.
+enum Found {
+    Queued(usize),
+    Quit(u32),
+}
+
 fn discard_window_messages(queues: &mut MessageQueues, hwnd: u64) {
     for queue in queues.values_mut() {
         queue.retain(|message| message.hwnd != hwnd);
     }
 }
 
-fn prune_message_queues(state: &ServicesState, queues: &mut MessageQueues) {
+fn prune_message_queues(state: &ServicesState, messages: &mut MessageState) {
     let threads = state.threads.lock().expect("guest thread table");
-    if state.hooks.is_attached() {
-        queues.retain(|id, _| threads.threads.contains_key(id));
-    } else {
-        queues.retain(|id, _| *id == state.thread_id);
+    let live = |id: &u32| {
+        if state.hooks.is_attached() {
+            threads.threads.contains_key(id)
+        } else {
+            *id == state.thread_id
+        }
+    };
+    messages.queues.retain(|id, _| live(id));
+    messages.quit.retain(|id, _| live(id));
+    messages.timers.retain(|key, _| live(&key.0));
+}
+
+/// Select the oldest matching record, synthesizing due timers first. `WM_QUIT`
+/// is produced only when no queued record matches, and bypasses both the
+/// window filter and the numeric bounds.
+fn find_message(
+    state: &ServicesState,
+    messages: &mut MessageState,
+    thread: u32,
+    window_filter: u64,
+    minimum: u32,
+    maximum: u32,
+) -> Option<Found> {
+    timers::materialize(state, messages, thread);
+    let queue = messages.queues.entry(thread).or_default();
+    if let Some(index) = queue
+        .iter()
+        .position(|message| message.matches(window_filter, minimum, maximum))
+    {
+        return Some(Found::Queued(index));
     }
+    messages.quit.get(&thread).map(|code| Found::Quit(*code))
+}
+
+fn found_message(
+    messages: &MessageState,
+    thread: u32,
+    found: &Found,
+    state: &ServicesState,
+) -> PostedMessage {
+    match found {
+        Found::Queued(index) => messages.queues[&thread][*index],
+        Found::Quit(code) => PostedMessage::quit(*code, state.uptime_millis() as u32),
+    }
+}
+
+fn consume_found(messages: &mut MessageState, thread: u32, found: &Found) {
+    match found {
+        Found::Queued(index) => {
+            messages.queues.entry(thread).or_default().remove(*index);
+        }
+        Found::Quit(_) => {
+            messages.quit.remove(&thread);
+        }
+    }
+}
+
+/// Shared validation of the message filter of the retrieval entry points.
+/// `failure` is the value the caller returns on an error. A peek reports an
+/// unusable window filter as an empty result, exactly as before; GetMessage
+/// reports `ERROR_INVALID_WINDOW_HANDLE` and -1.
+fn validate_retrieval(
+    state: &ServicesState,
+    windows: &Arc<Mutex<windows::WindowState>>,
+    teb: u64,
+    filter: (u64, u32, u32),
+    failure: u64,
+    window_error: Option<u32>,
+) -> Result<u32, Result<u64, ExitReason>> {
+    let (window_filter, minimum, maximum) = filter;
+    let id = state.thread_id_of(teb);
+    if !matches!(window_filter, 0 | u64::MAX)
+        && windows
+            .lock()
+            .expect("guest window state")
+            .owner_of(window_filter)
+            != Some(id)
+    {
+        return Err(match window_error {
+            Some(error) => state.fail(teb, error, failure),
+            None => Ok(failure),
+        });
+    }
+    if minimum > u16::MAX as u32 || maximum > u16::MAX as u32 {
+        return Err(state.fail(teb, ERROR_INVALID_PARAMETER, failure));
+    }
+    Ok(id)
 }
 
 fn register_message_queues(
     registry: &mut ImportRegistry,
     state: &Arc<ServicesState>,
     windows: &Arc<Mutex<windows::WindowState>>,
-    queues: &Arc<Mutex<MessageQueues>>,
+    messages: &Arc<Mutex<MessageState>>,
 ) {
     for symbol in ["PeekMessageA", "PeekMessageW"] {
         let windows = Arc::clone(windows);
-        let queues = Arc::clone(queues);
+        let messages = Arc::clone(messages);
         let state = Arc::clone(state);
         registry.register_with_status(
             MODULE,
@@ -100,67 +217,157 @@ fn register_message_queues(
             ServiceStatus::Partial,
             move |args, cpu, memory| {
                 let teb = cpu.gs_base;
-                let id = state.thread_id_of(teb);
-                if !matches!(args.rdx, 0 | u64::MAX)
-                    && windows
-                        .lock()
-                        .expect("guest window state")
-                        .owner_of(args.rdx)
-                        != Some(id)
-                {
-                    return Ok(0);
-                }
-                let minimum = args.r8 as u32;
-                let maximum = args.r9 as u32;
                 let flags = args.get(4, memory).map_err(ExitReason::MemoryFault)? as u32;
-                if minimum > u16::MAX as u32
-                    || maximum > u16::MAX as u32
-                    || flags & !(PM_REMOVE | PM_NOYIELD | PM_QUEUE_CATEGORIES) != 0
-                {
+                if flags & !(PM_REMOVE | PM_NOYIELD | PM_QUEUE_CATEGORIES) != 0 {
                     return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
                 }
+                let id = match validate_retrieval(
+                    &state,
+                    &windows,
+                    teb,
+                    (args.rdx, args.r8 as u32, args.r9 as u32),
+                    0,
+                    None,
+                ) {
+                    Ok(id) => id,
+                    Err(result) => return result,
+                };
 
-                let mut queues = queues.lock().expect("guest message queues");
-                prune_message_queues(&state, &mut queues);
-                let queue = queues.entry(id).or_default();
-                // The synthetic queue contains only posts. An empty peek still
-                // establishes the queue for a later PostThreadMessage call.
+                let mut messages = messages.lock().expect("guest message queues");
+                prune_message_queues(&state, &mut messages);
+                // The synthetic queue contains posts, quit flags and timers.
+                // An empty peek still establishes the queue for a later
+                // PostThreadMessage call, even when its category selection
+                // excludes posted messages.
+                messages.queues.entry(id).or_default();
                 let categories = flags >> 16;
                 if categories != 0 && categories & QS_POSTMESSAGE == 0 {
                     return Ok(0);
                 }
-                let Some(index) = queue
-                    .iter()
-                    .position(|message| message.matches(args.rdx, minimum, maximum))
-                else {
+                let Some(found) = find_message(
+                    &state,
+                    &mut messages,
+                    id,
+                    args.rdx,
+                    args.r8 as u32,
+                    args.r9 as u32,
+                ) else {
                     return Ok(0);
                 };
                 let output = args.rcx;
+                let record = found_message(&messages, id, &found, &state);
                 if output == 0
                     || !memory.can_write(output, MSG_SIZE)
-                    || memory.write_bytes(output, &queue[index].encode()).is_err()
+                    || memory.write_bytes(output, &record.encode()).is_err()
                 {
                     return state.fail(teb, ERROR_NOACCESS, 0);
                 }
                 if flags & PM_REMOVE != 0 {
-                    queue.remove(index);
+                    consume_found(&mut messages, id, &found);
                 }
                 Ok(1)
             },
         );
     }
 
+    // GetMessage removes what it returns, answers 0 for WM_QUIT and -1 for an
+    // invalid argument. With no message ready it parks the calling thread in
+    // the cooperative scheduler; the wait slot carries the next timer expiry
+    // so an idle machine advances the deterministic clock instead of
+    // deadlocking. Without a scheduler there is no way to block honestly.
+    for symbol in ["GetMessageA", "GetMessageW"] {
+        let windows = Arc::clone(windows);
+        let messages = Arc::clone(messages);
+        let state = Arc::clone(state);
+        registry.register_with_status(
+            MODULE,
+            symbol,
+            ServiceStatus::Partial,
+            move |args, cpu, memory| {
+                let teb = cpu.gs_base;
+                let id = match validate_retrieval(
+                    &state,
+                    &windows,
+                    teb,
+                    (args.rdx, args.r8 as u32, args.r9 as u32),
+                    u64::MAX,
+                    Some(ERROR_INVALID_WINDOW_HANDLE),
+                ) {
+                    Ok(id) => id,
+                    Err(result) => return result,
+                };
+                if args.rcx == 0 || !memory.can_write(args.rcx, MSG_SIZE) {
+                    return state.fail(teb, ERROR_NOACCESS, u64::MAX);
+                }
+                // A pending wait slot here belongs to this call: the thread
+                // was blocked in GetMessage and is being retried.
+                state
+                    .threads
+                    .lock()
+                    .expect("guest thread table")
+                    .waits
+                    .remove(&teb);
+                let mut messages = messages.lock().expect("guest message queues");
+                prune_message_queues(&state, &mut messages);
+                if let Some(found) = find_message(
+                    &state,
+                    &mut messages,
+                    id,
+                    args.rdx,
+                    args.r8 as u32,
+                    args.r9 as u32,
+                ) {
+                    let record = found_message(&messages, id, &found, &state);
+                    let quit = record.message == WM_QUIT;
+                    if memory.write_bytes(args.rcx, &record.encode()).is_err() {
+                        return state.fail(teb, ERROR_NOACCESS, u64::MAX);
+                    }
+                    consume_found(&mut messages, id, &found);
+                    return Ok(if quit { 0 } else { 1 });
+                }
+                if !state.hooks.is_attached() {
+                    return state.fail(teb, ERROR_NOT_SUPPORTED, u64::MAX);
+                }
+                let deadline = timers::next_deadline(&messages, id);
+                drop(messages);
+                state
+                    .threads
+                    .lock()
+                    .expect("guest thread table")
+                    .waits
+                    .insert(teb, super::threads::Pending::Sleep(deadline));
+                Err(ExitReason::GuestBlocked)
+            },
+        );
+    }
+
+    let quit_state = Arc::clone(state);
+    let quit_messages = Arc::clone(messages);
+    registry.register_with_status(
+        MODULE,
+        "PostQuitMessage",
+        ServiceStatus::Partial,
+        move |args, cpu, _| {
+            // The documented return type is void; the value is not observed.
+            let id = quit_state.thread_id_of(cpu.gs_base);
+            let mut messages = quit_messages.lock().expect("guest message queues");
+            prune_message_queues(&quit_state, &mut messages);
+            messages.quit.insert(id, args.rcx as u32);
+            Ok(0)
+        },
+    );
+
     for symbol in ["PostThreadMessageA", "PostThreadMessageW"] {
-        let queues = Arc::clone(queues);
+        let messages = Arc::clone(messages);
         let state = Arc::clone(state);
         registry.register_with_status(
             MODULE,
             symbol,
             ServiceStatus::Partial,
             move |args, cpu, _| {
-                let mut queues = queues.lock().expect("guest message queues");
-                prune_message_queues(&state, &mut queues);
-                let Some(queue) = queues.get_mut(&(args.rcx as u32)) else {
+                let mut messages = messages.lock().expect("guest message queues");
+                prune_message_queues(&state, &mut messages);
+                let Some(queue) = messages.queues.get_mut(&(args.rcx as u32)) else {
                     return state.fail(cpu.gs_base, ERROR_INVALID_THREAD_ID, 0);
                 };
                 if queue.len() >= MAX_POSTED_MESSAGES {
@@ -178,59 +385,65 @@ fn register_message_queues(
         );
     }
 
-    let windows = Arc::clone(windows);
-    let queues = Arc::clone(queues);
-    let state = Arc::clone(state);
-    registry.register_with_status(
-        MODULE,
-        "PostMessageA",
-        ServiceStatus::Partial,
-        move |args, cpu, _| {
-            // A flat synthetic window can receive WM_CLOSE and application-
-            // defined messages. There is no broadcasting or host input.
-            let message = args.rdx as u32;
-            if matches!(args.rcx, 0 | 0xffff) {
-                return state.fail(cpu.gs_base, ERROR_NOT_SUPPORTED, 0);
-            }
-            if message != WM_CLOSE && !(WM_USER..=WM_APP_LAST).contains(&message) {
-                return state.fail(cpu.gs_base, ERROR_NOT_SUPPORTED, 0);
-            }
-            // Keep ownership validation and insertion ordered with destruction.
-            let windows = windows.lock().expect("guest window state");
-            let Some(owner) = windows.owner_of(args.rcx) else {
-                return state.fail(cpu.gs_base, ERROR_INVALID_WINDOW_HANDLE, 0);
-            };
-            let mut queues = queues.lock().expect("guest message queues");
-            prune_message_queues(&state, &mut queues);
-            let owner_alive = if owner == state.thread_id {
-                state.main_thread_alive()
-            } else {
-                state.worker_object(owner).is_some()
-            };
-            if !owner_alive {
-                return state.fail(cpu.gs_base, ERROR_INVALID_WINDOW_HANDLE, 0);
-            }
-            let queue = queues.entry(owner).or_default();
-            if queue.len() >= MAX_POSTED_MESSAGES {
-                return state.fail(cpu.gs_base, ERROR_NOT_ENOUGH_QUOTA, 0);
-            }
-            queue.push_back(PostedMessage {
-                hwnd: args.rcx,
-                message,
-                wparam: args.r8,
-                lparam: args.r9,
-                time: state.uptime_millis() as u32,
-            });
-            Ok(1)
-        },
-    );
+    for symbol in ["PostMessageA", "PostMessageW"] {
+        let windows = Arc::clone(windows);
+        let messages = Arc::clone(messages);
+        let state = Arc::clone(state);
+        registry.register_with_status(
+            MODULE,
+            symbol,
+            ServiceStatus::Partial,
+            move |args, cpu, _| {
+                // A flat synthetic window can receive WM_CLOSE and application-
+                // defined messages. There is no broadcasting or host input.
+                let message = args.rdx as u32;
+                if matches!(args.rcx, 0 | 0xffff) {
+                    return state.fail(cpu.gs_base, ERROR_NOT_SUPPORTED, 0);
+                }
+                if message != WM_CLOSE && !(WM_USER..=WM_APP_LAST).contains(&message) {
+                    return state.fail(cpu.gs_base, ERROR_NOT_SUPPORTED, 0);
+                }
+                // Keep ownership validation and insertion ordered with destruction.
+                let windows = windows.lock().expect("guest window state");
+                let Some(owner) = windows.owner_of(args.rcx) else {
+                    return state.fail(cpu.gs_base, ERROR_INVALID_WINDOW_HANDLE, 0);
+                };
+                let mut messages = messages.lock().expect("guest message queues");
+                prune_message_queues(&state, &mut messages);
+                let owner_alive = if owner == state.thread_id {
+                    state.main_thread_alive()
+                } else {
+                    state.worker_object(owner).is_some()
+                };
+                if !owner_alive {
+                    return state.fail(cpu.gs_base, ERROR_INVALID_WINDOW_HANDLE, 0);
+                }
+                let queue = messages.queues.entry(owner).or_default();
+                if queue.len() >= MAX_POSTED_MESSAGES {
+                    return state.fail(cpu.gs_base, ERROR_NOT_ENOUGH_QUOTA, 0);
+                }
+                queue.push_back(PostedMessage {
+                    hwnd: args.rcx,
+                    message,
+                    wparam: args.r8,
+                    lparam: args.r9,
+                    time: state.uptime_millis() as u32,
+                });
+                Ok(1)
+            },
+        );
+    }
+
+    timers::register(registry, state, windows, messages);
 }
 
 pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
     let windows = Arc::new(Mutex::new(windows::WindowState::default()));
-    let queues = Arc::new(Mutex::new(MessageQueues::new()));
-    register_message_queues(registry, state, &windows, &queues);
-    windows::register(registry, state, &windows, &queues);
+    let messages = Arc::new(Mutex::new(MessageState::default()));
+    register_message_queues(registry, state, &windows, &messages);
+    windows::register(registry, state, &windows, &messages);
+    properties::register(registry, state, &windows);
+    geometry::register(registry, state, &windows, &messages);
 
     // Ordinary messages do not produce characters. The headless model has
     // no keyboard layout with which to translate virtual-key messages.

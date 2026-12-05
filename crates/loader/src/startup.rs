@@ -210,11 +210,14 @@ pub fn run_synthetic_startup_scheduled_with_budget(
     )
 }
 
-/// Run scheduled startup with the entry point and guest threads interpreted
-/// rather than translated. TLS setup still uses the hosted engine because it
-/// runs before the cooperative thread scheduler exists; every scheduled guest
-/// instruction after entry uses the interpreter.
-pub fn run_synthetic_startup_scheduled_interpreter(
+/// Run scheduled startup with the guest entry point interpreted instead of
+/// translated. TLS callbacks, when a fixture has them, still use the hosted
+/// DBT engine because TLS setup predates scheduler ownership; the XGameSave
+/// fixtures have no TLS callbacks, so their entry-point service path is fully
+/// interpreted. This helper exists so service witnesses can cover both CPU
+/// engines without duplicating PE startup code.
+#[allow(clippy::too_many_arguments)]
+pub fn run_synthetic_startup_interpreted_scheduled(
     bytes: &[u8],
     layout: StartupLayout,
     imports: ImportRegistry,
@@ -233,13 +236,10 @@ pub fn run_synthetic_startup_scheduled_interpreter(
         #[cfg(test)]
         |_| {},
         move |engine, entry_cpu, memory, budget| {
-            let Some(registry) = engine.import_registry.as_ref() else {
-                return ExecutionResult {
-                    instructions_executed: 0,
-                    final_state: entry_cpu.clone(),
-                    exit_reason: ExitReason::IllegalInstruction(0),
-                };
-            };
+            let registry = engine
+                .import_registry
+                .as_ref()
+                .expect("startup engine import registry");
             match crate::scheduler::Scheduler::new(std::sync::Arc::clone(&state), quantum)
                 .run_interpreter(registry, memory, entry_cpu, budget)
             {
@@ -254,6 +254,77 @@ pub fn run_synthetic_startup_scheduled_interpreter(
                     exit_reason: reason,
                 },
             }
+        },
+    )
+}
+
+/// Run scheduled startup through the explicitly opt-in native parallel
+/// scheduler. Unlike [`run_synthetic_startup_scheduled`], ready guest threads
+/// may execute simultaneously on independent host workers. The run is not
+/// schedule-deterministic and uses the conservative shared-memory boundary
+/// documented by [`crate::scheduler::Scheduler::run_parallel`].
+#[allow(clippy::too_many_arguments)]
+pub fn run_synthetic_startup_scheduled_parallel(
+    bytes: &[u8],
+    layout: StartupLayout,
+    imports: ImportRegistry,
+    state: std::sync::Arc<crate::services::ServicesState>,
+    entry_budget: usize,
+    quantum: usize,
+    worker_count: usize,
+    observe: impl FnMut(StartupEvent),
+) -> Result<StartupResult, Box<dyn std::error::Error>> {
+    run_synthetic_startup_scheduled_parallel_with_budget(
+        bytes,
+        layout,
+        imports,
+        state,
+        entry_budget,
+        quantum,
+        worker_count,
+        crate::pe::DEFAULT_MAPPED_IMAGE_BUDGET,
+        observe,
+    )
+}
+
+/// Run parallel scheduled startup with a caller-selected mapped-image budget.
+#[allow(clippy::too_many_arguments)]
+pub fn run_synthetic_startup_scheduled_parallel_with_budget(
+    bytes: &[u8],
+    layout: StartupLayout,
+    imports: ImportRegistry,
+    state: std::sync::Arc<crate::services::ServicesState>,
+    entry_budget: usize,
+    quantum: usize,
+    worker_count: usize,
+    mapped_image_budget: u64,
+    observe: impl FnMut(StartupEvent),
+) -> Result<StartupResult, Box<dyn std::error::Error>> {
+    run_startup_with(
+        bytes,
+        layout,
+        imports,
+        entry_budget,
+        mapped_image_budget,
+        observe,
+        #[cfg(test)]
+        |_| {},
+        move |engine, entry_cpu, memory, budget| match crate::scheduler::Scheduler::new(
+            std::sync::Arc::clone(&state),
+            quantum,
+        )
+        .run_parallel(engine, memory, entry_cpu, budget, worker_count)
+        {
+            Ok(report) => ExecutionResult {
+                instructions_executed: report.instructions,
+                final_state: report.main,
+                exit_reason: scheduled_exit_reason(report.outcome),
+            },
+            Err(reason) => ExecutionResult {
+                instructions_executed: 0,
+                final_state: entry_cpu.clone(),
+                exit_reason: reason,
+            },
         },
     )
 }
