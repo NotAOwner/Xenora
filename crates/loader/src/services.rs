@@ -118,6 +118,7 @@ mod threadpool;
 pub(crate) mod threads;
 mod user32;
 pub mod wasapi;
+mod wincodec;
 mod winhttp;
 mod winrt;
 mod winrt_activation;
@@ -662,6 +663,7 @@ pub struct ServicesState {
     /// Nothing here is global or shared between two `ServicesState` values.
     pub(crate) dstorage: Mutex<dstorage::DStorage>,
     pub(crate) dxgi: Mutex<dxgi::DxgiState>,
+    pub(crate) wic: Mutex<wincodec::WicState>,
     user32_windows: Arc<Mutex<user32::WindowState>>,
     pub(crate) winrt: Mutex<winrt::WinRt>,
     startup: Mutex<startup_info::StartupState>,
@@ -1007,6 +1009,7 @@ impl ServicesState {
             eventing: Mutex::default(),
             dstorage: Mutex::default(),
             dxgi: Mutex::default(),
+            wic: Mutex::default(),
             user32_windows: Arc::default(),
             winrt: Mutex::default(),
             threads: Mutex::default(),
@@ -1978,6 +1981,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     errors::register(registry, &state);
     user32::register(registry, &state);
     dxgi::register(registry, &state);
+    wincodec::register(registry, &state);
     xinput::register(registry, &state);
     iocp::register(registry, &state);
     // The legacy CRT's printf family, which the variadic calling convention
@@ -3154,6 +3158,8 @@ pub(crate) mod handlers {
         co_task_mem_realloc, co_uninitialize, iid_from_string, prop_variant_clear,
         string_from_guid2,
     };
+
+    pub(crate) use super::wincodec::{wic_convert_bitmap_source, wic_create_imaging_factory};
 
     // Event tracing and UUID services.
     pub(crate) use super::eventing::{

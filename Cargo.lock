@@ -600,6 +600,14 @@ name = "xenora-gameinput"
 version = "0.1.0"
 
 [[package]]
+name = "xenora-imaging"
+version = "0.1.0"
+dependencies = [
+ "xenora-streaming",
+ "xenora-texture",
+]
+
+[[package]]
 name = "xenora-import-gen"
 version = "0.1.0"
 
@@ -628,6 +636,7 @@ dependencies = [
  "xenora-audio",
  "xenora-frame",
  "xenora-gameinput",
+ "xenora-imaging",
  "xenora-import-gen",
  "xenora-media",
  "xenora-metal",

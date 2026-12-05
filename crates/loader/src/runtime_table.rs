@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1215] = [
+pub static SERVICES: [ServiceMetadata; 1217] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -13301,6 +13301,28 @@ pub static SERVICES: [ServiceMetadata; 1215] = [
         tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
     },
     ServiceMetadata {
+        library: "windowscodecs.dll",
+        symbol: "WICCreateImagingFactory_Proxy",
+        parameters: &[Parameter { name: "sdk_version", kind: "u32" }, Parameter { name: "output", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HRESULT for invalid SDK version or output pointer",
+        reference: "wincodec.h WICCreateImagingFactory_Proxy",
+        tests: &["guest_wincodec::wic_guest_pipeline"],
+    },
+    ServiceMetadata {
+        library: "windowscodecs.dll",
+        symbol: "WICConvertBitmapSource",
+        parameters: &[Parameter { name: "format", kind: "ptr" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HRESULT for invalid object, unsupported format or output pointer",
+        reference: "wincodec.h WICConvertBitmapSource",
+        tests: &["guest_wincodec::wic_guest_pipeline"],
+    },
+    ServiceMetadata {
         library: "mfplat.dll",
         symbol: "MFStartup",
         parameters: &[Parameter { name: "version", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
@@ -24419,6 +24441,25 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a0 = call.u64(0)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: bool = handlers::disconnect_named_pipe(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("windowscodecs.dll", "WICCreateImagingFactory_Proxy", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::wic_create_imaging_factory(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("windowscodecs.dll", "WICConvertBitmapSource", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::wic_convert_bitmap_source(&mut context, a0, a1, a2)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();

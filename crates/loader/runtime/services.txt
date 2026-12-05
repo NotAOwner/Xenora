@@ -9978,6 +9978,20 @@ service kernel32.dll DisconnectNamedPipe(handle: handle) -> bool32
     ref namedpipeapi.h DisconnectNamedPipe
     test guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines
 
+service windowscodecs.dll WICCreateImagingFactory_Proxy(sdk_version: u32, output: ptr) -> i32
+    handler wic_create_imaging_factory
+    status partial
+    fails HRESULT for invalid SDK version or output pointer
+    ref wincodec.h WICCreateImagingFactory_Proxy
+    test guest_wincodec::wic_guest_pipeline
+
+service windowscodecs.dll WICConvertBitmapSource(format: ptr, input: ptr, output: ptr) -> i32
+    handler wic_convert_bitmap_source
+    status partial
+    fails HRESULT for invalid object, unsupported format or output pointer
+    ref wincodec.h WICConvertBitmapSource
+    test guest_wincodec::wic_guest_pipeline
+
 service mfplat.dll MFStartup(version: u32, flags: u32) -> u32
     handler mf_startup
     status partial

@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1215 |
+| Services with a declared ABI | 1217 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1200 |
-| Unique handler implementations | 1124 |
+| Generated adapters | 1202 |
+| Unique handler implementations | 1126 |
 | Implemented | 299 |
-| Partial | 910 |
+| Partial | 912 |
 | Stub | 6 |
-| Conformance-tested through guest dispatch | 1215 |
+| Conformance-tested through guest dispatch | 1217 |
 | API-set aliases (not services) | 979 |
 | Independently accepted | 0 |
 
@@ -1225,6 +1225,8 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!WaitNamedPipeA` | `(name: ptr, timeout: u32) -> bool32` | partial | 0 when a pipe is unavailable or a timeout expires |
 | `kernel32.dll!ConnectNamedPipe` | `(handle: handle, overlapped: ptr) -> bool32` | partial | 0 with a documented invalid handle, already connected, disconnected or unsupported overlapped error |
 | `kernel32.dll!DisconnectNamedPipe` | `(handle: handle) -> bool32` | partial | 0 with ERROR_INVALID_HANDLE or ERROR_PIPE_NOT_CONNECTED |
+| `windowscodecs.dll!WICCreateImagingFactory_Proxy` | `(sdk_version: u32, output: ptr) -> i32` | partial | HRESULT for invalid SDK version or output pointer |
+| `windowscodecs.dll!WICConvertBitmapSource` | `(format: ptr, input: ptr, output: ptr) -> i32` | partial | HRESULT for invalid object, unsupported format or output pointer |
 | `mfplat.dll!MFStartup` | `(version: u32, flags: u32) -> u32` | partial | MF_E_BAD_STARTUP_VERSION or E_INVALIDARG for unsupported version or flags |
 | `mfplat.dll!MFShutdown` | `() -> u32` | partial | MF_E_PLATFORM_NOT_INITIALIZED if the process startup count is zero |
 | `mfplat.dll!MFGetSystemTime` | `() -> u64` | partial | never |

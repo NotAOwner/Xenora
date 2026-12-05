@@ -605,3 +605,13 @@ retrieved = "2026-12-05"
 architecture = "Apple M1 Max, macOS 27.2.1, ARM64 native host and x86-64 guest"
 test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test dxgi_swapchain_present -- --nocapture --test-threads=1"
 uncertainty = "One synthetic guest and one Apple GPU. The command queue and surface aliases use Xenora's graphics ABI; adapter identity, output and timing are synthetic. BGRA8 descriptors retain canonical logical RGBA8 resource bytes. The adapter uses CPU-visible transfer and headless texture readback. A scoped presentation-adapter leak check reported zero leaks; the whole guest native test reported 74 outstanding allocations in the pre-existing GameInput registration path and no DXGI or Metal roots. Independent static review covered claims and semantics, but independent runtime reruns and maintainer acceptance are pending. Physical display timing, other devices, Windows and Xbox compatibility, and commercial games remain unverified."
+
+[[claim]]
+id = "CLAIM-GUEST-WIC-SOFTWARE"
+class = "A"
+claim = "An original PE32+ guest decoded PNG, baseline JPEG, BMP and DDS via filename and memory streams through the registered WIC COM subset, validated decoded pixels, and presented four 8-by-8 frames with alternating RGBA8 and BGRA8 descriptors through Xenora's existing software graphics draw and DXGI presentation path. Pixel comparisons passed locally on both the x86-64 interpreter and ARM64 DBT at scheduler quanta 1 and 64."
+sources = ["crates/loader/tests/guest_wincodec.rs", "fixtures/pe/guest-wincodec.c", "fixtures/pe/build-guest-wincodec.sh", "docs/runtime/wincodec.md"]
+retrieved = "2026-12-05"
+architecture = "Native ARM64 macOS host, original PE32+ x86-64 guest"
+test = "cargo test --locked -p xenora-loader --test guest_wincodec --test dxgi_swapchain_present"
+uncertainty = "Synthetic software reference on one local host. No native GPU imaging, Windows comparison, Xbox hardware behavior or game execution. Independent runtime rerun and maintainer acceptance remain pending."
