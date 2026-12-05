@@ -5784,12 +5784,18 @@ extern "C" fn execute_helper(ctx: *mut BlockContext, cpu: *mut CpuState, insn: *
         // they hold every stripe. Locked fallbacks are rare: the common
         // locked instructions lower to native atomics.
         let locked = (*insn).lock;
-        let _stripes = if locked && (*ctx).memory_shared != 0 {
-            Some(crate::parallel::page_locks::PARALLEL_PAGE_LOCKS.all_stripes_write())
+        // Locked forms must be indivisible against every striped accessor.
+        // The structural boundary already provides exactly that exclusion
+        // through the mutation flag and quiescence scan; taking every stripe
+        // instead starved fatally when several workers ran locked fallbacks
+        // concurrently (4096 ascending acquisitions against continuous
+        // single-stripe traffic).
+        let _structural = if locked && (*ctx).memory_shared != 0 {
+            Some(crate::parallel::page_locks::PARALLEL_PAGE_LOCKS.structural())
         } else {
             None
         };
-        let _announcement = if (*ctx).memory_shared != 0 {
+        let _announcement = if !locked && (*ctx).memory_shared != 0 {
             Some(crate::parallel::Announcement::new())
         } else {
             None
