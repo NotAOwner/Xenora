@@ -297,9 +297,7 @@ impl ThreadpoolState {
     }
 
     fn set_timer(&mut self, id: u64, due: Option<u64>, period_ms: u32) -> Option<bool> {
-        let Some(timer) = self.timers.get_mut(&id) else {
-            return None;
-        };
+        let timer = self.timers.get_mut(&id)?;
         let cancelled = timer.pending > 0;
         timer.due = due;
         timer.period_ms = period_ms;
@@ -419,9 +417,7 @@ impl ThreadpoolState {
     /// recalled. `timeout_deadline` is already on the guest performance-clock
     /// base; `None` means no timeout, not a zero timeout.
     fn set_wait(&mut self, id: u64, handle: u64, timeout_deadline: Option<u64>) -> Option<bool> {
-        let Some(wait) = self.waits.get_mut(&id) else {
-            return None;
-        };
+        let wait = self.waits.get_mut(&id)?;
         let cancelled = wait.pending > 0;
         wait.wait_handle = if handle == 0 { None } else { Some(handle) };
         wait.timeout_deadline = timeout_deadline;
