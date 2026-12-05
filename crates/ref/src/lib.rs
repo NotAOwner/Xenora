@@ -5,6 +5,7 @@
 pub mod blend;
 pub mod depth;
 pub mod graphics;
+pub mod guest_compute;
 pub mod indexed;
 pub mod texture_sampling;
 

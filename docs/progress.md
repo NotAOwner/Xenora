@@ -17,6 +17,7 @@ reproducible tests, not by estimated game compatibility percentages.
 | --- | --- | --- | --- | --- | --- | --- |
 | native-compute | arm64 macOS | implemented | initial-native-suite-passed | verified on Apple M5 | A | Trusted MSL with bounded word buffers and an original native offscreen rendering test on Apple M5. |
 | synthetic-gfx1030 | gfx1030 Wave32 | three-fixture-demo-implemented | three-way-output-passed | verified on Apple M5 | A, B | Synthetic memory contract, statically resolved forward control flow, exact positive normal FP32 only. |
+| guest-compute-dispatch | gfx1030 Wave32, ARM64 macOS, synthetic PE32+ x86-64 guest | implemented | synthetic-guest-parity-passed | verified on Apple M1 Max | A | 32–256 threads in multiples of 32, 256 groups, 65,536 threads per dispatch, 256 KiB per buffer and one uniform CBV-driven countdown. Synthetic integer subset. Tested on one Apple M1 Max with Metal validation, maintainer acceptance pending. Game execution unsupported. Xbox ABI and other GPUs unverified. |
 | guest-graphics-path | arm64 macOS | implemented | guest-frame-readback-passed | verified on Apple M4 and Apple M1 Max | A | One instance per textured or indexed draw (a flat non-indexed draw of any positive instance count draws the image of one instance; zero instances draw nothing), a float4 position per vertex at the bound stride plus an optional float4 texture coordinate for a textured draw, R8G8B8A8 render targets and textures of at most 512 by 512 pixels, a point sampler with clamp addressing, and synchronous draw execution and readback. Flat, textured and indexed draws are triangle lists. A bounded translated-RDNA2 pipeline path also supports one root b0 constant buffer, one complete indexed multi-triangle draw per command list with D32 depth test/write, and exact 512 by 512 software-reference and native-Metal validation; scissor composition, stencil, upload/readback heaps and render target views remain outside this command path. |
 | guest-frame-pipeline | arm64 macOS | implemented | guest-scene-readback-passed | verified on Apple M1 Max | A | A synthetic ABI, not Direct3D 12, with three authored programs instead of translated console shaders; triangle lists, one colour target, a bounded stencil subset, D24S8 depth kept as float, targets up to 1920 by 1080, textures up to 2048 by 2048, 128 MiB per context and eight pending submissions. No game or Xbox execution. |
 | guest-cpp-path | arm64 macOS | implemented | guest-cpp-program-passed | not-applicable | A | The hosted program uses the Itanium C++ ABI guard services for thread-safe function-local statics. That program itself is built with -fno-exceptions and -fno-rtti; Microsoft FH4 exception witnesses are covered separately and remain bounded. One worker thread, one guest at a time under the deterministic cooperative scheduler, and a bounded command-line and file environment. |
@@ -96,6 +97,28 @@ failed-update rollback, deletion and expired handles. This is local storage
 only: no Xbox Live authentication, cloud synchronization, service UI, real
 XUIDs, authentic console container format or commercial-title compatibility is
 implemented or claimed.
+
+## Multi-group guest compute dispatch
+
+The normal synthetic guest graphics services now record translated gfx1030
+compute dispatches into existing command lists, with one constant buffer,
+four read-only buffer slots and four unordered-access buffer slots (#2898).
+The bounded compiler verifies a uniform runtime countdown, integer
+operations and group-private LDS and barriers. The CPU reference and native
+Metal execute complete groups.
+
+On one Apple M1 Max with Metal API and shader validation, an original
+freestanding PE recorded two dispatches over eight 64-thread groups
+in a 2×2×2 grid. All 1,033 UAV words matched independently derived
+wrapping arithmetic on the interpreter, ARM64 DBT reference and ARM64 DBT
+Metal paths. A refused dynamic index left all UAVs unchanged. Three native
+host tests also covered 32, 64, 128 and 256-thread groups, ordinary LDS stores,
+barriers inside a uniform loop and checked faults. See the
+[guest compute contract](runtime/guest-compute.md) and
+`CLAIM-GUEST-COMPUTE-METAL` (class A).
+This is local synthetic evidence. Game execution remains unsupported,
+other Apple GPUs and Xbox compatibility remain unverified, and maintainer
+acceptance is pending.
 
 ## Metal ray tracing foundation
 

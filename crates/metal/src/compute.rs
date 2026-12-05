@@ -1352,6 +1352,127 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
         })
     }
 
+    /// Execute a compiled synthetic guest compute shader over a complete 3D
+    /// grid of threadgroups. The caller supplies the verified MSL entry
+    /// `xenora_compute` and immutable snapshots of all bound word ranges.
+    /// Each UAV starts with its supplied contents, and no result is exposed
+    /// until Metal has completed and the shader's checked-access flag is clear.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an out-of-contract dispatch, unsupported device or
+    /// pipeline dimensions, compilation, allocation, encoding or completion,
+    /// or a guest access outside a declared buffer/LDS range.
+    pub fn run_guest_dispatch(
+        &self,
+        source: &str,
+        dispatch: &xenora_ref::guest_compute::Dispatch,
+    ) -> Result<[Vec<u32>; 4], MetalError> {
+        const ENTRY: &str = "xenora_compute";
+        const SLOT_COUNT: usize = 11;
+        dispatch
+            .validate()
+            .map_err(|error| MetalError::new("guest compute dispatch", error.to_string()))?;
+        validate_source(source, &[ENTRY])?;
+        autoreleasepool(|_| {
+            let mut layout = BindingLayout::empty();
+            for slot in 0..SLOT_COUNT {
+                layout = layout.with_buffer(slot)?;
+            }
+            let (pipeline, _, _) = self.prepare_compute_pipeline(source, ENTRY, layout)?;
+            let width = dispatch.group_width as usize;
+            let limit = self.pipeline_group_width_limit(&pipeline);
+            if width > limit {
+                return Err(MetalError::new(
+                    "guest compute threadgroup width",
+                    format!("requested {width} threads, device/pipeline limit {limit}"),
+                ));
+            }
+
+            let [gx, gy, gz] = dispatch.thread_group_count;
+            let mut parameters = [0u32; 13];
+            parameters[..4].copy_from_slice(&[gx, gy, gz, dispatch.group_width]);
+            let ranges = std::iter::once(dispatch.cbv.as_slice())
+                .chain(dispatch.srv.iter().map(Vec::as_slice))
+                .chain(dispatch.uav.iter().map(Vec::as_slice));
+            let mut buffers = Vec::with_capacity(SLOT_COUNT);
+            for (slot, words) in ranges.enumerate() {
+                // The logical length of an unbound slot is zero. Metal still
+                // receives a real four-byte allocation so no nil binding can
+                // be dereferenced, even when compiling an unused argument.
+                parameters[4 + slot] = words.len() as u32;
+                let contents = if words.is_empty() { &[0][..] } else { words };
+                if size_of_val(contents) > self.device.maxBufferLength() {
+                    return Err(MetalError::new(
+                        "guest compute buffer",
+                        "view exceeds maxBufferLength",
+                    ));
+                }
+                buffers.push(self.new_buffer(contents)?);
+            }
+            buffers.push(self.new_buffer(&parameters)?);
+            buffers.push(self.new_buffer(&[0])?);
+
+            let command = self.queue.commandBuffer().ok_or_else(|| {
+                MetalError::new(
+                    "commandBuffer",
+                    "guest compute command buffer creation failed",
+                )
+            })?;
+            let encoder = command.computeCommandEncoder().ok_or_else(|| {
+                MetalError::new(
+                    "computeCommandEncoder",
+                    "guest compute encoder creation failed",
+                )
+            })?;
+            encoder.setComputePipelineState(&pipeline);
+            // SAFETY: Each distinct retained buffer has exactly the
+            // allocated extent, or one dummy word for a logical zero extent.
+            // The verified shader binds indices 0..10 and guards guest
+            // indices against the supplied logical lengths. All resources
+            // remain live through synchronous completion.
+            unsafe {
+                for (slot, buffer) in buffers.iter().enumerate() {
+                    encoder.setBuffer_offset_atIndex(Some(buffer), 0, slot);
+                }
+            }
+            encoder.dispatchThreadgroups_threadsPerThreadgroup(
+                MTLSize {
+                    width: gx as usize,
+                    height: gy as usize,
+                    depth: gz as usize,
+                },
+                size(width),
+            );
+            encoder.endEncoding();
+            complete_command(&command)?;
+
+            // SAFETY: Slot 10 contains one initialized word and the command
+            // has completed. A nonzero flag discards all staged UAV results.
+            let fault = unsafe { buffers[10].contents().cast::<u32>().as_ptr().read() };
+            if fault != 0 {
+                return Err(MetalError::new(
+                    "guest compute shader",
+                    format!("checked shader access or loop refused (flags {fault:#x})"),
+                ));
+            }
+            Ok(std::array::from_fn(|slot| {
+                let mut words = vec![0; dispatch.uav[slot].len()];
+                // SAFETY: Slot 5 + slot holds the entire initialized UAV
+                // copy, with no alias to the host vector. Completion above
+                // synchronizes its writes. A zero-length copy is valid.
+                unsafe {
+                    copy_nonoverlapping(
+                        buffers[5 + slot].contents().cast::<u32>().as_ptr(),
+                        words.as_mut_ptr(),
+                        words.len(),
+                    );
+                }
+                words
+            }))
+        })
+    }
+
     /// Run trusted MSL with the output buffer zero-initialized instead of the
     /// diagnostic poison fill used by [`Self::run_words`].
     ///
