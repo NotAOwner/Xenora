@@ -70,6 +70,7 @@ mod graphics_raytracing;
 mod heap;
 mod http_request;
 mod iocp;
+pub(crate) mod jobs;
 mod locale;
 mod media_foundation;
 mod mf_attributes;
@@ -98,12 +99,15 @@ mod msvc_thread_create;
 mod msvc_xnotify;
 mod msvc_xtime;
 mod msvc_yarn;
+mod named_pipes;
 mod network;
 mod oleauto;
 mod platform_fixture;
 mod pointer;
 mod process;
 mod registry;
+mod session_namespace;
+pub(crate) mod session_schedule;
 mod startup_info;
 mod static_cxx;
 mod synch;
@@ -149,13 +153,12 @@ use crate::memory::{
     SparsePageStorage, USER_MAX_END, USER_MIN_ADDRESS, VirtualError,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::Instant;
 
 const CURRENT_PROCESS: u64 = u64::MAX;
 const CURRENT_THREAD: u64 = u64::MAX - 1;
-const ERROR_FILE_NOT_FOUND: u32 = 2;
 const ERROR_ACCESS_DENIED: u32 = 5;
 const ERROR_INVALID_HANDLE: u32 = 6;
 const ERROR_NOT_ENOUGH_MEMORY: u32 = 8;
@@ -166,7 +169,6 @@ const ERROR_NOT_SUPPORTED: u32 = 50;
 pub(crate) const ERROR_LOCK_VIOLATION: u32 = 33;
 pub(crate) const ERROR_NOT_LOCKED: u32 = 158;
 const ERROR_INVALID_PARAMETER: u32 = 87;
-const ERROR_INVALID_NAME: u32 = 123;
 /// ERROR_ENVVAR_NOT_FOUND (winerror.h).
 const ERROR_ENVVAR_NOT_FOUND: u32 = 203;
 const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
@@ -302,8 +304,14 @@ enum GuestObject {
         size: u64,
         backing: Arc<Mutex<SparsePageStorage>>,
         protection: u32,
-        charged_capacity: u64,
+        access: u64,
+        section: Option<Arc<file_mapping::NamedMapping>>,
     },
+    Job {
+        state: jobs::JobHandle,
+        access: u32,
+    },
+    NamedPipe(Arc<named_pipes::Endpoint>),
     CompletionPort(Arc<Mutex<iocp::CompletionPort>>),
     Pipe {
         state: Arc<Mutex<files::PipeState>>,
@@ -322,7 +330,10 @@ enum GuestObject {
 struct ChildProcess {
     id: u32,
     status: AtomicU32,
+    ended: AtomicBool,
     signal: Arc<Mutex<events::Waitable>>,
+    job: Arc<jobs::Process>,
+    runtime: Mutex<Option<Weak<ServicesState>>>,
 }
 
 impl ChildProcess {
@@ -331,7 +342,11 @@ impl ChildProcess {
     }
 
     fn complete(&self, status: u32) {
+        if self.ended.swap(true, Ordering::AcqRel) {
+            return;
+        }
         self.status.store(status, Ordering::Release);
+        self.job.finish();
         let mut signal = self.signal.lock().expect("child process signal");
         if let events::Waitable::Event { signaled, .. } = &mut *signal {
             *signaled = true;
@@ -341,8 +356,8 @@ impl ChildProcess {
 
 pub(super) struct MappingViewEntry {
     pub(super) length: u64,
-    pub(super) backing: Arc<Mutex<SparsePageStorage>>,
-    pub(super) charged_capacity: u64,
+    pub(super) _backing: Arc<Mutex<SparsePageStorage>>,
+    _section: Option<Arc<file_mapping::NamedMapping>>,
 }
 
 /// The live views of file mappings machine-wide: guest base address to
@@ -355,6 +370,10 @@ struct ObjectState {
     active_screen_buffer: u64,
     last_handle: u64,
     handles: BTreeMap<u64, GuestObject>,
+    active_process: u32,
+    handle_owners: BTreeMap<u64, u32>,
+    last_process_id: u32,
+    pipe_owners: BTreeMap<(u64, u32), u32>,
     /// Pending launches and open handles own the process objects.
     child_processes: BTreeMap<u32, Weak<ChildProcess>>,
     files: BTreeMap<String, Arc<Mutex<SparsePageStorage>>>,
@@ -383,19 +402,12 @@ struct ObjectState {
     /// the names themselves do not - the matrix Windows applies between
     /// opening a file and unlinking it.
     symlinks: BTreeMap<String, String>,
-    /// Live views of file mappings: guest base address to (length, backing
-    /// store). Machine-wide because only one process executes at a time,
-    /// so the running process owns every live view.
-    mapping_views: MappingViews,
     next_temp: u32,
     /// The package directory a host mounted on `P:`, if any.
     package: Option<files::overlay_mount::PackageDrive>,
     /// Machine-wide pipe end references by handle value, standing in for
     /// the per-process handle tables the machine-wide object table is not.
     pipe_refs: BTreeMap<u64, u32>,
-    /// Named-pipe server instances by normalized `\\.\pipe\<name>` key.
-    /// Only one instance per name is modeled; the value is its server handle.
-    named_pipes: BTreeMap<String, u64>,
     /// The clock file times stamp from: the process clock inside the
     /// machine, none in a bare drive as the tests build one - file times
     /// then stamp at the fixed Unix epoch, exactly the answer they report
@@ -409,38 +421,55 @@ impl ObjectState {
     /// not: the count stands in for them, so the object lives exactly as
     /// long as some process's descriptor or handle names it.
     pub(crate) fn pipe_ref_add(&mut self, handle: u64) {
-        *self.pipe_refs.entry(handle).or_insert(0) += 1;
+        self.pipe_ref_add_for(handle, self.active_process);
     }
 
-    /// One reference less: true when the last one went, as the object dies
-    /// when nothing anywhere names it.
+    fn pipe_ref_add_for(&mut self, handle: u64, pid: u32) {
+        *self.pipe_refs.entry(handle).or_insert(0) += 1;
+        *self.pipe_owners.entry((handle, pid)).or_insert(0) += 1;
+    }
+
+    fn has_pipe_reference(&self, handle: u64, pid: u32) -> bool {
+        self.pipe_owners.contains_key(&(handle, pid))
+            || (!self.pipe_refs.contains_key(&handle)
+                && self.handle_owners.get(&handle) == Some(&pid))
+    }
+
+    /// True if the final reference to this numeric handle was released.
     pub(crate) fn pipe_ref_release(&mut self, handle: u64) -> bool {
-        let Some(count) = self.pipe_refs.get_mut(&handle) else {
-            return true;
-        };
-        *count = count.saturating_sub(1);
+        let key = (handle, self.active_process);
+        if let Some(owner_count) = self.pipe_owners.get_mut(&key) {
+            *owner_count -= 1;
+            if *owner_count == 0 {
+                self.pipe_owners.remove(&key);
+            }
+        } else if self.pipe_refs.contains_key(&handle) {
+            return false;
+        } else {
+            return self.handle_owners.get(&handle) == Some(&self.active_process);
+        }
+        let count = self.pipe_refs.get_mut(&handle).expect("pipe reference");
+        *count -= 1;
         if *count == 0 {
             self.pipe_refs.remove(&handle);
-            return true;
+            true
+        } else {
+            false
         }
-        false
     }
 
-    /// Release one reference to a known pipe handle. A duplicated Win32
-    /// handle has its own number but keeps the same endpoint alive.
     pub(super) fn close_pipe_handle(&mut self, handle: u64) -> Option<GuestObject> {
         if !self.pipe_ref_release(handle) {
             return None;
         }
         let removed = self.handles.remove(&handle)?;
-        self.named_pipes.retain(|_, server| *server != handle);
-        let GuestObject::Pipe { state, write } = &removed else {
-            unreachable!("close_pipe_handle requires a pipe handle");
-        };
-        if !self.handles.values().any(|object| {
-            matches!(object, GuestObject::Pipe { state: other, write: direction }
-                if write == direction && Arc::ptr_eq(state, other))
-        }) {
+        self.handle_owners.remove(&handle);
+        if let GuestObject::Pipe { state, write } = &removed
+            && !self.handles.values().any(|object| {
+                matches!(object, GuestObject::Pipe { state: other, write: direction }
+                    if write == direction && Arc::ptr_eq(state, other))
+            })
+        {
             let mut pipe = state.lock().expect("pipe state");
             if *write {
                 pipe.write_open = false;
@@ -449,6 +478,63 @@ impl ObjectState {
             }
         }
         Some(removed)
+    }
+
+    /// Process ownership is recorded at handle creation, even though values
+    /// are unique within the session. Inherited pipe descriptors additionally
+    /// own references to the same numeric handle.
+    fn close_process_handles(&mut self, pid: u32) {
+        let previous = std::mem::replace(&mut self.active_process, pid);
+        let pipes: Vec<_> = self
+            .handles
+            .iter()
+            .filter_map(|(&handle, object)| {
+                (matches!(object, GuestObject::Pipe { .. } | GuestObject::NamedPipe(_))
+                    && self.has_pipe_reference(handle, pid))
+                .then_some(handle)
+            })
+            .collect();
+        for handle in pipes {
+            while self.has_pipe_reference(handle, pid) {
+                self.close_pipe_handle(handle);
+            }
+        }
+        let owned: Vec<_> = self
+            .handle_owners
+            .iter()
+            .filter_map(|(&handle, &owner)| {
+                (owner == pid && !self.pipe_refs.contains_key(&handle)).then_some(handle)
+            })
+            .collect();
+        for handle in owned {
+            if let Some(GuestObject::File(file)) = self.handles.remove(&handle) {
+                if let Some(ranges) = self.locks.get_mut(&file.path) {
+                    ranges.retain(|&(owner, ..)| owner != handle);
+                }
+                let _ = self.file_closed(&file.path);
+            }
+            self.handle_owners.remove(&handle);
+        }
+        self.active_process = previous;
+    }
+
+    fn owned_handle(&self, handle: u64, pid: u32) -> Option<&GuestObject> {
+        let object = self.handles.get(&handle)?;
+        let owned = if matches!(object, GuestObject::Pipe { .. } | GuestObject::NamedPipe(_)) {
+            self.has_pipe_reference(handle, pid)
+        } else {
+            self.handle_owners.get(&handle) == Some(&pid)
+        };
+        owned.then_some(object)
+    }
+
+    fn next_process_id(&mut self) -> u32 {
+        self.last_process_id = self
+            .last_process_id
+            .max(0x4100)
+            .checked_add(8)
+            .expect("bounded process identifiers");
+        self.last_process_id
     }
 
     fn next_handle(&self) -> Option<u64> {
@@ -463,7 +549,12 @@ impl ObjectState {
     }
 
     fn insert_handle(&mut self, handle: u64, object: GuestObject) {
+        if self.handle_owners.len() >= MAX_OBJECT_HANDLES * 2 {
+            self.handle_owners
+                .retain(|handle, _| self.handles.contains_key(handle));
+        }
         self.handles.insert(handle, object);
+        self.handle_owners.insert(handle, self.active_process);
         self.last_handle = handle;
     }
 
@@ -474,13 +565,19 @@ impl ObjectState {
         signaled: bool,
     ) -> Arc<ChildProcess> {
         let child = Arc::new(ChildProcess {
-            id: handle as u32,
+            id: self.next_process_id(),
             status: AtomicU32::new(status),
+            ended: AtomicBool::new(signaled),
+            job: Arc::new(jobs::Process::new()),
+            runtime: Mutex::default(),
             signal: Arc::new(Mutex::new(events::Waitable::Event {
                 manual_reset: true,
                 signaled,
             })),
         });
+        if signaled {
+            child.job.finish();
+        }
         self.child_processes
             .retain(|_, process| process.strong_count() != 0);
         self.child_processes
@@ -507,6 +604,7 @@ pub(crate) struct PendingChild {
     pub argv: Vec<String>,
     process: Arc<ChildProcess>,
     standard_handles: [u64; 3],
+    inherit_crt: bool,
     /// An explicit `lpEnvironment` block, or none for the inheritance the
     /// child state's clone of the parent's environment already provides.
     pub environment: Option<Vec<(String, String)>>,
@@ -533,6 +631,14 @@ pub struct ServicesState {
     /// child process shares the one machine-wide filesystem with its parent
     /// while every other piece of process state is its own.
     objects: Arc<Mutex<ObjectState>>,
+    session: Arc<session_namespace::SessionNamespace>,
+    mapping_views: Mutex<MappingViews>,
+    pub(crate) session_schedule: Arc<session_schedule::SessionSchedule>,
+    job_process: Arc<jobs::Process>,
+    child_control: Option<Arc<ChildProcess>>,
+    pub(crate) managed_child: bool,
+    child_interpreted: AtomicBool,
+    child_quantum: AtomicUsize,
     provisioned_modules: Mutex<Option<Arc<crate::module_store::ProvisionedModuleStore>>>,
     last_errors: Mutex<BTreeMap<u64, u32>>,
     error_mode: Mutex<u32>,
@@ -658,7 +764,7 @@ pub struct ServicesState {
     /// Finished `_P_NOWAIT` children by synthetic process handle: the child
     /// ran to completion inside the spawn, so the handle only ever waits on
     /// a status already known.
-    spawn_children: Mutex<BTreeMap<u64, u32>>,
+    spawn_children: Mutex<BTreeSet<u64>>,
     /// Microsoft STL condition notifications registered for thread exit,
     /// in registration order. See `msvc_xnotify`.
     pub(crate) exit_notifications: Mutex<Vec<msvc_xnotify::ExitNotification>>,
@@ -844,10 +950,20 @@ impl ServicesState {
             objects: {
                 let objects = ObjectState {
                     clock: Some(objects_clock),
+                    active_process: 0x4100,
+                    last_process_id: 0x4100,
                     ..ObjectState::default()
                 };
                 Arc::new(Mutex::new(objects))
             },
+            session: Arc::default(),
+            mapping_views: Mutex::default(),
+            session_schedule: Arc::default(),
+            job_process: Arc::new(jobs::Process::new()),
+            child_control: None,
+            managed_child: false,
+            child_interpreted: AtomicBool::new(false),
+            child_quantum: AtomicUsize::new(crate::scheduler::DEFAULT_QUANTUM),
             local_heap_backing: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             narrow_environment_heap: Mutex::new(None),
             crypto_providers: Mutex::new(advapi::CryptoProviders::default()),
@@ -1067,17 +1183,26 @@ impl ServicesState {
         self.spawn_children
             .lock()
             .expect("spawn children")
-            .insert(handle, status);
+            .insert(handle);
         handle
     }
 
     /// Collect a finished child, as `waitpid`/`_cwait` do: the status, once,
     /// or nothing when the handle is not a child of this process.
     pub(crate) fn collect_spawn_child(&self, handle: u64) -> Option<u32> {
-        self.spawn_children
+        if !self
+            .spawn_children
             .lock()
             .expect("spawn children")
             .remove(&handle)
+        {
+            return None;
+        }
+        let objects = self.objects.lock().expect("guest object state");
+        match objects.owned_handle(handle, self.process_id) {
+            Some(GuestObject::ChildProcess(child)) => Some(child.status()),
+            _ => None,
+        }
     }
 
     /// The file name the kept image was loaded as, for the spawn match.
@@ -1107,10 +1232,56 @@ impl ServicesState {
     /// spawn time, as they do on Windows; either process changing its own
     /// afterwards does not move the other's.
     pub(crate) fn child_for_spawn(&self) -> Arc<Self> {
+        let pid = self
+            .objects
+            .lock()
+            .expect("guest object state")
+            .next_process_id();
+        self.child_with_identity(pid, Arc::new(jobs::Process::new()), None, false, true)
+    }
+
+    fn child_for_process(
+        &self,
+        process: &Arc<ChildProcess>,
+        managed: bool,
+        inherit_crt: bool,
+    ) -> Arc<Self> {
+        let child = self.child_with_identity(
+            process.id,
+            Arc::clone(&process.job),
+            Some(Arc::clone(process)),
+            managed,
+            inherit_crt,
+        );
+        *process.runtime.lock().expect("child runtime") = Some(Arc::downgrade(&child));
+        child
+    }
+
+    fn child_with_identity(
+        &self,
+        pid: u32,
+        job_process: Arc<jobs::Process>,
+        child_control: Option<Arc<ChildProcess>>,
+        managed_child: bool,
+        inherit_crt: bool,
+    ) -> Arc<Self> {
         // The machine-wide filesystem and object table is the parent's own:
         // files the parent wrote are visible to the child and vice versa.
         Arc::new(ServicesState {
+            process_id: pid,
+            thread_id: pid + 4,
             objects: Arc::clone(&self.objects),
+            session: Arc::clone(&self.session),
+            session_schedule: if managed_child {
+                Arc::clone(&self.session_schedule)
+            } else {
+                Arc::default()
+            },
+            job_process,
+            child_control: child_control.clone(),
+            managed_child,
+            child_interpreted: AtomicBool::new(self.child_interpreted.load(Ordering::Relaxed)),
+            child_quantum: AtomicUsize::new(self.child_quantum.load(Ordering::Relaxed)),
             provisioned_modules: Mutex::new(
                 self.provisioned_modules
                     .lock()
@@ -1126,7 +1297,11 @@ impl ServicesState {
             // The CRT descriptor wiring inherits, as a `_spawnve` child's
             // does on Windows: the pipes the parent created are the child's
             // own descriptors, which the shell redirection needs.
-            crt_streams: Mutex::new(self.crt_streams().inherit_for_spawn()),
+            crt_streams: Mutex::new(if inherit_crt {
+                self.crt_streams().inherit_for_spawn()
+            } else {
+                crt_streams::StandardStreams::default()
+            }),
             guest_registry: Mutex::default(),
             // The image travels too: a spawn child is itself able to spawn,
             // as any Windows process is. Without it a shell re-executed as a
@@ -1265,20 +1440,28 @@ impl ServicesState {
             return first;
         }
         *exited = Some(status);
-        // The three table locks are taken one at a time, never nested. A
-        // spawned child shares the machine-wide table: its objects close
-        // with the machine, not with the child - the pipe a sibling reads
-        // survives this exit, as it does on Windows where handle tables are
-        // per-process and the pipe object outlives one process's copies.
-        if !self.shares_object_table {
+        drop(exited);
+        self.abandon_process_mutexes();
+        {
+            let mut streams = self.crt_streams();
             let mut objects = self.objects.lock().expect("guest object state");
-            objects.handles.clear();
-            objects.locks.clear();
-            if let Some(package) = &objects.package {
-                // A refusal leaves the file pending, so the host's
-                // synchronization meets and reports it.
+            let previous = std::mem::replace(&mut objects.active_process, self.process_id);
+            streams.close_pipe_ends_for_exit(&mut objects);
+            objects.close_process_handles(self.process_id);
+            objects.active_process = previous;
+            if !self.shares_object_table
+                && let Some(package) = &objects.package
+            {
                 let _pending = package.sync();
             }
+        }
+        self.mapping_views
+            .lock()
+            .expect("guest mapping views")
+            .clear();
+        self.job_process.finish();
+        if let Some(child) = &self.child_control {
+            child.complete(status);
         }
         self.winhttp
             .lock()
@@ -1299,6 +1482,117 @@ impl ServicesState {
             .expect("XAsync operation table")
             .clear();
         status
+    }
+
+    fn reserve_child_launch(&self) -> bool {
+        self.session
+            .process_launches
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                (count < 1024).then_some(count + 1)
+            })
+            .is_ok()
+    }
+
+    pub(crate) fn cancel_session_children(&self) {
+        let children: Vec<_> = self
+            .objects
+            .lock()
+            .expect("guest object state")
+            .child_processes
+            .values()
+            .filter_map(Weak::upgrade)
+            .filter(|child| self.session_schedule.registered(child.id))
+            .collect();
+        for child in children {
+            child.job.request_exit(3);
+        }
+        self.reap_requested_processes();
+    }
+
+    pub(crate) fn attach_job_memory(&self, memory: &mut GuestMemory) -> bool {
+        memory.attach_job_process(Arc::clone(&self.job_process))
+    }
+
+    pub(crate) fn update_job_memory(&self, memory: &GuestMemory) {
+        self.job_process.record_memory_usage(memory.usage().0);
+    }
+
+    pub(crate) fn is_session_root(&self) -> bool {
+        !self.managed_child
+    }
+
+    pub(crate) fn activate_process(&self) {
+        self.objects
+            .lock()
+            .expect("guest object state")
+            .active_process = self.process_id;
+    }
+
+    pub(crate) fn set_child_execution_mode(&self, interpreted: bool, quantum: usize) {
+        self.child_interpreted.store(interpreted, Ordering::Relaxed);
+        self.child_quantum.store(quantum, Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_process_instructions(&self, instructions: u64) {
+        self.job_process.record_instructions(instructions);
+    }
+
+    pub(crate) fn requested_process_exit(&self) -> Option<u32> {
+        self.job_process.requested_exit()
+    }
+
+    fn job_process(&self, handle: u64) -> Option<Arc<jobs::Process>> {
+        if handle == CURRENT_PROCESS {
+            return Some(Arc::clone(&self.job_process));
+        }
+        let objects = self.objects.lock().expect("guest object state");
+        match objects.owned_handle(handle, self.process_id) {
+            Some(GuestObject::Process) => Some(Arc::clone(&self.job_process)),
+            Some(GuestObject::ChildProcess(child)) => Some(Arc::clone(&child.job)),
+            _ => None,
+        }
+    }
+
+    /// Reap requested child exits between guest turns, or synchronously from
+    /// TerminateProcess and job APIs. The first exit status wins.
+    pub(crate) fn reap_requested_processes(&self) {
+        loop {
+            let children: Vec<_> = self
+                .objects
+                .lock()
+                .expect("guest object state")
+                .child_processes
+                .values()
+                .filter_map(Weak::upgrade)
+                .filter(|child| {
+                    !child.ended.load(Ordering::Acquire) && child.job.requested_exit().is_some()
+                })
+                .collect();
+            if children.is_empty() {
+                break;
+            }
+            for child in children {
+                let code = child.job.requested_exit().expect("requested child exit");
+                let runtime = child
+                    .runtime
+                    .lock()
+                    .expect("child runtime")
+                    .as_ref()
+                    .and_then(Weak::upgrade);
+                if let Some(runtime) = runtime {
+                    runtime.exit_process(code);
+                } else {
+                    self.objects
+                        .lock()
+                        .expect("guest object state")
+                        .close_process_handles(child.id);
+                    child.complete(code);
+                }
+            }
+        }
+        if self.job_process.requested_exit().is_some() {
+            self.hooks.signal();
+        }
     }
 
     /// Everything the guest has written to `stdout`, as the bytes a text-mode
@@ -1577,7 +1871,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
                 GuestObject::Thread(THREAD_SUPPORTED_RIGHTS),
             )
         } else {
-            match thread.handles.get(&source) {
+            match thread.owned_handle(source, s.process_id) {
                 Some(GuestObject::Thread(rights)) => (*rights, GuestObject::Thread(*rights)),
                 Some(GuestObject::Process) => (0, GuestObject::Process),
                 Some(GuestObject::Waitable { state, access }) => (
@@ -1597,6 +1891,16 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
                 ),
                 Some(GuestObject::ChildProcess(process)) => {
                     (0, GuestObject::ChildProcess(Arc::clone(process)))
+                }
+                Some(GuestObject::Job { state, access }) => (
+                    *access,
+                    GuestObject::Job {
+                        state: state.clone(),
+                        access: *access,
+                    },
+                ),
+                Some(GuestObject::NamedPipe(endpoint)) => {
+                    (0, GuestObject::NamedPipe(Arc::clone(endpoint)))
                 }
                 Some(GuestObject::CompletionPort(port)) => {
                     (0, GuestObject::CompletionPort(Arc::clone(port)))
@@ -1626,15 +1930,16 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
             return s.fail(cpu.gs_base, ERROR_NOACCESS, 0);
         }
         match &mut object {
-            GuestObject::Thread(rights) | GuestObject::Waitable { access: rights, .. } => {
-                *rights = access
-            }
+            GuestObject::Thread(rights)
+            | GuestObject::Waitable { access: rights, .. }
+            | GuestObject::Job { access: rights, .. } => *rights = access,
             GuestObject::File(file) => file.access = access,
             // A pipe end's rights are positional: its read or write end decides
             // what the handle can do, not the duplication rights. An exited
             // child's rights are as fixed: terminated processes stay waitable
             // and readable however the handle is duplicated.
             GuestObject::Pipe { .. }
+            | GuestObject::NamedPipe(_)
             | GuestObject::ChildProcess(_)
             | GuestObject::CompletionPort(_) => {}
             GuestObject::Search(_)
@@ -1643,7 +1948,11 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
             | GuestObject::ConsoleBuffer(_)
             | GuestObject::Process => unreachable!("these handles cannot be duplicated"),
         }
+        let pipe = matches!(object, GuestObject::Pipe { .. } | GuestObject::NamedPipe(_));
         thread.insert_handle(handle, object);
+        if pipe {
+            thread.pipe_ref_add(handle);
+        }
         Ok(1)
     });
     registry.alias(HANDLE_API, KERNEL32, "DuplicateHandle");
@@ -3813,7 +4122,7 @@ pub(crate) mod handlers {
         )
     }
 
-    /// BCryptEncrypt performs one-shot AES-GCM authenticated encryption.
+    /// BCryptEncrypt encrypts with the key's AES chaining mode.
     #[allow(clippy::too_many_arguments)] // Catalog adapter preserves the guest ABI.
     pub fn bcrypt_encrypt(
         context: &mut ServiceContext<'_>,
@@ -3844,7 +4153,7 @@ pub(crate) mod handlers {
         )
     }
 
-    /// BCryptDecrypt verifies the tag and decrypts one-shot AES-GCM data.
+    /// BCryptDecrypt reverses BCryptEncrypt, verifying the tag under GCM.
     #[allow(clippy::too_many_arguments)] // Catalog adapter preserves the guest ABI.
     pub fn bcrypt_decrypt(
         context: &mut ServiceContext<'_>,
@@ -3878,6 +4187,35 @@ pub(crate) mod handlers {
     /// BCryptDestroyKey destroys one key handle.
     pub fn bcrypt_destroy_key(context: &mut ServiceContext<'_>, key: u64) -> Outcome<u64> {
         super::advapi::bcrypt_destroy_key_typed(context.state, context.memory, key)
+    }
+
+    /// BCryptDeriveKeyPBKDF2 derives a key with an HMAC algorithm provider.
+    #[allow(clippy::too_many_arguments)] // Catalog adapter preserves the guest ABI.
+    pub fn bcrypt_derive_key_pbkdf2(
+        context: &mut ServiceContext<'_>,
+        prf: u64,
+        password: u64,
+        password_length: u32,
+        salt: u64,
+        salt_length: u32,
+        iterations: u64,
+        derived: u64,
+        derived_length: u32,
+        flags: u32,
+    ) -> Outcome<u64> {
+        super::advapi::bcrypt_derive_key_pbkdf2_typed(
+            context.state,
+            context.memory,
+            prf,
+            password,
+            password_length,
+            salt,
+            salt_length,
+            iterations,
+            derived,
+            derived_length,
+            flags,
+        )
     }
 
     /// CreateToolhelp32Snapshot opens the process enumeration.
@@ -4161,167 +4499,10 @@ pub(crate) mod handlers {
     /// Normalize a local named-pipe path to the key the machine indexes.
     /// Only the local `\\.\pipe\<name>` form is modeled; remote pipes have
     /// no second machine to reach.
-    fn named_pipe_key(name: &str) -> Option<String> {
-        let lower = name.to_ascii_lowercase();
-        let suffix = lower.strip_prefix("\\\\.\\pipe\\")?;
-        if suffix.is_empty() || suffix.len() > 256 {
-            return None;
-        }
-        Some(lower)
-    }
-
-    fn named_pipe_name(
-        memory: &crate::memory::GuestMemory,
-        address: u64,
-        wide: bool,
-    ) -> Result<Option<String>, crate::cpu::ExitReason> {
-        let text = if wide {
-            let units = read_wide_units(memory, address, -1)?;
-            String::from_utf16(&units).ok()
-        } else {
-            let bytes = read_narrow_string(memory, address)?;
-            String::from_utf8(bytes).ok()
-        };
-        Ok(text.and_then(|text| named_pipe_key(&text)))
-    }
-
-    /// `CreateNamedPipeA` creates one inbound or outbound server instance.
-    /// Duplex access, multiple instances and a connected client are not
-    /// modeled: those forms report honest errors instead of a false handle.
-    #[allow(clippy::too_many_arguments)] // Catalog adapter preserves the guest ABI.
-    pub fn create_named_pipe_a(
-        context: &mut ServiceContext<'_>,
-        name: u64,
-        open_mode: u64,
-        pipe_mode: u64,
-        instances: u64,
-        out_buffer: u64,
-        in_buffer: u64,
-        timeout: u64,
-        security: u64,
-    ) -> Outcome<u64> {
-        let teb = context.teb;
-        let _ = (out_buffer, in_buffer, timeout, security);
-        if name == 0 {
-            return context.state.fail(teb, ERROR_INVALID_PARAMETER, u64::MAX);
-        }
-        let Some(key) = named_pipe_name(context.memory, name, false)? else {
-            return context.state.fail(teb, ERROR_INVALID_NAME, u64::MAX);
-        };
-        let access = open_mode & 3;
-        if access == 0 || open_mode & !(3 | 0x0008_0000 | 0x4000_0000 | 0x8000_0000) != 0 {
-            return context.state.fail(teb, ERROR_INVALID_PARAMETER, u64::MAX);
-        }
-        if access == 3 {
-            return context.state.fail(teb, ERROR_NOT_SUPPORTED, u64::MAX);
-        }
-        if pipe_mode & !0x0f != 0 {
-            return context.state.fail(teb, ERROR_INVALID_PARAMETER, u64::MAX);
-        }
-        if pipe_mode & 0x6 != 0 {
-            return context.state.fail(teb, ERROR_NOT_SUPPORTED, u64::MAX);
-        }
-        if !(1..=255).contains(&instances) {
-            return context.state.fail(teb, ERROR_INVALID_PARAMETER, u64::MAX);
-        }
-        let mut objects = context.state.objects.lock().expect("guest object state");
-        if objects.named_pipes.contains_key(&key) {
-            let error = if open_mode & 0x0008_0000 != 0 {
-                ERROR_ACCESS_DENIED
-            } else {
-                // Additional instances need ConnectNamedPipe and a client
-                // pool; one server instance is the documented subset.
-                ERROR_NOT_SUPPORTED
-            };
-            return context.state.fail(teb, error, u64::MAX);
-        }
-        let state = std::sync::Arc::new(std::sync::Mutex::new(files::PipeState {
-            write_open: access == 2,
-            read_open: access == 1,
-            read_mode: (pipe_mode & 0x2) as u32,
-            wait_mode: (pipe_mode & 0x1) as u32,
-            ..files::PipeState::default()
-        }));
-        let Some(handle) = objects.next_handle() else {
-            return context.state.fail(teb, ERROR_NOT_ENOUGH_MEMORY, u64::MAX);
-        };
-        objects.insert_handle(
-            handle,
-            GuestObject::Pipe {
-                state,
-                write: access == 2,
-            },
-        );
-        objects.pipe_ref_add(handle);
-        objects.named_pipes.insert(key, handle);
-        Ok(handle)
-    }
-
-    /// `WaitNamedPipeW` answers whether a server instance with that name
-    /// exists. A synchronous machine cannot wait for a future instance, so an
-    /// absent name fails at once instead of sleeping.
-    pub fn wait_named_pipe_w(
-        context: &mut ServiceContext<'_>,
-        name: u64,
-        timeout: u32,
-    ) -> Outcome<bool> {
-        let teb = context.teb;
-        let _ = timeout;
-        if name == 0 {
-            return context.state.fail(teb, ERROR_INVALID_PARAMETER, false);
-        }
-        let Some(key) = named_pipe_name(context.memory, name, true)? else {
-            return context.state.fail(teb, ERROR_INVALID_NAME, false);
-        };
-        let objects = context.state.objects.lock().expect("guest object state");
-        if objects.named_pipes.contains_key(&key) {
-            Ok(true)
-        } else {
-            context.state.fail(teb, ERROR_FILE_NOT_FOUND, false)
-        }
-    }
-
-    /// `SetNamedPipeHandleState` records the byte/message read mode and the
-    /// blocking/nonblocking wait mode on a live pipe end. Client-only
-    /// collection parameters are refused.
-    pub fn set_named_pipe_handle_state(
-        context: &mut ServiceContext<'_>,
-        handle: u64,
-        mode: u64,
-        max_collection: u64,
-        collect_timeout: u64,
-    ) -> Outcome<bool> {
-        let teb = context.teb;
-        if max_collection != 0 || collect_timeout != 0 {
-            return context.state.fail(teb, ERROR_NOT_SUPPORTED, false);
-        }
-        let state = {
-            let objects = context.state.objects.lock().expect("guest object state");
-            match objects.handles.get(&handle) {
-                Some(GuestObject::Pipe { state, .. }) => Some(std::sync::Arc::clone(state)),
-                _ => None,
-            }
-        };
-        let Some(state) = state else {
-            return context.state.fail(teb, ERROR_INVALID_HANDLE, false);
-        };
-        if mode != 0 {
-            let value = context
-                .memory
-                .read_u32(mode)
-                .map_err(ExitReason::MemoryFault)?;
-            if value & !0x3 != 0 || value == 0x3 {
-                return context.state.fail(teb, ERROR_INVALID_PARAMETER, false);
-            }
-            if value & 0x2 != 0 {
-                return context.state.fail(teb, ERROR_NOT_SUPPORTED, false);
-            }
-            let mut pipe = state.lock().expect("pipe state");
-            pipe.read_mode = value & 0x2;
-            pipe.wait_mode = value & 0x1;
-        }
-        Ok(true)
-    }
+    pub use super::named_pipes::{
+        connect_named_pipe, create_named_pipe_a, create_named_pipe_w, disconnect_named_pipe,
+        set_named_pipe_handle_state, wait_named_pipe_a, wait_named_pipe_w,
+    };
 
     /// UnhandledExceptionFilter answers the fail-safe zero.
     pub fn unhandled_exception_filter(
@@ -4343,14 +4524,19 @@ pub(crate) mod handlers {
         name: u64,
     ) -> Outcome<u64> {
         let teb = context.teb;
-        let _ = (attrs, name);
+        if attrs != 0 {
+            return context.state.fail(teb, ERROR_NOT_SUPPORTED, 0);
+        }
         super::file_mapping::create_file_mapping_typed(
             context.state,
+            context.memory,
             teb,
             file,
             protect,
             size_high,
             size_low,
+            name,
+            true,
         )
     }
 
@@ -4365,14 +4551,19 @@ pub(crate) mod handlers {
         name: u64,
     ) -> Outcome<u64> {
         let teb = context.teb;
-        let _ = (attrs, name);
+        if attrs != 0 {
+            return context.state.fail(teb, ERROR_NOT_SUPPORTED, 0);
+        }
         super::file_mapping::create_file_mapping_typed(
             context.state,
+            context.memory,
             teb,
             file,
             protect,
             size_high,
             size_low,
+            name,
+            false,
         )
     }
 
@@ -6852,12 +7043,25 @@ pub(crate) mod handlers {
 
     pub fn close_handle(context: &mut ServiceContext<'_>, handle: u64) -> Outcome<bool> {
         let mut objects = context.state.objects.lock().expect("guest object state");
+        if !matches!(handle, CURRENT_PROCESS | CURRENT_THREAD)
+            && objects
+                .owned_handle(handle, context.state.process_id)
+                .is_none()
+        {
+            return context.state.fail(context.teb, ERROR_INVALID_HANDLE, false);
+        }
         if matches!(objects.handles.get(&handle), Some(GuestObject::Search(_))) {
             return context.state.fail(context.teb, ERROR_INVALID_HANDLE, false);
         }
-        let removed = if matches!(objects.handles.get(&handle), Some(GuestObject::Pipe { .. })) {
+        let pipe = matches!(
+            objects.handles.get(&handle),
+            Some(GuestObject::Pipe { .. } | GuestObject::NamedPipe(_))
+        );
+        let owned_pipe = pipe && objects.has_pipe_reference(handle, context.state.process_id);
+        let removed = if pipe {
             objects.close_pipe_handle(handle)
         } else {
+            objects.handle_owners.remove(&handle);
             objects.handles.remove(&handle)
         };
         if let Some(GuestObject::File(file)) = &removed
@@ -6875,8 +7079,19 @@ pub(crate) mod handlers {
         {
             return context.state.fail(context.teb, error, false);
         }
-        let closed = matches!(handle, CURRENT_PROCESS | CURRENT_THREAD) || removed.is_some();
+        let closed =
+            matches!(handle, CURRENT_PROCESS | CURRENT_THREAD) || owned_pipe || removed.is_some();
+        drop(removed);
+        drop(objects);
         if closed {
+            context
+                .state
+                .spawn_children
+                .lock()
+                .expect("spawn children")
+                .remove(&handle);
+            context.state.hooks.signal();
+            context.state.reap_requested_processes();
             Ok(true)
         } else {
             context.state.fail(context.teb, ERROR_INVALID_HANDLE, false)
@@ -6902,6 +7117,14 @@ pub(crate) mod handlers {
     ) -> Outcome<T> {
         match outcome? {
             Ok(value) => Ok(value),
+            Err(crt_streams::Failed(value, crt_files::PIPE_WOULD_BLOCK)) => {
+                if context.state.hooks.is_attached() {
+                    Err(ExitReason::GuestBlocked)
+                } else {
+                    crt::set_errno(context.memory, context.teb, 22)?;
+                    Ok(value)
+                }
+            }
             Err(crt_streams::Failed(value, errno)) => {
                 crt::set_errno(context.memory, context.teb, errno)?;
                 Ok(value)
@@ -8052,7 +8275,8 @@ pub(crate) mod handlers {
     pub fn _dup(context: &mut ServiceContext<'_>, fd: i32) -> Outcome<i32> {
         let outcome = {
             let mut streams = context.state.crt_streams();
-            streams.duplicate_descriptor(fd)
+            let mut drive = context.state.objects.lock().expect("guest object state");
+            streams.duplicate_descriptor(&mut drive, fd)
         };
         or_errno(context, outcome)
     }
@@ -11234,6 +11458,180 @@ pub(crate) mod handlers {
         )
     }
 
+    pub fn open_event_a(
+        context: &mut ServiceContext<'_>,
+        access: u64,
+        inherit: u64,
+        name: u64,
+    ) -> Outcome<u64> {
+        super::events::open_event_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            access,
+            inherit,
+            name,
+            false,
+        )
+    }
+    pub fn open_event_w(
+        context: &mut ServiceContext<'_>,
+        access: u64,
+        inherit: u64,
+        name: u64,
+    ) -> Outcome<u64> {
+        super::events::open_event_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            access,
+            inherit,
+            name,
+            true,
+        )
+    }
+    pub fn open_mutex_a(
+        context: &mut ServiceContext<'_>,
+        access: u64,
+        inherit: u64,
+        name: u64,
+    ) -> Outcome<u64> {
+        super::events::open_mutex_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            access,
+            inherit,
+            name,
+            false,
+        )
+    }
+    pub fn open_mutex_w(
+        context: &mut ServiceContext<'_>,
+        access: u64,
+        inherit: u64,
+        name: u64,
+    ) -> Outcome<u64> {
+        super::events::open_mutex_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            access,
+            inherit,
+            name,
+            true,
+        )
+    }
+    pub fn open_file_mapping_a(
+        context: &mut ServiceContext<'_>,
+        access: u64,
+        inherit: u64,
+        name: u64,
+    ) -> Outcome<u64> {
+        super::file_mapping::open_file_mapping_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            access,
+            inherit,
+            name,
+            false,
+        )
+    }
+    pub fn open_file_mapping_w(
+        context: &mut ServiceContext<'_>,
+        access: u64,
+        inherit: u64,
+        name: u64,
+    ) -> Outcome<u64> {
+        super::file_mapping::open_file_mapping_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            access,
+            inherit,
+            name,
+            true,
+        )
+    }
+    pub fn create_job_object_a(
+        context: &mut ServiceContext<'_>,
+        attributes: u64,
+        name: u64,
+    ) -> Outcome<u64> {
+        super::jobs::create_job_object(context, attributes, name, false)
+    }
+    pub fn open_job_object_a(
+        context: &mut ServiceContext<'_>,
+        access: u32,
+        inherit: u64,
+        name: u64,
+    ) -> Outcome<u64> {
+        super::jobs::open_job_object(context, access, inherit, name, false)
+    }
+    pub fn create_job_object_w(
+        context: &mut ServiceContext<'_>,
+        attributes: u64,
+        name: u64,
+    ) -> Outcome<u64> {
+        super::jobs::create_job_object(context, attributes, name, true)
+    }
+    pub fn open_job_object_w(
+        context: &mut ServiceContext<'_>,
+        access: u32,
+        inherit: u64,
+        name: u64,
+    ) -> Outcome<u64> {
+        super::jobs::open_job_object(context, access, inherit, name, true)
+    }
+    pub fn assign_process_to_job_object(
+        context: &mut ServiceContext<'_>,
+        job: u64,
+        process: u64,
+    ) -> Outcome<u64> {
+        super::jobs::assign_process_to_job_object(context, job, process)
+    }
+    pub fn is_process_in_job(
+        context: &mut ServiceContext<'_>,
+        process: u64,
+        job: u64,
+        result: u64,
+    ) -> Outcome<u64> {
+        super::jobs::is_process_in_job(context, process, job, result)
+    }
+    pub fn set_information_job_object(
+        context: &mut ServiceContext<'_>,
+        job: u64,
+        class: u32,
+        buffer: u64,
+        length: u32,
+    ) -> Outcome<u64> {
+        super::jobs::set_information_job_object(context, job, class, buffer, length)
+    }
+    pub fn query_information_job_object(
+        context: &mut ServiceContext<'_>,
+        job: u64,
+        class: u32,
+        buffer: u64,
+        length: u32,
+        return_length: u64,
+    ) -> Outcome<u64> {
+        super::jobs::query_information_job_object(
+            context,
+            job,
+            class,
+            buffer,
+            length,
+            return_length,
+        )
+    }
+    pub fn terminate_job_object(
+        context: &mut ServiceContext<'_>,
+        job: u64,
+        code: u32,
+    ) -> Outcome<u64> {
+        super::jobs::terminate_job_object(context, job, code)
+    }
     pub fn open_semaphore_a(
         context: &mut ServiceContext<'_>,
         access: u64,
@@ -11314,15 +11712,41 @@ pub(crate) mod handlers {
         )
     }
 
-    pub fn create_event_ex(
+    pub fn create_event_ex_a(
         context: &mut ServiceContext<'_>,
         attributes: u64,
         name: u64,
         flags: u64,
         access: u64,
     ) -> Outcome<u64> {
-        let teb = context.teb;
-        super::events::create_event_ex_typed(context.state, teb, attributes, name, flags, access)
+        super::events::create_event_ex_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            attributes,
+            name,
+            flags,
+            access,
+            false,
+        )
+    }
+    pub fn create_event_ex_w(
+        context: &mut ServiceContext<'_>,
+        attributes: u64,
+        name: u64,
+        flags: u64,
+        access: u64,
+    ) -> Outcome<u64> {
+        super::events::create_event_ex_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            attributes,
+            name,
+            flags,
+            access,
+            true,
+        )
     }
 
     pub fn set_event(context: &mut ServiceContext<'_>, handle: u64) -> Outcome<u64> {
@@ -11330,21 +11754,40 @@ pub(crate) mod handlers {
         super::events::set_or_reset_event_typed(context.state, teb, handle, true)
     }
 
-    pub fn create_event(
+    pub fn create_event_a(
         context: &mut ServiceContext<'_>,
         attributes: u64,
         manual_reset: u64,
         signaled: u64,
         name: u64,
     ) -> Outcome<u64> {
-        let teb = context.teb;
         super::events::create_event_typed(
             context.state,
-            teb,
+            context.memory,
+            context.teb,
             attributes,
             manual_reset,
             signaled,
             name,
+            false,
+        )
+    }
+    pub fn create_event_w(
+        context: &mut ServiceContext<'_>,
+        attributes: u64,
+        manual_reset: u64,
+        signaled: u64,
+        name: u64,
+    ) -> Outcome<u64> {
+        super::events::create_event_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            attributes,
+            manual_reset,
+            signaled,
+            name,
+            true,
         )
     }
 
@@ -11366,7 +11809,16 @@ pub(crate) mod handlers {
         access: u64,
     ) -> Outcome<u64> {
         let teb = context.teb;
-        super::events::create_mutex_ex_typed(context.state, teb, attributes, name, flags, access)
+        super::events::create_mutex_ex_typed(
+            context.state,
+            context.memory,
+            teb,
+            attributes,
+            name,
+            flags,
+            access,
+            false,
+        )
     }
 
     pub fn create_mutex_a(
@@ -11376,7 +11828,15 @@ pub(crate) mod handlers {
         name: u64,
     ) -> Outcome<u64> {
         let teb = context.teb;
-        super::events::create_mutex_typed(context.state, teb, attributes, initial_owner, name)
+        super::events::create_mutex_typed(
+            context.state,
+            context.memory,
+            teb,
+            attributes,
+            initial_owner,
+            name,
+            false,
+        )
     }
 
     pub fn create_mutex_w(
@@ -11386,7 +11846,15 @@ pub(crate) mod handlers {
         name: u64,
     ) -> Outcome<u64> {
         let teb = context.teb;
-        super::events::create_mutex_typed(context.state, teb, attributes, initial_owner, name)
+        super::events::create_mutex_typed(
+            context.state,
+            context.memory,
+            teb,
+            attributes,
+            initial_owner,
+            name,
+            true,
+        )
     }
 
     pub fn create_mutex_ex_w(
@@ -11397,7 +11865,16 @@ pub(crate) mod handlers {
         access: u64,
     ) -> Outcome<u64> {
         let teb = context.teb;
-        super::events::create_mutex_ex_typed(context.state, teb, attributes, name, flags, access)
+        super::events::create_mutex_ex_typed(
+            context.state,
+            context.memory,
+            teb,
+            attributes,
+            name,
+            flags,
+            access,
+            true,
+        )
     }
 
     pub fn get_disk_free_space_ex(

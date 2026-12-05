@@ -451,7 +451,9 @@ impl NativeCompute {
 
         autoreleasepool(|_| {
             let key = rgba8_pipeline_key(source, entries, target_count, sampled.is_some())?;
-            let pipeline = self.cached_render_pipeline(key, source, entries, || {
+            let system_bindings = TranslatedSystemBindings::declared(source)?;
+            system_bindings.validate_available(u8::from(sampled.is_some()), false)?;
+            let build = || {
                 let options = compile_options()?;
                 let library = self.compile_library(source, &options)?;
                 let vertex = find_function(&library, entries[0])?;
@@ -491,10 +493,26 @@ impl NativeCompute {
                         "pipeline reflection was unavailable",
                     )
                 })?;
-                validate_sampled_render_bindings(&reflection, sampled.is_some())?;
+                validate_sampled_render_bindings(&reflection, sampled.is_some(), system_bindings)?;
                 verify_render_validation(&pipeline)?;
                 Ok(pipeline)
-            })?;
+            };
+            let pipeline = self.cached_render_pipeline(key, source, entries, build)?;
+            let lod_bias = system_bindings
+                .lod_bias
+                .then(|| self.new_buffer(&[0; 4]))
+                .transpose()?;
+            let sampling_fault = system_bindings
+                .sampling_fault
+                .then(|| self.new_buffer(&[0]))
+                .transpose()?;
+            let gather = if system_bindings.gather_sampler_mask & 1 != 0 {
+                let (_, sampler) = sampled
+                    .ok_or_else(|| MetalError::new("translated gather", "missing sampler 0"))?;
+                Some(gather_sampler(self.device(), sampler)?)
+            } else {
+                None
+            };
 
             // SAFETY: The nonzero dimensions are bounded by MAX_PIXELS, and
             // RGBA8Unorm is a renderable format on the selected Apple family.
@@ -582,10 +600,20 @@ impl NativeCompute {
                     encoder.setFragmentTexture_atIndex(Some(tex), 0);
                     encoder.setFragmentSamplerState_atIndex(Some(samp.raw()), 0);
                 }
+                if let Some(gather) = &gather {
+                    encoder.setFragmentSamplerState_atIndex(Some(gather.raw()), 4);
+                }
+                if let Some(lod_bias) = &lod_bias {
+                    encoder.setFragmentBuffer_offset_atIndex(Some(lod_bias), 0, 4);
+                }
+                if let Some(sampling_fault) = &sampling_fault {
+                    encoder.setFragmentBuffer_offset_atIndex(Some(sampling_fault), 0, 5);
+                }
                 encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
             }
             encoder.endEncoding();
             complete_command(&command)?;
+            check_sampling_fault(sampling_fault.as_deref())?;
 
             let region = MTLRegion {
                 origin: MTLOrigin { x: 0, y: 0, z: 0 },
@@ -619,6 +647,160 @@ impl NativeCompute {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct TranslatedSystemBindings {
+    lod_bias: bool,
+    sampling_fault: bool,
+    gather_sampler_mask: u8,
+    texture_mask: u8,
+    sampler_mask: u8,
+    instances: bool,
+}
+
+impl TranslatedSystemBindings {
+    /// The compiler emits these exact declarations. Metal reflection can
+    /// omit real bindings after driver pipeline reuse, so it must not be
+    /// the authority for which declared resources need to be populated.
+    fn declared(source: &str) -> Result<Self, MetalError> {
+        let invalid = || {
+            MetalError::new(
+                "translated binding contract",
+                "invalid reserved system binding declaration",
+            )
+        };
+        let lod_bias = source.contains("constant float* xenora_lod_bias [[buffer(4)]]");
+        let sampling_fault =
+            source.contains("device atomic_uint* xenora_sampling_fault [[buffer(5)]]");
+        if (source.contains("xenora_lod_bias") && !lod_bias)
+            || (source.contains("xenora_sampling_fault") && !sampling_fault)
+        {
+            return Err(invalid());
+        }
+        let mut declared = Self {
+            lod_bias,
+            sampling_fault,
+            instances: source.contains("device const float4* instances [[buffer(6)]]"),
+            ..Self::default()
+        };
+        for slot in 0..4 {
+            let gather_name = format!("xenora_gather_sampler{slot}");
+            let gather_declaration = format!("sampler {gather_name} [[sampler({})]]", slot + 4);
+            if source.contains(&gather_declaration) {
+                declared.gather_sampler_mask |= 1 << slot;
+            } else if source.contains(&gather_name) {
+                return Err(invalid());
+            }
+            if source.contains(&format!(
+                "texture2d<float, access::sample> tex{slot} [[texture({slot})]]"
+            )) {
+                declared.texture_mask |= 1 << slot;
+            }
+            if source.contains(&format!("sampler samp{slot} [[sampler({slot})]]")) {
+                declared.sampler_mask |= 1 << slot;
+            }
+        }
+        // Reject any other reserved gather name, including an unsupported
+        // logical slot, rather than letting an omitted reflection hide it.
+        for (offset, name) in source.match_indices("xenora_gather_sampler") {
+            let suffix = &source[offset + name.len()..];
+            let slot = suffix.as_bytes().first().copied();
+            if !matches!(slot, Some(b'0'..=b'3'))
+                || suffix
+                    .as_bytes()
+                    .get(1)
+                    .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(declared)
+    }
+
+    fn validate_available(self, sampled_mask: u8, instances: bool) -> Result<(), MetalError> {
+        let required = self.texture_mask | self.sampler_mask | self.gather_sampler_mask;
+        if required & !sampled_mask != 0
+            || (self.sampling_fault || self.lod_bias) && sampled_mask == 0
+            || self.instances && !instances
+        {
+            return Err(MetalError::new(
+                "translated binding contract",
+                "missing declared sampled resource or instance stream",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Always validate reflected reserved bindings, even if Metal reports
+    /// them unused. Ordinary bindings retain their existing reflection rules.
+    fn validate_reserved(self, binding: &ProtocolObject<dyn MTLBinding>) -> Option<bool> {
+        let slot = binding.index();
+        let name = binding.name().to_string();
+        let kind = binding.r#type();
+        let read_only = binding.access() == MTLBindingAccess::ReadOnly;
+        if name == "xenora_lod_bias" || kind == MTLBindingType::Buffer && slot == 4 {
+            return Some(
+                self.lod_bias
+                    && name == "xenora_lod_bias"
+                    && kind == MTLBindingType::Buffer
+                    && slot == 4
+                    && read_only,
+            );
+        }
+        if name == "xenora_sampling_fault" || kind == MTLBindingType::Buffer && slot == 5 {
+            return Some(
+                self.sampling_fault
+                    && name == "xenora_sampling_fault"
+                    && kind == MTLBindingType::Buffer
+                    && slot == 5
+                    && binding.access() == MTLBindingAccess::ReadWrite,
+            );
+        }
+        if name.starts_with("xenora_gather_sampler")
+            || kind == MTLBindingType::Sampler && (4..8).contains(&slot)
+        {
+            return Some(
+                kind == MTLBindingType::Sampler
+                    && (4..8).contains(&slot)
+                    && read_only
+                    && name == format!("xenora_gather_sampler{}", slot - 4)
+                    && self.gather_sampler_mask & (1 << (slot - 4)) != 0,
+            );
+        }
+        None
+    }
+}
+
+fn check_sampling_fault(fault: Option<&ProtocolObject<dyn MTLBuffer>>) -> Result<(), MetalError> {
+    if let Some(fault) = fault {
+        // SAFETY: the shared buffer holds exactly one initialized u32, and
+        // this helper is called only after GPU completion.
+        let flags = unsafe { fault.contents().cast::<u32>().as_ptr().read() };
+        if flags != 0 {
+            return Err(MetalError::new(
+                "translated image sample domain",
+                "a fragment used invalid texture coordinates, LOD or gradients",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn gather_sampler(
+    device: &ProtocolObject<dyn MTLDevice>,
+    sampler: &crate::sampler::MetalSampler,
+) -> Result<crate::sampler::MetalSampler, MetalError> {
+    crate::sampler::MetalSampler::new(
+        device,
+        xenora_texture::SamplerDesc {
+            min_lod: 0.0,
+            max_lod: 0.0,
+            mip_filter: xenora_texture::FilterMode::Nearest,
+            explicit_mip: None,
+            ..*sampler.desc()
+        },
+    )
+}
+
 /// Validate the fixed binding contract of the bounded textured render
 /// primitive against the shader reflection emitted by Metal. Vertex buffer 0
 /// is positions and vertex buffer 1 is colors; fragment texture/sampler 0 are
@@ -628,9 +810,10 @@ impl NativeCompute {
 fn validate_sampled_render_bindings(
     reflection: &MTLAutoreleasedRenderPipelineReflection,
     sampled: bool,
+    system_bindings: TranslatedSystemBindings,
 ) -> Result<(), MetalError> {
     validate_render_vertex_bindings(&reflection.vertexBindings())?;
-    validate_render_fragment_bindings(&reflection.fragmentBindings(), sampled)
+    validate_render_fragment_bindings(&reflection.fragmentBindings(), sampled, system_bindings)
 }
 
 fn validate_render_vertex_bindings(
@@ -657,17 +840,20 @@ fn validate_render_vertex_bindings(
 fn validate_render_fragment_bindings(
     bindings: &objc2_foundation::NSArray<ProtocolObject<dyn MTLBinding>>,
     sampled: bool,
+    system_bindings: TranslatedSystemBindings,
 ) -> Result<(), MetalError> {
     for index in 0..bindings.count() {
         let binding = bindings.objectAtIndex(index);
-        if !binding.isUsed() {
-            continue;
-        }
         let slot = binding.index();
-        let supported = match binding.r#type() {
-            MTLBindingType::Texture => sampled && slot == 0,
-            MTLBindingType::Sampler => sampled && slot == 0,
-            _ => false,
+        let supported = if let Some(supported) = system_bindings.validate_reserved(&binding) {
+            supported
+        } else if !binding.isUsed() {
+            continue;
+        } else {
+            match binding.r#type() {
+                MTLBindingType::Texture | MTLBindingType::Sampler => sampled && slot == 0,
+                _ => false,
+            }
         };
         if !supported {
             return Err(MetalError::new(
@@ -1528,11 +1714,17 @@ pub struct TranslatedDepth {
     pub write: bool,
 }
 
+/// A native texture view and sampler bound at matching fragment slots.
+pub struct TranslatedSampledTexture<'a> {
+    pub slot: u8,
+    pub texture: &'a ProtocolObject<dyn MTLTexture>,
+    pub sampler: &'a crate::sampler::MetalSampler,
+    pub lod_bias: f32,
+}
+
 /// A complete indexed triangle-list draw through MSL generated by
-/// `xenora_shader::compile_graphics`. Unlike the fixed triangle primitives,
-/// vertex buffers contain every vertex record and Metal performs the indexed
-/// fetch in one draw, so overlapping triangles share one persistent depth
-/// attachment in API order.
+/// `xenora_shader::compile_graphics`. Metal performs the indexed fetch in one
+/// draw, so all instances share one persistent depth attachment in API order.
 pub struct TranslatedIndexedScene<'a> {
     pub source: &'a str,
     /// Vertex then fragment entry names.
@@ -1548,6 +1740,11 @@ pub struct TranslatedIndexedScene<'a> {
     pub start_index: usize,
     pub index_count: usize,
     pub base_vertex: i32,
+    pub instance_count: usize,
+    pub start_instance_location: usize,
+    /// Optional float4 stream indexed by the absolute Metal instance_id.
+    pub instances: Option<&'a [[f32; 4]]>,
+    pub sampled_textures: &'a [TranslatedSampledTexture<'a>],
     /// RGBA8 sampled texture and sampler for fragment texture/sampler slot 0.
     pub texture: Option<(
         &'a crate::texture_pipeline::MetalRgba8Texture,
@@ -1752,7 +1949,29 @@ impl NativeCompute {
             }
         }
 
+        for binding in scene.sampled_textures {
+            if !std::ptr::eq(Retained::as_ptr(&binding.texture.device()), self.device())
+                || !std::ptr::eq(
+                    Retained::as_ptr(&binding.sampler.raw().device()),
+                    self.device(),
+                )
+            {
+                return Err(MetalError::new(
+                    "device mismatch",
+                    "sampled bindings belong to a different device",
+                ));
+            }
+        }
+
         autoreleasepool(|_| {
+            let system_bindings = TranslatedSystemBindings::declared(scene.source)?;
+            let sampled_mask = scene
+                .sampled_textures
+                .iter()
+                .fold(u8::from(scene.texture.is_some()), |mask, binding| {
+                    mask | (1 << binding.slot)
+                });
+            system_bindings.validate_available(sampled_mask, scene.instances.is_some())?;
             let build = || {
                 let options = compile_options()?;
                 let library = self.compile_library(scene.source, &options)?;
@@ -1808,7 +2027,7 @@ impl NativeCompute {
                         "pipeline reflection was unavailable",
                     )
                 })?;
-                validate_translated_reflection(scene, &reflection)?;
+                validate_translated_reflection(scene, &reflection, system_bindings)?;
                 verify_render_validation(&pipeline)?;
                 Ok(pipeline)
             };
@@ -1948,6 +2167,50 @@ impl NativeCompute {
                 .collect();
             let positions = self.new_buffer(&positions)?;
             let attributes = self.new_buffer(&attributes)?;
+            let instances = scene
+                .instances
+                .filter(|records| !records.is_empty())
+                .map(|records| {
+                    let words = records
+                        .as_flattened()
+                        .iter()
+                        .map(|value| value.to_bits())
+                        .collect::<Vec<_>>();
+                    self.new_buffer(&words)
+                })
+                .transpose()?;
+            let mut lod_bias = [0_u32; 4];
+            for binding in scene.sampled_textures {
+                lod_bias[usize::from(binding.slot)] = binding.lod_bias.to_bits();
+            }
+            let lod_bias = system_bindings
+                .lod_bias
+                .then(|| self.new_buffer(&lod_bias))
+                .transpose()?;
+            let sampling_fault = system_bindings
+                .sampling_fault
+                .then(|| self.new_buffer(&[0]))
+                .transpose()?;
+            let mut gather_samplers = Vec::new();
+            for slot in 0..4 {
+                if system_bindings.gather_sampler_mask & (1 << slot) == 0 {
+                    continue;
+                }
+                let sampler = scene
+                    .sampled_textures
+                    .iter()
+                    .find(|binding| usize::from(binding.slot) == slot)
+                    .map(|binding| binding.sampler)
+                    .or_else(|| {
+                        if slot == 0 {
+                            scene.texture.map(|(_, sampler)| sampler)
+                        } else {
+                            None
+                        }
+                    })
+                    .ok_or_else(|| MetalError::new("translated gather", "missing sampler"))?;
+                gather_samplers.push((slot + 4, gather_sampler(self.device(), sampler)?));
+            }
             let indices = self.new_buffer(&scene.indices.words())?;
             let vertex_constants = scene
                 .vertex_constants
@@ -2064,7 +2327,8 @@ impl NativeCompute {
             // until after completion. Reflection proved every used binding is
             // one of the slots populated here: positions and attributes at
             // vertex buffers 0/1, logical vertex constant buffers at slots
-            // 2+slot, logical fragment constants at slot, and texture/sampler 0.
+            // 2+slot, instances at vertex buffer 6, logical fragment constants
+            // at slot, LOD bias at fragment buffer 4, and texture/sampler 0..3.
             unsafe {
                 encoder.setVertexBuffer_offset_atIndex(Some(&positions), 0, 0);
                 encoder.setVertexBuffer_offset_atIndex(Some(&attributes), 0, 1);
@@ -2086,21 +2350,39 @@ impl NativeCompute {
                     encoder.setFragmentTexture_atIndex(Some(texture.raw()), 0);
                     encoder.setFragmentSamplerState_atIndex(Some(sampler.raw()), 0);
                 }
-                if visible {
+                for binding in scene.sampled_textures {
+                    let slot = usize::from(binding.slot);
+                    encoder.setFragmentTexture_atIndex(Some(binding.texture), slot);
+                    encoder.setFragmentSamplerState_atIndex(Some(binding.sampler.raw()), slot);
+                }
+                for (slot, sampler) in &gather_samplers {
+                    encoder.setFragmentSamplerState_atIndex(Some(sampler.raw()), *slot);
+                }
+                if let Some(instances) = &instances {
+                    encoder.setVertexBuffer_offset_atIndex(Some(instances), 0, 6);
+                }
+                if let Some(lod_bias) = &lod_bias {
+                    encoder.setFragmentBuffer_offset_atIndex(Some(lod_bias), 0, 4);
+                }
+                if let Some(sampling_fault) = &sampling_fault {
+                    encoder.setFragmentBuffer_offset_atIndex(Some(sampling_fault), 0, 5);
+                }
+                if visible && scene.instance_count != 0 {
                     encoder.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset_instanceCount_baseVertex_baseInstance(
                         MTLPrimitiveType::Triangle,
                         scene.index_count,
                         index_type,
                         &indices,
                         scene.start_index * scene.indices.size(),
-                        1,
+                        scene.instance_count,
                         scene.base_vertex as isize,
-                        0,
+                        scene.start_instance_location,
                     );
                 }
             }
             encoder.endEncoding();
             complete_command(&command)?;
+            check_sampling_fault(sampling_fault.as_deref())?;
 
             let colors = colors
                 .into_iter()
@@ -2356,6 +2638,34 @@ fn validate_translated_scene(
             return invalid("an index fetches a vertex outside the vertex buffers");
         }
     }
+    let instance_end = scene
+        .start_instance_location
+        .checked_add(scene.instance_count)
+        .filter(|&end| u32::try_from(end).is_ok())
+        .ok_or_else(|| MetalError::new("translated indexed scene", "instance range overflow"))?;
+    if scene.instance_count > 1024
+        || scene
+            .index_count
+            .checked_mul(scene.instance_count)
+            .is_none_or(|work| work > 65536)
+    {
+        return invalid("instance count or indexed instance work exceeds bounds");
+    }
+    if let Some(records) = scene.instances
+        && (scene.instance_count != 0 && instance_end > records.len()
+            || records.iter().flatten().any(|value| !value.is_finite()))
+    {
+        return invalid("instance range or data is invalid");
+    }
+    let mut sampled_slots = [false; 4];
+    sampled_slots[0] = scene.texture.is_some();
+    for binding in scene.sampled_textures {
+        let slot = usize::from(binding.slot);
+        if slot >= sampled_slots.len() || sampled_slots[slot] || !binding.lod_bias.is_finite() {
+            return invalid("invalid or duplicate sampled texture slot");
+        }
+        sampled_slots[slot] = true;
+    }
     validate_translated_constants(scene.vertex_constants)?;
     validate_translated_constants(scene.fragment_constants)?;
     if legacy
@@ -2463,12 +2773,20 @@ fn translated_scene_key(scene: &TranslatedIndexedScene<'_>) -> Result<PipelineKe
     for binding in scene.vertex_constants {
         vertex = vertex.with_buffer(usize::from(binding.slot) + 2)?;
     }
+    if scene.instances.is_some() {
+        vertex = vertex.with_buffer(6)?;
+    }
     let mut fragment = BindingLayout::empty();
     for binding in scene.fragment_constants {
         fragment = fragment.with_buffer(usize::from(binding.slot))?;
     }
     if scene.texture.is_some() {
         fragment = fragment.with_texture(0)?.with_sampler(0)?;
+    }
+    for binding in scene.sampled_textures {
+        fragment = fragment
+            .with_texture(usize::from(binding.slot))?
+            .with_sampler(usize::from(binding.slot))?;
     }
     Ok(PipelineKey::render(
         (ShaderIdentity::new(scene.source, scene.entries[0]), vertex),
@@ -2490,6 +2808,7 @@ fn translated_scene_key(scene: &TranslatedIndexedScene<'_>) -> Result<PipelineKe
 fn validate_translated_reflection(
     scene: &TranslatedIndexedScene<'_>,
     reflection: &MTLAutoreleasedRenderPipelineReflection,
+    system_bindings: TranslatedSystemBindings,
 ) -> Result<(), MetalError> {
     let mut vertex_constants = [false; 4];
     for binding in scene.vertex_constants {
@@ -2503,7 +2822,9 @@ fn validate_translated_reflection(
         let slot = binding.index();
         let supported = binding.access() == MTLBindingAccess::ReadOnly
             && binding.r#type() == MTLBindingType::Buffer
-            && (slot <= 1 || (2..6).contains(&slot) && vertex_constants[slot - 2]);
+            && (slot <= 1
+                || (2..6).contains(&slot) && vertex_constants[slot - 2]
+                || slot == 6 && scene.instances.is_some());
         if !supported {
             return Err(MetalError::new(
                 "validate render reflection",
@@ -2515,20 +2836,28 @@ fn validate_translated_reflection(
     for binding in scene.fragment_constants {
         fragment_constants[usize::from(binding.slot)] = true;
     }
+    let has_sampled_slot = |slot| {
+        scene.texture.is_some() && slot == 0
+            || scene
+                .sampled_textures
+                .iter()
+                .any(|binding| usize::from(binding.slot) == slot)
+    };
     for index in 0..reflection.fragmentBindings().count() {
         let binding = reflection.fragmentBindings().objectAtIndex(index);
-        if !binding.isUsed() {
-            continue;
-        }
         let slot = binding.index();
-        let supported = binding.access() == MTLBindingAccess::ReadOnly
-            && match binding.r#type() {
-                MTLBindingType::Buffer => slot < 4 && fragment_constants[slot],
-                MTLBindingType::Texture | MTLBindingType::Sampler => {
-                    scene.texture.is_some() && slot == 0
+        let supported = if let Some(supported) = system_bindings.validate_reserved(&binding) {
+            supported
+        } else if !binding.isUsed() {
+            continue;
+        } else {
+            binding.access() == MTLBindingAccess::ReadOnly
+                && match binding.r#type() {
+                    MTLBindingType::Buffer => slot < 4 && fragment_constants[slot],
+                    MTLBindingType::Texture | MTLBindingType::Sampler => has_sampled_slot(slot),
+                    _ => false,
                 }
-                _ => false,
-            };
+        };
         if !supported {
             return Err(MetalError::new(
                 "validate render reflection",
@@ -2894,4 +3223,48 @@ fn blend_bits(draw: &BlendDraw) -> u64 {
         }
     }
     bits
+}
+
+#[cfg(test)]
+mod translated_binding_tests {
+    use super::TranslatedSystemBindings;
+
+    #[test]
+    fn compiler_declarations_require_bindings_even_without_reflection() {
+        let source = r"
+            device const float4* instances [[buffer(6)]],
+            texture2d<float, access::sample> tex0 [[texture(0)]],
+            texture2d<float, access::sample> tex1 [[texture(1)]],
+            sampler samp0 [[sampler(0)]],
+            sampler xenora_gather_sampler1 [[sampler(5)]],
+            constant float* xenora_lod_bias [[buffer(4)]],
+            device atomic_uint* xenora_sampling_fault [[buffer(5)]]
+        ";
+        let bindings = TranslatedSystemBindings::declared(source).unwrap();
+        assert!(bindings.lod_bias);
+        assert!(bindings.sampling_fault);
+        assert_eq!(bindings.gather_sampler_mask, 0b0010);
+        assert_eq!(bindings.texture_mask, 0b0011);
+        assert_eq!(bindings.sampler_mask, 0b0001);
+        assert!(bindings.instances);
+        assert!(bindings.validate_available(0b0011, true).is_ok());
+        assert!(bindings.validate_available(0b0001, true).is_err());
+        assert!(bindings.validate_available(0b0010, true).is_err());
+        assert!(bindings.validate_available(0b0011, false).is_err());
+    }
+
+    #[test]
+    fn reserved_bindings_must_have_exact_abi_declarations() {
+        for source in [
+            "constant float* xenora_lod_bias [[buffer(3)]]",
+            "device atomic_uint* xenora_sampling_fault [[buffer(4)]]",
+            "sampler xenora_gather_sampler1 [[sampler(4)]]",
+            "sampler xenora_gather_sampler4 [[sampler(8)]]",
+        ] {
+            assert!(
+                TranslatedSystemBindings::declared(source).is_err(),
+                "{source}"
+            );
+        }
+    }
 }

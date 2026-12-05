@@ -12,16 +12,16 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 2575 |
-| Typed registry services | 1186 |
-| Manual code registrations | 1389 |
+| Canonical services | 2601 |
+| Typed registry services | 1215 |
+| Manual code registrations | 1386 |
 | Canonical libraries | 75 |
-| Implemented | 461 |
-| Partial | 2033 |
+| Implemented | 467 |
+| Partial | 2053 |
 | Stub | 81 |
 | Data-import services | 24 |
-| Aliases of every kind | 1242 |
-| API-set aliases | 1017 |
+| Aliases of every kind | 1252 |
+| API-set aliases | 1027 |
 | Ordinal aliases | 36 |
 | Statuses never explicitly set | 19 |
 | Duplicate canonical registrations | 0 |
@@ -37,7 +37,7 @@ independent acceptance or compatibility claims.
 | <code>api-ms-win-core-psm-appnotify-l1-1-0.dll</code> | <code>windows-system</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>api-ms-win-core-psm-appnotify-l1-1-1.dll</code> | <code>windows-system</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>api-ms-win-crt-private-l1-1-0.dll</code> | <code>c-runtime</code> | 2 | 0 | 2 | 0 | 2 | 0 | 0 | 0 |
-| <code>bcrypt.dll</code> | <code>other</code> | 15 | 15 | 0 | 0 | 5 | 10 | 0 | 0 |
+| <code>bcrypt.dll</code> | <code>other</code> | 16 | 16 | 0 | 0 | 5 | 11 | 0 | 0 |
 | <code>bink2scarlett.dll</code> | <code>other</code> | 27 | 0 | 27 | 0 | 0 | 27 | 0 | 0 |
 | <code>chad.dll</code> | <code>other</code> | 5 | 0 | 5 | 0 | 0 | 5 | 0 | 0 |
 | <code>combase.dll</code> | <code>other</code> | 57 | 57 | 0 | 0 | 24 | 33 | 0 | 0 |
@@ -49,13 +49,13 @@ independent acceptance or compatibility claims.
 | <code>dxgi.dll</code> | <code>other</code> | 3 | 0 | 3 | 0 | 0 | 3 | 0 | 0 |
 | <code>gameinput.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>iphlpapi.dll</code> | <code>other</code> | 27 | 27 | 0 | 0 | 20 | 7 | 0 | 0 |
-| <code>kernel32.dll</code> | <code>windows-system</code> | 394 | 324 | 70 | 0 | 20 | 368 | 6 | 4 |
+| <code>kernel32.dll</code> | <code>windows-system</code> | 413 | 343 | 70 | 0 | 20 | 387 | 6 | 4 |
 | <code>libgcc_s_seh-1.dll</code> | <code>c++-support</code> | 1 | 0 | 1 | 0 | 1 | 0 | 0 | 0 |
 | <code>libhttpclient.gdk.dll</code> | <code>other</code> | 58 | 0 | 58 | 0 | 0 | 58 | 0 | 0 |
 | <code>libstdc++-6.dll</code> | <code>c++-support</code> | 18 | 3 | 15 | 0 | 15 | 3 | 0 | 0 |
 | <code>libwinpthread-1.dll</code> | <code>c++-support</code> | 8 | 7 | 1 | 0 | 4 | 4 | 0 | 0 |
-| <code>mfplat.dll</code> | <code>other</code> | 11 | 0 | 11 | 0 | 0 | 10 | 1 | 0 |
-| <code>mfreadwrite.dll</code> | <code>other</code> | 3 | 0 | 3 | 0 | 0 | 3 | 0 | 0 |
+| <code>mfplat.dll</code> | <code>other</code> | 11 | 7 | 4 | 0 | 0 | 10 | 1 | 0 |
+| <code>mfreadwrite.dll</code> | <code>other</code> | 3 | 2 | 1 | 0 | 0 | 3 | 0 | 0 |
 | <code>msvcp140.dll</code> | <code>other</code> | 309 | 217 | 92 | 13 | 51 | 258 | 0 | 0 |
 | <code>msvcp140_2.dll</code> | <code>other</code> | 12 | 2 | 10 | 0 | 2 | 10 | 0 | 0 |
 | <code>msvcp140_atomic_wait.dll</code> | <code>other</code> | 12 | 12 | 0 | 0 | 3 | 9 | 0 | 0 |
@@ -86,7 +86,7 @@ independent acceptance or compatibility claims.
 | <code>xenora_dxgi_internal.dll</code> | <code>xenora-fixture</code> | 81 | 0 | 81 | 0 | 0 | 81 | 0 | 0 |
 | <code>xenora_fixture.dll</code> | <code>xenora-fixture</code> | 22 | 20 | 2 | 0 | 22 | 0 | 0 | 0 |
 | <code>xenora_gameinput_v0.dll</code> | <code>xenora-fixture</code> | 74 | 0 | 74 | 0 | 0 | 74 | 0 | 0 |
-| <code>xenora_graphics.dll</code> | <code>xenora-fixture</code> | 114 | 0 | 114 | 0 | 114 | 0 | 0 | 0 |
+| <code>xenora_graphics.dll</code> | <code>xenora-fixture</code> | 120 | 0 | 120 | 0 | 120 | 0 | 0 | 0 |
 | <code>xenora_mf_attributes.dll</code> | <code>xenora-fixture</code> | 38 | 0 | 38 | 0 | 0 | 16 | 22 | 0 |
 | <code>xenora_mf_pcm.dll</code> | <code>xenora-fixture</code> | 91 | 0 | 91 | 0 | 0 | 40 | 51 | 0 |
 | <code>xenora_mfreadwrite.dll</code> | <code>xenora-fixture</code> | 124 | 0 | 124 | 0 | 0 | 124 | 0 | 0 |
@@ -114,7 +114,7 @@ metadata, are in `inventory.json`.
 
 | Alias kind | Count |
 | --- | --- |
-| API-set | 1017 |
+| API-set | 1027 |
 | Ordinal | 36 |
 | Other module | 189 |
 

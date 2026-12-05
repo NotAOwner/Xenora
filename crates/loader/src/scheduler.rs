@@ -67,6 +67,7 @@ pub struct Scheduler {
 
 enum Turn {
     Continue,
+    Idle(Option<u64>),
     Stop(Outcome),
 }
 
@@ -259,6 +260,7 @@ impl Scheduler {
         main: &CpuState,
         budget: usize,
     ) -> Result<ScheduleReport, ExitReason> {
+        self.state.set_child_execution_mode(false, self.quantum);
         self.run_with_engine(&mut SliceEngine::Dbt(engine), memory, main, budget)
     }
 
@@ -275,6 +277,7 @@ impl Scheduler {
         main: &CpuState,
         budget: usize,
     ) -> Result<ScheduleReport, ExitReason> {
+        self.state.set_child_execution_mode(true, self.quantum);
         self.run_with_engine(
             &mut SliceEngine::Interpreter {
                 registry,
@@ -310,6 +313,11 @@ impl Scheduler {
     ) -> Result<ScheduleReport, ExitReason> {
         if worker_count == 0 || worker_count > crate::parallel::dispatch::MAX_WORKERS {
             return Err(ExitReason::ServiceAbiViolation);
+        }
+        if !self.state.attach_job_memory(memory) {
+            return Err(ExitReason::MemoryFault(
+                crate::memory::MemoryError::AllocationFailed,
+            ));
         }
         let dispatch = Arc::new(
             crate::parallel::dispatch::Dispatch::new(worker_count)
@@ -634,7 +642,30 @@ impl Scheduler {
         main: &CpuState,
         budget: usize,
     ) -> Result<ScheduleReport, ExitReason> {
-        let main_id = self.state.attach_scheduler(main, memory)?;
+        let pid = self.state.process_id;
+        let session = &self.state.session_schedule;
+        if !session.register(pid) {
+            return Err(ExitReason::ServiceAbiViolation);
+        }
+        session.claim(pid);
+        self.state.activate_process();
+        if !self.state.attach_job_memory(memory) {
+            if !self.state.managed_child {
+                session.leave(pid);
+            }
+            return Err(ExitReason::MemoryFault(
+                crate::memory::MemoryError::AllocationFailed,
+            ));
+        }
+        let main_id = match self.state.attach_scheduler(main, memory) {
+            Ok(id) => id,
+            Err(reason) => {
+                if !self.state.managed_child {
+                    session.leave(pid);
+                }
+                return Err(reason);
+            }
+        };
         let mut report = ScheduleReport {
             outcome: Outcome::BudgetExhausted,
             instructions: 0,
@@ -643,13 +674,49 @@ impl Scheduler {
             main: main.clone(),
         };
         while report.instructions < budget {
-            match self.turn(engine, memory, main_id, budget, &mut report) {
-                Turn::Continue => {}
+            let ready = session.claim(pid);
+            self.state.activate_process();
+            if let Some(status) = self
+                .state
+                .requested_process_exit()
+                .or_else(|| self.state.exit_status())
+            {
+                let status = self.state.exit_process(status);
+                report.outcome = Outcome::Fault {
+                    thread: main_id,
+                    reason: ExitReason::ProcessExit(status),
+                    rip: report.main.rip,
+                };
+                break;
+            }
+            if !ready {
+                report.outcome = self.deadlock();
+                break;
+            }
+            let before = report.instructions;
+            let wake = self.state.hooks.wake_generation();
+            let turn = self.turn(engine, memory, main_id, budget, &mut report);
+            let delta = report.instructions - before;
+            self.state.record_process_instructions(delta as u64);
+            self.state.update_job_memory(memory);
+            self.state.reap_requested_processes();
+            let idle = match turn {
+                Turn::Continue => None,
+                Turn::Idle(deadline) => Some(deadline),
                 Turn::Stop(outcome) => {
                     report.outcome = outcome;
                     break;
                 }
+            };
+            if report.instructions >= budget {
+                break;
             }
+            session.yield_turn(
+                pid,
+                idle,
+                self.state.hooks.wake_generation() != wake,
+                self.state.clock.as_ref(),
+            );
         }
         if report.outcome == Outcome::BudgetExhausted && self.all_ended() {
             report.outcome = Outcome::AllThreadsExited;
@@ -658,6 +725,27 @@ impl Scheduler {
         self.state
             .detach_scheduler(memory, continues.then_some(&report.main));
         self.state.detach_audio_pump(continues);
+        // A managed child holds its final turn through startup teardown; its
+        // native worker releases the registration after closing its handles.
+        if !self.state.managed_child {
+            let root = self.state.is_session_root();
+            if root
+                && !matches!(
+                    report.outcome,
+                    Outcome::Fault {
+                        reason: ExitReason::ProcessExit(_),
+                        ..
+                    }
+                )
+            {
+                self.state.cancel_session_children();
+            }
+            session.leave(pid);
+            if root {
+                session.wait_empty();
+                self.state.activate_process();
+            }
+        }
         Ok(report)
     }
 
@@ -822,7 +910,8 @@ impl Scheduler {
         blocked.into_iter().map(|(_, id)| id).collect()
     }
 
-    /// Nothing can run: advance to the next deadline or stop.
+    /// Nothing can run in this process. The session queue will consider
+    /// every other process before advancing time or declaring deadlock.
     fn idle(&self) -> Turn {
         let table = self.state.threads.lock().expect("guest thread table");
         if table.threads.is_empty() {
@@ -830,17 +919,15 @@ impl Scheduler {
         }
         let thread_deadline = table.next_deadline();
         drop(table);
-        // A blocked guest can be woken by an audio callback, even if its own
-        // wait has no deadline. The audio clock uses the same injected clock.
-        if let Some(deadline) = thread_deadline
-            .into_iter()
-            .chain(self.state.audio_deadline())
-            .min()
-        {
-            let now = self.state.clock.performance_count();
-            self.state.clock.sleep(deadline.saturating_sub(now));
-            return Turn::Continue;
-        }
+        Turn::Idle(
+            thread_deadline
+                .into_iter()
+                .chain(self.state.audio_deadline())
+                .min(),
+        )
+    }
+
+    fn deadlock(&self) -> Outcome {
         let table = self.state.threads.lock().expect("guest thread table");
         let mut blocked = Vec::new();
         let mut suspended = Vec::new();
@@ -851,7 +938,7 @@ impl Scheduler {
                 blocked.push(id);
             }
         }
-        Turn::Stop(Outcome::Deadlock { blocked, suspended })
+        Outcome::Deadlock { blocked, suspended }
     }
 
     fn run_parallel_thread(

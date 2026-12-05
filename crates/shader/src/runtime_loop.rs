@@ -626,6 +626,10 @@ impl<'a> Emitter<'a> {
             graphics_color_count: 0,
             graphics_writes_depth: false,
             graphics_uses_texture: false,
+            graphics_texture_mask: 0,
+            graphics_sampler_mask: 0,
+            graphics_uses_instance_attributes: false,
+            graphics_uses_lod_bias: false,
         })
     }
 
