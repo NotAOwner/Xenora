@@ -196,6 +196,14 @@ pub trait Clock: Send + Sync {
             intervals.saturating_mul(100),
         ));
     }
+
+    /// Advance deterministic time by host-elapsed intervals in opt-in parallel
+    /// execution. Clocks whose performance count already tracks host time
+    /// override this as a no-op; deterministic test clocks normally advance by
+    /// the same amount through their `sleep` implementation.
+    fn advance_parallel(&self, intervals: u64) {
+        self.sleep(intervals);
+    }
 }
 
 /// Deterministic test clock.
@@ -247,6 +255,10 @@ impl Clock for MockClock {
 pub struct SystemClock;
 
 impl Clock for SystemClock {
+    fn advance_parallel(&self, _intervals: u64) {
+        // SystemClock::performance_count already tracks host elapsed time.
+    }
+
     fn now_filetime(&self) -> u64 {
         // Windows FILETIME epoch is 1601-01-01 00:00:00 UTC.
         // Unix epoch is 1970-01-01 00:00:00 UTC (difference = 11,644,473,600 seconds).
@@ -483,6 +495,14 @@ pub(crate) struct PendingChild {
     pub environment: Option<Vec<(String, String)>>,
 }
 
+#[derive(Default)]
+pub(crate) struct GameInputVirtual {
+    keyboard_device: Option<xenora_gameinput::DeviceId>,
+    mouse_device: Option<xenora_gameinput::DeviceId>,
+    keyboard: xenora_gameinput::KeyboardState,
+    mouse: xenora_gameinput::MouseState,
+}
+
 pub struct ServicesState {
     pub clock: Arc<dyn Clock>,
     clock_origin: u64,
@@ -640,6 +660,11 @@ pub struct ServicesState {
     winhttp: Mutex<winhttp::WinHttpHandles>,
     xinput: Mutex<xinput::Slots>,
     xinput_enabled: AtomicBool,
+    /// Deterministic GameInput-style host device/reading model shared by the
+    /// guest v0 ABI. The four XInput slots mirror into it through stable IDs.
+    pub(crate) gameinput: xenora_gameinput::GameInputHost,
+    gameinput_xinput: Mutex<[Option<xenora_gameinput::DeviceId>; 4]>,
+    gameinput_virtual: Mutex<GameInputVirtual>,
     winsock: Mutex<winsock::Winsock>,
     task_fixture: Mutex<task_fixture::TaskFixture>,
     platform_fixture: Mutex<platform_fixture::PlatformFixture>,
@@ -835,6 +860,9 @@ impl ServicesState {
             winhttp: Mutex::default(),
             xinput: Mutex::default(),
             xinput_enabled: AtomicBool::new(true),
+            gameinput: xenora_gameinput::GameInputHost::new(),
+            gameinput_xinput: Mutex::default(),
+            gameinput_virtual: Mutex::default(),
             winsock: Mutex::default(),
             task_fixture: Mutex::default(),
             platform_fixture: Mutex::default(),

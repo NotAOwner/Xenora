@@ -581,6 +581,7 @@ dependencies = [
 name = "xenora-ffi"
 version = "0.1.0"
 dependencies = [
+ "xenora-gameinput",
  "xenora-input",
  "xenora-loader",
  "xenora-metal",
@@ -626,7 +627,9 @@ dependencies = [
  "sha2",
  "xenora-audio",
  "xenora-frame",
+ "xenora-gameinput",
  "xenora-metal",
+ "xenora-ref",
  "xenora-shader",
  "xenora-texture",
  "xenora-xaudio2",

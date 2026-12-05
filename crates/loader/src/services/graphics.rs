@@ -111,7 +111,9 @@ fn is_invalid_handle(error: &GraphicsError) -> bool {
 /// violation is `E_ACCESSDENIED`, and any other error is `E_FAIL`.
 fn binding_hresult(error: &GraphicsError) -> u64 {
     match error {
-        GraphicsError::InvalidDescriptor | GraphicsError::Unsupported(_) => invalid_arg(),
+        GraphicsError::InvalidDescriptor
+        | GraphicsError::ShaderCompilation(_)
+        | GraphicsError::Unsupported(_) => invalid_arg(),
         GraphicsError::ResourceLifetimeViolation => access_denied(),
         _ => hresult(error),
     }
@@ -1398,6 +1400,242 @@ fn xenora_draw_indexed(
     }
 }
 
+/// Create a bounded D32_FLOAT depth/stencil resource.
+fn xenora_create_depth_stencil(
+    state: &Arc<ServicesState>,
+    args: &Win64Args,
+    memory: &mut GuestMemory,
+) -> Result<u64, ExitReason> {
+    let device = args.get(0, memory).map_err(ExitReason::MemoryFault)?;
+    let width = args.get(1, memory).map_err(ExitReason::MemoryFault)? as u32;
+    let height = args.get(2, memory).map_err(ExitReason::MemoryFault)? as u32;
+    let out = args.get(3, memory).map_err(ExitReason::MemoryFault)?;
+    if out == 0 || !writable_out(memory, out) {
+        return Ok(invalid_arg());
+    }
+    let mut graphics = lock_graphics(state)?;
+    let resource = match with_handle(
+        device,
+        memory,
+        GraphicsError::InvalidDeviceHandle,
+        |handle| graphics.create_depth_stencil(handle, width, height),
+    ) {
+        Ok(resource) => resource,
+        Err(error) => return Ok(binding_hresult(&error)),
+    };
+    if memory.write_u64(out, resource.to_u64()).is_err() {
+        return Ok(invalid_arg());
+    }
+    Ok(ok())
+}
+
+/// Create a translated RDNA2 graphics PSO. ABI:
+/// `(device, rootSignature, vsAddress, vsBytes, psAddress, psBytes, out)`.
+fn xenora_create_graphics_pipeline_state(
+    state: &Arc<ServicesState>,
+    args: &Win64Args,
+    memory: &mut GuestMemory,
+) -> Result<u64, ExitReason> {
+    let device = args.get(0, memory).map_err(ExitReason::MemoryFault)?;
+    let root_signature = args.get(1, memory).map_err(ExitReason::MemoryFault)?;
+    let vs_address = args.get(2, memory).map_err(ExitReason::MemoryFault)?;
+    let vs_length = args.get(3, memory).map_err(ExitReason::MemoryFault)? as usize;
+    let ps_address = args.get(4, memory).map_err(ExitReason::MemoryFault)?;
+    let ps_length = args.get(5, memory).map_err(ExitReason::MemoryFault)? as usize;
+    let out = args.get(6, memory).map_err(ExitReason::MemoryFault)?;
+    let valid_code = |address: u64, length: usize| {
+        address != 0 && (4..=1024).contains(&length) && length.is_multiple_of(4)
+    };
+    if out == 0
+        || !writable_out(memory, out)
+        || !valid_code(vs_address, vs_length)
+        || !valid_code(ps_address, ps_length)
+    {
+        return Ok(invalid_arg());
+    }
+    let mut vertex = vec![0; vs_length];
+    let mut pixel = vec![0; ps_length];
+    if memory.read_bytes(vs_address, &mut vertex).is_err()
+        || memory.read_bytes(ps_address, &mut pixel).is_err()
+    {
+        return Ok(invalid_arg());
+    }
+    let mut graphics = lock_graphics(state)?;
+    let pipeline = with_handle(
+        device,
+        memory,
+        GraphicsError::InvalidDeviceHandle,
+        |device_handle| {
+            with_handle(
+                root_signature,
+                memory,
+                GraphicsError::InvalidDescriptor,
+                |root_handle| {
+                    graphics.create_graphics_pipeline_state(
+                        device_handle,
+                        root_handle,
+                        &vertex,
+                        &pixel,
+                    )
+                },
+            )
+        },
+    );
+    let pipeline = match pipeline {
+        Ok(pipeline) => pipeline,
+        Err(error) => return Ok(binding_hresult(&error)),
+    };
+    if memory.write_u64(out, pipeline.to_u64()).is_err() {
+        return Ok(invalid_arg());
+    }
+    Ok(ok())
+}
+
+fn two_handle_command(
+    state: &Arc<ServicesState>,
+    args: &Win64Args,
+    memory: &mut GuestMemory,
+    invalid_second: GraphicsError,
+    mut op: impl FnMut(
+        &mut GraphicsContext,
+        GraphicsHandle,
+        GraphicsHandle,
+    ) -> Result<(), GraphicsError>,
+) -> Result<u64, ExitReason> {
+    let first = args.get(0, memory).map_err(ExitReason::MemoryFault)?;
+    let second = args.get(1, memory).map_err(ExitReason::MemoryFault)?;
+    let mut graphics = lock_graphics(state)?;
+    let result = with_handle(
+        first,
+        memory,
+        GraphicsError::InvalidCommandListHandle,
+        |first_handle| {
+            with_handle(second, memory, invalid_second.clone(), |second_handle| {
+                op(&mut graphics, first_handle, second_handle)
+            })
+        },
+    );
+    match result {
+        Ok(()) => Ok(ok()),
+        Err(error) => Ok(binding_hresult(&error)),
+    }
+}
+
+fn xenora_set_pipeline_state(
+    state: &Arc<ServicesState>,
+    args: &Win64Args,
+    memory: &mut GuestMemory,
+) -> Result<u64, ExitReason> {
+    two_handle_command(
+        state,
+        args,
+        memory,
+        GraphicsError::InvalidDescriptor,
+        |graphics, list, pipeline| graphics.cmd_set_pipeline_state(list, pipeline),
+    )
+}
+
+fn xenora_set_graphics_root_constant_buffer_view(
+    state: &Arc<ServicesState>,
+    args: &Win64Args,
+    memory: &mut GuestMemory,
+) -> Result<u64, ExitReason> {
+    let list = args.get(0, memory).map_err(ExitReason::MemoryFault)?;
+    let parameter = args.get(1, memory).map_err(ExitReason::MemoryFault)? as u32;
+    let address = args.get(2, memory).map_err(ExitReason::MemoryFault)?;
+    let mut graphics = lock_graphics(state)?;
+    let result = with_handle(
+        list,
+        memory,
+        GraphicsError::InvalidCommandListHandle,
+        |list| graphics.cmd_set_graphics_root_constant_buffer_view(list, parameter, address),
+    );
+    match result {
+        Ok(()) => Ok(ok()),
+        Err(error) => Ok(binding_hresult(&error)),
+    }
+}
+
+fn xenora_set_depth_stencil_target(
+    state: &Arc<ServicesState>,
+    args: &Win64Args,
+    memory: &mut GuestMemory,
+) -> Result<u64, ExitReason> {
+    let list = args.get(0, memory).map_err(ExitReason::MemoryFault)?;
+    let resource = args.get(1, memory).map_err(ExitReason::MemoryFault)?;
+    let mut graphics = lock_graphics(state)?;
+    let result = with_handle(
+        list,
+        memory,
+        GraphicsError::InvalidCommandListHandle,
+        |list| {
+            if resource == 0 {
+                graphics.cmd_set_depth_stencil_target(list, None)
+            } else {
+                with_handle(
+                    resource,
+                    memory,
+                    GraphicsError::InvalidResourceHandle,
+                    |resource| graphics.cmd_set_depth_stencil_target(list, Some(resource)),
+                )
+            }
+        },
+    );
+    match result {
+        Ok(()) => Ok(ok()),
+        Err(error) => Ok(binding_hresult(&error)),
+    }
+}
+
+fn xenora_clear_depth_stencil_view(
+    state: &Arc<ServicesState>,
+    args: &Win64Args,
+    memory: &mut GuestMemory,
+) -> Result<u64, ExitReason> {
+    let list = args.get(0, memory).map_err(ExitReason::MemoryFault)?;
+    let target = args.get(1, memory).map_err(ExitReason::MemoryFault)?;
+    let depth = f32::from_bits(args.get(2, memory).map_err(ExitReason::MemoryFault)? as u32);
+    let mut graphics = lock_graphics(state)?;
+    let result = with_handle(
+        list,
+        memory,
+        GraphicsError::InvalidCommandListHandle,
+        |list| {
+            with_handle(
+                target,
+                memory,
+                GraphicsError::InvalidResourceHandle,
+                |target| graphics.cmd_clear_depth_stencil(list, target, depth),
+            )
+        },
+    );
+    match result {
+        Ok(()) => Ok(ok()),
+        Err(error) => Ok(binding_hresult(&error)),
+    }
+}
+
+fn xenora_set_depth_stencil_state(
+    state: &Arc<ServicesState>,
+    args: &Win64Args,
+    memory: &mut GuestMemory,
+) -> Result<u64, ExitReason> {
+    let list = args.get(0, memory).map_err(ExitReason::MemoryFault)?;
+    let test = args.get(1, memory).map_err(ExitReason::MemoryFault)? != 0;
+    let write = args.get(2, memory).map_err(ExitReason::MemoryFault)? != 0;
+    let mut graphics = lock_graphics(state)?;
+    let result = with_handle(
+        list,
+        memory,
+        GraphicsError::InvalidCommandListHandle,
+        |list| graphics.cmd_set_depth_stencil_state(list, test, write),
+    );
+    match result {
+        Ok(()) => Ok(ok()),
+        Err(error) => Ok(binding_hresult(&error)),
+    }
+}
+
 /// End recording so the list can be executed.
 fn xenora_close_command_list(
     state: &Arc<ServicesState>,
@@ -1639,6 +1877,7 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
     export!("XenoraCreateCommandList", xenora_create_command_list);
     export!("XenoraCreateBuffer", xenora_create_buffer);
     export!("XenoraCreateRenderTarget", xenora_create_render_target);
+    export!("XenoraCreateDepthStencil", xenora_create_depth_stencil);
     export!("XenoraCreateTexture2D", xenora_create_texture2d);
     export!(
         "XenoraCreateTexture2DFromDesc",
@@ -1672,6 +1911,24 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
         "XenoraSetGraphicsRootDescriptorTable",
         xenora_set_graphics_root_descriptor_table
     );
+    export!(
+        "XenoraCreateGraphicsPipelineState",
+        xenora_create_graphics_pipeline_state
+    );
+    export!("XenoraSetPipelineState", xenora_set_pipeline_state);
+    export!(
+        "XenoraSetGraphicsRootConstantBufferView",
+        xenora_set_graphics_root_constant_buffer_view
+    );
+    export!(
+        "XenoraSetDepthStencilTarget",
+        xenora_set_depth_stencil_target
+    );
+    export!(
+        "XenoraClearDepthStencilView",
+        xenora_clear_depth_stencil_view
+    );
+    export!("XenoraSetDepthStencilState", xenora_set_depth_stencil_state);
     export!("XenoraSetVertexBuffer", xenora_set_vertex_buffer);
     export!("XenoraSetIndexBuffer", xenora_set_index_buffer);
     export!("XenoraSetRenderTarget", xenora_set_render_target);
@@ -2784,7 +3041,7 @@ mod tests {
         let mut memory = memory();
         let device = create_device_handle(&state, &mut memory);
         let out = HANDLE_SLOT + 64;
-        for (width, height, format) in [(3, 4, 71), (4, 5, 71), (68, 4, 71), (4, 4, 72)] {
+        for (width, height, format) in [(3, 4, 71), (4, 5, 71), (516, 4, 71), (4, 4, 72)] {
             memory.write_u64(out, 0xface).unwrap();
             let args = call_args(
                 &mut memory,

@@ -15,6 +15,7 @@ use xenora_loader::probe::{ProbeConfig, probe_pe_bytes};
 use xenora_loader::services::{MockClock, ServicesState, register_standard_services};
 use xenora_loader::startup::{
     StartupLayout, run_synthetic_startup, run_synthetic_startup_scheduled,
+    run_synthetic_startup_scheduled_parallel,
 };
 
 const SATELLITE: &str = "msvcp140_atomic_wait.dll";
@@ -55,20 +56,33 @@ fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(output.join(name)).unwrap()
 }
 
-fn run(bytes: &[u8], quantum: usize) -> (ExitReason, u64, usize) {
+fn run(bytes: &[u8], quantum: usize, parallel_workers: Option<usize>) -> (ExitReason, u64, usize) {
     let clock = Arc::new(MockClock::new(0));
     let state = Arc::new(ServicesState::new(clock.clone()));
     let mut imports = ImportRegistry::new();
     register_standard_services(&mut imports, Arc::clone(&state));
-    let result = run_synthetic_startup_scheduled(
-        bytes,
-        LAYOUT,
-        imports,
-        Arc::clone(&state),
-        2_000_000,
-        quantum,
-        |_| {},
-    )
+    let result = if let Some(workers) = parallel_workers {
+        run_synthetic_startup_scheduled_parallel(
+            bytes,
+            LAYOUT,
+            imports,
+            Arc::clone(&state),
+            2_000_000,
+            quantum,
+            workers,
+            |_| {},
+        )
+    } else {
+        run_synthetic_startup_scheduled(
+            bytes,
+            LAYOUT,
+            imports,
+            Arc::clone(&state),
+            2_000_000,
+            quantum,
+            |_| {},
+        )
+    }
     .expect("start the atomic-wait satellite guest");
     (
         result.execution.exit_reason,
@@ -95,9 +109,17 @@ fn compiled_guest_mixes_win32_and_stl_address_waits() {
         // Five 1 ms waiter starts, one 1 ms unrelated-address control settle
         // and one 1 ms timeout wait: 7 ms at 10,000 clock units each.
         assert_eq!(
-            run(&bytes, quantum),
+            run(&bytes, quantum, None),
             (ExitReason::ProcessExit(0), 70_000, 0),
             "quantum {quantum}"
+        );
+    }
+    for workers in [2, 4] {
+        let (exit, _elapsed, handles) = run(&bytes, 64, Some(workers));
+        assert_eq!(
+            (exit, handles),
+            (ExitReason::ProcessExit(0), 0),
+            "parallel workers {workers}"
         );
     }
 }
