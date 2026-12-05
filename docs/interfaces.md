@@ -3898,12 +3898,11 @@ handle lifetime and fresh-session isolation locally on Apple Silicon.
 
 ### Memory mappings
 
-`CreateFileMappingA/W` support paging-file-backed shared memory only:
-`INVALID_HANDLE_VALUE` creates an object tracked in the central handle
-table, a real file fails honestly with ERROR_NOT_SUPPORTED rather than
-serving content writes could not reach. `MapViewOfFile` allocates the
-zero-filled view fresh pages document; views from offsets or at chosen
-addresses are not modelled. `UnmapViewOfFile` releases the view.
+`CreateFileMappingA/W` and `OpenFileMappingA/W` support session-local named
+sections backed by shared sparse page storage. `MapViewOfFile` and
+`MapViewOfFileEx` create shared writable, read-only or private copy-on-write
+views. The paging-file and synthetic-file-backed mapping limits and the name
+and access contracts are described in [guest process sessions and named IPC](runtime/session-ipc.md).
 
 ### Host archive streaming
 
@@ -4120,10 +4119,10 @@ execution or host file-system access.
 must name the retained root executable; another image fails honestly rather
 than inventing a second program. The call captures the command line, selected
 standard handles and environment, returns process and thread handles, and
-does not run the child immediately. Execution is deferred until the parent
-waits on the child or consumes a pipe it feeds. `STARTF_USESTDHANDLES`
-selects redirected standard handles; otherwise the parent's defaults are
-used. `CREATE_UNICODE_ENVIRONMENT` selects UTF-16 for an explicit
+runs the child in a separate guest address space. Scheduled parent and child
+workers take deterministic session turns, allowing IPC in either direction.
+`STARTF_USESTDHANDLES` selects redirected standard handles; otherwise the
+parent's defaults are used. `CREATE_UNICODE_ENVIRONMENT` selects UTF-16 for an explicit
 environment block independently of the narrow or wide entry point, while a
 narrow block is used when the flag is clear. An explicit block replaces the
 child's inherited environment; a null block pointer preserves inheritance.
@@ -4131,9 +4130,12 @@ Xenora reads at most 32,768 bytes of that block, including terminators, and
 rejects an unterminated or oversized block. The original portable guests in
 `crates/loader/tests/guest_createprocess.rs` and
 `crates/xtre/tests/self_spawn.rs` verify redirected pipes, child status,
-explicit environment selection and null-block inheritance. This remains a
-synthetic process model, not general Windows process creation. Nothing here
-was compared with Windows or with an Xbox console.
+explicit environment selection and null-block inheritance. The
+[guest process session](runtime/session-ipc.md) also provides shared named
+synchronization objects and sections, named pipes, bounded job assignment and
+child termination. Scheduled CRT `P_NOWAIT` spawning and `_cwait` also support
+redirected producer/consumer pipelines. General Windows process creation remains
+unsupported. Nothing here was compared with Windows or an Xbox console.
 
 ## Winsock overlapped loopback I/O and completion ports
 

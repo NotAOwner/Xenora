@@ -194,10 +194,8 @@ fn read_environment_block(
     }
 }
 
-/// `CreateProcessA/W` (processthreadsapi.h): create the deferred child object
-/// and its first thread handle, capture the execution spec, and answer the
-/// process information. Nothing runs here - the machine executes the child
-/// when the parent waits on it or reads a pipe it feeds. x64 offsets are
+/// `CreateProcessA/W` creates a process identity and an independent guest
+/// address space, with scheduled execution in the parent session. x64 offsets are
 /// the documented layout: `dwFlags` at 60, the standard handles at 80, 88
 /// and 96; `STARTF_USESTDHANDLES` is 0x100.
 fn create_process(
@@ -289,13 +287,19 @@ fn create_process(
 
     // Reserve every required handle before publishing the unsignaled child.
     let mut objects = state.objects.lock().expect("guest object state");
-    let inherited_pipes = std_handles.map(|handle| match objects.handles.get(&handle) {
-        Some(GuestObject::Pipe { state, write }) => Some(GuestObject::Pipe {
-            state: Arc::clone(state),
-            write: *write,
-        }),
-        _ => None,
-    });
+    let inherited_pipes =
+        std_handles.map(
+            |handle| match objects.owned_handle(handle, state.process_id) {
+                Some(GuestObject::Pipe { state, write }) => Some(GuestObject::Pipe {
+                    state: Arc::clone(state),
+                    write: *write,
+                }),
+                Some(GuestObject::NamedPipe(endpoint)) => {
+                    Some(GuestObject::NamedPipe(Arc::clone(endpoint)))
+                }
+                _ => None,
+            },
+        );
     let handle_count = 2 + inherited_pipes.iter().flatten().count();
     if objects.handle_after(handle_count).is_none() {
         return state.fail(teb, ERROR_NOT_ENOUGH_MEMORY, 0);
@@ -303,6 +307,11 @@ fn create_process(
     let process_handle = objects.next_handle().expect("reserved process handle");
     let process = objects.insert_child_process(process_handle, STILL_ACTIVE, false);
     let process_id = process.id;
+    if let Err(error) = state.job_process.inherit_job(&process.job) {
+        process.complete(process.job.requested_exit().unwrap_or(3));
+        objects.handles.remove(&process_handle);
+        return state.fail(teb, error, 0);
+    }
     let thread_handle = objects.next_handle().expect("reserved thread handle");
     objects.insert_handle(thread_handle, GuestObject::Thread(0));
     // The pending child owns a separate handle for each redirected pipe
@@ -311,7 +320,8 @@ fn create_process(
         if let Some(pipe) = pipe {
             let handle = objects.next_handle().expect("reserved pipe handle");
             objects.insert_handle(handle, pipe);
-            objects.pipe_ref_add(handle);
+            objects.handle_owners.insert(handle, process_id);
+            objects.pipe_ref_add_for(handle, process_id);
             *slot = handle;
         }
     }
@@ -320,6 +330,7 @@ fn create_process(
         argv,
         process,
         standard_handles: std_handles,
+        inherit_crt: false,
         environment,
     };
     state
@@ -327,6 +338,14 @@ fn create_process(
         .lock()
         .expect("pending children")
         .insert(process_id, spec);
+    if state.session_schedule.registered(state.process_id)
+        && !super::crt::start_pending_child(state, process_id)
+    {
+        let mut objects = state.objects.lock().expect("guest object state");
+        objects.handles.remove(&process_handle);
+        objects.handles.remove(&thread_handle);
+        return state.fail(teb, super::ERROR_NOT_ENOUGH_MEMORY, 0);
+    }
     memory
         .write_u64(info, process_handle)
         .map_err(ExitReason::MemoryFault)?;
@@ -337,7 +356,7 @@ fn create_process(
         .write_u32(info + 16, process_id)
         .map_err(ExitReason::MemoryFault)?;
     memory
-        .write_u32(info + 20, thread_handle as u32)
+        .write_u32(info + 20, process_id + 4)
         .map_err(ExitReason::MemoryFault)?;
     Ok(1)
 }
@@ -665,7 +684,19 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
     let catalog = registry.module_catalog.clone();
     registry.register(KERNEL32, "TerminateProcess", move |args, cpu, memory| {
         if args.rcx != CURRENT_PROCESS {
-            return s.fail(cpu.gs_base, ERROR_INVALID_HANDLE, 0);
+            let process = {
+                let objects = s.objects.lock().expect("guest object state");
+                match objects.owned_handle(args.rcx, s.process_id) {
+                    Some(GuestObject::ChildProcess(process)) => Arc::clone(process),
+                    _ => return s.fail(cpu.gs_base, ERROR_INVALID_HANDLE, 0),
+                }
+            };
+            if process.ended.load(std::sync::atomic::Ordering::Acquire) {
+                return s.fail(cpu.gs_base, super::ERROR_ACCESS_DENIED, 0);
+            }
+            process.job.request_exit(args.rdx as u32);
+            s.reap_requested_processes();
+            return Ok(1);
         }
         Err(finish_abrupt_shutdown(
             &s,
@@ -686,7 +717,7 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
             STILL_ACTIVE
         } else {
             let objects = s.objects.lock().expect("guest object state");
-            match objects.handles.get(&args.rcx) {
+            match objects.owned_handle(args.rcx, s.process_id) {
                 Some(GuestObject::ChildProcess(process)) => process.status(),
                 Some(GuestObject::Process) => STILL_ACTIVE,
                 _ => return s.fail(cpu.gs_base, ERROR_INVALID_HANDLE, 0),

@@ -194,6 +194,18 @@ limitations = "Host-only original MOV/MP4/M4V and WAV fixtures. One H.264 video 
 test = "cargo test --locked -p xenora-media"
 
 [[feature]]
+id = "guest-process-ipc"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = []
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Same-image child execution in separate guest memory with deterministic session turns, named waitable objects, shared sections, local pipes and job assignment, limits and termination"
+metal_mapping = "Not applicable; guest CPU runtime services"
+limitations = "Bounded synthetic session with up to 64 concurrent scheduled processes and 1,024 lifetime child launches, one job per member, and no arbitrary executable launch, cross-session global namespace, remote pipes or Windows commit-charge accounting. Original PE32+ witness passed locally at quanta 1 and 64 under both CPU engines. Independent acceptance pending. Xbox and game execution unsupported."
+test = "cargo test --locked -p xenora-loader --test guest_multiprocess_ipc"
+
+[[feature]]
 id = "guest-cng-aes-pbkdf2"
 implementation = "implemented"
 correctness = "local-dbt-and-interpreter-witness-passed"

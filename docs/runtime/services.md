@@ -6,15 +6,15 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1187 |
+| Services with a declared ABI | 1206 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1172 |
-| Unique handler implementations | 1094 |
+| Generated adapters | 1191 |
+| Unique handler implementations | 1115 |
 | Implemented | 299 |
-| Partial | 882 |
+| Partial | 901 |
 | Stub | 6 |
-| Conformance-tested through guest dispatch | 1187 |
-| API-set aliases (not services) | 969 |
+| Conformance-tested through guest dispatch | 1206 |
+| API-set aliases (not services) | 979 |
 | Independently accepted | 0 |
 
 | Service | Signature | Status | Failure |
@@ -581,7 +581,7 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!SetFilePointer` | `(handle: ptr, low: u64, high: ptr, method: u64) -> u64` | partial | with ERROR_INVALID_HANDLE for a handle that is not a file, ERROR_INVALID_PARAMETER for an unknown method and ERROR_NEGATIVE_SEEK for a negative result, answering the documented low word of -1 with the last error telling it apart from a real position |
 | `kernel32.dll!SetFilePointerEx` | `(handle: ptr, distance: u64, output: ptr, method: u64) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for a handle that is not a file, ERROR_ACCESS_DENIED for a file without read or write access, ERROR_INVALID_PARAMETER for an unknown method or an overflowing result, ERROR_NEGATIVE_SEEK for a negative result and ERROR_NOACCESS for an unwritable output, exactly as documented |
 | `kernel32.dll!SetEndOfFile` | `(handle: ptr) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for a handle that is not a file, ERROR_ACCESS_DENIED for a file without write access and ERROR_DISK_FULL beyond the drive budget, exactly as documented |
-| `kernel32.dll!PeekNamedPipe` | `(handle: ptr, buffer: ptr, buffer_size: u64, copied_out: ptr, total_out: ptr, left_out: ptr) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for a handle that is not a pipe read end, ERROR_ACCESS_DENIED for the write end, ERROR_BROKEN_PIPE for an empty pipe the synchronous process world can never fill, and ERROR_NOACCESS for an unwritable copy buffer, exactly as documented |
+| `kernel32.dll!PeekNamedPipe` | `(handle: ptr, buffer: ptr, buffer_size: u64, copied_out: ptr, total_out: ptr, left_out: ptr) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for a foreign or non-pipe handle, ERROR_ACCESS_DENIED for a write-only end, ERROR_BROKEN_PIPE after peer closure and drain, or ERROR_NOACCESS for unwritable outputs |
 | `kernel32.dll!LockFile` | `(handle: ptr, offset_low: u64, offset_high: u64, length_low: u64, length_high: u64) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for a handle that is not a file, ERROR_ACCESS_DENIED for a file without read or write access, and the documented lock violation for an overlapping range exactly as documented |
 | `kernel32.dll!UnlockFile` | `(handle: ptr, offset_low: u64, offset_high: u64, length_low: u64, length_high: u64) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for a handle that is not a file, ERROR_ACCESS_DENIED for a file without read or write access, and the documented unlock errors exactly as documented |
 | `kernel32.dll!LockFileEx` | `(handle: ptr, flags: u64, reserved: u64, length_low: u64, length_high: u64, overlapped: ptr) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for a handle that is not a file, ERROR_ACCESS_DENIED for a file without read or write access, and the documented lock violation for an overlapping range exactly as documented |
@@ -614,16 +614,16 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!GetDriveTypeW` | `(root: ptr) -> u64` | partial | never of its own: whatever the path, the machine's drives are the one fixed disk |
 | `kernel32.dll!GetDiskFreeSpaceExA` | `(root: ptr, free_to_user: ptr, total: ptr, total_free: ptr) -> u64` | partial | 0 with ERROR_NOACCESS for an unwritable output and ERROR_INVALID_PARAMETER when every output is null, exactly as documented |
 | `kernel32.dll!GetDiskFreeSpaceExW` | `(root: ptr, free_to_user: ptr, total: ptr, total_free: ptr) -> u64` | partial | 0 with ERROR_NOACCESS for an unwritable output and ERROR_INVALID_PARAMETER when every output is null, exactly as documented |
-| `kernel32.dll!SetHandleInformation` | `(handle: ptr, mask: u64, flags: u64) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for a handle the machine does not know, exactly as documented; the flags are accepted and not stored because there is no child process to inherit into |
-| `kernel32.dll!CreateMutexA` | `(attributes: ptr, initial_owner: u64, name: ptr) -> u64` | partial | 0 with ERROR_NOT_SUPPORTED for security attributes or a name exactly as documented |
-| `kernel32.dll!CreateMutexW` | `(attributes: ptr, initial_owner: u64, name: ptr) -> u64` | partial | 0 with ERROR_NOT_SUPPORTED for security attributes or a name exactly as documented |
-| `kernel32.dll!CreateMutexExA` | `(attributes: ptr, name: ptr, flags: u64, access: u64) -> u64` | partial | 0 with ERROR_NOT_SUPPORTED for security attributes, a name or access bits beyond the mutex set and ERROR_INVALID_PARAMETER for unknown flags, exactly as documented |
-| `kernel32.dll!CreateMutexExW` | `(attributes: ptr, name: ptr, flags: u64, access: u64) -> u64` | partial | 0 with ERROR_NOT_SUPPORTED for security attributes, a name or access bits beyond the mutex set and ERROR_INVALID_PARAMETER for unknown flags, exactly as documented |
+| `kernel32.dll!SetHandleInformation` | `(handle: ptr, mask: u64, flags: u64) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for a handle the machine does not know, exactly as documented; the flags are accepted but general handle inheritance flags are not stored; CreateProcess supports explicit standard-handle redirection |
+| `kernel32.dll!CreateMutexA` | `(attributes: ptr, initial_owner: u64, name: ptr) -> u64` | partial | 0 with ERROR_NOT_SUPPORTED for security attributes, ERROR_INVALID_NAME or ERROR_NOACCESS for invalid names, and ERROR_INVALID_HANDLE for a name of a different object kind |
+| `kernel32.dll!CreateMutexW` | `(attributes: ptr, initial_owner: u64, name: ptr) -> u64` | partial | 0 with ERROR_NOT_SUPPORTED for security attributes, ERROR_INVALID_NAME or ERROR_NOACCESS for invalid names, and ERROR_INVALID_HANDLE for a name of a different object kind |
+| `kernel32.dll!CreateMutexExA` | `(attributes: ptr, name: ptr, flags: u64, access: u64) -> u64` | partial | 0 with ERROR_NOT_SUPPORTED for security attributes or unsupported access bits, ERROR_INVALID_PARAMETER for unknown flags, and a documented name or object-kind error |
+| `kernel32.dll!CreateMutexExW` | `(attributes: ptr, name: ptr, flags: u64, access: u64) -> u64` | partial | 0 with ERROR_NOT_SUPPORTED for security attributes or unsupported access bits, ERROR_INVALID_PARAMETER for unknown flags, and a documented name or object-kind error |
 | `kernel32.dll!ReleaseMutex` | `(handle: ptr) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for a foreign or non-mutex handle and ERROR_NOT_OWNER for a thread that does not own the recursion, exactly as documented |
-| `kernel32.dll!CreateEventA` | `(attributes: ptr, manual_reset: u64, signaled: u64, name: ptr) -> u64` | partial | 0 with ERROR_NOT_SUPPORTED for security attributes or a name exactly as documented |
-| `kernel32.dll!CreateEventW` | `(attributes: ptr, manual_reset: u64, signaled: u64, name: ptr) -> u64` | partial | 0 with ERROR_NOT_SUPPORTED for security attributes or a name exactly as documented |
-| `kernel32.dll!CreateEventExA` | `(attributes: ptr, name: ptr, flags: u64, access: u64) -> u64` | partial | 0 with ERROR_NOT_SUPPORTED for security attributes, a name or access bits beyond the event set, and with ERROR_INVALID_PARAMETER for unknown flags, exactly as documented |
-| `kernel32.dll!CreateEventExW` | `(attributes: ptr, name: ptr, flags: u64, access: u64) -> u64` | partial | 0 with ERROR_NOT_SUPPORTED for security attributes, a name or access bits beyond the event set, and with ERROR_INVALID_PARAMETER for unknown flags, exactly as documented |
+| `kernel32.dll!CreateEventA` | `(attributes: ptr, manual_reset: u64, signaled: u64, name: ptr) -> u64` | partial | 0 with ERROR_NOT_SUPPORTED for security attributes, ERROR_INVALID_NAME or ERROR_NOACCESS for invalid names, and ERROR_INVALID_HANDLE for a name of a different object kind exactly as documented |
+| `kernel32.dll!CreateEventW` | `(attributes: ptr, manual_reset: u64, signaled: u64, name: ptr) -> u64` | partial | 0 with ERROR_NOT_SUPPORTED for security attributes, ERROR_INVALID_NAME or ERROR_NOACCESS for invalid names, and ERROR_INVALID_HANDLE for a name of a different object kind exactly as documented |
+| `kernel32.dll!CreateEventExA` | `(attributes: ptr, name: ptr, flags: u64, access: u64) -> u64` | partial | 0 with ERROR_NOT_SUPPORTED for security attributes or unsupported access bits, ERROR_INVALID_PARAMETER for unknown flags, and a documented name or object-kind error |
+| `kernel32.dll!CreateEventExW` | `(attributes: ptr, name: ptr, flags: u64, access: u64) -> u64` | partial | 0 with ERROR_NOT_SUPPORTED for security attributes or unsupported access bits, ERROR_INVALID_PARAMETER for unknown flags, and a documented name or object-kind error |
 | `kernel32.dll!SetEvent` | `(handle: ptr) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for a foreign or non-event handle and ERROR_ACCESS_DENIED without EVENT_MODIFY_STATE exactly as documented |
 | `kernel32.dll!ResetEvent` | `(handle: ptr) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for a foreign or non-event handle and ERROR_ACCESS_DENIED without EVENT_MODIFY_STATE exactly as documented |
 | `kernel32.dll!GetSystemInfo` | `(out: ptr) -> u64` | partial | never of its own: the system-information structure of the simulated guest machine is written exactly as documented |
@@ -978,8 +978,8 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!FormatMessageA` | `(flags: u64, source: ptr, identifier: u64, language: u64, buffer: ptr, size: u64, arguments: ptr) -> u64` | partial | 0 with ERROR_INVALID_PARAMETER for unknown flags, a missing source kind or broken insert expansion, ERROR_NOT_SUPPORTED for module message tables that do not exist yet, and ERROR_MR_MID_NOT_FOUND for an unknown message identifier, exactly as documented |
 | `kernel32.dll!CreateRemoteThread` | `(process: ptr, security: ptr, stack: u64, start: ptr, parameter: ptr, flags: u64, id_out: ptr) -> u64` | stub | with the invalid handle value and ERROR_NOT_SUPPORTED always: a remote thread in another process has no target on a machine with one process |
 | `kernel32.dll!ReadDirectoryChangesW` | `(directory: ptr, buffer: ptr, length: u64, subtree: u64, filter: u64, returned: ptr, overlapped: ptr, completion: ptr) -> u64` | stub | with the invalid handle value and ERROR_NOT_SUPPORTED always: directory watching has no watcher machinery on this machine |
-| `kernel32.dll!CreateNamedPipeA` | `(name: ptr, open_mode: u64, pipe_mode: u64, instances: u64, out_buffer: u64, in_buffer: u64, timeout: u64, security: ptr) -> u64` | partial | with the invalid handle value and ERROR_INVALID_NAME for a name outside the local pipe namespace, ERROR_INVALID_PARAMETER for unknown access, mode or instance counts, ERROR_ACCESS_DENIED for a duplicate first instance, and ERROR_NOT_SUPPORTED for duplex access or a second instance |
-| `kernel32.dll!WaitNamedPipeW` | `(name: ptr, timeout: u32) -> bool32` | partial | 0 with ERROR_INVALID_NAME for a name outside the local pipe namespace, ERROR_INVALID_PARAMETER for a null name and ERROR_FILE_NOT_FOUND when no server instance exists; a synchronous machine cannot wait for a future instance |
+| `kernel32.dll!CreateNamedPipeA` | `(name: ptr, open_mode: u32, pipe_mode: u32, instances: u32, out_buffer: u32, in_buffer: u32, timeout: u32, security: ptr) -> u64` | partial | with the invalid handle value and ERROR_INVALID_NAME for an invalid local pipe name, ERROR_INVALID_PARAMETER for unsupported access, mode, instance or queue size, ERROR_ACCESS_DENIED for incompatible instances, ERROR_PIPE_BUSY at the instance limit, or ERROR_NOT_ENOUGH_MEMORY at the session quota |
+| `kernel32.dll!WaitNamedPipeW` | `(name: ptr, timeout: u32) -> bool32` | partial | 0 with ERROR_INVALID_NAME for an invalid local pipe name, ERROR_FILE_NOT_FOUND when no server exists, or ERROR_SEM_TIMEOUT when the wait expires |
 | `kernel32.dll!SetNamedPipeHandleState` | `(handle: ptr, mode: ptr, max_collection: ptr, collect_timeout: ptr) -> bool32` | partial | 0 with ERROR_INVALID_HANDLE for a handle that is not a pipe, ERROR_INVALID_PARAMETER for unknown mode bits, and ERROR_NOT_SUPPORTED for client-only collection parameters |
 | `kernel32.dll!UnhandledExceptionFilter` | `(exception_pointers: ptr) -> u64` | stub | never: the answer is the constant zero of a machine with no host unhandled-filter integration, the fail-safe answer documented for the filter that cannot act |
 | `kernel32.dll!CreateFileMappingW` | `(file: ptr, attrs: ptr, protect: u64, size_high: u64, size_low: u64, name: ptr) -> u64` | partial | 0 with ERROR_INVALID_PARAMETER for unknown protection bits, ERROR_INVALID_HANDLE for invalid handles, ERROR_ACCESS_DENIED when file access is insufficient, ERROR_FILE_INVALID for a zero size, and ERROR_NOT_ENOUGH_MEMORY beyond the anonymous backing budget or handle space |
@@ -1206,3 +1206,22 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `crypt32.dll!CertFindCertificateInStore` | `(store: handle, encoding: u32, find_flags: u32, find_type: u32, find_para: ptr, prev: ptr) -> ptr` | partial | with ERROR_NOT_SUPPORTED for find types other than CERT_FIND_ANY and CERT_FIND_SHA1_HASH and ERROR_INVALID_PARAMETER for malformed search criteria |
 | `crypt32.dll!CertDuplicateCertificateContext` | `(cert_context: ptr) -> ptr` | partial | with ERROR_INVALID_PARAMETER for a nonnull context the store never issued |
 | `crypt32.dll!CertFreeCertificateContext` | `(cert_context: ptr) -> bool32` | partial | never fails, exactly as documented |
+| `kernel32.dll!OpenEventA` | `(access: u64, inherit: u64, name: ptr) -> u64` | partial | 0 with ERROR_FILE_NOT_FOUND for an absent name, ERROR_INVALID_HANDLE for a different object kind, or a documented name/access error |
+| `kernel32.dll!OpenMutexA` | `(access: u64, inherit: u64, name: ptr) -> u64` | partial | 0 with ERROR_FILE_NOT_FOUND for an absent name, ERROR_INVALID_HANDLE for a different object kind, or a documented name/access error |
+| `kernel32.dll!OpenFileMappingA` | `(access: u64, inherit: u64, name: ptr) -> u64` | partial | 0 with ERROR_FILE_NOT_FOUND for an absent name, ERROR_INVALID_HANDLE for a different object kind, or a documented name/access error |
+| `kernel32.dll!CreateJobObjectA` | `(attributes: ptr, name: ptr) -> u64` | partial | 0 with ERROR_NOT_SUPPORTED for security attributes or a documented name/handle error |
+| `kernel32.dll!OpenJobObjectA` | `(access: u32, inherit: u64, name: ptr) -> u64` | partial | 0 with ERROR_FILE_NOT_FOUND for an absent name or a documented name/access error |
+| `kernel32.dll!OpenEventW` | `(access: u64, inherit: u64, name: ptr) -> u64` | partial | 0 with ERROR_FILE_NOT_FOUND for an absent name, ERROR_INVALID_HANDLE for a different object kind, or a documented name/access error |
+| `kernel32.dll!OpenMutexW` | `(access: u64, inherit: u64, name: ptr) -> u64` | partial | 0 with ERROR_FILE_NOT_FOUND for an absent name, ERROR_INVALID_HANDLE for a different object kind, or a documented name/access error |
+| `kernel32.dll!OpenFileMappingW` | `(access: u64, inherit: u64, name: ptr) -> u64` | partial | 0 with ERROR_FILE_NOT_FOUND for an absent name, ERROR_INVALID_HANDLE for a different object kind, or a documented name/access error |
+| `kernel32.dll!CreateJobObjectW` | `(attributes: ptr, name: ptr) -> u64` | partial | 0 with ERROR_NOT_SUPPORTED for security attributes or a documented name/handle error |
+| `kernel32.dll!OpenJobObjectW` | `(access: u32, inherit: u64, name: ptr) -> u64` | partial | 0 with ERROR_FILE_NOT_FOUND for an absent name or a documented name/access error |
+| `kernel32.dll!AssignProcessToJobObject` | `(job: handle, process: handle) -> u64` | partial | 0 with ERROR_INVALID_HANDLE or ERROR_ACCESS_DENIED on incompatible membership or limit |
+| `kernel32.dll!IsProcessInJob` | `(process: handle, job: handle, result: ptr) -> u64` | partial | 0 with ERROR_INVALID_HANDLE or ERROR_NOACCESS |
+| `kernel32.dll!SetInformationJobObject` | `(job: handle, class: u32, buffer: ptr, length: u32) -> u64` | partial | 0 with a documented invalid handle, length, parameter or unsupported class/limit error |
+| `kernel32.dll!QueryInformationJobObject` | `(job: handle, class: u32, buffer: ptr, length: u32, return_length: ptr) -> u64` | partial | 0 with a documented invalid handle, length, pointer or class error |
+| `kernel32.dll!TerminateJobObject` | `(job: handle, code: u32) -> u64` | partial | 0 with ERROR_INVALID_HANDLE or ERROR_ACCESS_DENIED |
+| `kernel32.dll!CreateNamedPipeW` | `(name: ptr, open_mode: u32, pipe_mode: u32, instances: u32, out_buffer: u32, in_buffer: u32, timeout: u32, security: ptr) -> u64` | partial | INVALID_HANDLE_VALUE on invalid names, modes, instances, buffer limits or security attributes |
+| `kernel32.dll!WaitNamedPipeA` | `(name: ptr, timeout: u32) -> bool32` | partial | 0 when a pipe is unavailable or a timeout expires |
+| `kernel32.dll!ConnectNamedPipe` | `(handle: handle, overlapped: ptr) -> bool32` | partial | 0 with a documented invalid handle, already connected, disconnected or unsupported overlapped error |
+| `kernel32.dll!DisconnectNamedPipe` | `(handle: handle) -> bool32` | partial | 0 with ERROR_INVALID_HANDLE or ERROR_PIPE_NOT_CONNECTED |
