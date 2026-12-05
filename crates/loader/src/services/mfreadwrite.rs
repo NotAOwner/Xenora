@@ -242,10 +242,7 @@ pub(crate) struct ObjectTables {
 
 pub(crate) type Shared = Arc<Mutex<MfState>>;
 
-pub(crate) fn alloc_object(
-    m: &mut GuestMemory,
-    methods: &[u64],
-) -> Result<u64, ExitReason> {
+pub(crate) fn alloc_object(m: &mut GuestMemory, methods: &[u64]) -> Result<u64, ExitReason> {
     let p = m
         .map_heap_allocation(PROCESS_HEAP, 8 + methods.len() * 8)
         .map_err(fault)?;
@@ -382,16 +379,33 @@ pub(crate) fn wide_string(m: &GuestMemory, p: u64) -> Result<Option<Vec<u16>>, E
 }
 
 /// IMFMediaBuffer methods, slots 3..=7 after the IUnknown triple.
-fn buffer_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut GuestMemory, slot: usize) -> Result<u64, ExitReason> {
-    let ObjectKind::Buffer { data, max, len, locks } = &mut s.objects.get_mut(&a.rcx).ok_or(LIMIT)?.kind else {
+fn buffer_method(
+    s: &mut MfState,
+    a: &crate::imports::Win64Args,
+    m: &mut GuestMemory,
+    slot: usize,
+) -> Result<u64, ExitReason> {
+    let ObjectKind::Buffer {
+        data,
+        max,
+        len,
+        locks,
+    } = &mut s.objects.get_mut(&a.rcx).ok_or(LIMIT)?.kind
+    else {
         return Err(LIMIT);
     };
     match slot {
         3 => {
-            if a.rdx == 0 { return Ok(E_POINTER); }
+            if a.rdx == 0 {
+                return Ok(E_POINTER);
+            }
             check(m, a.rdx, 8)?;
-            if a.r8 != 0 { check(m, a.r8, 4)?; }
-            if a.r9 != 0 { check(m, a.r9, 4)?; }
+            if a.r8 != 0 {
+                check(m, a.r8, 4)?;
+            }
+            if a.r9 != 0 {
+                check(m, a.r9, 4)?;
+            }
             let n = locks.checked_add(1).ok_or(LIMIT)?;
             w64(m, a.rdx, *data)?;
             w32(m, a.r8, *max)?;
@@ -400,17 +414,23 @@ fn buffer_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut GuestMe
             Ok(0)
         }
         4 => {
-            if *locks == 0 { return Ok(MF_E_INVALIDREQUEST); }
+            if *locks == 0 {
+                return Ok(MF_E_INVALIDREQUEST);
+            }
             *locks -= 1;
             Ok(0)
         }
         5 | 7 => {
-            if a.rdx == 0 { return Ok(E_POINTER); }
+            if a.rdx == 0 {
+                return Ok(E_POINTER);
+            }
             w32(m, a.rdx, if slot == 5 { *len } else { *max })?;
             Ok(0)
         }
         6 => {
-            if a.rdx as u32 > *max { return Ok(E_INVALIDARG); }
+            if a.rdx as u32 > *max {
+                return Ok(E_INVALIDARG);
+            }
             *len = a.rdx as u32;
             Ok(0)
         }
@@ -419,15 +439,27 @@ fn buffer_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut GuestMe
 }
 
 /// IMFSample methods at slots 33..=46 after IUnknown + IMFAttributes.
-fn sample_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut GuestMemory, slot: usize) -> Result<u64, ExitReason> {
+fn sample_method(
+    s: &mut MfState,
+    a: &crate::imports::Win64Args,
+    m: &mut GuestMemory,
+    slot: usize,
+) -> Result<u64, ExitReason> {
     // Read the sample fields; buffer list cloned for operations that nest.
     let (mut buffers, time, duration, flags) = match &s.objects.get(&a.rcx).ok_or(LIMIT)?.kind {
-        ObjectKind::Sample { buffers, time, duration, flags } => (buffers.clone(), *time, *duration, *flags),
+        ObjectKind::Sample {
+            buffers,
+            time,
+            duration,
+            flags,
+        } => (buffers.clone(), *time, *duration, *flags),
         _ => return Err(LIMIT),
     };
     match slot {
         33 | 35 | 37 | 39 | 45 => {
-            if a.rdx == 0 { return Ok(E_POINTER); }
+            if a.rdx == 0 {
+                return Ok(E_POINTER);
+            }
             match slot {
                 33 => w32(m, a.rdx, flags)?,
                 35 => w64(m, a.rdx, time)?,
@@ -436,7 +468,8 @@ fn sample_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut GuestMe
                 _ => {
                     let mut total = 0u32;
                     for b in &buffers {
-                        let ObjectKind::Buffer { len, .. } = &s.objects.get(b).ok_or(LIMIT)?.kind else {
+                        let ObjectKind::Buffer { len, .. } = &s.objects.get(b).ok_or(LIMIT)?.kind
+                        else {
                             return Err(LIMIT);
                         };
                         total = total.checked_add(*len).ok_or(LIMIT)?;
@@ -447,7 +480,13 @@ fn sample_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut GuestMe
             Ok(0)
         }
         34 | 36 | 38 => {
-            if let ObjectKind::Sample { time, duration, flags, .. } = &mut s.objects.get_mut(&a.rcx).ok_or(LIMIT)?.kind {
+            if let ObjectKind::Sample {
+                time,
+                duration,
+                flags,
+                ..
+            } = &mut s.objects.get_mut(&a.rcx).ok_or(LIMIT)?.kind
+            {
                 match slot {
                     34 => *flags = a.rdx as u32,
                     36 => *time = a.rdx,
@@ -460,10 +499,14 @@ fn sample_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut GuestMe
             // GetBufferByIndex(index, out)
             let index = a.rdx as u32 as usize;
             let out = a.r8;
-            if out == 0 { return Ok(E_POINTER); }
+            if out == 0 {
+                return Ok(E_POINTER);
+            }
             check(m, out, 8)?;
             m.write_u64(out, 0).map_err(fault)?;
-            let Some(&b) = buffers.get(index) else { return Ok(E_INVALIDARG); };
+            let Some(&b) = buffers.get(index) else {
+                return Ok(E_INVALIDARG);
+            };
             add_ref(s, b)?;
             m.write_u64(out, b).map_err(fault)?;
             Ok(0)
@@ -471,10 +514,14 @@ fn sample_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut GuestMe
         41 => {
             // ConvertToContiguousBuffer(out): supported only for single-buffer samples.
             let out = a.rdx;
-            if out == 0 { return Ok(E_POINTER); }
+            if out == 0 {
+                return Ok(E_POINTER);
+            }
             check(m, out, 8)?;
             m.write_u64(out, 0).map_err(fault)?;
-            if buffers.len() != 1 { return Ok(MF_E_INVALIDREQUEST); }
+            if buffers.len() != 1 {
+                return Ok(MF_E_INVALIDREQUEST);
+            }
             let b = buffers[0];
             add_ref(s, b)?;
             m.write_u64(out, b).map_err(fault)?;
@@ -483,13 +530,21 @@ fn sample_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut GuestMe
         42 => {
             // AddBuffer(buffer)
             let b = a.rdx;
-            if !matches!(s.objects.get(&b).map(|o| &o.kind), Some(ObjectKind::Buffer { .. })) {
+            if !matches!(
+                s.objects.get(&b).map(|o| &o.kind),
+                Some(ObjectKind::Buffer { .. })
+            ) {
                 return Ok(E_INVALIDARG);
             }
-            if buffers.len() >= 16 { return Ok(E_OUTOFMEMORY); }
+            if buffers.len() >= 16 {
+                return Ok(E_OUTOFMEMORY);
+            }
             add_ref(s, b)?;
             buffers.push(b);
-            if let ObjectKind::Sample { buffers: target, .. } = &mut s.objects.get_mut(&a.rcx).ok_or(LIMIT)?.kind {
+            if let ObjectKind::Sample {
+                buffers: target, ..
+            } = &mut s.objects.get_mut(&a.rcx).ok_or(LIMIT)?.kind
+            {
                 *target = buffers;
             }
             Ok(0)
@@ -497,9 +552,14 @@ fn sample_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut GuestMe
         43 => {
             // RemoveBufferByIndex(index)
             let index = a.rdx as u32 as usize;
-            if index >= buffers.len() { return Ok(E_INVALIDARG); }
+            if index >= buffers.len() {
+                return Ok(E_INVALIDARG);
+            }
             let b = buffers.remove(index);
-            if let ObjectKind::Sample { buffers: target, .. } = &mut s.objects.get_mut(&a.rcx).ok_or(LIMIT)?.kind {
+            if let ObjectKind::Sample {
+                buffers: target, ..
+            } = &mut s.objects.get_mut(&a.rcx).ok_or(LIMIT)?.kind
+            {
                 *target = buffers;
             }
             release(s, m, b)?;
@@ -507,7 +567,10 @@ fn sample_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut GuestMe
         }
         44 => {
             // RemoveAllBuffers
-            if let ObjectKind::Sample { buffers: target, .. } = &mut s.objects.get_mut(&a.rcx).ok_or(LIMIT)?.kind {
+            if let ObjectKind::Sample {
+                buffers: target, ..
+            } = &mut s.objects.get_mut(&a.rcx).ok_or(LIMIT)?.kind
+            {
                 std::mem::swap(target, &mut buffers);
             }
             for b in buffers {
@@ -524,7 +587,9 @@ fn sample_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut GuestMe
             };
             let mut offset = 0u64;
             for source in &buffers {
-                let ObjectKind::Buffer { data, len, .. } = &s.objects.get(source).ok_or(LIMIT)?.kind else {
+                let ObjectKind::Buffer { data, len, .. } =
+                    &s.objects.get(source).ok_or(LIMIT)?.kind
+                else {
                     return Err(LIMIT);
                 };
                 if offset + u64::from(*len) > u64::from(dest_max) {
@@ -554,14 +619,23 @@ fn media_store_items(s: &mut MfState, p: u64) -> Option<&mut BTreeMap<[u8; 16], 
 /// IMFMediaType attribute accessors: GetUINT32/GetUINT64/GetGUID plus
 /// SetUINT32/SetUINT64/SetGUID, store counts and item enumeration. Slot
 /// layout follows the public IMFAttributes order.
-fn media_type_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut GuestMemory, slot: usize) -> Result<u64, ExitReason> {
+fn media_type_method(
+    s: &mut MfState,
+    a: &crate::imports::Win64Args,
+    m: &mut GuestMemory,
+    slot: usize,
+) -> Result<u64, ExitReason> {
     match slot {
         4 => {
             // GetItemType(key, out): public MF_ATTRIBUTE_TYPE ordinals.
-            if a.r8 == 0 { return Ok(E_POINTER); }
+            if a.r8 == 0 {
+                return Ok(E_POINTER);
+            }
             let key = read_guid(m, a.rdx)?;
             let items = media_store_items(s, a.rcx).ok_or(LIMIT)?;
-            let Some(v) = items.get(&key) else { return Ok(MF_E_NOT_FOUND); };
+            let Some(v) = items.get(&key) else {
+                return Ok(MF_E_NOT_FOUND);
+            };
             let kind = match v {
                 AttrValue::U32(_) => 19,
                 AttrValue::U64(_) => 20,
@@ -588,10 +662,14 @@ fn media_type_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut Gue
         }
         7 | 8 | 10 => {
             // getters: (key, out)
-            if a.r8 == 0 { return Ok(E_POINTER); }
+            if a.r8 == 0 {
+                return Ok(E_POINTER);
+            }
             let key = read_guid(m, a.rdx)?;
             let items = media_store_items(s, a.rcx).ok_or(LIMIT)?;
-            let Some(v) = items.get(&key) else { return Ok(MF_E_NOT_FOUND); };
+            let Some(v) = items.get(&key) else {
+                return Ok(MF_E_NOT_FOUND);
+            };
             let ok = match (slot, v) {
                 (7, AttrValue::U32(x)) => m.write_u32(a.r8, *x).map_err(fault).map(|_| true)?,
                 (8, AttrValue::U64(x)) => m.write_u64(a.r8, *x).map_err(fault).map(|_| true)?,
@@ -617,15 +695,21 @@ fn media_type_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut Gue
         }
         30 => {
             // GetCount(out)
-            if a.rdx == 0 { return Ok(E_POINTER); }
+            if a.rdx == 0 {
+                return Ok(E_POINTER);
+            }
             let items = media_store_items(s, a.rcx).ok_or(LIMIT)?;
             w32(m, a.rdx, items.len() as u32)?;
             Ok(0)
         }
         31 => {
             // GetItemByIndex(index, key-out, propvariant): only key-only form.
-            if a.r8 == 0 { return Ok(E_POINTER); }
-            if a.r9 != 0 { return Ok(E_NOTIMPL); }
+            if a.r8 == 0 {
+                return Ok(E_POINTER);
+            }
+            if a.r9 != 0 {
+                return Ok(E_NOTIMPL);
+            }
             let items = media_store_items(s, a.rcx).ok_or(LIMIT)?;
             let Some((key, _)) = items.iter().nth(a.rdx as u32 as usize) else {
                 return Ok(E_INVALIDARG);
@@ -636,7 +720,9 @@ fn media_type_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut Gue
         }
         33 => {
             // GetMajorType(out)
-            if a.rdx == 0 { return Ok(E_POINTER); }
+            if a.rdx == 0 {
+                return Ok(E_POINTER);
+            }
             let items = media_store_items(s, a.rcx).ok_or(LIMIT)?;
             let Some(AttrValue::Guid(major)) = items.get(&MT_MAJOR) else {
                 return Ok(MF_E_NOT_FOUND);
@@ -647,7 +733,9 @@ fn media_type_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut Gue
         }
         34 => {
             // IsCompressedFormat(out-bool32)
-            if a.rdx == 0 { return Ok(E_POINTER); }
+            if a.rdx == 0 {
+                return Ok(E_POINTER);
+            }
             let items = media_store_items(s, a.rcx).ok_or(LIMIT)?;
             let compressed = matches!(items.get(&MT_SUBTYPE), Some(AttrValue::Guid(g)) if *g == VIDEO_H264 || *g == AUDIO_AAC);
             w32(m, a.rdx, u32::from(compressed))?;
@@ -669,17 +757,29 @@ fn media_type_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut Gue
 }
 
 /// IMFByteStream methods over a bounded in-memory snapshot, slots 3..=17.
-fn byte_stream_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut GuestMemory, slot: usize) -> Result<u64, ExitReason> {
+fn byte_stream_method(
+    s: &mut MfState,
+    a: &crate::imports::Win64Args,
+    m: &mut GuestMemory,
+    slot: usize,
+) -> Result<u64, ExitReason> {
     match slot {
         3 => {
             // GetCapabilities(out): read/write/seekable in memory.
-            if a.rdx == 0 { return Ok(E_POINTER); }
+            if a.rdx == 0 {
+                return Ok(E_POINTER);
+            }
             w32(m, a.rdx, 0x3 | 0x4 | 0x8 | 0x40000)?;
             Ok(0)
         }
         4 | 6 | 8 => {
-            if a.rdx == 0 { return Ok(E_POINTER); }
-            let ObjectKind::ByteStream { bytes, position, .. } = &s.objects.get(&a.rcx).ok_or(LIMIT)?.kind else {
+            if a.rdx == 0 {
+                return Ok(E_POINTER);
+            }
+            let ObjectKind::ByteStream {
+                bytes, position, ..
+            } = &s.objects.get(&a.rcx).ok_or(LIMIT)?.kind
+            else {
                 return Err(LIMIT);
             };
             let v = match slot {
@@ -692,19 +792,32 @@ fn byte_stream_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut Gu
         }
         5 | 7 => {
             // SetLength / SetCurrentPosition
-            let ObjectKind::ByteStream { bytes, position, closed } = &mut s.objects.get_mut(&a.rcx).ok_or(LIMIT)?.kind else {
+            let ObjectKind::ByteStream {
+                bytes,
+                position,
+                closed,
+            } = &mut s.objects.get_mut(&a.rcx).ok_or(LIMIT)?.kind
+            else {
                 return Err(LIMIT);
             };
-            if *closed { return Ok(MF_E_INVALIDREQUEST); }
+            if *closed {
+                return Ok(MF_E_INVALIDREQUEST);
+            }
             match slot {
                 5 => {
                     let new_len = usize::try_from(a.rdx).map_err(|_| LIMIT)?;
-                    if new_len > 64 * 1024 * 1024 { return Ok(E_INVALIDARG); }
+                    if new_len > 64 * 1024 * 1024 {
+                        return Ok(E_INVALIDARG);
+                    }
                     bytes.resize(new_len, 0);
-                    if *position > new_len as u64 { *position = new_len as u64; }
+                    if *position > new_len as u64 {
+                        *position = new_len as u64;
+                    }
                 }
                 _ => {
-                    if a.rdx > bytes.len() as u64 { return Ok(E_INVALIDARG); }
+                    if a.rdx > bytes.len() as u64 {
+                        return Ok(E_INVALIDARG);
+                    }
                     *position = a.rdx;
                 }
             }
@@ -715,13 +828,24 @@ fn byte_stream_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut Gu
             let out = a.rdx;
             let count = a.r8 as u32 as usize;
             let read_out = a.r9;
-            if out == 0 { return Ok(E_POINTER); }
-            if count > 16 * 1024 * 1024 { return Ok(E_INVALIDARG); }
+            if out == 0 {
+                return Ok(E_POINTER);
+            }
+            if count > 16 * 1024 * 1024 {
+                return Ok(E_INVALIDARG);
+            }
             check(m, out, count.max(1))?;
-            let ObjectKind::ByteStream { bytes, position, closed } = &mut s.objects.get_mut(&a.rcx).ok_or(LIMIT)?.kind else {
+            let ObjectKind::ByteStream {
+                bytes,
+                position,
+                closed,
+            } = &mut s.objects.get_mut(&a.rcx).ok_or(LIMIT)?.kind
+            else {
                 return Err(LIMIT);
             };
-            if *closed { return Ok(MF_E_INVALIDREQUEST); }
+            if *closed {
+                return Ok(MF_E_INVALIDREQUEST);
+            }
             let start = *position as usize;
             let available = bytes.len().saturating_sub(start);
             let amount = available.min(count);
@@ -734,7 +858,8 @@ fn byte_stream_method(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut Gu
         15..=17 => {
             // Seek / Flush / Close: memory streams seek by position write only.
             if slot == 17
-                && let ObjectKind::ByteStream { closed, .. } = &mut s.objects.get_mut(&a.rcx).ok_or(LIMIT)?.kind
+                && let ObjectKind::ByteStream { closed, .. } =
+                    &mut s.objects.get_mut(&a.rcx).ok_or(LIMIT)?.kind
             {
                 *closed = true;
             }
@@ -757,7 +882,11 @@ fn stream_index(index: u32, core: &ReaderCore) -> Option<u32> {
 /// Builds the attribute items describing the current decoded output format
 /// of one stream. Video output is 32-bit RGB (the decoded BGRA payload is the
 /// MFVideoFormat_RGB32 memory layout), audio is interleaved PCM16.
-pub(crate) fn stream_type_items(core: &ReaderCore, stream: u32, native: bool) -> BTreeMap<[u8; 16], AttrValue> {
+pub(crate) fn stream_type_items(
+    core: &ReaderCore,
+    stream: u32,
+    native: bool,
+) -> BTreeMap<[u8; 16], AttrValue> {
     let mut items = BTreeMap::new();
     if stream == STREAM_VIDEO {
         items.insert(MT_MAJOR, AttrValue::Guid(MEDIA_VIDEO));
@@ -799,7 +928,12 @@ fn make_media_type(
     items: BTreeMap<[u8; 16], AttrValue>,
 ) -> Result<u64, ExitReason> {
     let table = s.tables.media_type.clone();
-    insert_object(s, m, &table, ObjectKind::MediaType(MediaTypeStore { items }))
+    insert_object(
+        s,
+        m,
+        &table,
+        ObjectKind::MediaType(MediaTypeStore { items }),
+    )
 }
 
 /// IMFSourceReader methods, slots 3..=12 after IUnknown.
@@ -810,19 +944,28 @@ fn reader_method(
     slot: usize,
 ) -> Result<u64, ExitReason> {
     // Validate the object identity once.
-    if !matches!(s.objects.get(&a.rcx).map(|o| &o.kind), Some(ObjectKind::Reader(_))) {
+    if !matches!(
+        s.objects.get(&a.rcx).map(|o| &o.kind),
+        Some(ObjectKind::Reader(_))
+    ) {
         return Err(LIMIT);
     }
     let index = a.rdx as u32;
     match slot {
         3 => {
             // GetStreamSelection(index, out)
-            if a.r8 == 0 { return Ok(E_POINTER); }
+            if a.r8 == 0 {
+                return Ok(E_POINTER);
+            }
             let core = reader_core(s, a.rcx)?;
             let Some(stream) = stream_index(index, core) else {
                 return Ok(MF_E_INVALIDSTREAMNUMBER);
             };
-            let selected = if stream == STREAM_VIDEO { core.video_selected } else { core.audio_selected };
+            let selected = if stream == STREAM_VIDEO {
+                core.video_selected
+            } else {
+                core.audio_selected
+            };
             w32(m, a.r8, u32::from(selected))?;
             Ok(0)
         }
@@ -833,16 +976,24 @@ fn reader_method(
                 return Ok(MF_E_INVALIDSTREAMNUMBER);
             };
             let value = a.r8 as u32 != 0;
-            if stream == STREAM_VIDEO { core.video_selected = value; } else { core.audio_selected = value; }
+            if stream == STREAM_VIDEO {
+                core.video_selected = value;
+            } else {
+                core.audio_selected = value;
+            }
             Ok(0)
         }
         5 => {
             // GetNativeMediaType(index, type-index, out)
             let out = a.r9;
-            if out == 0 { return Ok(E_POINTER); }
+            if out == 0 {
+                return Ok(E_POINTER);
+            }
             check(m, out, 8)?;
             m.write_u64(out, 0).map_err(fault)?;
-            if a.r8 as u32 != 0 { return Ok(E_NOINTERFACE.min(MF_E_INVALIDMEDIATYPE)); }
+            if a.r8 as u32 != 0 {
+                return Ok(E_NOINTERFACE.min(MF_E_INVALIDMEDIATYPE));
+            }
             let items = {
                 let core = reader_core(s, a.rcx)?;
                 let Some(stream) = stream_index(index, core) else {
@@ -857,7 +1008,9 @@ fn reader_method(
         6 => {
             // GetCurrentMediaType(index, out)
             let out = a.r8;
-            if out == 0 { return Ok(E_POINTER); }
+            if out == 0 {
+                return Ok(E_POINTER);
+            }
             check(m, out, 8)?;
             m.write_u64(out, 0).map_err(fault)?;
             let items = {
@@ -873,10 +1026,16 @@ fn reader_method(
         }
         7 => {
             // SetCurrentMediaType(index, reserved, type)
-            if a.r8 != 0 { return Ok(E_INVALIDARG); }
+            if a.r8 != 0 {
+                return Ok(E_INVALIDARG);
+            }
             let media_type = a.r9;
             let accepted = {
-                let Some(MfObject { kind: ObjectKind::MediaType(store), .. }) = s.objects.get(&media_type) else {
+                let Some(MfObject {
+                    kind: ObjectKind::MediaType(store),
+                    ..
+                }) = s.objects.get(&media_type)
+                else {
                     return Ok(MF_E_INVALIDMEDIATYPE);
                 };
                 let subtype = store.items.get(&MT_SUBTYPE);
@@ -886,10 +1045,14 @@ fn reader_method(
                     return Ok(MF_E_INVALIDSTREAMNUMBER);
                 };
                 match stream {
-                    STREAM_VIDEO => matches!(major, Some(AttrValue::Guid(g)) if *g == MEDIA_VIDEO)
-                        && matches!(subtype, Some(AttrValue::Guid(g)) if *g == VIDEO_RGB32 || *g == VIDEO_ARGB32),
-                    _ => matches!(major, Some(AttrValue::Guid(g)) if *g == MEDIA_AUDIO)
-                        && matches!(subtype, Some(AttrValue::Guid(g)) if *g == AUDIO_PCM || *g == AUDIO_FLOAT),
+                    STREAM_VIDEO => {
+                        matches!(major, Some(AttrValue::Guid(g)) if *g == MEDIA_VIDEO)
+                            && matches!(subtype, Some(AttrValue::Guid(g)) if *g == VIDEO_RGB32 || *g == VIDEO_ARGB32)
+                    }
+                    _ => {
+                        matches!(major, Some(AttrValue::Guid(g)) if *g == MEDIA_AUDIO)
+                            && matches!(subtype, Some(AttrValue::Guid(g)) if *g == AUDIO_PCM || *g == AUDIO_FLOAT)
+                    }
                 }
             };
             // Bounded contract: only reader-created media type objects are
@@ -898,27 +1061,39 @@ fn reader_method(
             // are refused as invalid even when their content would match.
             // The decode output formats are fixed (32-bit RGB video, PCM16
             // audio), so negotiation validates rather than reconfigures.
-            if !accepted { return Ok(MF_E_INVALIDMEDIATYPE); }
+            if !accepted {
+                return Ok(MF_E_INVALIDMEDIATYPE);
+            }
             // The decode output format is fixed; the negotiated type is a
             // validation contract only (PCM16/BGRA payloads, documented).
             Ok(0)
         }
         8 => {
             // SetCurrentPosition(guid-format, propvariant)
-            if a.rdx == 0 || a.r8 == 0 { return Ok(E_POINTER); }
+            if a.rdx == 0 || a.r8 == 0 {
+                return Ok(E_POINTER);
+            }
             let format = read_guid(m, a.rdx)?;
             // GUID_NULL is the all-zero time format: hundred-nanosecond units.
-            if format != [0; 16] { return Ok(MF_E_INVALIDMEDIATYPE); }
+            if format != [0; 16] {
+                return Ok(MF_E_INVALIDMEDIATYPE);
+            }
             // PROPVARIANT: VT_I8 (20) at offset 0, 8-byte value at offset 8.
             let mut vt = [0; 2];
             m.read_bytes(a.r8, &mut vt).map_err(fault)?;
-            if u16::from_le_bytes(vt) != 20 { return Ok(MF_E_INVALIDMEDIATYPE); }
+            if u16::from_le_bytes(vt) != 20 {
+                return Ok(MF_E_INVALIDMEDIATYPE);
+            }
             let target = m.read_u64(a.r8 + 8).map_err(fault)? as i64;
-            if target < 0 { return Ok(E_INVALIDARG); }
+            if target < 0 {
+                return Ok(E_INVALIDARG);
+            }
             let target = target as u64;
             let core = reader_core_mut(s, a.rcx)?;
             let duration = core.decoder.0.duration_units();
-            if target > duration { return Ok(E_INVALIDARG); }
+            if target > duration {
+                return Ok(E_INVALIDARG);
+            }
             if core.decoder.0.seek(target).is_err() {
                 return Ok(MF_E_INVALIDREQUEST);
             }
@@ -926,9 +1101,7 @@ fn reader_method(
             core.audio_done = false;
             Ok(0)
         }
-        9 => {
-            read_sample(s, a, m)
-        }
+        9 => read_sample(s, a, m),
         10 => {
             // Flush(index): bounded synchronous decode has no pending output.
             let core = reader_core(s, a.rcx)?;
@@ -939,13 +1112,17 @@ fn reader_method(
         }
         12 => {
             // GetPresentationAttribute(guid-source, key, out-propvariant)
-            if a.r8 == 0 || a.r9 == 0 { return Ok(E_POINTER); }
+            if a.r8 == 0 || a.r9 == 0 {
+                return Ok(E_POINTER);
+            }
             let source = read_guid(m, a.rdx)?;
             if source != IID_MEDIA_SOURCE && source != UNKNOWN {
                 return Ok(E_NOINTERFACE);
             }
             let key = read_guid(m, a.r8)?;
-            if key != PD_DURATION { return Ok(MF_E_NOT_FOUND); }
+            if key != PD_DURATION {
+                return Ok(MF_E_NOT_FOUND);
+            }
             check(m, a.r9, 24)?;
             let core = reader_core(s, a.rcx)?;
             let duration = core.decoder.0.duration_units();
@@ -974,7 +1151,11 @@ fn reader_core_mut(s: &mut MfState, p: u64) -> Result<&mut ReaderCore, ExitReaso
     }
 }
 
-fn read_sample(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut GuestMemory) -> Result<u64, ExitReason> {
+fn read_sample(
+    s: &mut MfState,
+    a: &crate::imports::Win64Args,
+    m: &mut GuestMemory,
+) -> Result<u64, ExitReason> {
     let index = a.rdx as u32;
     let control = a.r8 as u32;
     let out_stream = a.r9;
@@ -1010,11 +1191,19 @@ fn read_sample(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut GuestMemo
         match resolved {
             None => (u32::MAX, true),
             Some(stream) => {
-                let selected = if stream == STREAM_VIDEO { core.video_selected } else { core.audio_selected };
+                let selected = if stream == STREAM_VIDEO {
+                    core.video_selected
+                } else {
+                    core.audio_selected
+                };
                 if !selected {
                     return Ok(MF_E_INVALIDREQUEST);
                 }
-                let done = if stream == STREAM_VIDEO { core.video_done } else { core.audio_done };
+                let done = if stream == STREAM_VIDEO {
+                    core.video_done
+                } else {
+                    core.audio_done
+                };
                 (stream, done)
             }
         }
@@ -1078,12 +1267,17 @@ fn read_sample(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut GuestMemo
     }
     let len = payload.len() as u32;
     let buffer_table = s.tables.buffer.clone();
-    let buffer = match insert_object(s, m, &buffer_table, ObjectKind::Buffer {
-        data: payload_addr,
-        max: len,
-        len,
-        locks: 0,
-    }) {
+    let buffer = match insert_object(
+        s,
+        m,
+        &buffer_table,
+        ObjectKind::Buffer {
+            data: payload_addr,
+            max: len,
+            len,
+            locks: 0,
+        },
+    ) {
         Ok(p) => p,
         Err(e) => {
             m.release_heap_allocation(PROCESS_HEAP, payload_addr);
@@ -1091,12 +1285,17 @@ fn read_sample(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut GuestMemo
         }
     };
     let sample_table = s.tables.sample.clone();
-    let sample = match insert_object(s, m, &sample_table, ObjectKind::Sample {
-        buffers: vec![buffer],
-        time: presentation,
-        duration,
-        flags: 0,
-    }) {
+    let sample = match insert_object(
+        s,
+        m,
+        &sample_table,
+        ObjectKind::Sample {
+            buffers: vec![buffer],
+            time: presentation,
+            duration,
+            flags: 0,
+        },
+    ) {
         Ok(p) => p,
         Err(e) => {
             release(s, m, buffer)?;
@@ -1111,7 +1310,6 @@ fn read_sample(s: &mut MfState, a: &crate::imports::Win64Args, m: &mut GuestMemo
     Ok(0)
 }
 
-
 /// Registers one object's vtable methods as services and returns their
 /// trampoline addresses in vtable order.
 fn register_table(
@@ -1119,7 +1317,15 @@ fn register_table(
     state: &Shared,
     service: &Arc<ServicesState>,
     names: &[&str],
-    implement: impl Fn(&mut MfState, &crate::imports::Win64Args, &mut GuestMemory, usize) -> Result<u64, ExitReason> + Send + Sync + 'static,
+    implement: impl Fn(
+        &mut MfState,
+        &crate::imports::Win64Args,
+        &mut GuestMemory,
+        usize,
+    ) -> Result<u64, ExitReason>
+    + Send
+    + Sync
+    + 'static,
 ) -> Vec<u64> {
     let implement = Arc::new(implement);
     for (slot, name) in names.iter().enumerate() {
@@ -1153,22 +1359,41 @@ fn register_table(
 }
 
 const BUFFER_NAMES: [&str; 8] = [
-    "MfBufferQuery", "MfBufferAddRef", "MfBufferRelease", "MfBufferLock",
-    "MfBufferUnlock", "MfBufferGetCurrentLength", "MfBufferSetCurrentLength",
+    "MfBufferQuery",
+    "MfBufferAddRef",
+    "MfBufferRelease",
+    "MfBufferLock",
+    "MfBufferUnlock",
+    "MfBufferGetCurrentLength",
+    "MfBufferSetCurrentLength",
     "MfBufferGetMaxLength",
 ];
 
 /// IMFSample: IUnknown + 30 IMFAttributes slots + 14 sample slots.
 fn sample_names() -> Vec<String> {
-    let mut names = vec!["MfSampleQuery".to_owned(), "MfSampleAddRef".into(), "MfSampleRelease".into()];
+    let mut names = vec![
+        "MfSampleQuery".to_owned(),
+        "MfSampleAddRef".into(),
+        "MfSampleRelease".into(),
+    ];
     for i in 3..33 {
         names.push(format!("MfSampleAttribute{i}"));
     }
     for extra in [
-        "GetSampleFlags", "SetSampleFlags", "GetSampleTime", "SetSampleTime",
-        "GetSampleDuration", "SetSampleDuration", "GetBufferCount", "GetBufferByIndex",
-        "ConvertToContiguousBuffer", "AddBuffer", "RemoveBufferByIndex", "RemoveAllBuffers",
-        "GetTotalLength", "CopyToBuffer",
+        "GetSampleFlags",
+        "SetSampleFlags",
+        "GetSampleTime",
+        "SetSampleTime",
+        "GetSampleDuration",
+        "SetSampleDuration",
+        "GetBufferCount",
+        "GetBufferByIndex",
+        "ConvertToContiguousBuffer",
+        "AddBuffer",
+        "RemoveBufferByIndex",
+        "RemoveAllBuffers",
+        "GetTotalLength",
+        "CopyToBuffer",
     ] {
         names.push(format!("MfSample{extra}"));
     }
@@ -1176,29 +1401,61 @@ fn sample_names() -> Vec<String> {
 }
 
 fn media_type_names() -> Vec<String> {
-    let mut names = vec!["MfTypeQuery".to_owned(), "MfTypeAddRef".into(), "MfTypeRelease".into()];
+    let mut names = vec![
+        "MfTypeQuery".to_owned(),
+        "MfTypeAddRef".into(),
+        "MfTypeRelease".into(),
+    ];
     for i in 3..33 {
         names.push(format!("MfTypeAttribute{i}"));
     }
-    for extra in ["GetMajorType", "IsCompressedFormat", "IsEqual", "GetRepresentation", "FreeRepresentation"] {
+    for extra in [
+        "GetMajorType",
+        "IsCompressedFormat",
+        "IsEqual",
+        "GetRepresentation",
+        "FreeRepresentation",
+    ] {
         names.push(format!("MfType{extra}"));
     }
     names
 }
 
 const BYTE_STREAM_NAMES: [&str; 18] = [
-    "MfStreamQuery", "MfStreamAddRef", "MfStreamRelease", "MfStreamGetCapabilities",
-    "MfStreamGetLength", "MfStreamSetLength", "MfStreamGetCurrentPosition",
-    "MfStreamSetCurrentPosition", "MfStreamIsEndOfStream", "MfStreamRead",
-    "MfStreamBeginRead", "MfStreamEndRead", "MfStreamWrite", "MfStreamBeginWrite",
-    "MfStreamEndWrite", "MfStreamSeek", "MfStreamFlush", "MfStreamClose",
+    "MfStreamQuery",
+    "MfStreamAddRef",
+    "MfStreamRelease",
+    "MfStreamGetCapabilities",
+    "MfStreamGetLength",
+    "MfStreamSetLength",
+    "MfStreamGetCurrentPosition",
+    "MfStreamSetCurrentPosition",
+    "MfStreamIsEndOfStream",
+    "MfStreamRead",
+    "MfStreamBeginRead",
+    "MfStreamEndRead",
+    "MfStreamWrite",
+    "MfStreamBeginWrite",
+    "MfStreamEndWrite",
+    "MfStreamSeek",
+    "MfStreamFlush",
+    "MfStreamClose",
 ];
 
 const READER_NAMES: [&str; 13] = [
-    "MfReaderQuery", "MfReaderAddRef", "MfReaderRelease", "MfReaderGetStreamSelection",
-    "MfReaderSetStreamSelection", "MfReaderGetNativeMediaType", "MfReaderGetCurrentMediaType",
-    "MfReaderSetCurrentMediaType", "MfReaderSetCurrentPosition", "MfReaderReadSample",
-    "MfReaderFlush", "MfReaderGetServiceForStream", "MfReaderGetPresentationAttribute",
+    "MfReaderQuery",
+    "MfReaderAddRef",
+    "MfReaderRelease",
+    "MfReaderGetStreamSelection",
+    "MfReaderSetStreamSelection",
+    "MfReaderGetNativeMediaType",
+    "MfReaderGetCurrentMediaType",
+    "MfReaderSetCurrentMediaType",
+    "MfReaderSetCurrentPosition",
+    "MfReaderReadSample",
+    "MfReaderFlush",
+    "MfReaderGetServiceForStream",
+    "MfReaderGetPresentationAttribute",
 ];
 
 pub(super) fn register(registry: &mut ImportRegistry, service: &Arc<ServicesState>) {
@@ -1217,15 +1474,29 @@ pub(super) fn register(registry: &mut ImportRegistry, service: &Arc<ServicesStat
     let media_type = register_table(registry, &state, service, &type_refs, |s, a, m, slot| {
         media_type_method(s, a, m, slot)
     });
-    let byte_stream = register_table(registry, &state, service, &BYTE_STREAM_NAMES, |s, a, m, slot| {
-        byte_stream_method(s, a, m, slot)
-    });
-    let reader = register_table(registry, &state, service, &READER_NAMES, move |s, a, m, slot| {
-        reader_method(s, a, m, slot)
-    });
+    let byte_stream = register_table(
+        registry,
+        &state,
+        service,
+        &BYTE_STREAM_NAMES,
+        |s, a, m, slot| byte_stream_method(s, a, m, slot),
+    );
+    let reader = register_table(
+        registry,
+        &state,
+        service,
+        &READER_NAMES,
+        move |s, a, m, slot| reader_method(s, a, m, slot),
+    );
     {
         let mut s = state.lock().expect("MF objects");
-        s.tables = ObjectTables { buffer, sample, media_type, byte_stream, reader };
+        s.tables = ObjectTables {
+            buffer,
+            sample,
+            media_type,
+            byte_stream,
+            reader,
+        };
     }
 
     register_factories(registry, &state, service);
@@ -1250,12 +1521,17 @@ fn create_memory_buffer(
         Err(_) => return Ok(E_OUTOFMEMORY),
     };
     let table = s.tables.buffer.clone();
-    let result = insert_object(s, m, &table, ObjectKind::Buffer {
-        data,
-        max: max as u32,
-        len: 0,
-        locks: 0,
-    });
+    let result = insert_object(
+        s,
+        m,
+        &table,
+        ObjectKind::Buffer {
+            data,
+            max: max as u32,
+            len: 0,
+            locks: 0,
+        },
+    );
     match result {
         Ok(p) => {
             m.write_u64(out, p).map_err(fault)?;
@@ -1302,10 +1578,7 @@ fn scratch_file(bytes: &[u8]) -> Result<std::path::PathBuf, u64> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let id = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "xenora-mf-{}-{id}.mp4",
-        std::process::id()
-    ));
+    let path = std::env::temp_dir().join(format!("xenora-mf-{}-{id}.mp4", std::process::id()));
     match std::fs::write(&path, bytes) {
         Ok(()) => Ok(path),
         Err(_) => Err(E_OUTOFMEMORY),
@@ -1361,51 +1634,72 @@ fn register_factories(registry: &mut ImportRegistry, state: &Shared, service: &A
     }
     {
         let s = Arc::clone(state);
-        registry.register_with_status(MFPLAT, "MFCreateSample", ServiceStatus::Partial, move |a, _, m| {
-            if a.rcx == 0 {
-                return Ok(E_POINTER);
-            }
-            m.write_u64(a.rcx, 0).map_err(fault)?;
-            let mut s = s.lock().expect("MF objects");
-            let table = s.tables.sample.clone();
-            let p = insert_object(&mut s, m, &table, ObjectKind::Sample {
-                buffers: Vec::new(),
-                time: 0,
-                duration: 0,
-                flags: 0,
-            })?;
-            m.write_u64(a.rcx, p).map_err(fault)?;
-            Ok(0)
-        });
+        registry.register_with_status(
+            MFPLAT,
+            "MFCreateSample",
+            ServiceStatus::Partial,
+            move |a, _, m| {
+                if a.rcx == 0 {
+                    return Ok(E_POINTER);
+                }
+                m.write_u64(a.rcx, 0).map_err(fault)?;
+                let mut s = s.lock().expect("MF objects");
+                let table = s.tables.sample.clone();
+                let p = insert_object(
+                    &mut s,
+                    m,
+                    &table,
+                    ObjectKind::Sample {
+                        buffers: Vec::new(),
+                        time: 0,
+                        duration: 0,
+                        flags: 0,
+                    },
+                )?;
+                m.write_u64(a.rcx, p).map_err(fault)?;
+                Ok(0)
+            },
+        );
     }
     {
         // MFCreateFile: byte stream over a synthetic-VFS file snapshot.
         let s = Arc::clone(state);
         let svc = Arc::clone(service);
-        registry.register_with_status(MFPLAT, "MFCreateFile", ServiceStatus::Partial, move |a, _, m| {
-            let out = crate::imports::Win64Args::get(a, 4, m).map_err(ExitReason::MemoryFault)?;
-            if out == 0 {
-                return Ok(E_POINTER);
-            }
-            m.write_u64(out, 0).map_err(fault)?;
-            let Some(units) = wide_string(m, a.r9)? else {
-                return Ok(E_POINTER);
-            };
-            match vfs_file_bytes(&svc, &units)? {
-                Err(hresult) => Ok(hresult),
-                Ok(bytes) => {
-                    let mut s = s.lock().expect("MF objects");
-                    let table = s.tables.byte_stream.clone();
-                    let p = insert_object(&mut s, m, &table, ObjectKind::ByteStream {
-                        bytes,
-                        position: 0,
-                        closed: false,
-                    })?;
-                    m.write_u64(out, p).map_err(fault)?;
-                    Ok(0)
+        registry.register_with_status(
+            MFPLAT,
+            "MFCreateFile",
+            ServiceStatus::Partial,
+            move |a, _, m| {
+                let out =
+                    crate::imports::Win64Args::get(a, 4, m).map_err(ExitReason::MemoryFault)?;
+                if out == 0 {
+                    return Ok(E_POINTER);
                 }
-            }
-        });
+                m.write_u64(out, 0).map_err(fault)?;
+                let Some(units) = wide_string(m, a.r9)? else {
+                    return Ok(E_POINTER);
+                };
+                match vfs_file_bytes(&svc, &units)? {
+                    Err(hresult) => Ok(hresult),
+                    Ok(bytes) => {
+                        let mut s = s.lock().expect("MF objects");
+                        let table = s.tables.byte_stream.clone();
+                        let p = insert_object(
+                            &mut s,
+                            m,
+                            &table,
+                            ObjectKind::ByteStream {
+                                bytes,
+                                position: 0,
+                                closed: false,
+                            },
+                        )?;
+                        m.write_u64(out, p).map_err(fault)?;
+                        Ok(0)
+                    }
+                }
+            },
+        );
     }
     {
         // MFCreateMFByteStreamOnStream: no guest IStream model exists.
@@ -1437,15 +1731,11 @@ fn register_factories(registry: &mut ImportRegistry, state: &Shared, service: &A
                     return Ok(E_POINTER);
                 };
                 match vfs_file_bytes(&svc, &units)? {
-                    Err(hresult) => {
-                        Ok(hresult)
-                    }
+                    Err(hresult) => Ok(hresult),
                     Ok(bytes) => {
                         let mut s = s.lock().expect("MF objects");
                         match open_reader_on_bytes(&mut s, m, &bytes)? {
-                            Err(hresult) => {
-                                Ok(hresult)
-                            }
+                            Err(hresult) => Ok(hresult),
                             Ok(p) => {
                                 m.write_u64(a.r8, p).map_err(fault)?;
                                 Ok(0)
@@ -1473,7 +1763,9 @@ fn register_factories(registry: &mut ImportRegistry, state: &Shared, service: &A
                 let bytes = {
                     let s = s.lock().expect("MF objects");
                     match s.objects.get(&a.rcx).map(|o| &o.kind) {
-                        Some(ObjectKind::ByteStream { bytes, closed, .. }) if !closed => Some(bytes.clone()),
+                        Some(ObjectKind::ByteStream { bytes, closed, .. }) if !closed => {
+                            Some(bytes.clone())
+                        }
                         Some(ObjectKind::ByteStream { .. }) => None,
                         _ => None,
                     }

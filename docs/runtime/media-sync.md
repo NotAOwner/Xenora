@@ -187,3 +187,31 @@ cargo test --locked -p xenora-media
 Evidence is original synthetic media on Apple Silicon only. It does not
 establish independent pixel correctness, Windows behavior, Xbox behavior or
 commercial-title media compatibility.
+
+## Guest Media Foundation source reader
+
+The loader implements a bounded `mfplat.dll`/`mfreadwrite.dll` COM slice over
+the native decode boundary. `MFStartup` admits `MFSTARTUP_FULL` and
+`MFSTARTUP_NOSOCKET` with process reference counting; unbalanced `MFShutdown`
+is an HRESULT failure rather than a halt. `IMFMediaBuffer`, `IMFSample`,
+`IMFMediaType` and memory-backed `IMFByteStream` objects follow the public
+vtable layouts from Microsoft Learn. `MFCreateSourceReaderFromURL` resolves
+strictly inside the synthetic `C:`/`P:` drives (traversal and non-VFS schemes
+are refused) and `MFCreateSourceReaderFromByteStream` reads VFS-backed byte
+streams created by `MFCreateFile`; no guest IStream model exists, so
+`MFCreateMFByteStreamOnStream` is an explicit `E_NOTIMPL` stub.
+
+`IMFSourceReader` decodes H.264 video into 32-bit RGB payloads and AAC audio
+into interleaved PCM16 through the clean-room xenora-media boundary, with
+exact 100-nanosecond timestamps, the exact container duration through
+`GetPresentationAttribute`, bounded `SetCurrentPosition` seeking that
+repositions both tracks atomically, stream selection and `Flush`. Because the
+decode output formats are fixed, media type negotiation validates the
+requested format rather than reconfiguring the pipeline, and only
+reader-created media type objects can be introspected; foreign COM objects
+are refused with `MF_E_INVALIDMEDIATYPE`. The original PE32+ witness verifies
+decoded pixels inside the documented bounded tolerance of 16 per channel
+(the measured limited-range-YUV roundtrip error is at most 13) and audio
+energy conformance on both the ARM64 dynamic binary translator and the
+x86-64 interpreter. There is no DXGI/WASAPI presentation integration in this
+witness, no network streaming, no transforms and no protected content.

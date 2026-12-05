@@ -567,6 +567,16 @@ test = "cargo test --locked -p xenora-media"
 uncertainty = "Original synthetic local media on one host only. The test verifies hardware selection, decode success, dimensions, IOSurface backing and timestamps, but not independent decoded pixel values. No Media Foundation ABI, IMFSourceReader, IMFAttributes, compressed audio, AAC, embedded MOV audio, seeking, real-time guarantee, protected content, Windows behavior, Xbox hardware behavior, commercial-title compatibility or independent acceptance is claimed."
 
 [[claim]]
+id = "CLAIM-GUEST-MEDIA-FOUNDATION-AV"
+class = "A"
+claim = "An original guest PE32+ witness running on Xenora's ARM64 dynamic binary translator and x86-64 interpreter opens the original clean-room H.264+AAC MP4 fixture through IMFSourceReader over the synthetic VFS, decodes every video frame into verified 32-bit RGB payloads inside the documented bounded tolerance of 16 per channel with exact 100-nanosecond timestamps, decodes the AAC track into PCM16 with energy conformance, reads the exact 0.2 s duration through GetPresentationAttribute, performs a bounded mid-stream seek repositioning the video track exactly, exercises stream selection and byte-stream reader creation, and observes the documented HRESULT refusals for non-VFS URLs, path traversal, missing media, invalid stream indexes, foreign media type objects and unbalanced MFShutdown."
+sources = ["crates/loader/src/services/mfreadwrite.rs", "crates/loader/src/services/media_foundation.rs", "crates/loader/tests/guest_media_foundation.rs", "fixtures/pe/guest-media-foundation.c", "fixtures/media/generate_echo_h264_aac.swift", "docs/runtime/media-sync.md"]
+retrieved = "2026-12-08"
+architecture = "Apple M1 Max, macOS 27.2.1, native ARM64, Rust 1.100.0"
+test = "cargo test --locked -p xenora-loader --test guest_media_foundation"
+uncertainty = "Local author-run evidence on one host only; independent acceptance remains pending. Decode output formats are fixed so media type negotiation validates rather than reconfigures; no DXGI/WASAPI presentation integration, network streaming, transforms, protected content, Windows behavior, Xbox hardware behavior or commercial-title compatibility is claimed."
+
+[[claim]]
 id = "CLAIM-GUEST-DXGI-PRESENT"
 class = "A"
 claim = "One original PE32+ x86-64 guest rendered and explicitly presented six images through the public DXGI subset and Xenora graphics services. The interpreter and ARM64 DBT software reference and ARM64 DBT native Metal witness matched analytically derived logical RGBA8 pixels for five 128 by 96 frames and one 160 by 120 frame after a window resize and BGRA8 descriptor change. The native path uploaded, blitted into a MetalPresenter headless ring, waited for checked completion, and read back the native texture."

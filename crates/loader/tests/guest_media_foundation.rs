@@ -52,7 +52,11 @@ fn guest_media_foundation_exports_are_registered() {
             .iter()
             .find(|import| import.dll.eq_ignore_ascii_case(module) && import.import_name == name);
         if let Some(import) = import {
-            assert_eq!(import.service_status, Some(ServiceStatus::Partial), "{module}!{symbol}");
+            assert_eq!(
+                import.service_status,
+                Some(ServiceStatus::Partial),
+                "{module}!{symbol}"
+            );
         } else {
             panic!("{module}!{symbol} not imported");
         }
