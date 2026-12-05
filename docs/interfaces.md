@@ -24,6 +24,27 @@ wait. A multi-wave dispatch uses a threadgroup width divisible by 32.
 
 The native backend exposes `NativeCompute::new()` and `run_words(source, entry, input)` for trusted MSL. It binds input at index 0 and output at index 1, dispatches one invocation per word and returns owned readback after completion. The output is poison-filled in that legacy path as a write-coverage diagnostic. Compute translation exposes `CompiledShader::compute_output`: `LaneLocal` uses `run_words`, `SharedIndexed` requires `run_words_zeroed` to initialize the shared MUBUF output, and `FlatAperture` requires `run_words_flat` for a four-word-per-invocation output. Graphics translation has no compute output contract. `run_words_profiled` returns the same output plus measured library, pipeline, GPU and host durations for the benchmark harness; those timings are single submissions, not distributions. The caller runs generated MSL in a bounded child process. Raw MSL is a trusted developer input. Errors report the operation and backend detail. Across other stages, diagnostics carry a stage, error kind, optional byte offset and human-readable context.
 
+## Multi-group guest compute dispatch
+
+The normal guest graphics service path provides a separate
+[synthetic compute ABI](runtime/guest-compute.md) using the existing
+device, command-list, queue, resource, descriptor heap and fence objects.
+`xenora_shader::compile_guest_compute` verifies original gfx1030
+bytes against a fixed nine-view binding layout and a bounded integer
+Wave32 subset. Groups have 32–256 threads and share 1,024 bytes of LDS
+across all their waves. Three-dimensional group counts are bounded to
+256 groups. The compiler admits a verified uniform runtime countdown,
+dword SRV/UAV operations, CBV loads and group barriers with integer
+atomic addition. It supplies MSL and binding requirements.
+
+`xenora_ref::guest_compute::execute` independently decodes the bytes and
+executes whole groups with private LDS. `NativeCompute::run_guest_dispatch`
+binds eleven separate Metal buffers and submits complete threadgroups.
+Both consume the current UAV snapshots and return new contents after
+success. Guest list execution stages these contents and resource states
+until all commands succeed. The original two-buffer host fixture ABI
+above remains available with its original wave-local LDS model.
+
 ## Typed formatted buffer contract
 
 Non-D16 MTBUF compute fixtures use a tightly packed synthetic structured
@@ -2696,8 +2717,18 @@ original Xenora implementations; XAPOs implemented by a guest are refused.
 The scheduled loader reads guest audio through its memory
 controller, renders 48 kHz stereo, and dispatches guest voice callbacks
 at playback boundaries. The limited WASAPI default render endpoint uses
-local COM activation and joins the same mix. The native `xenora-audio` crate
+local COM activation and joins the same mix. The default render device also
+offers loopback capture of the final mix, and a synthetic default capture
+device which never opens the host microphone supplies silence or a bounded
+signal loaded by a host harness. The native `xenora-audio` crate
 uses an opt-in CoreAudio AudioUnit and a bounded atomic pull ring.
+
+The scheduled 10 ms audio period is the only clock behind these streams. It
+consumes render queues, records capture packets, advances the `IAudioClock`
+positions and then sets the events of event-driven streams. In the host API,
+`xenora_audio` owns the hardware-free `StreamClock`, `CaptureQueue` and
+`SyntheticSource` types, and `ServicesState` exposes
+`set_wasapi_capture_signal` and `run_wasapi_period` for harnesses.
 The headless PCM capture and guest audio diagnostics remain available
 through `ServicesState`. See the [guest audio contract](runtime/xaudio2.md)
 for supported formats, guest ABI, reproducible tests and limits. Commercial
@@ -3909,12 +3940,15 @@ dispatch trampolines, completion is synchronous at `Submit`, and file paths
 never leave the synthetic guest drive. The public header has no
 `IDStorageFactory::CreateErrorEvent`; the error event is per queue. ZLIB and raw
 LZ4 are exposed only through Xenora's application-defined custom-format slots,
-not as Windows built-ins. GPU/texture destinations, GDeflate/Zstandard,
-`EnqueueSignal` fences and the Xbox `IDStorage*X` ABI remain refused or
-unsupported. Exact layouts, bounds and evidence are documented in
+not as Windows built-ins. Public GDeflate decodes through the clean-room
+tiled decoder, buffer/texture-region/multiple-subresources destinations write
+into live `xenora_graphics.dll` resources through opaque handles, and
+`EnqueueSignal` signals graphics fences FIFO at `Submit`. The TILES
+destination, Zstandard, GPU-private destinations and the Xbox `IDStorage*X`
+ABI remain refused or unsupported. Exact layouts, bounds and evidence are documented in
 [DirectStorage-style host streaming](runtime/directstorage.md).
 
-The crate also decodes the public tiled GDeflate container on the CPU. The original scalar implementation validates the container and tile table, independent 64 KiB pages, 32-lane packet scheduling, stored/static/dynamic Huffman blocks and DEFLATE64 length and distance extensions. Input is limited to 128 MiB and output to 64 MiB. Test vectors are independently authored plaintext compressed out-of-tree by the public Microsoft/NVIDIA reference compressor. Focused negative stress covers exhaustive short prefixes, deterministic byte corruption and 10,000 repeated decode cycles. This is not guest registration, GPU decompression, an authentic Xbox ABI or commercial-title compatibility; GDeflate integration with the DirectStorage host queue remains a separate task.
+The crate also decodes the public tiled GDeflate container on the CPU. The original scalar implementation validates the container and tile table, independent 64 KiB pages, 32-lane packet scheduling, stored/static/dynamic Huffman blocks and DEFLATE64 length and distance extensions. Input is limited to 128 MiB and output to 64 MiB. Test vectors are independently authored plaintext compressed out-of-tree by the public Microsoft/NVIDIA reference compressor. Focused negative stress covers exhaustive short prefixes, deterministic byte corruption and 10,000 repeated decode cycles. This is not guest registration, GPU decompression, an authentic Xbox ABI or commercial-title compatibility; GDeflate is wired into the DirectStorage host queue and guest COM adapter.
 
 The optional `metal-staging` feature publishes an `UmaSharedBuffer` only upon
 successful CPU decode. The separate `metal-codecs` feature runs exact archive
@@ -4434,6 +4468,21 @@ or a performance claim.
 - Validation isolation: archives record whether `MTL_SHADER_VALIDATION=1` was active when opened or created, and `NativeCompute::attach_binary_archive` / `prepare_compute_pipeline` fail explicitly if the attached archive does not match the active validation state.
 - Scope: accelerates compute pipeline builds on `NativeCompute` (`create_binary_archive`, `open_binary_archive`, `attach_binary_archive`, `save_binary_archive`, `detach_binary_archive`, `binary_archive_stats`). Render pipelines, dynamic libraries, and unkeyed cross-validation archive sharing are outside this interface.
 
+
+### Explicit guest DXGI presentation
+
+The loader's [`dxgi.dll` subset](runtime/dxgi-swapchain.md) maps a live USER32
+window and Xenora direct queue to a bounded flip-model swapchain. The
+`IDXGISurface` guest identity returned by `GetBuffer` is a live alias of a
+swapchain-owned render target. COM references and recorded resource commands
+block replacement of a back-buffer. `GraphicsContext::dxgi_presented_frames`
+exposes the recent successful explicit presentations, and
+`dxgi_total_presented_frames` preserves the cumulative count. The native
+adapter executes an RGBA8 Metal upload and headless ring blit with checked
+completion and texture readback. Presentations with a positive interval and
+zero flags wait cooperatively for 17 milliseconds per interval on the guest
+scheduler. The synthetic window, adapter and timing model use no physical
+host display timing or Xbox ABI.
 
 ### Native bounded presentation surfaces (#2181)
 

@@ -245,6 +245,17 @@ pub struct GraphicsResource {
     pub depth_stencil: bool,
 }
 
+/// Validated copy layout of one texture region write.
+struct TextureRegionLayout {
+    level_offset: usize,
+    unit: usize,
+    row_units: usize,
+    rows: u32,
+    first_row_units: usize,
+    row_bytes: usize,
+    expected_bytes: usize,
+}
+
 /// Index size of an index buffer view, as `D3D12_INDEX_BUFFER_VIEW::Format`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IndexFormat {
@@ -809,6 +820,7 @@ impl RootSignature {
 /// One filled descriptor.
 #[derive(Clone, Copy, Debug)]
 enum Descriptor {
+    Compute(compute::ComputeView),
     Srv {
         resource: GraphicsHandle,
         format: TextureFormat,
@@ -931,6 +943,7 @@ pub type SharedTranslatedBackend =
 /// Primitive Draw Command recorded in a Command List.
 #[derive(Clone, Debug)]
 pub enum GraphicsCommand {
+    Compute(compute::ComputeCommand),
     Translated(translated_mrt::TranslatedCommand),
     ResourceBarrier {
         resource: GraphicsHandle,
@@ -1138,7 +1151,9 @@ pub struct GraphicsContext {
     backend_id: GraphicsBackendId,
     /// The objects of the frame pipeline, which share devices and queues.
     frame: frame::FrameState,
+    compute: compute::ComputeState,
     raytracing: raytracing::RaytracingState,
+    dxgi: dxgi::DxgiGraphicsState,
 }
 
 impl Default for GraphicsContext {
@@ -1168,7 +1183,9 @@ impl GraphicsContext {
             translated_pass_backend: None,
             backend_id: GraphicsBackendId::SoftwareReference,
             frame: frame::FrameState::default(),
+            compute: compute::ComputeState::default(),
             raytracing: raytracing::RaytracingState::default(),
+            dxgi: dxgi::DxgiGraphicsState::default(),
         }
     }
 
@@ -1229,8 +1246,10 @@ impl GraphicsContext {
     pub fn set_require_metal_without_backend(&mut self) {
         self.backend = None;
         self.textured_backend = None;
+        self.compute.clear_backend();
         self.translated_backend = None;
         self.translated_pass_backend = None;
+        self.clear_dxgi_present_backend();
         self.backend_id = GraphicsBackendId::MetalNative;
     }
 
@@ -1543,7 +1562,9 @@ impl GraphicsContext {
             .allocators
             .get(&allocator)
             .ok_or(GraphicsError::InvalidAllocatorHandle)?;
-        if alloc.list_type != list_type {
+        if alloc.list_type != list_type
+            || (list_type == CommandListType::Compute && alloc.device != device)
+        {
             return Err(GraphicsError::InvalidAllocatorHandle);
         }
 
@@ -1683,9 +1704,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         let state = self
             .pipelines
             .get(&pipeline)
@@ -1714,9 +1733,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         if root_parameter_index >= 64 || address == 0 || !address.is_multiple_of(256) {
             return Err(GraphicsError::InvalidDescriptor);
         }
@@ -1739,9 +1756,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         if let Some(handle) = target {
             let resource = self
                 .resources
@@ -1768,9 +1783,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         let resource = self
             .resources
             .get(&target)
@@ -1798,9 +1811,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         cmd_list
             .commands
             .push(GraphicsCommand::SetDepthStencilState { test, write });
@@ -1815,6 +1826,7 @@ impl GraphicsContext {
         before: ResourceStates,
         after: ResourceStates,
     ) -> Result<(), GraphicsError> {
+        let resource = self.resolve_dxgi_buffer_handle(resource);
         let cmd_list = self
             .command_lists
             .get_mut(&list)
@@ -1822,6 +1834,7 @@ impl GraphicsContext {
         if !cmd_list.is_recording {
             return Err(GraphicsError::CommandListNotRecording);
         }
+        compute::check_shared_record_capacity(cmd_list)?;
         if !self.resources.contains_key(&resource) {
             return Err(GraphicsError::InvalidResourceHandle);
         }
@@ -1840,13 +1853,12 @@ impl GraphicsContext {
         color_target: Option<GraphicsHandle>,
         clear_color: [u8; 4],
     ) -> Result<(), GraphicsError> {
+        let color_target = color_target.map(|handle| self.resolve_dxgi_buffer_handle(handle));
         let cmd_list = self
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         if let Some(target) = color_target
             && !self.resources.contains_key(&target)
         {
@@ -1880,13 +1892,12 @@ impl GraphicsContext {
         target: GraphicsHandle,
         color: [u8; 4],
     ) -> Result<(), GraphicsError> {
+        let target = self.resolve_dxgi_buffer_handle(target);
         let cmd_list = self
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         let resource = self
             .resources
             .get(&target)
@@ -1930,9 +1941,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         if width == 0 || height == 0 || width > 4096 || height > 4096 {
             return Err(GraphicsError::InvalidViewport);
         }
@@ -1960,9 +1969,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         if right < left || bottom < top {
             return Err(GraphicsError::InvalidScissorRect);
         }
@@ -1987,9 +1994,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         let res = self
             .resources
             .get(&resource)
@@ -2031,6 +2036,7 @@ impl GraphicsContext {
         if !cmd_list.is_recording {
             return Err(GraphicsError::CommandListNotRecording);
         }
+        compute::check_shared_record_capacity(cmd_list)?;
         let dst_res = self
             .resources
             .get(&dst)
@@ -2089,9 +2095,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         let dst_res = self
             .resources
             .get(&dst)
@@ -2178,9 +2182,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         cmd_list.commands.push(GraphicsCommand::DrawInstanced {
             vertex_count_per_instance,
             instance_count,
@@ -2204,9 +2206,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         let format =
             IndexFormat::from_dxgi(format).ok_or(GraphicsError::InvalidIndexFormat(format))?;
         let res = self
@@ -2250,9 +2250,7 @@ impl GraphicsContext {
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
-        if !cmd_list.is_recording {
-            return Err(GraphicsError::CommandListNotRecording);
-        }
+        compute::check_graphics_recording(cmd_list)?;
         cmd_list
             .commands
             .push(GraphicsCommand::DrawIndexedInstanced {
@@ -2624,11 +2622,11 @@ impl GraphicsContext {
             }
             types.push(heap_type);
         }
-        self.recording_list(list)?
-            .commands
-            .push(GraphicsCommand::SetDescriptorHeaps {
-                heaps: heaps.to_vec(),
-            });
+        let cmd_list = self.recording_list(list)?;
+        compute::check_shared_record_capacity(cmd_list)?;
+        cmd_list.commands.push(GraphicsCommand::SetDescriptorHeaps {
+            heaps: heaps.to_vec(),
+        });
         Ok(())
     }
 
@@ -2652,7 +2650,9 @@ impl GraphicsContext {
                 "root signature belongs to another device",
             ));
         }
-        self.recording_list(list)?
+        let cmd_list = self.recording_list(list)?;
+        compute::check_graphics_recording(cmd_list)?;
+        cmd_list
             .commands
             .push(GraphicsCommand::SetGraphicsRootSignature { root_signature });
         Ok(())
@@ -2667,7 +2667,9 @@ impl GraphicsContext {
         root_parameter_index: u32,
         base: GpuDescriptorHandle,
     ) -> Result<(), GraphicsError> {
-        self.recording_list(list)?
+        let cmd_list = self.recording_list(list)?;
+        compute::check_graphics_recording(cmd_list)?;
+        cmd_list
             .commands
             .push(GraphicsCommand::SetGraphicsRootDescriptorTable {
                 root_parameter_index,
@@ -2695,13 +2697,20 @@ impl GraphicsContext {
         list: GraphicsHandle,
         allocator: GraphicsHandle,
     ) -> Result<(), GraphicsError> {
-        if !self.allocators.contains_key(&allocator) {
-            return Err(GraphicsError::InvalidAllocatorHandle);
-        }
+        let allocator_info = self
+            .allocators
+            .get(&allocator)
+            .ok_or(GraphicsError::InvalidAllocatorHandle)?;
         let cmd_list = self
             .command_lists
             .get_mut(&list)
             .ok_or(GraphicsError::InvalidCommandListHandle)?;
+        if allocator_info.device != cmd_list.device
+            || allocator_info.list_type != cmd_list.list_type
+        {
+            return Err(GraphicsError::InvalidAllocatorHandle);
+        }
+        cmd_list.allocator = allocator;
         cmd_list.commands.clear();
         cmd_list.is_recording = true;
         Ok(())
@@ -2714,7 +2723,7 @@ impl GraphicsContext {
         if !self.devices.contains_key(&device) {
             return Err(GraphicsError::InvalidDeviceHandle);
         }
-        if self.frame.owns_objects_of(device) {
+        if self.frame.owns_objects_of(device) || self.compute.owns_objects_of(device) {
             return Err(GraphicsError::ResourceLifetimeViolation);
         }
         let has_children = self.queues.values().any(|queue| queue.device == device)
@@ -2750,7 +2759,7 @@ impl GraphicsContext {
             .queues
             .get(&queue)
             .ok_or(GraphicsError::InvalidQueueHandle)?;
-        if self.frame.pending_on(queue) {
+        if self.frame.pending_on(queue) || self.dxgi.owns_queue(queue) {
             return Err(GraphicsError::ResourceLifetimeViolation);
         }
         if cmd_queue
@@ -2807,30 +2816,357 @@ impl GraphicsContext {
     /// Destroy a committed resource (`ID3D12Resource` release). No command
     /// list that is still recording may reference it.
     pub fn destroy_resource(&mut self, resource: GraphicsHandle) -> Result<(), GraphicsError> {
+        let resource = self.resolve_dxgi_buffer_handle(resource);
+        if self.dxgi.owns_resource(resource) {
+            return Err(GraphicsError::ResourceLifetimeViolation);
+        }
         if !self.resources.contains_key(&resource) {
             return Err(GraphicsError::InvalidResourceHandle);
         }
         let referenced = self.command_lists.values().any(|list| {
             list.is_recording
-                && list
-                    .commands
-                    .iter()
-                    .any(|command| Self::command_references_resource(command, resource))
+                && list.commands.iter().any(|command| {
+                    Self::command_references_resource(command, resource)
+                        || self.compute_table_references(command, resource)
+                })
         });
         if referenced {
             return Err(GraphicsError::ResourceLifetimeViolation);
         }
         self.resources.remove(&resource);
+        self.compute.forget_buffer(resource);
         Ok(())
     }
 
     /// The bytes a resource stores, for a guest that reads back its contents.
     pub fn resource_bytes(&self, resource: GraphicsHandle) -> Result<&[u8], GraphicsError> {
+        let resource = self.resolve_dxgi_buffer_handle(resource);
         let res = self
             .resources
             .get(&resource)
             .ok_or(GraphicsError::InvalidResourceHandle)?;
         Ok(&res.data)
+    }
+
+    /// Reject a DirectStorage-style write into a resource whose state is
+    /// incompatible with receiving copy bytes. The synchronous Xenora
+    /// execution model samples resource bytes at draw-execution time, so the
+    /// asynchronous-state timing hazard the public documentation describes
+    /// cannot occur; the remaining exclusions are states a copy destination
+    /// can never meaningfully hold.
+    fn check_copy_destination_state(res: &GraphicsResource) -> Result<(), GraphicsError> {
+        if res.state == ResourceStates::RENDER_TARGET
+            || res.state == ResourceStates::DEPTH_WRITE
+            || res.state == ResourceStates::DEPTH_READ
+        {
+            return Err(GraphicsError::Unsupported(
+                "resource state cannot receive copy bytes",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Write bytes at `offset` of a buffer resource, landing where draws read:
+    /// the guest backing when the resource has one, the host backing
+    /// otherwise. The range must lie inside the buffer extent.
+    pub fn write_buffer_data(
+        &mut self,
+        resource: GraphicsHandle,
+        offset: u64,
+        bytes: &[u8],
+        memory: &mut GuestMemory,
+    ) -> Result<(), GraphicsError> {
+        let res = self
+            .resources
+            .get(&resource)
+            .ok_or(GraphicsError::InvalidResourceHandle)?;
+        if res.desc.dimension != ResourceDimension::Buffer {
+            return Err(GraphicsError::Unsupported("destination is not a buffer"));
+        }
+        Self::check_copy_destination_state(res)?;
+        let backing_len = res.data.len() as u64;
+        let backing = res.guest_backing_addr;
+        let end = offset
+            .checked_add(bytes.len() as u64)
+            .filter(|&end| end <= backing_len)
+            .ok_or(GraphicsError::CopyOutOfRange)?;
+        match backing {
+            Some(guest_addr) => {
+                let address = guest_addr
+                    .checked_add(offset)
+                    .filter(|at| at.checked_add(bytes.len() as u64).is_some())
+                    .ok_or(GraphicsError::IndexOutOfRange)?;
+                memory.write_bytes(address, bytes)?;
+            }
+            None => {
+                let start = usize::try_from(offset).map_err(|_| GraphicsError::CopyOutOfRange)?;
+                let end = usize::try_from(end).map_err(|_| GraphicsError::CopyOutOfRange)?;
+                let res = self
+                    .resources
+                    .get_mut(&resource)
+                    .ok_or(GraphicsError::InvalidResourceHandle)?;
+                res.data[start..end].copy_from_slice(bytes);
+            }
+        }
+        Ok(())
+    }
+
+    /// Layout of one texture level inside the tightly packed backing.
+    fn texture_level_layout(
+        res: &GraphicsResource,
+        subresource: u32,
+    ) -> Result<(TextureFormat, usize, u32, u32), GraphicsError> {
+        if res.desc.dimension != ResourceDimension::Texture2D {
+            return Err(GraphicsError::Unsupported("destination is not a texture2d"));
+        }
+        let format = res
+            .texture_format
+            .ok_or(GraphicsError::Unsupported("texture without a texel format"))?;
+        if subresource >= u32::from(res.desc.mip_levels) {
+            return Err(GraphicsError::Unsupported(
+                "subresource outside the mip chain",
+            ));
+        }
+        let width = u32::try_from(res.desc.width).map_err(|_| GraphicsError::CopyOutOfRange)?;
+        let (level_width, level_height) =
+            TextureFormat::level_extent(width, res.desc.height, subresource);
+        let offset = format.level_offset(width, res.desc.height, subresource);
+        Ok((format, offset, level_width, level_height))
+    }
+
+    /// Validate one texture-region copy box (`[left, top, front, right,
+    /// bottom, back]` as in `D3D12_BOX`) against one subresource of the
+    /// texture and return the exact byte count its tightly packed rows cover.
+    /// BC1 regions must align to whole 4x4 blocks. This is the validation a
+    /// DirectStorage-style caller performs when it accepts the request; the
+    /// write path repeats it when the bytes land.
+    pub fn texture_region_byte_count(
+        &self,
+        resource: GraphicsHandle,
+        subresource: u32,
+        region: [u32; 6],
+    ) -> Result<usize, GraphicsError> {
+        let layout = self.texture_region_layout(resource, subresource, region)?;
+        Ok(layout.expected_bytes)
+    }
+
+    /// Validate one sequential subresources write against the mip chain of
+    /// the texture and return the exact byte count the remaining chain
+    /// covers.
+    pub fn texture_subresources_byte_count(
+        &self,
+        resource: GraphicsHandle,
+        first_subresource: u32,
+    ) -> Result<usize, GraphicsError> {
+        let res = self
+            .resources
+            .get(&resource)
+            .ok_or(GraphicsError::InvalidResourceHandle)?;
+        let (_, first_offset, _, _) = Self::texture_level_layout(res, first_subresource)?;
+        Ok(res.data.len() - first_offset)
+    }
+
+    /// The dimension of a live resource, for destination validation.
+    pub fn resource_dimension(
+        &self,
+        resource: GraphicsHandle,
+    ) -> Result<ResourceDimension, GraphicsError> {
+        let res = self
+            .resources
+            .get(&resource)
+            .ok_or(GraphicsError::InvalidResourceHandle)?;
+        Ok(res.desc.dimension)
+    }
+
+    /// The byte length of a live buffer resource backing, for destination
+    /// validation.
+    pub fn buffer_len(&self, resource: GraphicsHandle) -> Result<usize, GraphicsError> {
+        let res = self
+            .resources
+            .get(&resource)
+            .ok_or(GraphicsError::InvalidResourceHandle)?;
+        if res.desc.dimension != ResourceDimension::Buffer {
+            return Err(GraphicsError::Unsupported("destination is not a buffer"));
+        }
+        Ok(res.data.len())
+    }
+
+    /// Whether a live fence object names this handle.
+    pub fn fence_exists(&self, fence: GraphicsHandle) -> bool {
+        self.fences.contains_key(&fence)
+    }
+
+    fn texture_region_layout(
+        &self,
+        resource: GraphicsHandle,
+        subresource: u32,
+        region: [u32; 6],
+    ) -> Result<TextureRegionLayout, GraphicsError> {
+        let [left, top, front, right, bottom, back] = region;
+        let res = self
+            .resources
+            .get(&resource)
+            .ok_or(GraphicsError::InvalidResourceHandle)?;
+        let (format, level_offset, level_width, level_height) =
+            Self::texture_level_layout(res, subresource)?;
+        if left >= right || top >= bottom || front >= back || back > 1 {
+            return Err(GraphicsError::Unsupported("invalid texture region box"));
+        }
+        if right > level_width || bottom > level_height {
+            return Err(GraphicsError::CopyOutOfRange);
+        }
+        let (unit, row_units, region_units_width) = match format {
+            TextureFormat::Rgba8Unorm => (4usize, level_width as usize, (right - left) as usize),
+            TextureFormat::Bc1Unorm => {
+                if !left.is_multiple_of(4)
+                    || !top.is_multiple_of(4)
+                    || !right.is_multiple_of(4)
+                    || !bottom.is_multiple_of(4)
+                {
+                    return Err(GraphicsError::Unsupported(
+                        "BC1 region is not aligned to whole 4x4 blocks",
+                    ));
+                }
+                (
+                    8usize,
+                    level_width.div_ceil(4) as usize,
+                    (right - left).div_ceil(4) as usize,
+                )
+            }
+        };
+        let rows = match format {
+            TextureFormat::Rgba8Unorm => bottom - top,
+            TextureFormat::Bc1Unorm => (bottom - top).div_ceil(4),
+        };
+        let expected_bytes = region_units_width
+            .checked_mul(rows as usize)
+            .and_then(|units| units.checked_mul(unit))
+            .ok_or(GraphicsError::CopyOutOfRange)?;
+        let first_row_units = match format {
+            TextureFormat::Rgba8Unorm => top as usize * row_units + left as usize,
+            TextureFormat::Bc1Unorm => (top / 4) as usize * row_units + (left / 4) as usize,
+        };
+        Ok(TextureRegionLayout {
+            level_offset,
+            unit,
+            row_units,
+            rows,
+            first_row_units,
+            row_bytes: region_units_width * unit,
+            expected_bytes,
+        })
+    }
+
+    /// Write the tightly packed rows of one rectangular region
+    /// (`[left, top, front, right, bottom, back]` as in `D3D12_BOX`) of one
+    /// texture subresource. BC1 regions must align to whole 4x4 blocks;
+    /// `bytes` must exactly cover the region in the texel format.
+    pub fn write_texture_region(
+        &mut self,
+        resource: GraphicsHandle,
+        subresource: u32,
+        region: [u32; 6],
+        bytes: &[u8],
+        memory: &mut GuestMemory,
+    ) -> Result<(), GraphicsError> {
+        let layout = self.texture_region_layout(resource, subresource, region)?;
+        let res = self
+            .resources
+            .get(&resource)
+            .ok_or(GraphicsError::InvalidResourceHandle)?;
+        Self::check_copy_destination_state(res)?;
+        let level_offset = layout.level_offset;
+        let unit = layout.unit;
+        let row_units = layout.row_units;
+        let rows = layout.rows;
+        let first_row_units = layout.first_row_units;
+        let row_bytes = layout.row_bytes;
+        if bytes.len() != layout.expected_bytes {
+            return Err(GraphicsError::CopyOutOfRange);
+        }
+        let backing = res.guest_backing_addr;
+        let data_len = res.data.len();
+        for row in 0..rows as usize {
+            let src = row * row_bytes;
+            let texel_index = first_row_units + row * row_units;
+            let dst = level_offset + texel_index * unit;
+            let end = dst + row_bytes;
+            if end > data_len {
+                return Err(GraphicsError::CopyOutOfRange);
+            }
+            match backing {
+                Some(guest_addr) => {
+                    memory.write_bytes(guest_addr + dst as u64, &bytes[src..src + row_bytes])?;
+                }
+                None => {
+                    let res = self
+                        .resources
+                        .get_mut(&resource)
+                        .ok_or(GraphicsError::InvalidResourceHandle)?;
+                    res.data[dst..end].copy_from_slice(&bytes[src..src + row_bytes]);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Write the tightly packed chain of every mip level from
+    /// `first_subresource` to the end of the chain. `bytes` must exactly
+    /// cover the remaining subresources in creation order.
+    pub fn write_texture_subresources(
+        &mut self,
+        resource: GraphicsHandle,
+        first_subresource: u32,
+        bytes: &[u8],
+        memory: &mut GuestMemory,
+    ) -> Result<(), GraphicsError> {
+        let res = self
+            .resources
+            .get(&resource)
+            .ok_or(GraphicsError::InvalidResourceHandle)?;
+        Self::check_copy_destination_state(res)?;
+        let (format, first_offset, _, _) = Self::texture_level_layout(res, first_subresource)?;
+        if res.data.len() - first_offset != bytes.len() {
+            return Err(GraphicsError::CopyOutOfRange);
+        }
+        let _ = format;
+        let backing = res.guest_backing_addr;
+        match backing {
+            Some(guest_addr) => {
+                memory.write_bytes(guest_addr + first_offset as u64, bytes)?;
+            }
+            None => {
+                let res = self
+                    .resources
+                    .get_mut(&resource)
+                    .ok_or(GraphicsError::InvalidResourceHandle)?;
+                res.data[first_offset..].copy_from_slice(bytes);
+            }
+        }
+        Ok(())
+    }
+
+    /// Signal a timeline fence directly, without a graphics queue. This is
+    /// the DirectStorage `EnqueueSignal` semantic: the completion of the
+    /// storage queue acts as the signal source. The same monotonicity rules
+    /// as a queue signal apply.
+    pub fn signal_fence_direct(
+        &mut self,
+        fence: GraphicsHandle,
+        value: u64,
+    ) -> Result<(), GraphicsError> {
+        let timeline = self.fence(fence)?;
+        if value == u64::MAX || value < timeline.last_signal {
+            return Err(GraphicsError::Unsupported(
+                "reserved or decreasing fence signal",
+            ));
+        }
+        let timeline = self.fences.get_mut(&fence).unwrap();
+        if let Some(native) = &timeline.native {
+            native(FenceOperation::Signal(value))?;
+        }
+        timeline.last_signal = value;
+        Ok(())
     }
 
     /// Whether a recorded command names a resource.
@@ -2932,6 +3268,14 @@ impl GraphicsContext {
             return Err(GraphicsError::EmptyCommandList);
         }
 
+        if compute::is_compute_list(cmd_list) {
+            return self.execute_compute_list(queue, list, backend_id);
+        }
+        if self.queues[&queue].list_type == CommandListType::Compute {
+            return Err(GraphicsError::Unsupported(
+                "non-compute command list on compute queue",
+            ));
+        }
         self.apply_queue_waits(queue, backend_id)?;
         let cmd_list = self.command_lists.get(&list).unwrap();
         self.queues
@@ -2952,6 +3296,7 @@ impl GraphicsContext {
         let mut vertex_stride = 0usize;
         let mut index_buffer: Option<(GraphicsHandle, usize, IndexFormat)> = None;
         let mut rendered_output: Option<((usize, usize), Vec<u8>)> = None;
+        let mut last_rendered_target = None;
         let mut pending_clear = false;
         let mut draw_count = 0usize;
         let mut bindings = TableBindings::default();
@@ -3033,11 +3378,17 @@ impl GraphicsContext {
                     }
                 }
                 rendered_output = Some((viewport, frame));
+                last_rendered_target = target_handle;
             }};
         }
 
         for cmd in &cmd_list.commands {
             match cmd {
+                GraphicsCommand::Compute(_) => {
+                    return Err(GraphicsError::Unsupported(
+                        "mixed graphics and compute commands",
+                    ));
+                }
                 GraphicsCommand::ResourceBarrier {
                     resource,
                     before,
@@ -3105,6 +3456,7 @@ impl GraphicsContext {
                         let mut frame = clear_color.repeat(viewport.0 * viewport.1);
                         Self::copy_rgba_rows(&resource.data, width, &mut frame, viewport.0);
                         rendered_output = Some((viewport, frame));
+                        last_rendered_target = Some(*target);
                     }
                 }
                 GraphicsCommand::SetViewport { width, height } => {
@@ -3201,6 +3553,7 @@ impl GraphicsContext {
                         let mut frame = clear_color.repeat(viewport.0 * viewport.1);
                         Self::copy_rgba_rows(&dst_resource.data, width, &mut frame, viewport.0);
                         rendered_output = Some((viewport, frame));
+                        last_rendered_target = Some(*dst);
                     }
                 }
                 GraphicsCommand::SetIndexBuffer {
@@ -3417,6 +3770,7 @@ impl GraphicsContext {
                             viewport,
                             output.colors[0].iter().flatten().copied().collect(),
                         ));
+                        last_rendered_target = Some(colors[0].target);
                         translated.finish_draw();
                         translated_draws += 1;
                         pending_clear = false;
@@ -3742,13 +4096,21 @@ impl GraphicsContext {
         }
 
         // Each frame keeps the viewport of the draw that produced its pixels.
+        let presentation_target = if rendered_output.is_some() {
+            last_rendered_target
+        } else {
+            target_handle
+        };
         let ((width, height), out) = rendered_output.unwrap_or_else(|| {
             let total = viewport.0 * viewport.1;
             (viewport, clear_color.repeat(total))
         });
 
-        // Store into last presentation
-        if let Ok(mut pres) = self.last_presentation.lock() {
+        // Swapchain draws only become observable frames after explicit Present.
+        if let Some(target) = presentation_target.filter(|target| self.dxgi.owns_resource(*target))
+        {
+            self.dxgi.record_draws(target, draw_count);
+        } else if let Ok(mut pres) = self.last_presentation.lock() {
             pres.width = width;
             pres.height = height;
             pres.pixels = out.clone();
@@ -4346,6 +4708,8 @@ fn decode_texture(texture: &TextureView<'_>) -> Result<Vec<u8>, GraphicsError> {
     }
 }
 
+pub mod compute;
+pub mod dxgi;
 /// Top-left fill rule of the draw-composition mask (#1777).
 pub mod frame;
 pub mod raytracing;
@@ -4357,6 +4721,269 @@ mod coverage_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::memory::{GuestMemory, MemoryPermissions};
+
+    const BACKING_ADDRESS: u64 = 0x0009_0000;
+
+    fn write_memory() -> GuestMemory {
+        let mut memory = GuestMemory::new();
+        memory
+            .map_region(BACKING_ADDRESS, 0x20000, MemoryPermissions::READ_WRITE)
+            .expect("backing region");
+        memory
+    }
+
+    fn buffer_context() -> (GraphicsContext, GraphicsHandle, GraphicsHandle) {
+        let mut graphics = GraphicsContext::new();
+        let device = graphics.create_device().expect("device");
+        let buffer = graphics
+            .create_committed_resource(
+                device,
+                ResourceDesc {
+                    dimension: ResourceDimension::Buffer,
+                    width: 256,
+                    height: 1,
+                    depth_or_array_size: 1,
+                    mip_levels: 1,
+                    format_rgba8: false,
+                },
+                ResourceStates::VERTEX_AND_CONSTANT_BUFFER,
+                None,
+            )
+            .expect("buffer");
+        (graphics, device, buffer)
+    }
+
+    #[test]
+    fn write_buffer_data_writes_exact_bytes_into_the_host_backing() {
+        let (mut graphics, _, buffer) = buffer_context();
+        let mut memory = write_memory();
+        let bytes: Vec<u8> = (0..64).map(|i| i as u8 ^ 0xa5).collect();
+        graphics
+            .write_buffer_data(buffer, 32, &bytes, &mut memory)
+            .expect("write lands");
+        let res = graphics.resource_bytes(buffer).expect("resource");
+        assert_eq!(&res[32..96], bytes.as_slice());
+        assert!(res[..32].iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn write_buffer_data_writes_through_to_the_guest_backing() {
+        let mut graphics = GraphicsContext::new();
+        let device = graphics.create_device().expect("device");
+        let buffer = graphics
+            .create_committed_resource(
+                device,
+                ResourceDesc {
+                    dimension: ResourceDimension::Buffer,
+                    width: 128,
+                    height: 1,
+                    depth_or_array_size: 1,
+                    mip_levels: 1,
+                    format_rgba8: false,
+                },
+                ResourceStates::VERTEX_AND_CONSTANT_BUFFER,
+                Some(BACKING_ADDRESS),
+            )
+            .expect("guest-backed buffer");
+        let mut memory = write_memory();
+        let bytes: Vec<u8> = (0..128).map(|i| (i * 3) as u8).collect();
+        graphics
+            .write_buffer_data(buffer, 0, &bytes, &mut memory)
+            .expect("write lands");
+        let mut readback = vec![0u8; 128];
+        memory
+            .read_bytes(BACKING_ADDRESS, &mut readback)
+            .expect("readback");
+        assert_eq!(readback, bytes);
+    }
+
+    #[test]
+    fn write_buffer_data_rejects_overflow_and_wrong_dimension_and_target_state() {
+        let (mut graphics, device, buffer) = buffer_context();
+        let mut memory = write_memory();
+        let bytes = [1u8; 16];
+        assert!(matches!(
+            graphics.write_buffer_data(buffer, 250, &bytes, &mut memory),
+            Err(GraphicsError::CopyOutOfRange)
+        ));
+        let texture = graphics
+            .create_committed_texture2d(
+                device,
+                4,
+                4,
+                DXGI_FORMAT_R8G8B8A8_UNORM,
+                ResourceStates::PIXEL_SHADER_RESOURCE,
+                None,
+            )
+            .expect("texture");
+        assert!(matches!(
+            graphics.write_buffer_data(texture, 0, &bytes, &mut memory),
+            Err(GraphicsError::Unsupported(_))
+        ));
+        let target = graphics
+            .create_committed_texture2d(
+                device,
+                4,
+                4,
+                DXGI_FORMAT_R8G8B8A8_UNORM,
+                ResourceStates::RENDER_TARGET,
+                None,
+            )
+            .expect("render target");
+        assert!(matches!(
+            graphics.write_texture_region(target, 0, [0, 0, 0, 4, 4, 1], &[0u8; 64], &mut memory),
+            Err(GraphicsError::Unsupported(_))
+        ));
+        assert!(matches!(
+            graphics.write_buffer_data(GraphicsHandle::from_u64(0xdead), 0, &bytes, &mut memory),
+            Err(GraphicsError::InvalidResourceHandle)
+        ));
+    }
+
+    #[test]
+    fn write_texture_region_writes_rows_into_the_packed_level() {
+        let mut graphics = GraphicsContext::new();
+        let device = graphics.create_device().expect("device");
+        let texture = graphics
+            .create_committed_texture2d(
+                device,
+                4,
+                4,
+                DXGI_FORMAT_R8G8B8A8_UNORM,
+                ResourceStates::PIXEL_SHADER_RESOURCE,
+                None,
+            )
+            .expect("texture");
+        let mut memory = write_memory();
+        // One 2x2 region at texels (1..3, 1..3) of the 4x4 level.
+        let region_bytes: Vec<u8> = (0..16).map(|i| i as u8 + 1).collect();
+        graphics
+            .write_texture_region(texture, 0, [1, 1, 0, 3, 3, 1], &region_bytes, &mut memory)
+            .expect("region write");
+        let res = graphics.resource_bytes(texture).expect("resource");
+        // Row 1, texels 1 and 2.
+        assert_eq!(&res[4 * 4 + 4..4 * 4 + 12], &region_bytes[0..8]);
+        // Row 2, texels 1 and 2.
+        assert_eq!(&res[8 * 4 + 4..8 * 4 + 12], &region_bytes[8..16]);
+        // Corners stay zero.
+        assert!(res[..4].iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn write_texture_region_rejects_unaligned_bc1_and_wrong_size() {
+        let mut graphics = GraphicsContext::new();
+        let device = graphics.create_device().expect("device");
+        let texture = graphics
+            .create_committed_texture2d(
+                device,
+                8,
+                8,
+                DXGI_FORMAT_BC1_UNORM,
+                ResourceStates::PIXEL_SHADER_RESOURCE,
+                None,
+            )
+            .expect("bc1 texture");
+        let mut memory = write_memory();
+        assert!(matches!(
+            graphics.write_texture_region(texture, 0, [1, 0, 0, 5, 4, 1], &[0u8; 32], &mut memory),
+            Err(GraphicsError::Unsupported(_))
+        ));
+        assert!(matches!(
+            graphics.write_texture_region(texture, 0, [0, 0, 0, 4, 4, 1], &[0u8; 7], &mut memory),
+            Err(GraphicsError::CopyOutOfRange)
+        ));
+        assert!(matches!(
+            graphics.write_texture_region(texture, 1, [0, 0, 0, 4, 4, 1], &[0u8; 8], &mut memory),
+            Err(GraphicsError::Unsupported(_))
+        ));
+        assert!(matches!(
+            graphics.write_texture_region(texture, 0, [4, 0, 0, 12, 4, 1], &[0u8; 16], &mut memory),
+            Err(GraphicsError::CopyOutOfRange)
+        ));
+    }
+
+    #[test]
+    fn bc1_region_write_lands_on_block_boundaries() {
+        let mut graphics = GraphicsContext::new();
+        let device = graphics.create_device().expect("device");
+        let texture = graphics
+            .create_committed_texture2d(
+                device,
+                8,
+                8,
+                DXGI_FORMAT_BC1_UNORM,
+                ResourceStates::PIXEL_SHADER_RESOURCE,
+                None,
+            )
+            .expect("bc1 texture");
+        let mut memory = write_memory();
+        // Right half of the 8x8 texture: blocks (1,0) and (1,1): 2 blocks = 16 bytes.
+        let region: Vec<u8> = (0..16).map(|i| i as u8 + 40).collect();
+        graphics
+            .write_texture_region(texture, 0, [4, 0, 0, 8, 8, 1], &region, &mut memory)
+            .expect("bc1 region write");
+        let res = graphics.resource_bytes(texture).expect("resource");
+        // First block row: block 1 occupies bytes 8..16 of the 16-byte row.
+        assert_eq!(&res[8..16], &region[0..8]);
+        // Second block row: block 1 at bytes 24..32.
+        assert_eq!(&res[24..32], &region[8..16]);
+    }
+
+    #[test]
+    fn write_texture_subresources_fills_the_remaining_chain_exactly() {
+        let mut graphics = GraphicsContext::new();
+        let device = graphics.create_device().expect("device");
+        let texture = graphics
+            .create_committed_texture2d_mips(
+                device,
+                4,
+                4,
+                3,
+                DXGI_FORMAT_R8G8B8A8_UNORM,
+                ResourceStates::PIXEL_SHADER_RESOURCE,
+                None,
+            )
+            .expect("mip chain");
+        let mut memory = write_memory();
+        // Levels 1 and 2 of a 4x4 chain: 2x2x4 + 1x1x4 = 20 bytes.
+        let chain: Vec<u8> = (0..20).map(|i| i as u8 + 100).collect();
+        graphics
+            .write_texture_subresources(texture, 1, &chain, &mut memory)
+            .expect("chain write");
+        let res = graphics.resource_bytes(texture).expect("resource");
+        assert!(res[..64].iter().all(|&b| b == 0), "level zero untouched");
+        assert_eq!(&res[64..84], chain.as_slice());
+        assert!(matches!(
+            graphics.write_texture_subresources(texture, 1, &chain[..19], &mut memory),
+            Err(GraphicsError::CopyOutOfRange)
+        ));
+        assert!(matches!(
+            graphics.write_texture_subresources(texture, 3, &chain[..0], &mut memory),
+            Err(GraphicsError::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn signal_fence_direct_follows_the_timeline_rules() {
+        let mut graphics = GraphicsContext::new();
+        let device = graphics.create_device().expect("device");
+        let fence = graphics.create_fence(device, 0).expect("fence");
+        graphics.signal_fence_direct(fence, 7).expect("signal");
+        assert_eq!(graphics.fence_completed_value(fence), Ok(7));
+        assert!(matches!(
+            graphics.signal_fence_direct(fence, 6),
+            Err(GraphicsError::Unsupported(_))
+        ));
+        assert!(matches!(
+            graphics.signal_fence_direct(fence, u64::MAX),
+            Err(GraphicsError::Unsupported(_))
+        ));
+        assert!(matches!(
+            graphics.signal_fence_direct(GraphicsHandle::from_u64(0xdead), 1),
+            Err(GraphicsError::InvalidFenceHandle)
+        ));
+    }
 
     /// Four red texels, 10 apart, in one row.
     const RAMP: [u8; 16] = [10, 0, 0, 255, 20, 0, 0, 255, 30, 0, 0, 255, 40, 0, 0, 255];

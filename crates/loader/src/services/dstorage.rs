@@ -55,6 +55,7 @@ const E_NOINTERFACE: u64 = 0x8000_4002;
 const E_POINTER: u64 = 0x8000_4003;
 const E_INVALIDARG: u64 = 0x8007_0057;
 const E_OUTOFMEMORY: u64 = 0x8007_000e;
+const E_FAIL: u64 = 0x8000_4005;
 const E_PENDING: u64 = 0x8000_000a;
 const HR_FILE_NOT_FOUND: u64 = 0x8007_0002;
 const E_DSTORAGE_INVALID_QUEUE_CAPACITY: u64 = 0x8924_0003;
@@ -241,15 +242,55 @@ enum FailureParameters {
 }
 
 enum GuestCommand {
-    Request(RequestMeta),
+    Request(Box<RequestMeta>),
     Status { address: u64, index: usize },
     Event(GuestEvent),
+    Signal { fence: u64, value: u64 },
+}
+
+/// Where one decoded request payload lands. Memory destinations are guest
+/// addresses; resource destinations carry the opaque `xenora_graphics.dll`
+/// handle value exactly as the guest received it. Xenora models no
+/// `ID3D12Resource` COM objects, so the documented `Resource` field of the
+/// public destination structs transports that handle value instead.
+#[derive(Clone)]
+enum GuestDestination {
+    Memory {
+        address: u64,
+        size: usize,
+    },
+    Buffer {
+        resource: u64,
+        offset: u64,
+        size: usize,
+    },
+    TextureRegion {
+        resource: u64,
+        subresource: u32,
+        region: [u32; 6],
+        size: usize,
+    },
+    MultipleSubresources {
+        resource: u64,
+        first_subresource: u32,
+        size: usize,
+    },
+}
+
+impl GuestDestination {
+    fn size(&self) -> usize {
+        match self {
+            Self::Memory { size, .. }
+            | Self::Buffer { size, .. }
+            | Self::TextureRegion { size, .. }
+            | Self::MultipleSubresources { size, .. } => *size,
+        }
+    }
 }
 
 struct RequestMeta {
     raw: [u8; DSTORAGE_REQUEST_BYTES],
-    destination: u64,
-    destination_size: usize,
+    destination: GuestDestination,
     tag: u64,
     filename: Option<String>,
     name: Option<String>,
@@ -406,8 +447,9 @@ fn write_request_name(target: &mut [u8], name: Option<&str>) {
 fn compression_for(format: u8) -> Result<Compression, u64> {
     match format {
         COMPRESSION_NONE => Ok(Compression::None),
-        // Public built-ins that this CPU-only guest path does not decode.
-        COMPRESSION_GDEFLATE | COMPRESSION_ZSTD => Err(E_NOTIMPL),
+        COMPRESSION_GDEFLATE => Ok(Compression::GDeflate),
+        // Zstandard remains a public built-in this guest path does not decode.
+        COMPRESSION_ZSTD => Err(E_NOTIMPL),
         XENORA_COMPRESSION_ZLIB => Ok(Compression::Zlib),
         XENORA_COMPRESSION_LZ4_BLOCK => Ok(Compression::Lz4Block),
         XENORA_COMPRESSION_LZ4_FRAME => Ok(Compression::Lz4Frame),
@@ -460,6 +502,7 @@ fn storage_failure(error: &StorageFailure) -> u64 {
         StorageFailure::ZlibOrDeflate
         | StorageFailure::Lz4Block
         | StorageFailure::Lz4Frame(_)
+        | StorageFailure::GDeflate(_)
         | StorageFailure::SizeMismatch => E_DSTORAGE_DECOMPRESSION_ERROR,
         StorageFailure::Allocation => E_OUTOFMEMORY,
     }
@@ -674,9 +717,9 @@ fn process_markers(d: &mut DStorage, state: &ServicesState, queue_address: u64) 
                 return;
             };
             match queue.mirror.front() {
-                Some(GuestCommand::Status { .. }) | Some(GuestCommand::Event(_)) => {
-                    queue.mirror.pop_front()
-                }
+                Some(GuestCommand::Status { .. })
+                | Some(GuestCommand::Event(_))
+                | Some(GuestCommand::Signal { .. }) => queue.mirror.pop_front(),
                 _ => None,
             }
         };
@@ -691,8 +734,58 @@ fn process_markers(d: &mut DStorage, state: &ServicesState, queue_address: u64) 
             Some(GuestCommand::Event(event)) => {
                 event.signal(&state.hooks);
             }
+            Some(GuestCommand::Signal { fence, value }) => {
+                let signaled = state
+                    .graphics
+                    .lock()
+                    .map_err(|_| ())
+                    .and_then(|mut graphics| {
+                        graphics
+                            .signal_fence_direct(
+                                crate::graphics::GraphicsHandle::from_u64(fence),
+                                value,
+                            )
+                            .map_err(|_| ())
+                    });
+                if signaled.is_err() {
+                    record_failure(
+                        d,
+                        state,
+                        queue_address,
+                        E_INVALIDARG,
+                        COMMAND_SIGNAL,
+                        FailureParameters::Signal { fence, value },
+                    );
+                }
+            }
             _ => return,
         }
+    }
+}
+
+fn write_gpu_destination(
+    state: &ServicesState,
+    memory: &mut GuestMemory,
+    write: impl FnOnce(
+        &mut crate::graphics::GraphicsContext,
+        &mut GuestMemory,
+    ) -> Result<(), crate::graphics::GraphicsError>,
+) -> u64 {
+    use crate::graphics::GraphicsError;
+    let mut graphics = match state.graphics.lock() {
+        Ok(graphics) => graphics,
+        Err(_) => return E_FAIL,
+    };
+    match write(&mut graphics, memory) {
+        Ok(()) => S_OK,
+        Err(GraphicsError::Memory(_)) => E_DSTORAGE_ACCESS_VIOLATION,
+        Err(
+            GraphicsError::InvalidResourceHandle
+            | GraphicsError::CopyOutOfRange
+            | GraphicsError::Unsupported(_)
+            | GraphicsError::IndexOutOfRange,
+        ) => E_INVALIDARG,
+        Err(_) => E_FAIL,
     }
 }
 
@@ -709,7 +802,7 @@ fn complete_request(
         };
         match queue.mirror.front() {
             Some(GuestCommand::Request(_)) => match queue.mirror.pop_front() {
-                Some(GuestCommand::Request(meta)) => Some(meta),
+                Some(GuestCommand::Request(meta)) => Some(*meta),
                 _ => None,
             },
             _ => None,
@@ -720,12 +813,54 @@ fn complete_request(
     };
     let hresult = match result {
         Ok(bytes) => {
-            if bytes.len() != meta.destination_size {
+            if bytes.len() != meta.destination.size() {
                 E_DSTORAGE_INVALID_DESTINATION_SIZE
-            } else if memory.write_bytes(meta.destination, &bytes).is_err() {
-                E_DSTORAGE_ACCESS_VIOLATION
             } else {
-                S_OK
+                match &meta.destination {
+                    GuestDestination::Memory { address, .. } => {
+                        if memory.write_bytes(*address, &bytes).is_err() {
+                            E_DSTORAGE_ACCESS_VIOLATION
+                        } else {
+                            S_OK
+                        }
+                    }
+                    GuestDestination::Buffer {
+                        resource, offset, ..
+                    } => write_gpu_destination(state, memory, |graphics, memory| {
+                        graphics.write_buffer_data(
+                            crate::graphics::GraphicsHandle::from_u64(*resource),
+                            *offset,
+                            &bytes,
+                            memory,
+                        )
+                    }),
+                    GuestDestination::TextureRegion {
+                        resource,
+                        subresource,
+                        region,
+                        ..
+                    } => write_gpu_destination(state, memory, |graphics, memory| {
+                        graphics.write_texture_region(
+                            crate::graphics::GraphicsHandle::from_u64(*resource),
+                            *subresource,
+                            *region,
+                            &bytes,
+                            memory,
+                        )
+                    }),
+                    GuestDestination::MultipleSubresources {
+                        resource,
+                        first_subresource,
+                        ..
+                    } => write_gpu_destination(state, memory, |graphics, memory| {
+                        graphics.write_texture_subresources(
+                            crate::graphics::GraphicsHandle::from_u64(*resource),
+                            *first_subresource,
+                            &bytes,
+                            memory,
+                        )
+                    }),
+                }
             }
         }
         Err(error) => storage_failure(&error),
@@ -842,6 +977,7 @@ fn release_queue(d: &mut DStorage, state: &ServicesState, queue_address: u64) {
 
 fn parse_request(
     d: &DStorage,
+    state: &ServicesState,
     memory: &GuestMemory,
     address: u64,
 ) -> Result<(StorageRequest, RequestMeta), Box<EnqueueReject>> {
@@ -871,14 +1007,14 @@ fn parse_request(
     if options1 >> 8 != 0 {
         return Err(fail(E_INVALIDARG));
     }
-    if destination_type != 0 {
-        // Direct3D buffer, texture, subresource and tile destinations are
-        // outside this memory-only surface.
+    if destination_type > 4 {
+        return Err(fail(E_INVALIDARG));
+    }
+    if destination_type == 4 {
+        // Tiled resources are outside this surface.
         return Err(fail(E_NOTIMPL));
     }
-    let destination = u64::from_le_bytes(raw[40..48].try_into().expect("destination"));
-    let destination_size =
-        u32::from_le_bytes(raw[48..52].try_into().expect("destination size")) as usize;
+    let resource = u64::from_le_bytes(raw[40..48].try_into().expect("destination"));
     let uncompressed =
         u32::from_le_bytes(raw[96..100].try_into().expect("uncompressed size")) as usize;
     let tag = u64::from_le_bytes(raw[104..112].try_into().expect("tag"));
@@ -886,15 +1022,104 @@ fn parse_request(
     let name = read_bounded_ascii(memory, name_pointer, DSTORAGE_REQUEST_MAX_NAME)
         .map_err(|_| fail(E_INVALIDARG))?;
     let compression = compression_for(format).map_err(fail)?;
-    if destination == 0 || destination_size == 0 {
-        return Err(fail(E_INVALIDARG));
-    }
-    if memory
-        .validate_access(destination, destination_size, "write")
-        .is_err()
-    {
-        return Err(fail(E_DSTORAGE_ACCESS_VIOLATION));
-    }
+    let destination = match destination_type {
+        // DSTORAGE_REQUEST_DESTINATION_MEMORY
+        0 => {
+            let size =
+                u32::from_le_bytes(raw[48..52].try_into().expect("destination size")) as usize;
+            if resource == 0 || size == 0 {
+                return Err(fail(E_INVALIDARG));
+            }
+            if memory.validate_access(resource, size, "write").is_err() {
+                return Err(fail(E_DSTORAGE_ACCESS_VIOLATION));
+            }
+            GuestDestination::Memory {
+                address: resource,
+                size,
+            }
+        }
+        // DSTORAGE_REQUEST_DESTINATION_BUFFER
+        1 => {
+            let offset = u64::from_le_bytes(raw[48..56].try_into().expect("buffer offset"));
+            let size = u32::from_le_bytes(raw[56..60].try_into().expect("buffer size")) as usize;
+            if resource == 0 || size == 0 {
+                return Err(fail(E_INVALIDARG));
+            }
+            let graphics = state.graphics.lock().map_err(|_| fail(E_FAIL))?;
+            let len = graphics
+                .buffer_len(crate::graphics::GraphicsHandle::from_u64(resource))
+                .map_err(|_| fail(E_INVALIDARG))?;
+            if offset
+                .checked_add(size as u64)
+                .is_none_or(|end| end > len as u64)
+            {
+                return Err(fail(E_INVALIDARG));
+            }
+            drop(graphics);
+            GuestDestination::Buffer {
+                resource,
+                offset,
+                size,
+            }
+        }
+        // DSTORAGE_REQUEST_DESTINATION_TEXTURE_REGION
+        2 => {
+            let subresource =
+                u32::from_le_bytes(raw[48..52].try_into().expect("subresource index"));
+            let mut region = [0u32; 6];
+            for (index, cell) in region.iter_mut().enumerate() {
+                let at = 52 + 4 * index;
+                *cell = u32::from_le_bytes(raw[at..at + 4].try_into().expect("region"));
+            }
+            if resource == 0 {
+                return Err(fail(E_INVALIDARG));
+            }
+            let graphics = state.graphics.lock().map_err(|_| fail(E_FAIL))?;
+            let size = graphics
+                .texture_region_byte_count(
+                    crate::graphics::GraphicsHandle::from_u64(resource),
+                    subresource,
+                    region,
+                )
+                .map_err(|_| fail(E_INVALIDARG))?;
+            drop(graphics);
+            if size == 0 {
+                return Err(fail(E_INVALIDARG));
+            }
+            GuestDestination::TextureRegion {
+                resource,
+                subresource,
+                region,
+                size,
+            }
+        }
+        // DSTORAGE_REQUEST_DESTINATION_MULTIPLE_SUBRESOURCES
+        3 => {
+            let first_subresource =
+                u32::from_le_bytes(raw[48..52].try_into().expect("first subresource"));
+            if resource == 0 {
+                return Err(fail(E_INVALIDARG));
+            }
+            let graphics = state.graphics.lock().map_err(|_| fail(E_FAIL))?;
+            let size = graphics
+                .texture_subresources_byte_count(
+                    crate::graphics::GraphicsHandle::from_u64(resource),
+                    first_subresource,
+                )
+                .map_err(|_| fail(E_INVALIDARG))?;
+            drop(graphics);
+            if size == 0 {
+                return Err(fail(E_INVALIDARG));
+            }
+            GuestDestination::MultipleSubresources {
+                resource,
+                first_subresource,
+                size,
+            }
+        }
+        _ => unreachable!("destination type is range-checked above"),
+    };
+    let destination_size = destination.size();
     let staging = d.staging_size;
     if staging == 0 {
         if compression != Compression::None
@@ -992,7 +1217,6 @@ fn parse_request(
         RequestMeta {
             raw,
             destination,
-            destination_size,
             tag,
             filename,
             name,
@@ -1026,7 +1250,7 @@ fn enqueue_request(
         );
         return S_OK;
     }
-    let (request, meta) = match parse_request(d, memory, args.rdx) {
+    let (request, meta) = match parse_request(d, state, memory, args.rdx) {
         Ok(parsed) => parsed,
         Err(reject) => {
             let (raw, filename, name) = match reject.raw {
@@ -1038,7 +1262,9 @@ fn enqueue_request(
         }
     };
     if let Ok(queue) = live_queue(d, queue_address) {
-        queue.mirror.push_back(GuestCommand::Request(meta));
+        queue
+            .mirror
+            .push_back(GuestCommand::Request(Box::new(meta)));
     } else {
         return E_INVALIDARG;
     }
@@ -1986,22 +2212,51 @@ fn queue_enqueue_signal(
     _cpu: &mut crate::cpu::CpuState,
     _memory: &mut GuestMemory,
 ) -> u64 {
-    match live_queue(d, args.rcx) {
+    let queue_address = args.rcx;
+    match live_queue(d, queue_address) {
         Ok(queue) if !queue.closed => {}
         Ok(_) => return S_OK,
         Err(error) => return error,
     }
-    record_failure(
-        d,
-        state,
-        args.rcx,
-        E_NOTIMPL,
-        COMMAND_SIGNAL,
-        FailureParameters::Signal {
-            fence: args.rdx,
-            value: args.r8,
-        },
-    );
+    let fence = args.rdx;
+    let value = args.r8;
+    // Xenora models no `ID3D12Fence` COM objects: the fence argument carries
+    // the opaque `xenora_graphics.dll` fence handle value, exactly as the
+    // resource fields of the destination structs carry resource handles.
+    let valid = value != u64::MAX
+        && state
+            .graphics
+            .lock()
+            .map(|graphics| graphics.fence_exists(crate::graphics::GraphicsHandle::from_u64(fence)))
+            .unwrap_or(false);
+    if !valid {
+        record_failure(
+            d,
+            state,
+            queue_address,
+            E_INVALIDARG,
+            COMMAND_SIGNAL,
+            FailureParameters::Signal { fence, value },
+        );
+        return S_OK;
+    }
+    let has_room = live_queue(d, queue_address).is_ok_and(|queue| queue_has_room(queue));
+    if !has_room {
+        record_failure(
+            d,
+            state,
+            queue_address,
+            E_OUTOFMEMORY,
+            COMMAND_SIGNAL,
+            FailureParameters::Signal { fence, value },
+        );
+        return S_OK;
+    }
+    if let Ok(queue) = live_queue(d, queue_address) {
+        queue
+            .mirror
+            .push_back(GuestCommand::Signal { fence, value });
+    }
     S_OK
 }
 
@@ -2040,7 +2295,9 @@ fn queue_cancel(
     if let Ok(queue) = live_queue(d, args.rcx) {
         queue.mirror.retain(|command| match command {
             GuestCommand::Request(meta) => meta.tag & mask != value,
-            GuestCommand::Status { .. } | GuestCommand::Event(_) => true,
+            GuestCommand::Status { .. } | GuestCommand::Event(_) | GuestCommand::Signal { .. } => {
+                true
+            }
         });
     }
     S_OK

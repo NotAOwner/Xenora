@@ -32,7 +32,7 @@ const SIZING_FRAME: i32 = 4;
 const THIN_BORDER: i32 = 1;
 const CAPTION_HEIGHT: i32 = 20;
 const SYNTHETIC_DPI: u32 = 96;
-const PRIMARY_MONITOR: u64 = 0x4d4f_4e49_0000_0001;
+pub(super) const PRIMARY_MONITOR: u64 = 0x4d4f_4e49_0000_0001;
 const MONITOR_INFO_SIZE: usize = 40;
 
 const WS_CAPTION: u32 = 0x00c0_0000;
@@ -134,6 +134,11 @@ fn client_for(rect: &Rect, style: u32) -> Rect {
 
 fn client_rect(window: &Window) -> Rect {
     client_for(&window.rect, window.style)
+}
+
+pub(super) fn dxgi_client_extent(window: &Window) -> [u32; 2] {
+    let rect = client_rect(window);
+    [rect.width() as u32, rect.height() as u32]
 }
 
 /// Creation geometry. `CW_USEDEFAULT` for x selects the origin and ignores y;
