@@ -12,12 +12,12 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 2235 |
-| Typed registry services | 1171 |
+| Canonical services | 2250 |
+| Typed registry services | 1186 |
 | Manual code registrations | 1064 |
-| Canonical libraries | 68 |
+| Canonical libraries | 69 |
 | Implemented | 435 |
-| Partial | 1721 |
+| Partial | 1736 |
 | Stub | 79 |
 | Data-import services | 24 |
 | Aliases of every kind | 1218 |
@@ -41,6 +41,7 @@ independent acceptance or compatibility claims.
 | <code>bink2scarlett.dll</code> | <code>other</code> | 27 | 0 | 27 | 0 | 0 | 27 | 0 | 0 |
 | <code>chad.dll</code> | <code>other</code> | 5 | 0 | 5 | 0 | 0 | 5 | 0 | 0 |
 | <code>combase.dll</code> | <code>other</code> | 57 | 57 | 0 | 0 | 24 | 33 | 0 | 0 |
+| <code>crypt32.dll</code> | <code>other</code> | 15 | 15 | 0 | 0 | 0 | 15 | 0 | 0 |
 | <code>d3d12.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>d3d12_xs.dll</code> | <code>other</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>gameinput.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |

@@ -1948,11 +1948,12 @@ fills the gap with zero bytes. A text-mode seek to any offset is allowed,
 where Microsoft guarantees only offsets `ftell` returned. Positions of the
 standard streams are not modelled and stop the guest. `remove` deletes a
 file: `ENOENT` when it is missing or the name is rejected, `EACCES` for a
-directory. `rename` moves a file's bytes to a new name: `ENOENT` when the old
-name holds nothing, `EACCES` when the new name exists or its directory does
-not, `EINVAL` for a null or rejected name; renaming a directory is not
-modelled and stops the guest. Neither is stopped by an open stream, whose
-later operations fail with `EBADF`. `fseek`, `ftell` and `rewind` remain
+directory or a file a kernel handle holds. `rename` moves a file's bytes to a
+new name: `ENOENT` when the old name holds nothing, `EACCES` when a kernel
+handle holds the old name or the new name exists or its directory does not,
+`EINVAL` for a null or rejected name; renaming a directory is not modelled and
+stops the guest. Neither is stopped by an open stream, whose later operations
+fail with `EBADF`. `fseek`, `ftell` and `rewind` remain
 unprovided here; #312 holds them. `remove` is `implemented`, the other five
 `partial`.
 
@@ -2261,6 +2262,14 @@ directory names, ASCII case folding, synchronous I/O, per-open file positions, a
 read/write sharing. SetFilePointerEx supports seeking from the beginning,
 current position, and end. SetEndOfFile truncates or zero-extends writable
 files at the current position. Seeks alone do not change file length.
+SetFilePointer without a high pointer takes a signed 32-bit distance and fails
+with `ERROR_INVALID_PARAMETER` when the new position does not fit in 32 bits.
+A directory handle, the `NUL` device and a link opened as itself have no
+content: size queries and end-relative seeks answer zero, SetEndOfFile refuses
+them and a link refuses transfers. A handle whose file a temporary C runtime
+stream or descriptor removed fails content operations with
+`ERROR_FILE_NOT_FOUND`. These refusal codes are Xenora's choices, not compared
+with Windows.
 Paths cannot access host files. The drive supports
 256 files and 16 MiB of data, with a 1 MiB limit per transfer.
 CreateDirectoryW and RemoveDirectoryW manage up to 256 directories. Parents
@@ -3857,6 +3866,53 @@ rejects an unterminated or oversized block. The original portable guests in
 explicit environment selection and null-block inheritance. This remains a
 synthetic process model, not general Windows process creation. Nothing here
 was compared with Windows or with an Xbox console.
+
+## Local crypt32 string conversion, DPAPI and memory certificate store
+
+`crypt32.dll` exposes a bounded local subset. `CryptBinaryToStringA/W` and
+`CryptStringToBinaryA/W` implement the publicly documented base64, headered
+base64 (certificate, certificate-request and X.509 CRL envelopes), hex,
+hex-ASCII, hex-address and raw-hex formats plus the `ANY` decode variants,
+with exact Windows two-pass size probing (the probe size includes the null
+terminator; a successful write reports the length without it), `NOCR`/`NOCRLF`
+newline control, strict malformed-input rejection (`ERROR_INVALID_DATA`) and
+`ERROR_MORE_DATA` for small output buffers. The hex-dump column layout is
+Xenora's documented canonical form — sixteen bytes per line, uppercase pairs
+separated by single spaces, optional lowercase offset column, then the ASCII
+rendering after two spaces — because Microsoft Learn names the formats without
+publishing their exact layout.
+
+`CryptProtectData`/`CryptUnprotectData` implement authenticated AES-256-GCM
+protection scoped to the emulated process session: a versioned Xenora envelope
+(magic `XDP1`, version, flags, description length, random nonce, ciphertext,
+tag) keyed by SHA-256 over a host-entropy session secret mixed with the
+optional entropy, with the description authenticated but not encrypted. Output
+blobs and returned descriptions are allocated in the process heap so guests
+release them with `LocalFree` as the public contract requires. Corrupted,
+foreign or wrongly keyed envelopes fail authentication with
+`ERROR_INVALID_DATA`; null or wild input fails cleanly with
+`ERROR_INVALID_PARAMETER`. This is not Windows DPAPI: it uses no macOS
+keychain, no user or machine credential store, and protects nothing across
+sessions or machines. `CryptProtectMemory`/`CryptUnprotectMemory` obfuscate
+memory in place with a session-keyed keystream for exact multiples of the
+16-byte block size (other lengths fail with `ERROR_INVALID_USER_BUFFER`);
+like the documented in-place contract they provide confidentiality within the
+session but no integrity protection.
+
+`CertOpenStore` opens bounded in-memory certificate stores for the memory
+provider; the documented system provider names open empty local memory stores
+because Xenora exposes no macOS or Windows system certificate database, and
+unknown external providers fail with `ERROR_NOT_SUPPORTED`.
+`CertAddEncodedCertificateToStore` validates the outer DER SEQUENCE shape and
+creates stable guest `CERT_CONTEXT` blocks whose `pCertInfo` is null because
+no X.509 semantic parsing exists. Enumeration follows the documented
+previous-context-consuming contract, `CertFindCertificateInStore` implements
+`CERT_FIND_ANY` and `CERT_FIND_SHA1_HASH` over the encoded bytes, contexts are
+reference-counted through `CertDuplicateCertificateContext`/
+`CertFreeCertificateContext`, and `CertCloseStore` implements the exact
+`CERT_CLOSE_STORE_CHECK_FLAG`/`CRYPT_E_PENDING_CLOSE`/`CERT_CLOSE_STORE_FORCE_FLAG`
+contract. No chain validation, revocation checking, network access or trust
+decision exists.
 
 ## XNetworking connectivity, statistics, configuration and preferred-port queries
 
