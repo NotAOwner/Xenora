@@ -2273,33 +2273,40 @@ ordering. Nothing was compared with Windows.
 
 ### Threadpool work objects
 
-`CreateThreadpoolWork`, `SubmitThreadpoolWork`,
-`WaitForThreadpoolWorkCallbacks` and `CloseThreadpoolWork` are registered as
-partial synthetic services through `kernel32.dll` and the documented threadpool
-API sets. The documented callback form is `Callback(Instance, Context, Work)`.
-Submission queues work; waiting runs pending callbacks synchronously on the
-calling guest scheduler thread in FIFO order. `fCancelPendingCallbacks` cancels
-queued callbacks before waiting. The model ignores `PTP_CALLBACK_ENVIRON`,
-creates no host worker threads, runs no callbacks in parallel, and does not
-model Windows threadpool scheduling or priority behavior. Original byte-built
-PE guests cover callback sequencing, cancel-on-wait, invalid arguments, and
-API-set binding. No Windows comparison, game execution, or independent
-acceptance is claimed.
+The Win32 threadpool object family is registered as a bounded partial
+synthetic service through `kernel32.dll` and the documented threadpool API
+sets. The kernel32 threadpool surface is declared in the typed runtime-service
+registry, while object membership, instances, deadlines and callback scheduling
+remain in the handwritten scheduler-coupled implementation behind those thin
+adapters. Xenora models pool handles and their minimum/maximum metadata,
+`TP_CALLBACK_ENVIRON_V3` (`Size == 72`, version 3), cleanup groups,
+`TrySubmitThreadpoolCallback`, work/timer/wait objects, `SetThreadpoolTimerEx`,
+`IsThreadpoolTimerSet`, `SetThreadpoolWaitEx`, transient callback instances and
+the documented return finalizers for events, mutexes, semaphores, critical
+sections and runtime-loaded libraries. `CallbackMayRunLong` and
+`DisassociateCurrentThreadFromCallback` update bounded instance metadata.
+`CloseThreadpoolCleanupGroupMembers` either drains queued members before
+returning or, when cancellation is requested, cancels them deterministically and
+invokes their cancellation callbacks. The `Ex` timer/wait forms return whether a
+still-pending callback was recalled, and `DisassociateCurrentThreadFromCallback`
+completes the object's wait accounting before the callback's return finalizers.
+The environment manipulation operations remain inline guest-side helpers as on
+Windows; they are not invented kernel32 exports.
 
-### Threadpool work objects
-
-`CreateThreadpoolWork`, `SubmitThreadpoolWork`,
-`WaitForThreadpoolWorkCallbacks` and `CloseThreadpoolWork` are registered as
-partial synthetic services through `kernel32.dll` and the documented threadpool
-API sets. The documented callback form is `Callback(Instance, Context, Work)`.
-Submission queues work; waiting runs pending callbacks synchronously on the
-calling guest scheduler thread in FIFO order. `fCancelPendingCallbacks` cancels
-queued callbacks before waiting. The model ignores `PTP_CALLBACK_ENVIRON`,
-creates no host worker threads, runs no callbacks in parallel, and does not
-model Windows threadpool scheduling or priority behavior. Original byte-built
-PE guests cover callback sequencing, cancel-on-wait, invalid arguments, and
-API-set binding. No Windows comparison, game execution, or independent
-acceptance is claimed.
+Callbacks still execute cooperatively on a guest scheduler thread rather than
+on a host worker pool. In addition to explicit `WaitForThreadpool*Callbacks`,
+the cooperative scheduler offers ready work when a guest thread reaches or
+resumes a service wait/yield boundary, and timer deadlines participate in the
+idle wake deadline. Therefore the common pattern of registering
+`SetEventWhenCallbackReturns` and then waiting on that event completes in the
+synthetic model. High/normal/low priority metadata orders ready callbacks within
+the simple, work and timer classes, but there is no preemption, no host worker
+concurrency, no parallel callback execution and no Windows-compatible pool load
+balancing. The original PE32+ witness covers environments, finalizers,
+cooperative event waits, timer/wait extension forms, cleanup drain/cancellation,
+wait-timeout handling, runtime-library unload and negative cases on the ARM64 DBT
+and interpreter.
+No Windows comparison, game execution, or independent acceptance is claimed.
 
 ### Guest modules
 
@@ -2734,7 +2741,7 @@ through `ServicesState`. See the [guest audio contract](runtime/xaudio2.md)
 for supported formats, guest ABI, reproducible tests and limits. Commercial
 Xbox execution is unsupported.
 
-## Host media timestamp synchronization
+## Host media synchronization and guest source reader
 
 `xenora-media` provides a host-only synchronization primitive for decoded
 video frames. Media time uses 100-nanosecond integer units. The master clock
@@ -2758,15 +2765,25 @@ Seeking is bounded to the declared duration, clears queued frames and requires
 the caller to feed replacement frames. Finite and infinite looping restart the
 clock at zero after end of input; zero-duration streams cannot loop. The type is
 internally synchronized, cloneable, closeable and performs bounded work per
-call. The crate additionally exposes two bounded host media primitives: a
-canonical PCM16 WAV reader and a synchronous local H.264 decoder that uses
-AVFoundation sample reading plus explicit hardware-required VideoToolbox
-decode. These primitives validate original local fixtures and feed exact
-100-nanosecond timestamps into the synchronizer. They do not expose Media
-Foundation COM objects, `IMFSourceReader`, `IMFAttributes`, byte streams,
-guest codecs, compressed audio, seeking, DRM, protected content or renderer
-integration. They are original host middleware only, documented in
-[Host audio/video synchronization core](runtime/media-sync.md).
+call. The crate additionally exposes a
+canonical PCM16 WAV reader and native AVFoundation/VideoToolbox container
+input. `NativeAvDecoder` returns hardware-decoded BGRA video in presentation
+order and AAC/PCM audio as PCM16 on the edited container timeline; its bounded
+seek resets both reader outputs and trims straddling PCM chunks with rational
+arithmetic. File, index, reorder and sample bounds are documented below.
+
+Guest `mfplat.dll` and `mfreadwrite.dll` services expose bounded Win64 COM
+buffers, samples, media types, byte streams and source readers. The factories
+read only synthetic `C:` or mounted `P:` VFS data, then synchronously decode
+into a process-local bounded cache. Media-type negotiation supports RGB32,
+ARGB32, PCM16 and normalized FP32; unsupported major/subtype combinations
+fail explicitly. The reader exposes stream selection, timestamped samples,
+container duration, flush and seek. An original PE32+ witness renders the
+PCM through guest WASAPI and submits the video through DXGI, with local CPU
+and headless native Metal validation. See [Host media synchronization and
+guest Media Foundation](runtime/media-sync.md) for verification, limits and
+supported public interface methods. Windows, Xbox and commercial-title
+behavior remain unverified.
 
 ## Synthetic tiled textures
 
@@ -3008,7 +3025,7 @@ are outside this interface.
 
 `compile_graphics` decodes two original gfx1030 byte streams and links
 one vertex position export, up to eight independent four-component parameter
-exports PARAM0-7, and one through four contiguous pixel color exports MRT0-3, optionally with one MRTZ depth export whose X component is written to a Depth32Float attachment.
+exports PARAM0-7, and up to four contiguous pixel color exports MRT0-3, optionally with one MRTZ depth export whose X component is written to a Depth32Float attachment. A terminal null export permits a depth-only stage.
 Buffer 0 supplies positions to
 vertex vector registers 0–3 and buffer 1 supplies colors to registers 4–7.
 The pixel stage can consume exactly the exported parameter slots attr0-7
@@ -3035,7 +3052,7 @@ compute path's packed expression builders and dot helper kernels. The graphics
 ABI also supports register and finite literal moves. Non-default selection, clamp or
 negate fields, binary32 arithmetic in the pixel stage and unsupported stage
 instructions or export combinations fail explicitly. The
-Xbox graphics ABI, hardware-specific floating-point modes, image instructions,
+Xbox graphics ABI, hardware-specific floating-point modes, unimplemented image instructions,
 more than eight varyings, MRT4-7, compressed exports, stencil/sample-mask exports,
 other export targets and non-centered/non-perspective interpolation remain
 unsupported.
@@ -3095,7 +3112,7 @@ primitive only: constant-buffer descriptors, guest command ordering and upload
 or readback rings are not yet exposed to guest code.
 
 `NativeCompute::render_translated_indexed_pass` executes one indexed draw
-through the linked shaders into one to four RGBA8 targets. Each target takes a
+through the linked shaders into zero to four RGBA8 or R32Float targets. Each target takes a
 clear value or an exact previous image, a color write mask, and its own RGB
 and alpha blend equations. An optional depth attachment uses `Depth32Float`.
 With stencil enabled the backend requires `Depth32Float_Stencil8` and reads
@@ -3107,8 +3124,7 @@ increment/decrement. Scissor coordinates are half-open and bounded by the
 target; an empty rectangle applies attachment loads and clears with no draw.
 The extended interface requires separate stage constant bindings with exactly
 the compiler's byte extents rounded up to 256-byte boundaries. It supports
-one indexed triangle-list draw per call, and callers may feed the exact
-returned attachment images into the next call.
+one indexed draw per call, with triangle-list, triangle-strip and line-list topologies. Callers may feed the exact returned attachment images into the next call.
 
 `xenora_ref::graphics::render_translated_draw` implements the independent CPU
 reference with the same attachment and scissor contract. Pixel depth exports
@@ -3122,9 +3138,9 @@ Apple M1 Max (class A, `CLAIM-TRANSLATED-ATTACHMENT-METAL`).
 
 The translated indexed draw input now also carries an absolute start instance,
 instance count, optional float4 instance stream and up to four sampled texture
-views. Metal issues `drawIndexedPrimitives` with its instance count and base
+views per stage. Metal issues `drawIndexedPrimitives` with its instance count and base
 instance and binds the compiler's instance stream only when required. Each
-view has one through eight packed RGBA8 or BC1 mips. The native adapter
+view has one through eight packed mips. RGBA8, BC1–5, BC7, R32Float and depth formats have bounded translated paths. The native adapter
 uploads the view-relative chain and binds the point/linear sampler. BC1
 palettes whose compressed native values are deterministically representable
 use the native compressed format; other palettes are decoded to canonical
@@ -3136,6 +3152,22 @@ and diagnostic fault slots. A nonfinite sampling fault rejects the native
 output before the guest's attachment commit. See the
 [translated instancing and sampling ABI](runtime/guest-graphics.md#translated-instancing-mip-sampling-and-indexed-indirect-draws)
 for the guest layout, resource states and atomic indirect batch boundary.
+
+
+The extended compiler links texture dimensionality and comparison-sampler
+requirements independently for vertex and pixel stages. It emits typed
+Metal 2D, array and cube textures, including depth comparison textures.
+Vertex sampling is explicit-level; the synthetic cube direction convention
+and limited implicit comparison-level behavior are documented in the
+[multipass guest ABI](runtime/guest-graphics.md#multipass-translated-graphics).
+A terminal pixel `V_CMPX` lowers to conditional fragment discard, and an
+`EXP NULL` stage enables depth-only fixed-function rendering. The translated
+reference evaluates these operations and the configurable raster state.
+`TranslatedSurfaceCache` retains native color and depth surfaces across
+successive synchronous renders, reusing matching retained textures as
+attachments or stage SRVs. It validates the current committed bytes before
+reuse and bounds the retained surface set. No Xbox hardware or game
+execution is established by this synthetic interface.
 
 These passes are checked on the GPU with Metal validation against expectations
 derived independently from the public semantics; synthetic fixtures only.
@@ -4176,6 +4208,86 @@ The transport remains strictly process-local loopback: there is no host socket, 
 
 Sources: Microsoft Learn documentation for [WSARecv](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsarecv), [WSASend](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsasend), [WSAGetOverlappedResult](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsagetoverlappedresult), [CreateIoCompletionPort](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-createiocompletionport), [GetQueuedCompletionStatus](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getqueuedcompletionstatus), [GetQueuedCompletionStatusEx](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getqueuedcompletionstatusex), [CancelIo](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-cancelio), [CancelIoEx](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-cancelioex), [AcceptEx](https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nf-mswsock-acceptex), [ConnectEx](https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nc-mswsock-lpfn_connectex), [GetAcceptExSockaddrs](https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nf-mswsock-getacceptexsockaddrs), and [Winsock IOCTLs](https://learn.microsoft.com/en-us/windows/win32/winsock/winsock-ioctls).
 
+## Guest WinHTTP asynchronous completions
+
+`WinHttpOpen` accepts `WINHTTP_FLAG_ASYNC` and refuses every other flag.
+Connection, request and WebSocket handles take the asynchronous mode, the status
+callback and its mask from the handle they derive from.
+`WinHttpCheckPlatform` returns `TRUE`. The transport underneath is the existing
+cleartext HTTP/1.1 and WebSocket transport to `127.0.0.1`, `[::1]` and
+`localhost`.
+
+`WinHttpSetStatusCallback` accepts
+`WINHTTP_CALLBACK_FLAG_ALL_NOTIFICATIONS`, or any combination of the handle
+notifications and completion flags. The progress notifications (resolving,
+connecting, sending, receiving, redirect and the others) are never raised.
+
+| Call on an asynchronous handle | Completion status | `lpvStatusInformation` |
+| --- | --- | --- |
+| `WinHttpSendRequest` | `SENDREQUEST_COMPLETE` | the `lpOptional` pointer; the length is `dwOptionalLength` |
+| `WinHttpWriteData` | `WRITE_COMPLETE` | a `DWORD` byte count |
+| `WinHttpReceiveResponse` | `HEADERS_AVAILABLE` | null |
+| `WinHttpQueryDataAvailable` | `DATA_AVAILABLE` | a `DWORD` byte count, zero at the end of the body |
+| `WinHttpReadData` | `READ_COMPLETE` | the caller's buffer; the length is the count read, zero at the end |
+| `WinHttpWebSocketSend` | `WRITE_COMPLETE` | `WINHTTP_WEB_SOCKET_STATUS` |
+| `WinHttpWebSocketReceive` | `READ_COMPLETE` | `WINHTTP_WEB_SOCKET_STATUS` |
+| `WinHttpWebSocketShutdown` | `SHUTDOWN_COMPLETE` | null |
+| `WinHttpWebSocketClose` | `CLOSE_COMPLETE` | null |
+
+An invalid handle, parameter or handle state is refused by the call itself, as
+is a secure request. A transport failure on an asynchronous handle leaves the
+call successful (`TRUE`, or `NO_ERROR` for a WebSocket) and raises
+`REQUEST_ERROR` with a `WINHTTP_ASYNC_RESULT`, or a
+`WINHTTP_WEB_SOCKET_ASYNC_RESULT` on a WebSocket. Microsoft documents the HTTP
+`dwResult` identifiers. The value for a WebSocket operation is not documented:
+Xenora reports `API_READ_DATA` for a receive and `API_WRITE_DATA` for a send,
+shutdown or close, and treats Windows behaviour there as unknown.
+
+Delivery differs from Windows. Xenora starts no worker thread: the transfer runs
+on the calling guest thread, and its completion callback runs on that thread
+before the call returns. A call made from inside a completion callback returns
+first, and its completion is delivered after that callback returns, so a
+callback-driven read loop does not recurse. The callback, mask and context are
+the ones in effect at delivery. A request holds one undelivered operation
+(`ERROR_WINHTTP_INCORRECT_HANDLE_STATE` for another), and a WebSocket one send,
+shutdown or close and one receive (`ERROR_INVALID_OPERATION`).
+
+`WinHttpCloseHandle` invalidates the handle first. Its undelivered completions
+become `REQUEST_ERROR` with `ERROR_WINHTTP_OPERATION_CANCELLED`, or keep the
+failure they already recorded. `HANDLE_CLOSING` follows when the handle has a
+context value, and nothing else is delivered for that handle.
+
+`WinHttpWriteData`, `WinHttpQueryDataAvailable` and `WinHttpReadData` accept a
+null count pointer on an asynchronous handle and refuse it with
+`ERROR_INVALID_PARAMETER` on a synchronous one. Xenora still writes a pointer an
+asynchronous caller passes. An asynchronous WebSocket receive reports its count
+and buffer type only through `READ_COMPLETE`.
+
+Because a transfer holds its guest thread, a call returns only after the
+loopback I/O finishes or times out. A WebSocket receive posted before the guest
+has sent what the peer is waiting for therefore times out, a callback that waits
+for a later completion of its own thread never receives it, and a transfer in
+progress cannot be cancelled. TLS, proxies, external hosts, fragmented
+WebSocket messages and the progress notifications remain unsupported. The
+original PE32+ witness `fixtures/pe/winhttp-async/async.c` runs under the ARM64
+DBT and the x86-64 interpreter against a scripted loopback server. Nothing here
+was compared with Windows or with an Xbox console.
+
+Sources: Microsoft Learn documentation for the
+[status callback](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nc-winhttp-winhttp_status_callback),
+[WinHttpSetStatusCallback](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpsetstatuscallback),
+[WINHTTP_ASYNC_RESULT](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/ns-winhttp-winhttp_async_result),
+[WINHTTP_WEB_SOCKET_ASYNC_RESULT](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/ns-winhttp-winhttp_web_socket_async_result),
+[WinHttpSendRequest](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpsendrequest),
+[WinHttpWriteData](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpwritedata),
+[WinHttpReceiveResponse](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpreceiveresponse),
+[WinHttpQueryDataAvailable](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpquerydataavailable),
+[WinHttpReadData](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpreaddata),
+[WinHttpCloseHandle](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpclosehandle),
+[WinHttpCheckPlatform](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpcheckplatform)
+and
+[WinHttpWebSocketReceive](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpwebsocketreceive).
+
 ## Local crypt32 string conversion, DPAPI and memory certificate store
 
 `crypt32.dll` exposes a bounded local subset. `CryptBinaryToStringA/W` and
@@ -4208,20 +4320,35 @@ memory in place with a session-keyed keystream for exact multiples of the
 like the documented in-place contract they provide confidentiality within the
 session but no integrity protection.
 
-`CertOpenStore` opens bounded in-memory certificate stores for the memory
-provider; the documented system provider names open empty local memory stores
-because Xenora exposes no macOS or Windows system certificate database, and
-unknown external providers fail with `ERROR_NOT_SUPPORTED`.
-`CertAddEncodedCertificateToStore` validates the outer DER SEQUENCE shape and
-creates stable guest `CERT_CONTEXT` blocks whose `pCertInfo` is null because
-no X.509 semantic parsing exists. Enumeration follows the documented
-previous-context-consuming contract, `CertFindCertificateInStore` implements
-`CERT_FIND_ANY` and `CERT_FIND_SHA1_HASH` over the encoded bytes, contexts are
-reference-counted through `CertDuplicateCertificateContext`/
-`CertFreeCertificateContext`, and `CertCloseStore` implements the exact
-`CERT_CLOSE_STORE_CHECK_FLAG`/`CRYPT_E_PENDING_CLOSE`/`CERT_CLOSE_STORE_FORCE_FLAG`
-contract. No chain validation, revocation checking, network access or trust
-decision exists.
+`CertOpenStore` opens bounded in-memory certificate stores. The supported
+named system stores `ROOT` and `Disallowed` hold explicitly populated
+session-local trust and distrust certificates. No host certificate database
+is consulted. Unknown named stores and external providers fail with
+`ERROR_NOT_SUPPORTED`. Memory-store entries retain the legacy outer DER
+sequence admission contract. Supported X.509 certificates additionally expose
+decoded Win64 `CERT_INFO` structures, whose contents and pointers live for the
+lifetime of their reference-counted certificate context. Enumeration consumes
+the previous context. The find modes include any, SHA-1 hash, subject
+common-name substring and exact DER issuer name. Store closure retains the
+existing check and force-close contracts.
+
+`CertGetCertificateChain`, `CertFreeCertificateChain` and
+`CertVerifyCertificateChainPolicy` expose bounded explicit-anchor chain
+validation and BASE, SSL and Authenticode policies through guest structures.
+`CertGetNameStringA/W` supports common-name and DNS-name lookup.
+`CryptVerifyMessageSignature` and `CryptVerifyDetachedMessageSignature`
+verify the admitted SHA-256 SignedData profile and code-signing chain.
+`WinVerifyTrust` accepts the generic verification V2 action for synthetic VFS
+files and signed memory blobs, including PE32+ Authenticode verification.
+
+The registered Schannel SSPI subset uses a local pure-Rust TLS 1.2 client and
+server, ECDHE P-256, ECDSA or RSA server authentication and AES-128-GCM
+application records. It supports explicit credentials, handshake tokens,
+stream sizes, remote certificate inspection, encrypted stream buffers and
+shutdown tokens. The caller transfers the tokens. There is no host socket,
+automatic root import or network revocation service. See
+[local TLS, certificate and SSPI profiles](runtime/tls-x509-sspi.md) for
+the supported ABI, certificate policy, evidence and limits.
 
 ## CNG AES block modes and PBKDF2
 
@@ -4313,7 +4440,7 @@ Sources: [BCryptEncrypt](https://learn.microsoft.com/en-us/windows/win32/api/bcr
 
 ## XNetworking connectivity, statistics, configuration and preferred-port queries
 
-`xgameruntime.dll!XNetworkingGetConnectivityHint` writes the documented 16-byte `XNetworkingConnectivityHint`: three little-endian 32-bit fields followed by four one-byte boolean fields. Xenora reports `networkInitialized` as true because its bounded networking facility exists, `connectivityLevel` as `None` (1), `connectivityCost` as `Unknown` (0), and `ianaInterfaceType` as IANA `softwareLoopback` (24). The data-limit and roaming booleans are false. This is the honest state of the current machine: it has process-local loopback sockets but no external network route, DNS, proxy, TLS or Internet connectivity truth. The query must not be read as evidence that a title endpoint is reachable.
+`xgameruntime.dll!XNetworkingGetConnectivityHint` writes the documented 16-byte `XNetworkingConnectivityHint`: three little-endian 32-bit fields followed by four one-byte boolean fields. Xenora reports `networkInitialized` as true because its bounded networking facility exists, `connectivityLevel` as `None` (1), `connectivityCost` as `Unknown` (0), and `ianaInterfaceType` as IANA `softwareLoopback` (24). The data-limit and roaming booleans are false. This is the honest state of the current machine: it has process-local loopback sockets but no external network route, DNS, proxy or Internet connectivity truth. The local TLS engine does not establish external connectivity. The query must not be read as evidence that a title endpoint is reachable.
 
 `xgameruntime.dll!XNetworkingQueryStatistics` accepts the three documented TCP queued-receive-buffer statistic type values 0, 1 and 2. Each writes exactly the documented 40-byte `XNetworkingTcpQueuedReceivedBufferUsageStatistics` structure: current, peak, total, configured-maximum-drop and any-failure-drop byte counters. Xenora has no kernel-mode TCP queued-receive-buffer allocator, so all five counters are honestly zero. These counters do not describe the process-local loopback stream FIFOs in Xenora's Winsock model and do not imply external network capability. Bytes beyond the exact 40-byte substructure are preserved, as the public union contract requires.
 
@@ -4584,6 +4711,20 @@ or a performance claim.
 - Scope: accelerates compute pipeline builds on `NativeCompute` (`create_binary_archive`, `open_binary_archive`, `attach_binary_archive`, `save_binary_archive`, `detach_binary_archive`, `binary_archive_stats`). Render pipelines, dynamic libraries, and unkeyed cross-validation archive sharing are outside this interface.
 
 
+### Guest Windows Imaging Component (WIC)
+
+The `xenora-imaging` crate returns bounded, tightly packed straight-alpha
+RGBA8 images from PNG, baseline JPEG, BMP/DIB and top-level 2D DDS. PNG
+reuses the exact-output zlib decoder in `xenora-streaming` backed by macOS
+system zlib, and DDS reuses the `xenora-texture` BC decoders. The loader
+registers `windowscodecs.dll` factories for both public WIC class identifiers,
+read-only guest-memory and synthetic-drive streams, single-frame source
+objects, pixel converters, scalers and bitmap locks. Source resolution is a
+fixed synthetic 96 DPI. Pixel-copy strides, rectangles, guest memory and
+reference lifetimes are checked. Fant is implemented as a bilinear alias.
+See the [guest WIC interface contract](runtime/wincodec.md) for supported
+formats, COM methods, arithmetic and explicit unsupported cases.
+
 ### Explicit guest DXGI presentation
 
 The loader's [`dwrite.dll` and `d2d1.dll` subsets](runtime/d2d-dwrite.md)
@@ -4692,3 +4833,83 @@ when it collects it. The Metal backend orders its submissions on a
 `MetalTimeline` and keeps a detached `MetalTimelineTicket` per submission. The guest ABI is described in
 [Guest frame pipeline](runtime/guest-frame.md). The programs are authored for
 Xenora; this interface makes no console compatibility claim.
+
+## Shell path services (`shlwapi.dll`, `kernelbase.dll` and `shell32.dll`)
+
+The synthetic guest runtime implements the documented Win32 path and command
+line surface over the synthetic `C:` drive, with no host filesystem access
+(`#2930`). The contract is the public Microsoft Learn behaviour for each
+function; nothing below is compared with Windows or Xbox.
+
+`shlwapi.dll` exports 49 ANSI and wide entries. `PathCombine`, `PathAppend` and
+`PathCanonicalize` share one textual core with `MAX_PATH` (260) limits, drive,
+UNC, rooted and extended-length prefixes, `.` and `..` element removal and the
+documented single-separator joins. `PathAddBackslash`, `PathRemoveBackslash`,
+`PathRemoveFileSpec`, `PathStripPath`, `PathRemoveExtension`,
+`PathFindFileName`, `PathFindExtension` and `PathRenameExtension` edit or answer
+addresses inside the caller's `MAX_PATH` buffer, and whole-volume roots are
+left alone. `PathIsRelative` and `PathIsRoot` answer the documented booleans.
+`PathFileExists` and `PathIsDirectory` consult the guest virtual filesystem and
+set `ERROR_FILE_NOT_FOUND`, `ERROR_PATH_NOT_FOUND` or `ERROR_INVALID_NAME` for
+the documented failures; a file answers `PathIsDirectory` as false without
+changing the last error. The `StrCmpIC`, `StrCmpNIC`, `StrStr`, `StrStrI`,
+`StrChr`, `StrChrI`, `StrPBrk`, `StrToInt`, `StrToIntEx` and `StrToInt64Ex`
+helpers follow the ASCII folding and `STIF_SUPPORT_HEX` (`0x`/`0X`) rules, with
+out-of-range digits wrapping in the documented 32-bit form. Case folding is
+ASCII-only, `PathIsDirectoryEmpty` is intentionally absent, and paths longer
+than `MAX_PATH` are refused instead of being silently truncated.
+
+`kernel32.dll` exports 15 `PathCch` entries also reachable through
+`kernelbase.dll` and `api-ms-win-core-path-l1-1-0.dll`. The combining,
+appending and canonicalizing forms return `S_OK` or `S_FALSE` and refuse a
+result longer than `PATHCCH_MAX_CCH`; without `PATHCCH_ALLOW_LONG_PATHS` they
+apply the documented `MAX_PATH` limit and answer
+`PATHCCH_E_FILENAME_TOO_LONG`, while an out-of-range capacity or a null
+argument answers `E_INVALIDARG` or `E_POINTER`. `PathCchSkipRoot` and
+`PathCchIsRoot` report the root rules, including the two-element UNC root.
+`PATHCCH_DO_NOT_NORMALIZE_SEGMENTS`, `PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH`
+and `PATHCCH_ENSURE_TRAILING_SLASH` are honoured; every other flag is accepted
+and ignored.
+
+`shell32.dll` exports six entries. `SHGetKnownFolderPath` and
+`SHGetFolderPathA/W` answer nine public known folders (`FOLDERID_Profile`,
+`FOLDERID_LocalAppData`, `FOLDERID_RoamingAppData`, `FOLDERID_Documents`,
+`FOLDERID_SavedGames`, `FOLDERID_Desktop`, `FOLDERID_ProgramData`,
+`FOLDERID_Windows` and `FOLDERID_System`) whose `KNOWNFOLDERID` values and
+`CSIDL` numbers come from the public headers. `KF_FLAG_CREATE` and
+`CSIDL_FLAG_CREATE` create the directory inside the synthetic profile with no
+host directory; an unknown identifier, a reserved token other than `0`/`-1`
+and a null output answer the documented `E_INVALIDARG` or `E_POINTER`, and the
+path is allocated with `CoTaskMemAlloc` so the guest frees it with
+`CoTaskMemFree`. `SHCreateDirectoryExA/W` builds a bounded recursive tree and
+answers `ERROR_SUCCESS`, `ERROR_ALREADY_EXISTS`, `ERROR_FILE_EXISTS` or
+`ERROR_BAD_PATHNAME`. `CommandLineToArgvW` applies the documented `2n`/`2n+1`
+backslash rules and `argv[0]` rule, returns one `LocalAlloc` block of `n`
+pointer slots followed by the UTF-16 strings, answers
+`ERROR_INVALID_PARAMETER` for a null line or count, and falls back to the CRT
+command line for an empty line.
+
+An original freestanding PE32+ x86-64 witness and a registry-level test suite
+cover the surface. The witness passed locally on the ARM64 dynamic binary
+translator and the x86-64 interpreter; it creates and queries the synthetic profile
+folders, parses command lines, exercises every `PathCch` result class and
+checks the negative unknown-folder, null-output and over-long-name cases.
+These are synthetic-drive results, not Windows or Xbox compatibility, and
+independent acceptance remains pending.
+
+
+## Local DXBC shader bytecode and D3DCompiler
+
+The original `xenora-dxbc` crate parses checksummed DirectX Bytecode (DXBC)
+containers, reflection records, signatures and SM4/SM5 instructions. It
+interprets and translates a bounded Shader Model 5.0 compute and raster
+profile to native Metal Shading Language. Existing native Metal trusted-source
+compute and raster primitives provide integration-test readback.
+
+The public `d3dcompiler_47.dll` subset creates guest-owned ID3DBlob objects,
+reflects admitted shaders through ID3D11ShaderReflection and
+ID3D12ShaderReflection, emits deterministic disassembly, selects public blob
+parts and rebuilds stripped shader containers with fresh checksums. HLSL
+source compilation returns E_NOTIMPL with an optional diagnostic blob. See
+[DXBC shader bytecode and D3DCompiler](runtime/dxbc-sm5.md) for the
+supported binding layouts, execution limits, evidence and remaining research.

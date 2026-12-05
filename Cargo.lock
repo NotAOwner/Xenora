@@ -570,11 +570,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "xenora-block-codec"
+version = "0.1.0"
+
+[[package]]
 name = "xenora-decoder"
 version = "0.1.0"
 dependencies = [
  "xenora-isa",
  "xenora-ref",
+]
+
+[[package]]
+name = "xenora-dxbc"
+version = "0.1.0"
+dependencies = [
+ "md-5",
+ "xenora-metal",
+ "xenora-texture",
 ]
 
 [[package]]
@@ -598,6 +611,14 @@ dependencies = [
 [[package]]
 name = "xenora-gameinput"
 version = "0.1.0"
+
+[[package]]
+name = "xenora-imaging"
+version = "0.1.0"
+dependencies = [
+ "xenora-streaming",
+ "xenora-texture",
+]
 
 [[package]]
 name = "xenora-import-gen"
@@ -626,9 +647,12 @@ dependencies = [
  "sha1",
  "sha2",
  "xenora-audio",
+ "xenora-dxbc",
  "xenora-frame",
  "xenora-gameinput",
+ "xenora-imaging",
  "xenora-import-gen",
+ "xenora-media",
  "xenora-metal",
  "xenora-package-vfs",
  "xenora-profile",
@@ -638,6 +662,7 @@ dependencies = [
  "xenora-shader",
  "xenora-streaming",
  "xenora-texture",
+ "xenora-tls",
  "xenora-xaudio2",
 ]
 
@@ -647,6 +672,7 @@ version = "0.1.0"
 dependencies = [
  "objc2",
  "objc2-av-foundation",
+ "objc2-core-audio-types",
  "objc2-core-foundation",
  "objc2-core-media",
  "objc2-core-video",
@@ -681,6 +707,9 @@ version = "0.1.0"
 [[package]]
 name = "xenora-ref"
 version = "0.1.0"
+dependencies = [
+ "xenora-block-codec",
+]
 
 [[package]]
 name = "xenora-render2d"
@@ -720,6 +749,18 @@ dependencies = [
 [[package]]
 name = "xenora-texture"
 version = "0.1.0"
+dependencies = [
+ "xenora-block-codec",
+]
+
+[[package]]
+name = "xenora-tls"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "hmac",
+ "sha2",
+]
 
 [[package]]
 name = "xenora-xaudio2"

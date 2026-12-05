@@ -49,6 +49,7 @@ mod cxx_abi;
 pub mod d2d1;
 mod d3d12_xs_fixture;
 mod d3d_root_blob;
+mod d3dcompiler;
 mod datetime;
 mod dbghelp;
 mod delayload;
@@ -76,6 +77,7 @@ pub(crate) mod jobs;
 mod locale;
 mod media_foundation;
 mod mf_attributes;
+mod mfreadwrite;
 pub(crate) mod modules;
 mod msvc_basic_ios;
 mod msvc_condition;
@@ -107,22 +109,27 @@ mod platform_fixture;
 mod pointer;
 mod process;
 mod registry;
+mod secur32;
 mod session_namespace;
 pub(crate) mod session_schedule;
+mod shell_paths;
 mod startup_info;
 mod static_cxx;
 mod synch;
 pub mod sysinfo;
 mod task_fixture;
 mod texture_layout_fixture;
-mod threadpool;
+pub(crate) mod threadpool;
 pub(crate) mod threads;
 mod user32;
 pub mod wasapi;
+mod wincodec;
 mod winhttp;
+mod winmm;
 mod winrt;
 mod winrt_activation;
 mod winsock;
+mod wintrust;
 mod xapu_queue;
 mod xasync;
 pub mod xaudio2;
@@ -145,6 +152,7 @@ pub use files::overlay_mount::{
     PackageDriveError,
 };
 pub use startup_info::{ProcessStartupInfo, StartupInfoError};
+pub use winmm::JoystickState;
 pub use xinput::{XInputBatteryChargeState, XInputBatteryState, XInputControllerState};
 
 use crate::cpu::ExitReason;
@@ -651,6 +659,10 @@ pub struct ServicesState {
     /// The COM apartment of each guest thread and the task allocator.
     com: Mutex<com::Com>,
     com_fixture: Mutex<com_fixture::Fixture>,
+    /// Process-local Media Foundation startup accounting and COM identities.
+    mf_startup_count: Mutex<u32>,
+    mf_readwrite: mfreadwrite::Shared,
+    d3dcompiler: d3dcompiler::Shared,
     pub(crate) com_ext: Mutex<com_ext::ComExt>,
     dbghelp: Mutex<dbghelp::DebugHelpState>,
     pub(crate) oleauto: Mutex<oleauto::OleAuto>,
@@ -662,6 +674,7 @@ pub struct ServicesState {
     pub(crate) d2d1: Mutex<d2d1::D2D1>,
     pub(crate) dwrite: Mutex<dwrite::DWrite>,
     pub(crate) dxgi: Mutex<dxgi::DxgiState>,
+    pub(crate) wic: Mutex<wincodec::WicState>,
     user32_windows: Arc<Mutex<user32::WindowState>>,
     pub(crate) winrt: Mutex<winrt::WinRt>,
     startup: Mutex<startup_info::StartupState>,
@@ -707,6 +720,8 @@ pub struct ServicesState {
     pub(crate) narrow_environment_heap: Mutex<Option<u64>>,
     pub(crate) crypto_providers: Mutex<advapi::CryptoProviders>,
     pub(crate) crypt32: Mutex<crypt32::Crypt32State>,
+    pub(crate) secur32: Mutex<secur32::SspiState>,
+    pub(crate) wintrust: Mutex<wintrust::WinTrustState>,
     /// The legacy CRT's `rand` seeds per thread, independent of the UCRT's —
     /// the two libraries are separate CRT instances on Windows.
     pub(crate) crt_rand_legacy: crt_legacy::RandState,
@@ -792,6 +807,7 @@ pub struct ServicesState {
     shares_object_table: bool,
     crt_startup: Mutex<crt_startup::CrtStartup>,
     winhttp: Mutex<winhttp::WinHttpHandles>,
+    winmm: Mutex<winmm::WinmmState>,
     xinput: Mutex<xinput::Slots>,
     pub(crate) xusers: Mutex<xuser::XUsers>,
     pub(crate) xgamesaves: Mutex<xgamesave::XGameSaves>,
@@ -977,6 +993,8 @@ impl ServicesState {
             narrow_environment_heap: Mutex::new(None),
             crypto_providers: Mutex::new(advapi::CryptoProviders::default()),
             crypt32: Mutex::new(crypt32::Crypt32State::default()),
+            secur32: Mutex::default(),
+            wintrust: Mutex::default(),
             cng: Mutex::default(),
             crt_rand_legacy: crt_legacy::RandState::default(),
             crt_rand_ucrt: crt_legacy::RandState::default(),
@@ -1007,6 +1025,9 @@ impl ServicesState {
             console: Mutex::default(),
             com: Mutex::default(),
             com_fixture: Mutex::default(),
+            mf_startup_count: Mutex::default(),
+            mf_readwrite: Arc::default(),
+            d3dcompiler: Arc::default(),
             dbghelp: Mutex::default(),
             com_ext: Mutex::default(),
             oleauto: Mutex::default(),
@@ -1016,6 +1037,7 @@ impl ServicesState {
             d2d1: Mutex::default(),
             dwrite: Mutex::default(),
             dxgi: Mutex::default(),
+            wic: Mutex::default(),
             user32_windows: Arc::default(),
             winrt: Mutex::default(),
             threads: Mutex::default(),
@@ -1035,6 +1057,7 @@ impl ServicesState {
             shares_object_table: false,
             crt_startup: Mutex::default(),
             winhttp: Mutex::default(),
+            winmm: Mutex::default(),
             xinput: Mutex::default(),
             xusers: Mutex::default(),
             xgamesaves: Mutex::default(),
@@ -1794,6 +1817,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     gameinput_v0::register(registry, &state);
     d3d12_xs_fixture::register(registry, &state);
     d3d_root_blob::register(registry);
+    d3dcompiler::register(registry, &state);
     xg_linear_computer::register(registry);
     bvh_fixture_bridge::register(registry);
     if registry
@@ -1989,6 +2013,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     dxgi::register(registry, &state);
     dwrite::register(registry, &state);
     d2d1::register(registry, &state);
+    wincodec::register(registry, &state);
     xinput::register(registry, &state);
     iocp::register(registry, &state);
     // The legacy CRT's printf family, which the variadic calling convention
@@ -2323,7 +2348,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     winsock::register(registry, &state);
     winhttp::register(registry, &state);
     http_request::register(registry, &state);
-    media_foundation::register(registry, &state);
+    mfreadwrite::register(registry, &state);
     mf_attributes::register(registry, &state);
     gdk_queue::register(registry, &state);
     xasync::register(registry, &state);
@@ -2339,8 +2364,36 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
 /// Implementations behind the generated adapters. A failure the guest can
 /// observe sets its last error; `Err` stops the guest.
 pub(crate) mod handlers {
+    pub(crate) use super::crypt32::{
+        cert_free_certificate_chain, cert_get_certificate_chain, cert_get_name_string_a,
+        cert_get_name_string_w, cert_verify_certificate_chain_policy,
+        crypt_verify_detached_message_signature, crypt_verify_message_signature,
+        xenora_attach_tls_private_key,
+    };
+    pub(crate) use super::d3dcompiler::{
+        d3d_compile, d3d_compile2, d3d_create_blob, d3d_disassemble, d3d_get_blob_part,
+        d3d_reflect, d3d_strip_shader,
+    };
+    pub(crate) use super::media_foundation::{mf_get_system_time, mf_shutdown, mf_startup};
+    pub(crate) use super::mfreadwrite::{
+        mf_create_aligned_memory_buffer, mf_create_file, mf_create_memory_buffer, mf_create_sample,
+        mf_create_source_reader_from_byte_stream, mf_create_source_reader_from_url,
+    };
+    pub(crate) use super::secur32::{
+        accept_security_context, acquire_credentials_handle_a, acquire_credentials_handle_w,
+        apply_control_token, decrypt_message, delete_security_context, encrypt_message,
+        free_context_buffer, free_credentials_handle, initialize_security_context_a,
+        initialize_security_context_w, query_context_attributes_a, query_context_attributes_w,
+    };
+    pub(crate) use super::wintrust::win_verify_trust;
 
     pub(crate) use super::delayload::{resolve_delay_loaded_api, resolve_delay_loads_from_dll};
+
+    pub(crate) use super::winmm::{
+        aux_get_num_devs, joy_get_pos_ex, midi_in_get_num_devs, midi_out_get_num_devs,
+        time_begin_period, time_end_period, time_get_dev_caps, time_get_system_time, time_get_time,
+        time_kill_event, time_set_event, wave_in_get_num_devs, wave_out_get_num_devs,
+    };
 
     pub(crate) use super::modules::{
         get_module_file_name_a, get_module_file_name_w, get_module_handle_a,
@@ -2703,13 +2756,15 @@ pub(crate) mod handlers {
         context: &mut ServiceContext<'_>,
         callback: u64,
         context_argument: u64,
-        _environment: u64,
+        environment: u64,
     ) -> Outcome<u64> {
         super::threadpool::std_create_threadpool_work(
             context.state,
+            context.memory,
             context.teb,
             callback,
             context_argument,
+            environment,
         )
     }
 
@@ -2744,6 +2799,349 @@ pub(crate) mod handlers {
         cancel: bool,
     ) -> Result<crate::imports::CallbackStart, ExitReason> {
         super::threadpool::std_wait_for_threadpool_work_callbacks(state, work, cancel)
+    }
+
+    // Win32 threadpool services. The generated adapters remain thin: object
+    // membership, instances, deadlines and callback scheduling all live in
+    // services::threadpool.
+    pub(crate) fn create_threadpool(
+        context: &mut ServiceContext<'_>,
+        reserved: u64,
+    ) -> Outcome<u64> {
+        super::threadpool::create_pool_service(context.state, context.teb, reserved)
+    }
+
+    pub(crate) fn close_threadpool(context: &mut ServiceContext<'_>, pool: u64) -> Outcome<()> {
+        super::threadpool::close_pool_service(context.state, pool);
+        Ok(())
+    }
+
+    pub(crate) fn set_threadpool_thread_maximum(
+        context: &mut ServiceContext<'_>,
+        pool: u64,
+        maximum: u32,
+    ) -> Outcome<()> {
+        super::threadpool::set_pool_maximum_service(context.state, context.teb, pool, maximum)
+    }
+
+    pub(crate) fn set_threadpool_thread_minimum(
+        context: &mut ServiceContext<'_>,
+        pool: u64,
+        minimum: u32,
+    ) -> Outcome<bool> {
+        super::threadpool::set_pool_minimum_service(context.state, context.teb, pool, minimum)
+    }
+
+    pub(crate) fn create_threadpool_cleanup_group(
+        context: &mut ServiceContext<'_>,
+    ) -> Outcome<u64> {
+        super::threadpool::create_cleanup_group_service(context.state, context.teb)
+    }
+
+    pub(crate) fn close_threadpool_cleanup_group(
+        context: &mut ServiceContext<'_>,
+        group: u64,
+    ) -> Outcome<()> {
+        super::threadpool::close_cleanup_group_service(context.state, group);
+        Ok(())
+    }
+
+    pub(crate) fn close_threadpool_cleanup_group_members(
+        state: &Arc<ServicesState>,
+        _memory: &mut GuestMemory,
+        teb: u64,
+        _scratch: u64,
+        group: u64,
+        cancel: bool,
+        cleanup_context: u64,
+    ) -> Result<crate::imports::CallbackStart, ExitReason> {
+        super::threadpool::start_close_cleanup_group_members_typed(
+            state,
+            group,
+            cancel,
+            cleanup_context,
+            teb,
+        )
+    }
+
+    pub(crate) fn try_submit_threadpool_callback(
+        context: &mut ServiceContext<'_>,
+        callback: u64,
+        callback_context: u64,
+        environment: u64,
+    ) -> Outcome<bool> {
+        super::threadpool::try_submit_callback_service(
+            context.state,
+            context.memory,
+            context.teb,
+            callback,
+            callback_context,
+            environment,
+        )
+    }
+
+    pub(crate) fn create_threadpool_work(
+        context: &mut ServiceContext<'_>,
+        callback: u64,
+        callback_context: u64,
+        environment: u64,
+    ) -> Outcome<u64> {
+        super::threadpool::create_work_service(
+            context.state,
+            context.memory,
+            context.teb,
+            callback,
+            callback_context,
+            environment,
+        )
+    }
+
+    pub(crate) fn submit_threadpool_work(
+        context: &mut ServiceContext<'_>,
+        work: u64,
+    ) -> Outcome<()> {
+        super::threadpool::submit_work_service(context.state, context.teb, work)
+    }
+
+    pub(crate) fn wait_for_threadpool_work_callbacks(
+        state: &Arc<ServicesState>,
+        _memory: &mut GuestMemory,
+        _teb: u64,
+        _scratch: u64,
+        work: u64,
+        cancel: bool,
+    ) -> Result<crate::imports::CallbackStart, ExitReason> {
+        super::threadpool::start_work_wait_typed(state, work, cancel)
+    }
+
+    pub(crate) fn close_threadpool_work(
+        context: &mut ServiceContext<'_>,
+        work: u64,
+    ) -> Outcome<()> {
+        super::threadpool::close_work_service(context.state, context.teb, work)
+    }
+
+    pub(crate) fn create_threadpool_timer(
+        context: &mut ServiceContext<'_>,
+        callback: u64,
+        callback_context: u64,
+        environment: u64,
+    ) -> Outcome<u64> {
+        super::threadpool::create_timer_service(
+            context.state,
+            context.memory,
+            context.teb,
+            callback,
+            callback_context,
+            environment,
+        )
+    }
+
+    pub(crate) fn set_threadpool_timer(
+        context: &mut ServiceContext<'_>,
+        timer: u64,
+        due_filetime: u64,
+        period_ms: u32,
+        _window_ms: u32,
+    ) -> Outcome<()> {
+        super::threadpool::set_timer_service(
+            context.state,
+            context.memory,
+            context.teb,
+            timer,
+            due_filetime,
+            period_ms,
+        )
+    }
+
+    pub(crate) fn set_threadpool_timer_ex(
+        context: &mut ServiceContext<'_>,
+        timer: u64,
+        due_filetime: u64,
+        period_ms: u32,
+        _window_ms: u32,
+    ) -> Outcome<bool> {
+        super::threadpool::set_timer_ex_service(
+            context.state,
+            context.memory,
+            context.teb,
+            timer,
+            due_filetime,
+            period_ms,
+        )
+    }
+
+    pub(crate) fn is_threadpool_timer_set(
+        context: &mut ServiceContext<'_>,
+        timer: u64,
+    ) -> Outcome<bool> {
+        super::threadpool::is_timer_set_service(context.state, context.teb, timer)
+    }
+
+    pub(crate) fn wait_for_threadpool_timer_callbacks(
+        state: &Arc<ServicesState>,
+        _memory: &mut GuestMemory,
+        teb: u64,
+        _scratch: u64,
+        timer: u64,
+        cancel: bool,
+    ) -> Result<crate::imports::CallbackStart, ExitReason> {
+        super::threadpool::start_timer_wait_typed(state, timer, cancel, teb)
+    }
+
+    pub(crate) fn close_threadpool_timer(
+        context: &mut ServiceContext<'_>,
+        timer: u64,
+    ) -> Outcome<()> {
+        super::threadpool::close_timer_service(context.state, context.teb, timer)
+    }
+
+    pub(crate) fn create_threadpool_wait(
+        context: &mut ServiceContext<'_>,
+        callback: u64,
+        callback_context: u64,
+        environment: u64,
+    ) -> Outcome<u64> {
+        super::threadpool::create_wait_service(
+            context.state,
+            context.memory,
+            context.teb,
+            callback,
+            callback_context,
+            environment,
+        )
+    }
+
+    pub(crate) fn set_threadpool_wait(
+        context: &mut ServiceContext<'_>,
+        wait: u64,
+        handle: u64,
+        timeout_filetime: u64,
+    ) -> Outcome<()> {
+        super::threadpool::set_wait_service(
+            context.state,
+            context.memory,
+            context.teb,
+            wait,
+            handle,
+            timeout_filetime,
+        )
+    }
+
+    pub(crate) fn set_threadpool_wait_ex(
+        context: &mut ServiceContext<'_>,
+        wait: u64,
+        handle: u64,
+        timeout_filetime: u64,
+        reserved: u64,
+    ) -> Outcome<bool> {
+        super::threadpool::set_wait_ex_service(
+            context.state,
+            context.memory,
+            context.teb,
+            wait,
+            handle,
+            timeout_filetime,
+            reserved,
+        )
+    }
+
+    pub(crate) fn wait_for_threadpool_wait_callbacks(
+        state: &Arc<ServicesState>,
+        _memory: &mut GuestMemory,
+        teb: u64,
+        _scratch: u64,
+        wait: u64,
+        cancel: bool,
+    ) -> Result<crate::imports::CallbackStart, ExitReason> {
+        super::threadpool::start_wait_wait_typed(state, wait, cancel, teb)
+    }
+
+    pub(crate) fn close_threadpool_wait(
+        context: &mut ServiceContext<'_>,
+        wait: u64,
+    ) -> Outcome<()> {
+        super::threadpool::close_wait_service(context.state, context.teb, wait)
+    }
+
+    pub(crate) fn set_event_when_callback_returns(
+        context: &mut ServiceContext<'_>,
+        instance: u64,
+        event: u64,
+    ) -> Outcome<()> {
+        super::threadpool::add_instance_finalizer_service(
+            context.state,
+            context.teb,
+            instance,
+            super::threadpool::Finalizer::Event(event),
+        )
+    }
+
+    pub(crate) fn release_mutex_when_callback_returns(
+        context: &mut ServiceContext<'_>,
+        instance: u64,
+        mutex: u64,
+    ) -> Outcome<()> {
+        super::threadpool::add_instance_finalizer_service(
+            context.state,
+            context.teb,
+            instance,
+            super::threadpool::Finalizer::Mutex(mutex),
+        )
+    }
+
+    pub(crate) fn release_semaphore_when_callback_returns(
+        context: &mut ServiceContext<'_>,
+        instance: u64,
+        semaphore: u64,
+        count: u32,
+    ) -> Outcome<()> {
+        super::threadpool::add_instance_finalizer_service(
+            context.state,
+            context.teb,
+            instance,
+            super::threadpool::Finalizer::Semaphore(semaphore, count),
+        )
+    }
+
+    pub(crate) fn leave_critical_section_when_callback_returns(
+        context: &mut ServiceContext<'_>,
+        instance: u64,
+        critical_section: u64,
+    ) -> Outcome<()> {
+        super::threadpool::add_instance_finalizer_service(
+            context.state,
+            context.teb,
+            instance,
+            super::threadpool::Finalizer::CriticalSection(critical_section),
+        )
+    }
+
+    pub(crate) fn free_library_when_callback_returns(
+        context: &mut ServiceContext<'_>,
+        instance: u64,
+        module: u64,
+    ) -> Outcome<()> {
+        super::threadpool::add_instance_finalizer_service(
+            context.state,
+            context.teb,
+            instance,
+            super::threadpool::Finalizer::Library(module),
+        )
+    }
+
+    pub(crate) fn callback_may_run_long(
+        context: &mut ServiceContext<'_>,
+        instance: u64,
+    ) -> Outcome<bool> {
+        super::threadpool::callback_may_run_long_service(context.state, context.teb, instance)
+    }
+
+    pub(crate) fn disassociate_current_thread_from_callback(
+        context: &mut ServiceContext<'_>,
+        instance: u64,
+    ) -> Outcome<()> {
+        super::threadpool::disassociate_current_thread_service(context.state, context.teb, instance)
     }
 
     pub(crate) use super::static_cxx::{
@@ -3162,6 +3560,8 @@ pub(crate) mod handlers {
     };
     pub(crate) use super::d2d1::d2d1_create_factory_typed;
     pub(crate) use super::dwrite::dwrite_create_factory_typed;
+
+    pub(crate) use super::wincodec::{wic_convert_bitmap_source, wic_create_imaging_factory};
 
     // Event tracing and UUID services.
     pub(crate) use super::eventing::{
@@ -3835,7 +4235,13 @@ pub(crate) mod handlers {
         store: u64,
         flags: u32,
     ) -> Outcome<bool> {
-        super::crypt32::cert_close_store_typed(context.state, context.teb, store, flags as u64)
+        super::crypt32::cert_close_store_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            store,
+            flags as u64,
+        )
     }
 
     /// CertAddEncodedCertificateToStore validates and stores a DER certificate.
@@ -13119,6 +13525,520 @@ pub(crate) mod handlers {
             unique,
             output,
         )
+    }
+
+    /// `PathCombineA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_combine_a(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+    ) -> Outcome<u64> {
+        super::shell_paths::shlwapi::path_combine::<u8>(context, a0, a1, a2)
+    }
+
+    /// `PathCombineW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_combine_w(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+    ) -> Outcome<u64> {
+        super::shell_paths::shlwapi::path_combine::<u16>(context, a0, a1, a2)
+    }
+
+    /// `PathAppendA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_append_a(context: &mut ServiceContext<'_>, a0: u64, a1: u64) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_append::<u8>(context, a0, a1)
+    }
+
+    /// `PathAppendW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_append_w(context: &mut ServiceContext<'_>, a0: u64, a1: u64) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_append::<u16>(context, a0, a1)
+    }
+
+    /// `PathCanonicalizeA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_canonicalize_a(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+    ) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_canonicalize::<u8>(context, a0, a1)
+    }
+
+    /// `PathCanonicalizeW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_canonicalize_w(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+    ) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_canonicalize::<u16>(context, a0, a1)
+    }
+
+    /// `PathAddBackslashA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_add_backslash_a(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::path_add_backslash::<u8>(context, a0)
+    }
+
+    /// `PathAddBackslashW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_add_backslash_w(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::path_add_backslash::<u16>(context, a0)
+    }
+
+    /// `PathRemoveBackslashA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_remove_backslash_a(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::path_remove_backslash::<u8>(context, a0)
+    }
+
+    /// `PathRemoveBackslashW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_remove_backslash_w(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::path_remove_backslash::<u16>(context, a0)
+    }
+
+    /// `PathRemoveFileSpecA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_remove_file_spec_a(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_remove_file_spec::<u8>(context, a0)
+    }
+
+    /// `PathRemoveFileSpecW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_remove_file_spec_w(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_remove_file_spec::<u16>(context, a0)
+    }
+
+    /// `PathStripPathA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_strip_path_a(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<()> {
+        super::shell_paths::shlwapi::path_strip_path::<u8>(context, a0)
+    }
+
+    /// `PathStripPathW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_strip_path_w(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<()> {
+        super::shell_paths::shlwapi::path_strip_path::<u16>(context, a0)
+    }
+
+    /// `PathRemoveExtensionA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_remove_extension_a(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<()> {
+        super::shell_paths::shlwapi::path_remove_extension::<u8>(context, a0)
+    }
+
+    /// `PathRemoveExtensionW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_remove_extension_w(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<()> {
+        super::shell_paths::shlwapi::path_remove_extension::<u16>(context, a0)
+    }
+
+    /// `PathFindFileNameA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_find_file_name_a(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::path_find_file_name::<u8>(context, a0)
+    }
+
+    /// `PathFindFileNameW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_find_file_name_w(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::path_find_file_name::<u16>(context, a0)
+    }
+
+    /// `PathFindExtensionA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_find_extension_a(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::path_find_extension::<u8>(context, a0)
+    }
+
+    /// `PathFindExtensionW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_find_extension_w(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::path_find_extension::<u16>(context, a0)
+    }
+
+    /// `PathRenameExtensionA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_rename_extension_a(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+    ) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_rename_extension::<u8>(context, a0, a1)
+    }
+
+    /// `PathRenameExtensionW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_rename_extension_w(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+    ) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_rename_extension::<u16>(context, a0, a1)
+    }
+
+    /// `PathIsRelativeA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_is_relative_a(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_is_relative::<u8>(context, a0)
+    }
+
+    /// `PathIsRelativeW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_is_relative_w(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_is_relative::<u16>(context, a0)
+    }
+
+    /// `PathIsRootA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_is_root_a(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_is_root::<u8>(context, a0)
+    }
+
+    /// `PathIsRootW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_is_root_w(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_is_root::<u16>(context, a0)
+    }
+
+    /// `PathFileExistsA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_file_exists_a(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_file_exists::<u8>(context, a0)
+    }
+
+    /// `PathFileExistsW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_file_exists_w(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_file_exists::<u16>(context, a0)
+    }
+
+    /// `PathIsDirectoryA`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_is_directory_a(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_is_directory::<u8>(context, a0)
+    }
+
+    /// `PathIsDirectoryW`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_is_directory_w(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<bool> {
+        super::shell_paths::shlwapi::path_is_directory::<u16>(context, a0)
+    }
+
+    /// `StrCmpICA`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_cmp_ica(context: &mut ServiceContext<'_>, a0: u64, a1: u64) -> Outcome<i32> {
+        super::shell_paths::shlwapi::str_cmp_ic::<u8>(context, a0, a1)
+    }
+
+    /// `StrCmpICW`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_cmp_icw(context: &mut ServiceContext<'_>, a0: u64, a1: u64) -> Outcome<i32> {
+        super::shell_paths::shlwapi::str_cmp_ic::<u16>(context, a0, a1)
+    }
+
+    /// `StrCmpNICA`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_cmp_nica(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u32,
+    ) -> Outcome<i32> {
+        super::shell_paths::shlwapi::str_cmp_nic::<u8>(context, a0, a1, a2)
+    }
+
+    /// `StrCmpNICW`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_cmp_nicw(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u32,
+    ) -> Outcome<i32> {
+        super::shell_paths::shlwapi::str_cmp_nic::<u16>(context, a0, a1, a2)
+    }
+
+    /// `StrStrA`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_str_a(context: &mut ServiceContext<'_>, a0: u64, a1: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::str_str::<u8>(context, a0, a1)
+    }
+
+    /// `StrStrW`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_str_w(context: &mut ServiceContext<'_>, a0: u64, a1: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::str_str::<u16>(context, a0, a1)
+    }
+
+    /// `StrStrIA`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_str_ia(context: &mut ServiceContext<'_>, a0: u64, a1: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::str_str_i::<u8>(context, a0, a1)
+    }
+
+    /// `StrStrIW`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_str_iw(context: &mut ServiceContext<'_>, a0: u64, a1: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::str_str_i::<u16>(context, a0, a1)
+    }
+
+    /// `StrChrA`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_chr_a(context: &mut ServiceContext<'_>, a0: u64, a1: u32) -> Outcome<u64> {
+        super::shell_paths::shlwapi::str_chr::<u8>(context, a0, a1)
+    }
+
+    /// `StrChrW`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_chr_w(context: &mut ServiceContext<'_>, a0: u64, a1: u32) -> Outcome<u64> {
+        super::shell_paths::shlwapi::str_chr::<u16>(context, a0, a1)
+    }
+
+    /// `StrChrIA`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_chr_ia(context: &mut ServiceContext<'_>, a0: u64, a1: u32) -> Outcome<u64> {
+        super::shell_paths::shlwapi::str_chr_i::<u8>(context, a0, a1)
+    }
+
+    /// `StrChrIW`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_chr_iw(context: &mut ServiceContext<'_>, a0: u64, a1: u32) -> Outcome<u64> {
+        super::shell_paths::shlwapi::str_chr_i::<u16>(context, a0, a1)
+    }
+
+    /// `StrPBrkA`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_p_brk_a(context: &mut ServiceContext<'_>, a0: u64, a1: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::str_pbrk::<u8>(context, a0, a1)
+    }
+
+    /// `StrPBrkW`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_p_brk_w(context: &mut ServiceContext<'_>, a0: u64, a1: u64) -> Outcome<u64> {
+        super::shell_paths::shlwapi::str_pbrk::<u16>(context, a0, a1)
+    }
+
+    /// `StrToIntA`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_to_int_a(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<i32> {
+        super::shell_paths::shlwapi::str_to_int::<u8>(context, a0)
+    }
+
+    /// `StrToIntW`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_to_int_w(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<i32> {
+        super::shell_paths::shlwapi::str_to_int::<u16>(context, a0)
+    }
+
+    /// `StrToIntExA`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_to_int_ex_a(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u32,
+        a2: u64,
+    ) -> Outcome<bool> {
+        super::shell_paths::shlwapi::str_to_int_ex::<u8>(context, a0, a1, a2)
+    }
+
+    /// `StrToIntExW`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_to_int_ex_w(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u32,
+        a2: u64,
+    ) -> Outcome<bool> {
+        super::shell_paths::shlwapi::str_to_int_ex::<u16>(context, a0, a1, a2)
+    }
+
+    /// `StrToInt64ExA`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_to_int64_ex_a(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u32,
+        a2: u64,
+    ) -> Outcome<bool> {
+        super::shell_paths::shlwapi::str_to_int64_ex::<u8>(context, a0, a1, a2)
+    }
+
+    /// `StrToInt64ExW`: see [`super::shell_paths`] for the shared rules.
+    pub fn str_to_int64_ex_w(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u32,
+        a2: u64,
+    ) -> Outcome<bool> {
+        super::shell_paths::shlwapi::str_to_int64_ex::<u16>(context, a0, a1, a2)
+    }
+
+    /// `PathCchCombine`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_combine(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+        a3: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_combine::<u16>(context, a0, a1, a2, a3)
+    }
+
+    /// `PathCchCombineEx`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_combine_ex(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+        a3: u64,
+        a4: u32,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_combine_ex::<u16>(context, a0, a1, a2, a3, a4)
+    }
+
+    /// `PathCchAppend`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_append(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_append::<u16>(context, a0, a1, a2)
+    }
+
+    /// `PathCchAppendEx`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_append_ex(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+        a3: u32,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_append_ex::<u16>(context, a0, a1, a2, a3)
+    }
+
+    /// `PathCchCanonicalize`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_canonicalize(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_canonicalize::<u16>(context, a0, a1, a2)
+    }
+
+    /// `PathCchCanonicalizeEx`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_canonicalize_ex(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+        a3: u32,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_canonicalize_ex::<u16>(context, a0, a1, a2, a3)
+    }
+
+    /// `PathCchRemoveFileSpec`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_remove_file_spec(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_remove_file_spec::<u16>(context, a0, a1)
+    }
+
+    /// `PathCchAddBackslash`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_add_backslash(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_add_backslash::<u16>(context, a0, a1)
+    }
+
+    /// `PathCchAddBackslashEx`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_add_backslash_ex(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+        a3: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_add_backslash_ex::<u16>(context, a0, a1, a2, a3)
+    }
+
+    /// `PathCchRemoveBackslash`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_remove_backslash(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_remove_backslash::<u16>(context, a0, a1)
+    }
+
+    /// `PathCchRemoveBackslashEx`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_remove_backslash_ex(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+        a3: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_remove_backslash_ex::<u16>(context, a0, a1, a2, a3)
+    }
+
+    /// `PathCchFindExtension`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_find_extension(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_find_extension::<u16>(context, a0, a1, a2)
+    }
+
+    /// `PathCchRenameExtension`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_rename_extension(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_rename_extension::<u16>(context, a0, a1, a2)
+    }
+
+    /// `PathCchSkipRoot`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_skip_root(context: &mut ServiceContext<'_>, a0: u64, a1: u64) -> Outcome<i32> {
+        super::shell_paths::pathcch::pathcch_skip_root::<u16>(context, a0, a1)
+    }
+
+    /// `PathCchIsRoot`: see [`super::shell_paths`] for the shared rules.
+    pub fn path_cch_is_root(context: &mut ServiceContext<'_>, a0: u64) -> Outcome<bool> {
+        super::shell_paths::pathcch::pathcch_is_root::<u16>(context, a0)
+    }
+
+    /// `SHGetKnownFolderPath`: see [`super::shell_paths`] for the shared rules.
+    pub fn sh_get_known_folder_path(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u32,
+        a2: u64,
+        a3: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::shell32::sh_get_known_folder_path(context, a0, a1, a2, a3)
+    }
+
+    /// `SHGetFolderPathA`: see [`super::shell_paths`] for the shared rules.
+    pub fn sh_get_folder_path_a(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: i32,
+        a2: u64,
+        a3: u32,
+        a4: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::shell32::sh_get_folder_path::<u8>(context, a0, a1 as u32, a2, a3, a4)
+    }
+
+    /// `SHGetFolderPathW`: see [`super::shell_paths`] for the shared rules.
+    pub fn sh_get_folder_path_w(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: i32,
+        a2: u64,
+        a3: u32,
+        a4: u64,
+    ) -> Outcome<i32> {
+        super::shell_paths::shell32::sh_get_folder_path::<u16>(context, a0, a1 as u32, a2, a3, a4)
+    }
+
+    /// `SHCreateDirectoryExA`: see [`super::shell_paths`] for the shared rules.
+    pub fn sh_create_directory_ex_a(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+    ) -> Outcome<u32> {
+        super::shell_paths::shell32::sh_create_directory_ex::<u8>(context, a0, a1, a2)
+    }
+
+    /// `SHCreateDirectoryExW`: see [`super::shell_paths`] for the shared rules.
+    pub fn sh_create_directory_ex_w(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+        a2: u64,
+    ) -> Outcome<u32> {
+        super::shell_paths::shell32::sh_create_directory_ex::<u16>(context, a0, a1, a2)
+    }
+
+    /// `CommandLineToArgvW`: see [`super::shell_paths`] for the shared rules.
+    pub fn command_line_to_argv_w(
+        context: &mut ServiceContext<'_>,
+        a0: u64,
+        a1: u64,
+    ) -> Outcome<u64> {
+        super::shell_paths::shell32::command_line_to_argv_w(context, a0, a1)
     }
 }
 

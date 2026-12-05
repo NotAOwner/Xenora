@@ -94,6 +94,31 @@ limitations = "CPU rasterization only, bounded 4,096-pixel extents, 1,024 COM ob
 test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d2d_dwrite -- --test-threads=1"
 
 [[feature]]
+id = "translated-shadow-multipass"
+implementation = "implemented"
+correctness = "guest-cpu-metal-parity-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-GUEST-TRANSLATED-SHADOW-MULTIPASS-METAL"]
+architecture = "arm64 macOS, synthetic gfx1030 and x86-64 PE32+ guest"
+semantics = "Depth-only draws, comparison samples, stage-specific SRVs, layered and cube textures, R32_FLOAT targets, raster state, discard and attachment-to-SRV barriers"
+metal_mapping = "Native Metal indexed rendering, typed color/depth sampling and bounded retained texture reuse across synchronous submissions"
+limitations = "Synthetic 8x8 known-answer PE; report matched all 1,856 bytes on both reference CPU engines and native Metal. Four logical slots per stage, 16 array layers, eight mips, terminal discard only, synthetic cube direction vectors, implicit comparison sampling restricted to one mip and matching min/mag filters. General geometry precision, asynchronous synchronization, game execution, Xbox verification and independent acceptance remain unestablished."
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test translated_guest_shadow_multipass -- --test-threads=1"
+
+[[feature]]
+id = "guest-wic"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-WIC-SOFTWARE"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "Bounded public Windows Imaging Component factories, read-only synthetic-VFS and memory streams, decoding PNG, baseline JPEG, BMP and DDS, pixel conversion, scaling, rectangular copies and bitmap locks"
+metal_mapping = "CPU image decoding and existing software draw and DXGI presentation path"
+limitations = "Single-frame decoded RGBA8; 128 MiB encoded, 64 MiB decoded, dimensions at most 8192 per axis. Fixed synthetic 96 DPI, bilinear alias for Fant, no encoding or arbitrary codec plug-ins, progressive JPEG, unsupported color transforms, Windows comparison, native GPU imaging, Xbox hardware or game execution. Independent runtime rerun and maintainer acceptance pending."
+test = "cargo test --locked -p xenora-loader --test guest_wincodec --test dxgi_swapchain_present"
+
+[[feature]]
 id = "guest-dxgi-swapchain"
 implementation = "implemented"
 correctness = "synthetic-six-image-witness-passed"
@@ -182,6 +207,18 @@ limitations = "Bounded Windows audio interfaces and codecs. Voice and send filte
 test = "cargo test --locked -p xenora-loader --test guest_audio_stream; explicit CoreAudio tests in guest_xaudio2_callbacks and guest_audio_stream; local CPU tests guest_wasapi_capture and wasapi_services"
 
 [[feature]]
+id = "guest-winhttp-async"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-WINHTTP-ASYNC"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "WINHTTP_FLAG_ASYNC sessions reporting HTTP and WebSocket completions, request errors and cancellation through the guest status callback"
+metal_mapping = "Not applicable; guest runtime networking services"
+limitations = "Cleartext loopback peers only. Transfers run on the calling guest thread without worker threads, so a call returns after its I/O and a transfer in progress cannot be cancelled. No progress notifications, TLS, proxy, Windows or Xbox comparison or commercial game execution; independent maintainer acceptance pending."
+test = "cargo test --locked -p xenora-loader --test runtime_winhttp_callbacks"
+
+[[feature]]
 id = "host-streaming"
 implementation = "implemented"
 correctness = "native-gpu-batch-suite-passed"
@@ -214,10 +251,23 @@ hardware_verification = "verified"
 hardware_target = "Apple M1 Max"
 claims = ["CLAIM-HOST-MEDIA-SYNC", "CLAIM-HOST-MEDIA-NATIVE-M1"]
 architecture = "arm64 macOS"
-semantics = "Original local PCM16 WAV input, H.264 compressed-sample reading and hardware-required synchronous VideoToolbox decode synchronized by an audio sample clock"
-metal_mapping = "Not applicable; native VideoToolbox decode rather than Metal rendering"
-limitations = "Host-only original MOV/MP4/M4V and WAV fixtures. One H.264 video track, one frame per compressed sample, no independent pixel-value comparison, compressed audio, AAC, embedded MOV audio, seek, network input, Media Foundation ABI, guest registration, renderer integration, real-time guarantee, protected content, Windows or Xbox behavior. Independent acceptance remains pending."
+semantics = "Canonical PCM16 WAV input, and bounded local MOV/MP4/M4V with hardware-required H.264 BGRA decode in edited presentation order, AAC or PCM native audio decode to PCM16, and rational atomic cross-track seek"
+metal_mapping = "Host VideoToolbox decoding; guest presentation is covered separately"
+limitations = "Original synthetic fixtures; one H.264 video track with optional mono/stereo AAC or PCM at 8–384 kHz, bounded file/index/reorder/audio buffers, per-channel H.264 tolerance of 16, no AAC bit-exactness, network input, real-time guarantee, protected content, Windows or Xbox behavior. Local Apple M1 Max tests passed, with independent acceptance pending."
 test = "cargo test --locked -p xenora-media"
+
+[[feature]]
+id = "guest-media-foundation-av"
+implementation = "implemented"
+correctness = "local-dbt-interpreter-and-metal-witness-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-GUEST-MEDIA-FOUNDATION-AV"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "Bounded Media Foundation mfplat/mfreadwrite COM services read synthetic-VFS data, decode H.264 and AAC/PCM into a process-local cache, negotiate RGB32/ARGB32 and PCM16/FP32, report native/current media types and duration, and expose stream selection, timestamped reads, flush, seek and startup/shutdown accounting"
+metal_mapping = "Original guest routes decoded PCM to WASAPI and video into DXGI; headless native Metal presentation verifies texture readback through the existing translated textured draw/presentation adapter"
+limitations = "Public Windows interfaces and guest VFS C:/mounted P: only, 64 MiB input, 128 MiB aggregate byte-stream/decoded cache, one video and optional mono/stereo audio track. No scaling, resampling, guest IStream, asynchronous source reading, network, protected content, physical device timing, Windows/Xbox or game compatibility. Local CPU/Metal witness evidence on one Apple M1 Max; independent acceptance pending."
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_media_foundation -- --test-threads=1"
 
 [[feature]]
 id = "guest-process-ipc"
@@ -242,6 +292,55 @@ semantics = "Guest bcrypt.dll AES keys in ECB, CBC, CFB8 and CFB128 with chained
 metal_mapping = "Not applicable; computed on the CPU"
 limitations = "No CFB block padding, other CFB segment sizes, CCM, chained GCM, HMAC-MD5 PBKDF2, key import/export or algorithm pseudo-handles for these paths. PBKDF2 is bounded to 2^24 iteration-blocks per call. Padding failure status, padded-decrypt size queries and updated IV bytes are not compared with Windows. Cipher round keys and HMAC states are not wiped, and no side-channel claim is made. Independent acceptance remains pending."
 test = "cargo test --locked -p xenora-loader --test runtime_bcrypt_aes --test runtime_bcrypt_pbkdf2 --test guest_cng_cipher"
+
+[[feature]]
+id = "guest-threadpool-callbacks"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = []
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Bounded process-local Win32 threadpool pools, TP_CALLBACK_ENVIRON_V3 memory validation, cleanup groups, simple/work/timer/wait callbacks, transient callback instances, return finalizers and cooperative scheduler injection"
+metal_mapping = "Not applicable; guest CPU runtime services"
+limitations = "Cooperative single-threaded callback execution only. Pool priorities and thread limits are bounded metadata, callbacks do not run in parallel or preempt guest code, wait objects poll at scheduler boundaries, and no Windows scheduling, timer-console behavior, Xbox execution or commercial-title compatibility is claimed. Independent acceptance remains pending."
+test = "cargo test --locked -p xenora-loader --test runtime_threadpool --test guest_msvc_threadpool_work --test guest_threadpool_full"
+
+[[feature]]
+id = "guest-tls-x509-sspi"
+implementation = "implemented"
+correctness = "local-core-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-LOCAL-TLS-X509"]
+architecture = "ARM64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Explicit session-local certificate paths, SHA-256 signed messages, PE32+ Authenticode and a TLS 1.2 client/server stream adapter with P-256 ECDHE and AES-128-GCM"
+metal_mapping = "Not applicable; CPU-only runtime services"
+limitations = "Bounded DER, X.509, PKCS#7, PE and SSPI profiles. Original synthetic credentials and peers. Variable-time asymmetric arithmetic, no host trust or external sockets, network revocation, general-purpose TLS library, Windows or Xbox comparison, protected content or game execution. Independent acceptance pending."
+test = "cargo test --locked -p xenora-tls; cargo test --locked -p xenora-loader --test guest_tls_x509_sspi --test guest_crypt32 --test runtime_services"
+
+[[feature]]
+id = "guest-shell-paths"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-SHELL-PATHS"]
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Documented shlwapi.dll path string helpers, kernelbase.dll PathCch canonicalization and buffer contracts, and the shell32.dll known-folder, directory-creation and CommandLineToArgvW subset over the synthetic C: and P: drives, exercised by an original PE32+ witness on both CPU engines"
+metal_mapping = "Not applicable; guest CPU runtime services"
+limitations = "MAX_PATH semantics only for the shlwapi subset; the PathCch flags other than PATHCCH_ALLOW_LONG_PATHS, PATHCCH_DO_NOT_NORMALIZE_SEGMENTS, PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH and PATHCCH_ENSURE_TRAILING_SLASH are accepted and ignored; known folders are a fixed public table for the synthetic profile and no host directory is created. Case folding is ASCII-only, PathIsDirectoryEmpty is deliberately absent, and no Windows or Xbox comparison, real package mount or commercial-title compatibility is claimed. Independent acceptance remains pending."
+test = "cargo test --locked -p xenora-loader --test runtime_shell_paths --test guest_shell_paths"
+
+[[feature]]
+id = "dxbc-sm5-and-guest-reflection"
+implementation = "implemented"
+correctness = "local-cpu-metal-and-guest-witness-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-DXBC-SM5-LOCAL"]
+architecture = "ARM64 macOS, SM5.0 DXBC and original PE32+ x86-64 guest"
+semantics = "Checked DXBC container and SM4/SM5 token decoding, bounded CPU and MSL execution, public D3DCompiler blob and shader-reflection services"
+metal_mapping = "Native trusted MSL compute using one-dimensional group memory and atomics, and one-triangle sampled raster with vertex constants, interpolation and discard"
+limitations = "Original synthetic profile and one Apple M1 Max GPU. Bounded one-dimensional compute and one-triangle raster, limited resources and operators, CPU preflight of concrete inputs, partial legacy metadata and public COM operations. Compiler-specific test parts and HLSL compilation unsupported. No independent Windows, Xbox or game execution evidence. Maintainer acceptance pending."
+test = "cargo test --locked -p xenora-dxbc; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-dxbc --features gpu-tests -- --test-threads=1; cargo test --locked -p xenora-loader --test guest_d3dcompiler_dxbc"
 
 [[feature]]
 id = "xbox-execution"
@@ -4956,6 +5055,102 @@ gpu = "fixture verified"
 recognized = true
 decoded = true
 llvm = "three-way passed"
+
+[[instruction]]
+form = "image_sample_c"
+encoding = "MIMG, non-NSA, graphics DIM 1, 3 or 5, DMASK 1, comparison reference then coordinates; implicit level restricted to a single visible mip and matching min/mag filter"
+representation = "8 B"
+lowering = "MSL typed depth texture sample_compare in the synthetic pixel stage"
+reference = "implemented"
+cpu = "implemented"
+gpu = "acceptance pending"
+recognized = true
+decoded = true
+llvm = "encoding checked"
+
+[[instruction]]
+form = "image_sample_c_lz"
+encoding = "MIMG, non-NSA, graphics DIM 1, 3 or 5, DMASK 1, comparison reference then coordinates; explicit level zero"
+representation = "8 B"
+lowering = "MSL typed depth texture sample_compare in the synthetic pixel stage"
+reference = "implemented"
+cpu = "local known-answer test passed"
+gpu = "local Apple M1 Max readback passed; acceptance pending"
+recognized = true
+decoded = true
+llvm = "encoding checked"
+
+[[instruction]]
+form = "image_sample_c_l"
+encoding = "MIMG, non-NSA, graphics DIM 1, 3 or 5, DMASK 1, comparison reference then coordinates; explicit LOD following coordinates"
+representation = "8 B"
+lowering = "MSL typed depth texture sample_compare in the synthetic pixel stage"
+reference = "implemented"
+cpu = "implemented"
+gpu = "acceptance pending"
+recognized = true
+decoded = true
+llvm = "encoding checked"
+
+[[instruction]]
+form = "v_cmpx_lt_f32_e32"
+encoding = "VOPC, two VGPRs, ordered binary32 comparison; terminal synthetic pixel predicate permanently disables failed fragments; compute unsupported"
+representation = "4 B"
+lowering = "MSL conditional discard_fragment in pixel stage"
+reference = "implemented"
+cpu = "implemented"
+gpu = "acceptance pending"
+recognized = true
+decoded = true
+llvm = "not checked"
+
+[[instruction]]
+form = "v_cmpx_eq_f32_e32"
+encoding = "VOPC, two VGPRs, ordered binary32 comparison; terminal synthetic pixel predicate permanently disables failed fragments; compute unsupported"
+representation = "4 B"
+lowering = "MSL conditional discard_fragment in pixel stage"
+reference = "implemented"
+cpu = "implemented"
+gpu = "acceptance pending"
+recognized = true
+decoded = true
+llvm = "not checked"
+
+[[instruction]]
+form = "v_cmpx_le_f32_e32"
+encoding = "VOPC, two VGPRs, ordered binary32 comparison; terminal synthetic pixel predicate permanently disables failed fragments; compute unsupported"
+representation = "4 B"
+lowering = "MSL conditional discard_fragment in pixel stage"
+reference = "implemented"
+cpu = "implemented"
+gpu = "acceptance pending"
+recognized = true
+decoded = true
+llvm = "not checked"
+
+[[instruction]]
+form = "v_cmpx_gt_f32_e32"
+encoding = "VOPC, two VGPRs, ordered binary32 comparison; terminal synthetic pixel predicate permanently disables failed fragments; compute unsupported"
+representation = "4 B"
+lowering = "MSL conditional discard_fragment in pixel stage"
+reference = "implemented"
+cpu = "implemented"
+gpu = "acceptance pending"
+recognized = true
+decoded = true
+llvm = "not checked"
+
+[[instruction]]
+form = "v_cmpx_ge_f32_e32"
+encoding = "VOPC, two VGPRs, ordered binary32 comparison; terminal synthetic pixel predicate permanently disables failed fragments; compute unsupported"
+representation = "4 B"
+lowering = "MSL conditional discard_fragment in pixel stage"
+reference = "implemented"
+cpu = "local known-answer test passed"
+gpu = "local Apple M1 Max readback passed; acceptance pending"
+recognized = true
+decoded = true
+llvm = "encoding checked"
 
 [[instruction]]
 form = "v_pk_mad_i16"

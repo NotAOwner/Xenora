@@ -2997,6 +2997,308 @@ service msvcp140_atomic_wait.dll __std_atomic_wait_get_remaining_timeout(deadlin
     test guest_msvc_atomic_deadline::atomic_deadlines_follow_the_guest_clock
 
 
+
+# Win32 threadpool pools, environments, objects, instances and cleanup groups.
+service kernel32.dll CreateThreadpool(reserved: ptr) -> ptr
+    handler create_threadpool
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails null with ERROR_INVALID_PARAMETER for a non-null reserved argument or ERROR_NOT_ENOUGH_MEMORY at the bounded pool capacity
+    ref threadpoolapiset.h CreateThreadpool
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll CloseThreadpool(pool: ptr) -> void
+    handler close_threadpool
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails never of its own; an invalid handle is outside the documented contract
+    ref threadpoolapiset.h CloseThreadpool
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll SetThreadpoolThreadMaximum(pool: ptr, maximum: u32) -> void
+    handler set_threadpool_thread_maximum
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER for a zero or inconsistent maximum or an unknown pool
+    ref threadpoolapiset.h SetThreadpoolThreadMaximum
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll SetThreadpoolThreadMinimum(pool: ptr, minimum: u32) -> bool32
+    handler set_threadpool_thread_minimum
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER for a zero or inconsistent minimum or an unknown pool
+    ref threadpoolapiset.h SetThreadpoolThreadMinimum
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll CreateThreadpoolCleanupGroup() -> ptr
+    handler create_threadpool_cleanup_group
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails null with ERROR_NOT_ENOUGH_MEMORY at the bounded cleanup-group capacity
+    ref threadpoolapiset.h CreateThreadpoolCleanupGroup
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll CloseThreadpoolCleanupGroup(group: ptr) -> void
+    handler close_threadpool_cleanup_group
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails never of its own; an invalid handle is outside the documented contract
+    ref threadpoolapiset.h CloseThreadpoolCleanupGroup
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+callback kernel32.dll CloseThreadpoolCleanupGroupMembers(group: ptr, cancel: bool32, cleanup_context: ptr) -> void
+    handler close_threadpool_cleanup_group_members
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails never of its own; an invalid handle is outside the documented contract
+    ref threadpoolapiset.h CloseThreadpoolCleanupGroupMembers
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll TrySubmitThreadpoolCallback(callback: ptr, context: ptr, environment: ptr) -> bool32
+    handler try_submit_threadpool_callback
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER for a null callback or malformed environment and ERROR_NOT_ENOUGH_MEMORY at the bounded queue capacity
+    ref threadpoolapiset.h TrySubmitThreadpoolCallback
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll CreateThreadpoolWork(callback: ptr, context: ptr, environment: ptr) -> ptr
+    handler create_threadpool_work
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails null with ERROR_INVALID_PARAMETER for a null callback or malformed environment and ERROR_NOT_ENOUGH_MEMORY at the bounded object capacity
+    ref threadpoolapiset.h CreateThreadpoolWork
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll SubmitThreadpoolWork(work: ptr) -> void
+    handler submit_threadpool_work
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER for a null or unknown work object
+    ref threadpoolapiset.h SubmitThreadpoolWork
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+callback kernel32.dll WaitForThreadpoolWorkCallbacks(work: ptr, cancel: bool32) -> void
+    handler wait_for_threadpool_work_callbacks
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails never of its own: a null or unknown object has no callbacks to drain
+    ref threadpoolapiset.h WaitForThreadpoolWorkCallbacks
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll CloseThreadpoolWork(work: ptr) -> void
+    handler close_threadpool_work
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER for a null or unknown work object
+    ref threadpoolapiset.h CloseThreadpoolWork
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll CreateThreadpoolTimer(callback: ptr, context: ptr, environment: ptr) -> ptr
+    handler create_threadpool_timer
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails null with ERROR_INVALID_PARAMETER for a null callback or malformed environment and ERROR_NOT_ENOUGH_MEMORY at the bounded object capacity
+    ref threadpoolapiset.h CreateThreadpoolTimer
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll SetThreadpoolTimer(timer: ptr, due_time: ptr, period_ms: u32, window_ms: u32) -> void
+    handler set_threadpool_timer
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER for a null or unknown timer object
+    ref threadpoolapiset.h SetThreadpoolTimer
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+callback kernel32.dll WaitForThreadpoolTimerCallbacks(timer: ptr, cancel: bool32) -> void
+    handler wait_for_threadpool_timer_callbacks
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails never of its own: a null or unknown object has no callbacks to drain
+    ref threadpoolapiset.h WaitForThreadpoolTimerCallbacks
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll CloseThreadpoolTimer(timer: ptr) -> void
+    handler close_threadpool_timer
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER for a null or unknown timer object
+    ref threadpoolapiset.h CloseThreadpoolTimer
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll IsThreadpoolTimerSet(timer: ptr) -> bool32
+    handler is_threadpool_timer_set
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER for a null or unknown timer object
+    ref threadpoolapiset.h IsThreadpoolTimerSet
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll SetThreadpoolTimerEx(timer: ptr, due_time: ptr, period_ms: u32, window_ms: u32) -> bool32
+    handler set_threadpool_timer_ex
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER for a null or unknown timer object; otherwise the recall result follows the documented previous state
+    ref threadpoolapiset.h SetThreadpoolTimerEx
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll CreateThreadpoolWait(callback: ptr, context: ptr, environment: ptr) -> ptr
+    handler create_threadpool_wait
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails null with ERROR_INVALID_PARAMETER for a null callback or malformed environment and ERROR_NOT_ENOUGH_MEMORY at the bounded object capacity
+    ref threadpoolapiset.h CreateThreadpoolWait
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll SetThreadpoolWait(wait: ptr, handle: handle, timeout: ptr) -> void
+    handler set_threadpool_wait
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER for a null or unknown wait object
+    ref threadpoolapiset.h SetThreadpoolWait
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+callback kernel32.dll WaitForThreadpoolWaitCallbacks(wait: ptr, cancel: bool32) -> void
+    handler wait_for_threadpool_wait_callbacks
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails never of its own: a null or unknown object has no callbacks to drain
+    ref threadpoolapiset.h WaitForThreadpoolWaitCallbacks
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll CloseThreadpoolWait(wait: ptr) -> void
+    handler close_threadpool_wait
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER for a null or unknown wait object
+    ref threadpoolapiset.h CloseThreadpoolWait
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll SetThreadpoolWaitEx(wait: ptr, handle: handle, timeout: ptr, reserved: ptr) -> bool32
+    handler set_threadpool_wait_ex
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER for a null or unknown object or non-null reserved argument; otherwise the recall result follows the documented previous state
+    ref threadpoolapiset.h SetThreadpoolWaitEx
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll SetEventWhenCallbackReturns(instance: ptr, event: handle) -> void
+    handler set_event_when_callback_returns
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER outside a live callback instance, for a null object or at the bounded finalizer capacity
+    ref threadpoolapiset.h SetEventWhenCallbackReturns
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll ReleaseMutexWhenCallbackReturns(instance: ptr, mutex: handle) -> void
+    handler release_mutex_when_callback_returns
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER outside a live callback instance, for a null object or at the bounded finalizer capacity
+    ref threadpoolapiset.h ReleaseMutexWhenCallbackReturns
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll ReleaseSemaphoreWhenCallbackReturns(instance: ptr, semaphore: handle, count: u32) -> void
+    handler release_semaphore_when_callback_returns
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER outside a live callback instance, for a null object, invalid count or at the bounded finalizer capacity
+    ref threadpoolapiset.h ReleaseSemaphoreWhenCallbackReturns
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll LeaveCriticalSectionWhenCallbackReturns(instance: ptr, critical_section: ptr) -> void
+    handler leave_critical_section_when_callback_returns
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER outside a live callback instance, for a null object or at the bounded finalizer capacity
+    ref threadpoolapiset.h LeaveCriticalSectionWhenCallbackReturns
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll FreeLibraryWhenCallbackReturns(instance: ptr, module: handle) -> void
+    handler free_library_when_callback_returns
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER outside a live callback instance, for a null module or at the bounded finalizer capacity
+    ref threadpoolapiset.h FreeLibraryWhenCallbackReturns
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll CallbackMayRunLong(instance: ptr) -> bool32
+    handler callback_may_run_long
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER outside a live callback instance
+    ref threadpoolapiset.h CallbackMayRunLong
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
+service kernel32.dll DisassociateCurrentThreadFromCallback(instance: ptr) -> void
+    handler disassociate_current_thread_from_callback
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    alias api-ms-win-downlevel-kernel32-l1-1-0.dll
+    fails sets ERROR_INVALID_PARAMETER outside a live callback instance
+    ref threadpoolapiset.h DisassociateCurrentThreadFromCallback
+    test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
+
 # The MSVCP STL work-object exports forward exactly to the Win32 threadpool
 # work-object operations. They retain Partial status because Xenora's current
 # scheduler runs the callbacks while a guest thread waits, not on parallel
@@ -9773,8 +10075,8 @@ service crypt32.dll CryptUnprotectMemory(data: ptr, len: u32, flags: u32) -> boo
 service crypt32.dll CertOpenStore(provider: ptr, encoding: u32, crypt_prov: ptr, flags: u32, para: ptr) -> handle
     handler cert_open_store
     status partial
-    fails with ERROR_NOT_SUPPORTED for external providers Xenora does not implement and ERROR_INVALID_PARAMETER for nonzero provider-instance parameters
-    note opens bounded in-memory certificate stores for the memory provider and the documented system provider names, which are empty local memory stores because Xenora exposes no macOS or Windows system certificate database; unknown external providers fail with ERROR_NOT_SUPPORTED
+    fails with ERROR_NOT_SUPPORTED for unknown providers or store names and ERROR_INVALID_PARAMETER for unsupported provider-instance parameters
+    note opens bounded memory stores and explicit session-local ROOT or Disallowed stores, without accessing the host certificate database
     ref wincrypt.h CertOpenStore
     test guest_crypt32::dbt_string_dpapi_memory_and_certstore_workflow
     test guest_crypt32::interpreter_string_dpapi_memory_and_certstore_workflow
@@ -9809,8 +10111,8 @@ service crypt32.dll CertEnumCertificatesInStore(store: handle, prev: ptr) -> ptr
 service crypt32.dll CertFindCertificateInStore(store: handle, encoding: u32, find_flags: u32, find_type: u32, find_para: ptr, prev: ptr) -> ptr
     handler cert_find_certificate_in_store
     status partial
-    fails with ERROR_NOT_SUPPORTED for find types other than CERT_FIND_ANY and CERT_FIND_SHA1_HASH and ERROR_INVALID_PARAMETER for malformed search criteria
-    note implements CERT_FIND_ANY and CERT_FIND_SHA1_HASH over the encoded certificate bytes; every other find type fails with ERROR_NOT_SUPPORTED
+    fails with ERROR_NOT_SUPPORTED for unsupported find types and ERROR_INVALID_PARAMETER for malformed search criteria
+    note implements CERT_FIND_ANY, CERT_FIND_SHA1_HASH, CERT_FIND_SUBJECT_STR_A/W and CERT_FIND_ISSUER_NAME over local encoded certificate bytes
     ref wincrypt.h CertFindCertificateInStore
     test guest_crypt32::dbt_string_dpapi_memory_and_certstore_workflow
     test guest_crypt32::interpreter_string_dpapi_memory_and_certstore_workflow
@@ -9993,3 +10295,958 @@ service d2d1.dll D2D1CreateFactory(factory_type: u32, riid: ptr, options: ptr, f
     ref d2d1.h D2D1CreateFactory
     test guest_d2d_dwrite::guest_d2d_dwrite_interpreter
     test guest_d2d_dwrite::guest_d2d_dwrite_arm64_dbt
+
+service windowscodecs.dll WICCreateImagingFactory_Proxy(sdk_version: u32, output: ptr) -> i32
+    handler wic_create_imaging_factory
+    status partial
+    fails HRESULT for invalid SDK version or output pointer
+    ref wincodec.h WICCreateImagingFactory_Proxy
+    test guest_wincodec::wic_guest_pipeline
+
+service windowscodecs.dll WICConvertBitmapSource(format: ptr, input: ptr, output: ptr) -> i32
+    handler wic_convert_bitmap_source
+    status partial
+    fails HRESULT for invalid object, unsupported format or output pointer
+    ref wincodec.h WICConvertBitmapSource
+    test guest_wincodec::wic_guest_pipeline
+
+service mfplat.dll MFStartup(version: u32, flags: u32) -> u32
+    handler mf_startup
+    status partial
+    fails MF_E_BAD_STARTUP_VERSION or E_INVALIDARG for unsupported version or flags
+    ref mfapi.h MFStartup
+    test guest_media_foundation::original_media_guest_on_both_cpu_engines
+
+service mfplat.dll MFShutdown() -> u32
+    handler mf_shutdown
+    status partial
+    fails MF_E_PLATFORM_NOT_INITIALIZED if the process startup count is zero
+    ref mfapi.h MFShutdown
+    test guest_media_foundation::original_media_guest_on_both_cpu_engines
+
+service mfplat.dll MFGetSystemTime() -> u64
+    handler mf_get_system_time
+    status partial
+    fails never
+    ref mfapi.h MFGetSystemTime
+    test runtime_file_types::wave5c_media_platform_lite_and_clock
+
+service mfplat.dll MFCreateMemoryBuffer(max_length: u32, buffer: ptr) -> u32
+    handler mf_create_memory_buffer
+    status partial
+    fails E_POINTER for missing result or E_INVALIDARG for unsupported extent
+    ref mfapi.h MFCreateMemoryBuffer
+    test guest_media_foundation::original_media_guest_on_both_cpu_engines
+
+service mfplat.dll MFCreateAlignedMemoryBuffer(max_length: u32, alignment_mask: u32, buffer: ptr) -> u32
+    handler mf_create_aligned_memory_buffer
+    status partial
+    fails E_INVALIDARG for unsupported alignment or extent
+    ref mfapi.h MFCreateAlignedMemoryBuffer
+    test guest_media_foundation::original_media_guest_on_both_cpu_engines
+
+service mfplat.dll MFCreateSample(sample: ptr) -> u32
+    handler mf_create_sample
+    status partial
+    fails E_POINTER for missing result
+    ref mfapi.h MFCreateSample
+    test guest_media_foundation::original_media_guest_on_both_cpu_engines
+
+service mfplat.dll MFCreateFile(access: u32, open_mode: u32, flags: u32, path: ptr, stream: ptr) -> u32
+    handler mf_create_file
+    status partial
+    fails E_NOTIMPL for unsupported modes or HRESULT for unavailable guest path
+    ref mfapi.h MFCreateFile
+    test guest_media_foundation::original_media_guest_on_both_cpu_engines
+
+service mfreadwrite.dll MFCreateSourceReaderFromURL(url: ptr, attributes: ptr, reader: ptr) -> u32
+    handler mf_create_source_reader_from_url
+    status partial
+    fails E_POINTER for missing arguments or HRESULT for unsupported media or guest path
+    ref mfreadwrite.h MFCreateSourceReaderFromURL
+    test guest_media_foundation::original_media_guest_on_both_cpu_engines
+
+service mfreadwrite.dll MFCreateSourceReaderFromByteStream(stream: ptr, attributes: ptr, reader: ptr) -> u32
+    handler mf_create_source_reader_from_byte_stream
+    status partial
+    fails E_INVALIDARG for foreign or closed byte streams or HRESULT for unsupported media
+    ref mfreadwrite.h MFCreateSourceReaderFromByteStream
+    test guest_media_foundation::original_media_guest_on_both_cpu_engines
+
+service crypt32.dll CertGetCertificateChain(engine: handle, cert: ptr, time: ptr, additional: handle, para: ptr, flags: u32, reserved: ptr, out: ptr) -> bool32
+    handler cert_get_certificate_chain
+    status partial
+    fails FALSE on invalid arguments or allocation failure; trust failures are recorded in the chain context
+    ref wincrypt.h CertGetCertificateChain
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service crypt32.dll CertFreeCertificateChain(chain: ptr) -> void
+    handler cert_free_certificate_chain
+    status partial
+    fails invalid chain pointer sets ERROR_INVALID_PARAMETER
+    ref wincrypt.h CertFreeCertificateChain
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service crypt32.dll CertVerifyCertificateChainPolicy(policy: ptr, chain: ptr, para: ptr, out: ptr) -> bool32
+    handler cert_verify_certificate_chain_policy
+    status partial
+    fails FALSE on unsupported policy or invalid arguments; policy HRESULT stored in status
+    ref wincrypt.h CertVerifyCertificateChainPolicy
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service crypt32.dll CertGetNameStringA(cert: ptr, kind: u32, flags: u32, para: ptr, out: ptr, capacity: u32) -> u32
+    handler cert_get_name_string_a
+    status partial
+    fails 0 for invalid arguments, bounded simple-display and DNS names
+    ref wincrypt.h CertGetNameStringA
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service crypt32.dll CertGetNameStringW(cert: ptr, kind: u32, flags: u32, para: ptr, out: ptr, capacity: u32) -> u32
+    handler cert_get_name_string_w
+    status partial
+    fails 0 for invalid arguments, bounded simple-display and DNS names
+    ref wincrypt.h CertGetNameStringW
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service crypt32.dll CryptVerifyMessageSignature(para: ptr, signer: u32, blob: ptr, len: u32, decoded: ptr, decoded_len: ptr, signer_out: ptr) -> bool32
+    handler crypt_verify_message_signature
+    status partial
+    fails FALSE with a trust, size or argument error for invalid signed data
+    ref wincrypt.h CryptVerifyMessageSignature
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service crypt32.dll CryptVerifyDetachedMessageSignature(para: ptr, signer: u32, blob: ptr, len: u32, count: u32, data: ptr, lengths: ptr, signer_out: ptr) -> bool32
+    handler crypt_verify_detached_message_signature
+    status partial
+    fails FALSE with a trust or argument error for invalid detached signed data
+    ref wincrypt.h CryptVerifyDetachedMessageSignature
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service wintrust.dll WinVerifyTrust(hwnd: handle, action: ptr, data: ptr) -> u32
+    handler win_verify_trust
+    status partial
+    fails trust HRESULT for unsupported action, malformed, untrusted, expired or altered content
+    ref wintrust.h WinVerifyTrust
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service xenora_fixture.dll XenoraAttachTlsPrivateKey(cert: ptr, kind: u32, data: ptr, len: u32) -> u32
+    handler xenora_attach_tls_private_key
+    status partial
+    fails E_INVALIDARG for unsupported, mismatched or invalid synthetic credentials
+    ref Xenora original fixture API
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll AcquireCredentialsHandleA(principal: ptr, package: ptr, usage: u32, logon_id: ptr, auth_data: ptr, get_key_fn: ptr, get_key_arg: ptr, credentials: ptr, expiry: ptr) -> u32
+    handler acquire_credentials_handle_a
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for unsupported or invalid credentials
+    ref sspi.h AcquireCredentialsHandleA
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll InitializeSecurityContextA(credentials: ptr, old_context: ptr, target_name: ptr, requirements: u32, reserved1: u32, target_data_rep: u32, input: ptr, reserved2: u32, new_context: ptr, output: ptr, attributes: ptr, expiry: ptr) -> u32
+    handler initialize_security_context_a
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for invalid descriptors, untrusted peer or incomplete input
+    ref sspi.h InitializeSecurityContextA
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll QueryContextAttributesA(context: ptr, attribute: u32, buffer: ptr) -> u32
+    handler query_context_attributes_a
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for invalid context or unsupported attribute
+    ref sspi.h QueryContextAttributesA
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll AcquireCredentialsHandleW(principal: ptr, package: ptr, usage: u32, logon_id: ptr, auth_data: ptr, get_key_fn: ptr, get_key_arg: ptr, credentials: ptr, expiry: ptr) -> u32
+    handler acquire_credentials_handle_w
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for unsupported or invalid credentials
+    ref sspi.h AcquireCredentialsHandleW
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll InitializeSecurityContextW(credentials: ptr, old_context: ptr, target_name: ptr, requirements: u32, reserved1: u32, target_data_rep: u32, input: ptr, reserved2: u32, new_context: ptr, output: ptr, attributes: ptr, expiry: ptr) -> u32
+    handler initialize_security_context_w
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for invalid descriptors, untrusted peer or incomplete input
+    ref sspi.h InitializeSecurityContextW
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll QueryContextAttributesW(context: ptr, attribute: u32, buffer: ptr) -> u32
+    handler query_context_attributes_w
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for invalid context or unsupported attribute
+    ref sspi.h QueryContextAttributesW
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll AcceptSecurityContext(credentials: ptr, old_context: ptr, input: ptr, requirements: u32, target_data_rep: u32, new_context: ptr, output: ptr, attributes: ptr, expiry: ptr) -> u32
+    handler accept_security_context
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for invalid descriptors, credentials or incomplete input
+    ref sspi.h AcceptSecurityContext
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll EncryptMessage(context: ptr, qop: u32, message: ptr, seq: u32) -> u32
+    handler encrypt_message
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for invalid context, buffer or message
+    ref sspi.h EncryptMessage
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll DecryptMessage(context: ptr, message: ptr, seq: u32, qop: ptr) -> u32
+    handler decrypt_message
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_INCOMPLETE_MESSAGE for truncated input or SEC_E_DECRYPT_FAILURE for invalid authenticated record
+    ref sspi.h DecryptMessage
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll ApplyControlToken(context: ptr, input: ptr) -> u32
+    handler apply_control_token
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_* for invalid context or control token
+    ref sspi.h ApplyControlToken
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll DeleteSecurityContext(context: ptr) -> u32
+    handler delete_security_context
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_INVALID_HANDLE for foreign or already deleted context
+    ref sspi.h DeleteSecurityContext
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll FreeCredentialsHandle(credentials: ptr) -> u32
+    handler free_credentials_handle
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_INVALID_HANDLE for invalid or already released credentials
+    ref sspi.h FreeCredentialsHandle
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+service secur32.dll FreeContextBuffer(buffer: ptr) -> u32
+    handler free_context_buffer
+    status partial
+    alias schannel.dll
+    alias sspicli.dll
+    fails SEC_E_INVALID_HANDLE for unknown context allocations
+    ref sspi.h FreeContextBuffer
+    test guest_tls_x509_sspi::tls_x509_sspi_on_both_engines
+
+#### Synthetic shell path services
+
+service shlwapi.dll PathCombineA(arg0: ptr, arg1: ptr, arg2: ptr) -> ptr
+    handler path_combine_a
+    status implemented
+    fails 0 with ERROR_INVALID_PARAMETER for a null output or when both inputs are null, and ERROR_FILENAME_EXCED_RANGE when the joined path would not fit MAX_PATH
+    ref shlwapi.h PathCombineA
+    test runtime_shell_paths::path_combine_append_and_canonicalize_follow_documented_examples
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll PathCombineW(arg0: ptr, arg1: ptr, arg2: ptr) -> ptr
+    handler path_combine_w
+    status implemented
+    fails 0 with ERROR_INVALID_PARAMETER for a null output or when both inputs are null, and ERROR_FILENAME_EXCED_RANGE when the joined path would not fit MAX_PATH
+    ref shlwapi.h PathCombineW
+    test runtime_shell_paths::path_combine_append_and_canonicalize_follow_documented_examples
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll PathAppendA(arg0: ptr, arg1: ptr) -> bool32
+    handler path_append_a
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for a null path or name, and ERROR_FILENAME_EXCED_RANGE when the result would not fit MAX_PATH; a base path with a drive and no root is trimmed to its drive before joining, as the API helper documents
+    ref shlwapi.h PathAppendA
+    test runtime_shell_paths::path_combine_append_and_canonicalize_follow_documented_examples
+
+service shlwapi.dll PathAppendW(arg0: ptr, arg1: ptr) -> bool32
+    handler path_append_w
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for a null path or name, and ERROR_FILENAME_EXCED_RANGE when the result would not fit MAX_PATH; a base path with a drive and no root is trimmed to its drive before joining, as the API helper documents
+    ref shlwapi.h PathAppendW
+    test runtime_shell_paths::path_combine_append_and_canonicalize_follow_documented_examples
+
+service shlwapi.dll PathCanonicalizeA(arg0: ptr, arg1: ptr) -> bool32
+    handler path_canonicalize_a
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for a null buffer or input and ERROR_FILENAME_EXCED_RANGE when the canonical path would not fit MAX_PATH; parent references above a root stop at the root, Xenora never escapes it
+    ref shlwapi.h PathCanonicalizeA
+    test runtime_shell_paths::path_combine_append_and_canonicalize_follow_documented_examples
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll PathCanonicalizeW(arg0: ptr, arg1: ptr) -> bool32
+    handler path_canonicalize_w
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for a null buffer or input and ERROR_FILENAME_EXCED_RANGE when the canonical path would not fit MAX_PATH; parent references above a root stop at the root, Xenora never escapes it
+    ref shlwapi.h PathCanonicalizeW
+    test runtime_shell_paths::path_combine_append_and_canonicalize_follow_documented_examples
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll PathAddBackslashA(arg0: ptr) -> ptr
+    handler path_add_backslash_a
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE when appending one separator would not fit MAX_PATH
+    ref shlwapi.h PathAddBackslashA
+    test runtime_shell_paths::path_trim_helpers_match_documented_examples
+
+service shlwapi.dll PathAddBackslashW(arg0: ptr) -> ptr
+    handler path_add_backslash_w
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE when appending one separator would not fit MAX_PATH
+    ref shlwapi.h PathAddBackslashW
+    test runtime_shell_paths::path_trim_helpers_match_documented_examples
+
+service shlwapi.dll PathRemoveBackslashA(arg0: ptr) -> ptr
+    handler path_remove_backslash_a
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path; a whole-volume root keeps its separator and the answer points at the terminating null
+    ref shlwapi.h PathRemoveBackslashA
+    test runtime_shell_paths::path_trim_helpers_match_documented_examples
+
+service shlwapi.dll PathRemoveBackslashW(arg0: ptr) -> ptr
+    handler path_remove_backslash_w
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path; a whole-volume root keeps its separator and the answer points at the terminating null
+    ref shlwapi.h PathRemoveBackslashW
+    test runtime_shell_paths::path_trim_helpers_match_documented_examples
+
+service shlwapi.dll PathRemoveFileSpecA(arg0: ptr) -> bool32
+    handler path_remove_file_spec_a
+    status implemented
+    fails FALSE with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path; a root is left unchanged and answers FALSE
+    ref shlwapi.h PathRemoveFileSpecA
+    test runtime_shell_paths::path_trim_helpers_match_documented_examples
+
+service shlwapi.dll PathRemoveFileSpecW(arg0: ptr) -> bool32
+    handler path_remove_file_spec_w
+    status implemented
+    fails FALSE with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path; a root is left unchanged and answers FALSE
+    ref shlwapi.h PathRemoveFileSpecW
+    test runtime_shell_paths::path_trim_helpers_match_documented_examples
+
+service shlwapi.dll PathStripPathA(arg0: ptr) -> void
+    handler path_strip_path_a
+    status implemented
+    fails never with a last error: a null or over-long path is left untouched rather than probed past its terminator
+    ref shlwapi.h PathStripPathA
+    test runtime_shell_paths::path_trim_helpers_match_documented_examples
+
+service shlwapi.dll PathStripPathW(arg0: ptr) -> void
+    handler path_strip_path_w
+    status implemented
+    fails never with a last error: a null or over-long path is left untouched rather than probed past its terminator
+    ref shlwapi.h PathStripPathW
+    test runtime_shell_paths::path_trim_helpers_match_documented_examples
+
+service shlwapi.dll PathRemoveExtensionA(arg0: ptr) -> void
+    handler path_remove_extension_a
+    status implemented
+    fails never with a last error: a null or over-long path is left untouched
+    ref shlwapi.h PathRemoveExtensionA
+    test runtime_shell_paths::path_trim_helpers_match_documented_examples
+
+service shlwapi.dll PathRemoveExtensionW(arg0: ptr) -> void
+    handler path_remove_extension_w
+    status implemented
+    fails never with a last error: a null or over-long path is left untouched
+    ref shlwapi.h PathRemoveExtensionW
+    test runtime_shell_paths::path_trim_helpers_match_documented_examples
+
+service shlwapi.dll PathFindFileNameA(arg0: ptr) -> ptr
+    handler path_find_file_name_a
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path
+    ref shlwapi.h PathFindFileNameA
+    test runtime_shell_paths::path_find_and_query_helpers_match_documented_examples
+
+service shlwapi.dll PathFindFileNameW(arg0: ptr) -> ptr
+    handler path_find_file_name_w
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path
+    ref shlwapi.h PathFindFileNameW
+    test runtime_shell_paths::path_find_and_query_helpers_match_documented_examples
+
+service shlwapi.dll PathFindExtensionA(arg0: ptr) -> ptr
+    handler path_find_extension_a
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path; an extension containing no space and following the last dot is the documented rule
+    ref shlwapi.h PathFindExtensionA
+    test runtime_shell_paths::path_find_and_query_helpers_match_documented_examples
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll PathFindExtensionW(arg0: ptr) -> ptr
+    handler path_find_extension_w
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path; an extension containing no space and following the last dot is the documented rule
+    ref shlwapi.h PathFindExtensionW
+    test runtime_shell_paths::path_find_and_query_helpers_match_documented_examples
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll PathRenameExtensionA(arg0: ptr, arg1: ptr) -> bool32
+    handler path_rename_extension_a
+    status implemented
+    fails FALSE with ERROR_INVALID_PARAMETER for a null path or extension and ERROR_FILENAME_EXCED_RANGE when the result would not fit MAX_PATH
+    ref shlwapi.h PathRenameExtensionA
+    test runtime_shell_paths::path_find_and_query_helpers_match_documented_examples
+
+service shlwapi.dll PathRenameExtensionW(arg0: ptr, arg1: ptr) -> bool32
+    handler path_rename_extension_w
+    status implemented
+    fails FALSE with ERROR_INVALID_PARAMETER for a null path or extension and ERROR_FILENAME_EXCED_RANGE when the result would not fit MAX_PATH
+    ref shlwapi.h PathRenameExtensionW
+    test runtime_shell_paths::path_find_and_query_helpers_match_documented_examples
+
+service shlwapi.dll PathIsRelativeA(arg0: ptr) -> bool32
+    handler path_is_relative_a
+    status implemented
+    fails FALSE with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path
+    ref shlwapi.h PathIsRelativeA
+    test runtime_shell_paths::path_find_and_query_helpers_match_documented_examples
+
+service shlwapi.dll PathIsRelativeW(arg0: ptr) -> bool32
+    handler path_is_relative_w
+    status implemented
+    fails FALSE with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path
+    ref shlwapi.h PathIsRelativeW
+    test runtime_shell_paths::path_find_and_query_helpers_match_documented_examples
+
+service shlwapi.dll PathIsRootA(arg0: ptr) -> bool32
+    handler path_is_root_a
+    status implemented
+    fails FALSE with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path
+    ref shlwapi.h PathIsRootA
+    test runtime_shell_paths::path_find_and_query_helpers_match_documented_examples
+
+service shlwapi.dll PathIsRootW(arg0: ptr) -> bool32
+    handler path_is_root_w
+    status implemented
+    fails FALSE with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path
+    ref shlwapi.h PathIsRootW
+    test runtime_shell_paths::path_find_and_query_helpers_match_documented_examples
+
+service shlwapi.dll PathFileExistsA(arg0: ptr) -> bool32
+    handler path_file_exists_a
+    status partial
+    fails FALSE with ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND or ERROR_INVALID_NAME; only the synthetic C: and P: drives are visible, never a host path
+    ref shlwapi.h PathFileExistsA
+    test runtime_shell_paths::path_existence_answers_from_the_synthetic_drives
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll PathFileExistsW(arg0: ptr) -> bool32
+    handler path_file_exists_w
+    status partial
+    fails FALSE with ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND or ERROR_INVALID_NAME; only the synthetic C: and P: drives are visible, never a host path
+    ref shlwapi.h PathFileExistsW
+    test runtime_shell_paths::path_existence_answers_from_the_synthetic_drives
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll PathIsDirectoryA(arg0: ptr) -> bool32
+    handler path_is_directory_a
+    status partial
+    fails FALSE with ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND or ERROR_INVALID_NAME for a missing path; an existing file answers FALSE without a last error
+    ref shlwapi.h PathIsDirectoryA
+    test runtime_shell_paths::path_existence_answers_from_the_synthetic_drives
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll PathIsDirectoryW(arg0: ptr) -> bool32
+    handler path_is_directory_w
+    status partial
+    fails FALSE with ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND or ERROR_INVALID_NAME for a missing path; an existing file answers FALSE without a last error
+    ref shlwapi.h PathIsDirectoryW
+    test runtime_shell_paths::path_existence_answers_from_the_synthetic_drives
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll StrCmpICA(arg0: ptr, arg1: ptr) -> i32
+    handler str_cmp_ica
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit; folding is ASCII-only, so a non-ASCII pair is compared by code unit instead of locale collation
+    ref shlwapi.h StrCmpICA
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrCmpICW(arg0: ptr, arg1: ptr) -> i32
+    handler str_cmp_icw
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit; folding is ASCII-only, so a non-ASCII pair is compared by code unit instead of locale collation
+    ref shlwapi.h StrCmpICW
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrCmpNICA(arg0: ptr, arg1: ptr, arg2: u32) -> i32
+    handler str_cmp_nica
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit; folding is ASCII-only
+    ref shlwapi.h StrCmpNICA
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrCmpNICW(arg0: ptr, arg1: ptr, arg2: u32) -> i32
+    handler str_cmp_nicw
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit; folding is ASCII-only
+    ref shlwapi.h StrCmpNICW
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrStrA(arg0: ptr, arg1: ptr) -> ptr
+    handler str_str_a
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit
+    ref shlwapi.h StrStrA
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrStrW(arg0: ptr, arg1: ptr) -> ptr
+    handler str_str_w
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit
+    ref shlwapi.h StrStrW
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrStrIA(arg0: ptr, arg1: ptr) -> ptr
+    handler str_str_ia
+    status partial
+    fails NULL with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit; folding is ASCII-only
+    ref shlwapi.h StrStrIA
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll StrStrIW(arg0: ptr, arg1: ptr) -> ptr
+    handler str_str_iw
+    status partial
+    fails NULL with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit; folding is ASCII-only
+    ref shlwapi.h StrStrIW
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll StrChrA(arg0: ptr, arg1: u32) -> ptr
+    handler str_chr_a
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER for a null string and ERROR_FILENAME_EXCED_RANGE for an over-long one
+    ref shlwapi.h StrChrA
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrChrW(arg0: ptr, arg1: u32) -> ptr
+    handler str_chr_w
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER for a null string and ERROR_FILENAME_EXCED_RANGE for an over-long one
+    ref shlwapi.h StrChrW
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrChrIA(arg0: ptr, arg1: u32) -> ptr
+    handler str_chr_ia
+    status partial
+    fails NULL with ERROR_INVALID_PARAMETER for a null string and ERROR_FILENAME_EXCED_RANGE for an over-long one; folding is ASCII-only
+    ref shlwapi.h StrChrIA
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrChrIW(arg0: ptr, arg1: u32) -> ptr
+    handler str_chr_iw
+    status partial
+    fails NULL with ERROR_INVALID_PARAMETER for a null string and ERROR_FILENAME_EXCED_RANGE for an over-long one; folding is ASCII-only
+    ref shlwapi.h StrChrIW
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrPBrkA(arg0: ptr, arg1: ptr) -> ptr
+    handler str_p_brk_a
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit
+    ref shlwapi.h StrPBrkA
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrPBrkW(arg0: ptr, arg1: ptr) -> ptr
+    handler str_p_brk_w
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit
+    ref shlwapi.h StrPBrkW
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrToIntA(arg0: ptr) -> i32
+    handler str_to_int_a
+    status implemented
+    fails 0 for a string without a leading decimal integer, as documented, with no last error
+    ref shlwapi.h StrToIntA
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrToIntW(arg0: ptr) -> i32
+    handler str_to_int_w
+    status implemented
+    fails 0 for a string without a leading decimal integer, as documented, with no last error
+    ref shlwapi.h StrToIntW
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+
+service shlwapi.dll StrToIntExA(arg0: ptr, arg1: u32, arg2: ptr) -> bool32
+    handler str_to_int_ex_a
+    status implemented
+    fails FALSE with ERROR_INVALID_PARAMETER for a null result pointer, and FALSE for a string without a leading integer; STIF_SUPPORT_HEX enables the 0x form
+    ref shlwapi.h StrToIntExA
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll StrToIntExW(arg0: ptr, arg1: u32, arg2: ptr) -> bool32
+    handler str_to_int_ex_w
+    status implemented
+    fails FALSE with ERROR_INVALID_PARAMETER for a null result pointer, and FALSE for a string without a leading integer; STIF_SUPPORT_HEX enables the 0x form
+    ref shlwapi.h StrToIntExW
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll StrToInt64ExA(arg0: ptr, arg1: u32, arg2: ptr) -> bool32
+    handler str_to_int64_ex_a
+    status implemented
+    fails FALSE with ERROR_INVALID_PARAMETER for a null result pointer, and FALSE for a string without a leading integer; digits past 64 bits wrap
+    ref shlwapi.h StrToInt64ExA
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shlwapi.dll StrToInt64ExW(arg0: ptr, arg1: u32, arg2: ptr) -> bool32
+    handler str_to_int64_ex_w
+    status implemented
+    fails FALSE with ERROR_INVALID_PARAMETER for a null result pointer, and FALSE for a string without a leading integer; digits past 64 bits wrap
+    ref shlwapi.h StrToInt64ExW
+    test runtime_shell_paths::str_helpers_compare_search_and_parse
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service kernel32.dll PathCchCombine(arg0: ptr, arg1: u64, arg2: ptr, arg3: ptr) -> i32
+    handler path_cch_combine
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null output or an invalid capacity, and PATHCCH_E_FILENAME_TOO_LONG when the joined path exceeds MAX_PATH
+    ref pathcch.h PathCchCombine
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+    test runtime_shell_paths::pathcch_long_path_flag_controls_the_limit
+
+service kernel32.dll PathCchCombineEx(arg0: ptr, arg1: u64, arg2: ptr, arg3: ptr, arg4: u32) -> i32
+    handler path_cch_combine_ex
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null output or an invalid capacity, and PATHCCH_E_FILENAME_TOO_LONG when the joined path exceeds the limit; PATHCCH_ALLOW_LONG_PATHS raises the limit to PATHCCH_MAX_CCH
+    ref pathcch.h PathCchCombineEx
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+    test runtime_shell_paths::pathcch_long_path_flag_controls_the_limit
+
+service kernel32.dll PathCchAppend(arg0: ptr, arg1: u64, arg2: ptr) -> i32
+    handler path_cch_append
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null path or an invalid capacity, and PATHCCH_E_FILENAME_TOO_LONG when the appended path exceeds MAX_PATH
+    ref pathcch.h PathCchAppend
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+
+service kernel32.dll PathCchAppendEx(arg0: ptr, arg1: u64, arg2: ptr, arg3: u32) -> i32
+    handler path_cch_append_ex
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null path or an invalid capacity, and PATHCCH_E_FILENAME_TOO_LONG when the appended path exceeds the limit; PATHCCH_ALLOW_LONG_PATHS raises the limit
+    ref pathcch.h PathCchAppendEx
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+    test runtime_shell_paths::pathcch_long_path_flag_controls_the_limit
+
+service kernel32.dll PathCchCanonicalize(arg0: ptr, arg1: u64, arg2: ptr) -> i32
+    handler path_cch_canonicalize
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null output or an invalid capacity, and PATHCCH_E_FILENAME_TOO_LONG when the canonical path exceeds MAX_PATH
+    ref pathcch.h PathCchCanonicalize
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+
+service kernel32.dll PathCchCanonicalizeEx(arg0: ptr, arg1: u64, arg2: ptr, arg3: u32) -> i32
+    handler path_cch_canonicalize_ex
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null output or an invalid capacity, and PATHCCH_E_FILENAME_TOO_LONG when the canonical path exceeds the limit; flags other than ALLOW_LONG_PATHS, DO_NOT_NORMALIZE_SEGMENTS, ENSURE_IS_EXTENDED_LENGTH_PATH and ENSURE_TRAILING_SLASH are accepted and ignored rather than guessed at
+    ref pathcch.h PathCchCanonicalizeEx
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+
+service kernel32.dll PathCchRemoveFileSpec(arg0: ptr, arg1: u64) -> i32
+    handler path_cch_remove_file_spec
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null path or an invalid capacity; S_FALSE when the path was already a root
+    ref pathcch.h PathCchRemoveFileSpec
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+
+service kernel32.dll PathCchAddBackslash(arg0: ptr, arg1: u64) -> i32
+    handler path_cch_add_backslash
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null path or an invalid capacity; S_FALSE when the path already ends with a separator
+    ref pathcch.h PathCchAddBackslash
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+
+service kernel32.dll PathCchAddBackslashEx(arg0: ptr, arg1: u64, arg2: ptr, arg3: ptr) -> i32
+    handler path_cch_add_backslash_ex
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null path or an invalid capacity; S_FALSE when a separator was already present; the optional pointers are left alone when zero
+    ref pathcch.h PathCchAddBackslashEx
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+
+service kernel32.dll PathCchRemoveBackslash(arg0: ptr, arg1: u64) -> i32
+    handler path_cch_remove_backslash
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null path or an invalid capacity; S_FALSE when there was no trailing separator to remove
+    ref pathcch.h PathCchRemoveBackslash
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+
+service kernel32.dll PathCchRemoveBackslashEx(arg0: ptr, arg1: u64, arg2: ptr, arg3: ptr) -> i32
+    handler path_cch_remove_backslash_ex
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null path or an invalid capacity; S_FALSE when there was no trailing separator; the optional pointers are left alone when zero
+    ref pathcch.h PathCchRemoveBackslashEx
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+
+service kernel32.dll PathCchFindExtension(arg0: ptr, arg1: u64, arg2: ptr) -> i32
+    handler path_cch_find_extension
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null path, extension pointer or invalid capacity
+    ref pathcch.h PathCchFindExtension
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+
+service kernel32.dll PathCchRenameExtension(arg0: ptr, arg1: u64, arg2: ptr) -> i32
+    handler path_cch_rename_extension
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null path or extension, and PATHCCH_E_FILENAME_TOO_LONG when the renamed path would exceed MAX_PATH
+    ref pathcch.h PathCchRenameExtension
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+
+service kernel32.dll PathCchSkipRoot(arg0: ptr, arg1: ptr) -> i32
+    handler path_cch_skip_root
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails E_INVALIDARG for a null path or root pointer
+    ref pathcch.h PathCchSkipRoot
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+
+service kernel32.dll PathCchIsRoot(arg0: ptr) -> bool32
+    handler path_cch_is_root
+    status implemented
+    alias kernelbase.dll
+    alias api-ms-win-core-path-l1-1-0.dll
+    fails FALSE for a null or over-long path, and for every string the documented root table does not list as a root
+    ref pathcch.h PathCchIsRoot
+    test runtime_shell_paths::pathcch_buffer_contracts_and_roots
+
+service shell32.dll SHGetKnownFolderPath(arg0: ptr, arg1: u32, arg2: ptr, arg3: ptr) -> i32
+    handler sh_get_known_folder_path
+    status partial
+    fails E_POINTER for a null output pointer, E_INVALIDARG for an unknown KNOWNFOLDERID or an unsupported impersonation token, and E_OUTOFMEMORY when the path cannot be allocated; only the synthetic profile folders are created, never a host directory
+    ref shlobj_core.h SHGetKnownFolderPath
+    test runtime_shell_paths::known_folders_are_allocated_and_created_in_the_synthetic_profile
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shell32.dll SHGetFolderPathA(arg0: ptr, arg1: i32, arg2: ptr, arg3: u32, arg4: ptr) -> i32
+    handler sh_get_folder_path_a
+    status partial
+    fails E_INVALIDARG for a CSIDL outside the documented map or a null buffer; CSIDL_FLAG_CREATE creates the folder in the synthetic drive first
+    ref shlobj_core.h SHGetFolderPathA
+    test runtime_shell_paths::sh_get_folder_path_maps_documented_csidls
+
+service shell32.dll SHGetFolderPathW(arg0: ptr, arg1: i32, arg2: ptr, arg3: u32, arg4: ptr) -> i32
+    handler sh_get_folder_path_w
+    status partial
+    fails E_INVALIDARG for a CSIDL outside the documented map or a null buffer; CSIDL_FLAG_CREATE creates the folder in the synthetic drive first
+    ref shlobj_core.h SHGetFolderPathW
+    test runtime_shell_paths::sh_get_folder_path_maps_documented_csidls
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shell32.dll SHCreateDirectoryExA(arg0: ptr, arg1: ptr, arg2: ptr) -> u32
+    handler sh_create_directory_ex_a
+    status partial
+    fails ERROR_BAD_PATHNAME for a null or over-long path, ERROR_FILE_EXISTS for an existing file at the name, ERROR_ALREADY_EXISTS when the directory was already there, and the drive error for a path outside the synthetic drives or a read-only package drive
+    ref shlobj_core.h SHCreateDirectoryExA
+    test runtime_shell_paths::sh_create_directory_ex_creates_the_tree_and_reports_collisions
+
+service shell32.dll SHCreateDirectoryExW(arg0: ptr, arg1: ptr, arg2: ptr) -> u32
+    handler sh_create_directory_ex_w
+    status partial
+    fails ERROR_BAD_PATHNAME for a null or over-long path, ERROR_FILE_EXISTS for an existing file at the name, ERROR_ALREADY_EXISTS when the directory was already there, and the drive error for a path outside the synthetic drives or a read-only package drive
+    ref shlobj_core.h SHCreateDirectoryExW
+    test runtime_shell_paths::sh_create_directory_ex_creates_the_tree_and_reports_collisions
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+service shell32.dll CommandLineToArgvW(arg0: ptr, arg1: ptr) -> ptr
+    handler command_line_to_argv_w
+    status implemented
+    fails NULL with ERROR_INVALID_PARAMETER for a null command line or argument-count pointer, and ERROR_NOT_ENOUGH_MEMORY when the single process-heap block cannot be allocated; the block is freed with LocalFree
+    ref shellapi.h CommandLineToArgvW
+    test runtime_shell_paths::command_line_to_argv_w_follows_the_backslash_rules
+    test runtime_shell_paths::command_line_to_argv_w_rejects_null_arguments
+    test guest_shell_paths::guest_program_exercises_the_shell_path_surface
+
+
+service d3dcompiler_47.dll D3DCreateBlob(size: u64, out: ptr) -> u32
+    handler d3d_create_blob
+    status partial
+    fails E_POINTER or E_OUTOFMEMORY for invalid result or oversized allocation
+    ref d3dcompiler.h D3DCreateBlob
+    test guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines
+
+service d3dcompiler_47.dll D3DReflect(src: ptr, size: u64, iid: ptr, out: ptr) -> u32
+    handler d3d_reflect
+    status partial
+    fails HRESULT for malformed bytecode, unsupported interface or invalid pointers
+    ref d3dcompiler.h D3DReflect
+    test guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines
+
+service d3dcompiler_47.dll D3DGetBlobPart(src: ptr, size: u64, part: u32, flags: u32, out: ptr) -> u32
+    handler d3d_get_blob_part
+    status partial
+    fails E_INVALIDARG for unavailable or unsupported public parts, E_POINTER for invalid pointers
+    ref d3dcompiler.h D3DGetBlobPart
+    test guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines
+
+service d3dcompiler_47.dll D3DStripShader(src: ptr, size: u64, flags: u32, out: ptr) -> u32
+    handler d3d_strip_shader
+    status partial
+    fails E_INVALIDARG for malformed bytecode or unknown flags, E_NOTIMPL for test-blob classification of unknown parts, E_POINTER for invalid pointers
+    ref d3dcompiler.h D3DStripShader
+    test guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines
+
+service d3dcompiler_47.dll D3DDisassemble(src: ptr, size: u64, flags: u32, comments: ptr, out: ptr) -> u32
+    handler d3d_disassemble
+    status partial
+    fails HRESULT for malformed bytecode, unsupported flags or invalid pointers
+    ref d3dcompiler.h D3DDisassemble
+    test guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines
+
+service d3dcompiler_47.dll D3DCompile(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, code: ptr, errors: ptr) -> u32
+    handler d3d_compile
+    status stub
+    fails E_NOTIMPL with an optional error blob for unsupported HLSL compilation
+    ref d3dcompiler.h D3DCompile
+    test guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines
+
+service d3dcompiler_47.dll D3DCompile2(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, secondary_flags: u32, secondary: ptr, secondary_size: u64, code: ptr, errors: ptr) -> u32
+    handler d3d_compile2
+    status stub
+    fails E_NOTIMPL with an optional error blob for unsupported HLSL compilation
+    ref d3dcompiler.h D3DCompile2
+    test guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines
+
+# Multimedia time, timers, joystick snapshots and wave-device counts
+# (winmm.dll). The multimedia clock is the injected guest clock; due timer
+# callbacks run cooperatively from timeGetTime and timeGetSystemTime.
+
+callback winmm.dll timeGetTime() -> u32
+    handler time_get_time
+    status implemented
+    fails never: the injected clock always answers
+    ref timeapi.h timeGetTime
+    test winmm::clock_milliseconds_follow_the_injected_clock
+
+callback winmm.dll timeGetSystemTime(time: ptr, size: u32) -> u32
+    handler time_get_system_time
+    status implemented
+    fails TIMERR_STRUCT (129) when size is smaller than sizeof(MMTIME) (deliberately stricter than Windows and Wine, which return 0 for any size); guest fault on a time it cannot write
+    ref timeapi.h timeGetSystemTime, MMTIME
+    test winmm::system_time_and_device_caps_use_the_documented_layout
+
+service winmm.dll timeGetDevCaps(caps: ptr, size: u32) -> u32
+    handler time_get_dev_caps
+    status partial
+    fails TIMERR_NOCANDO (97) for a null caps or a size smaller than sizeof(TIMECAPS); guest fault on a caps it cannot write
+    ref timeapi.h timeGetDevCaps, TIMECAPS
+    test winmm::system_time_and_device_caps_use_the_documented_layout
+
+service winmm.dll timeBeginPeriod(period: u32) -> u32
+    handler time_begin_period
+    status partial
+    fails TIMERR_NOCANDO (97) outside the 1-to-65535 millisecond period range
+    ref timeapi.h timeBeginPeriod
+    test winmm::period_services_are_balanced_and_bounded
+
+service winmm.dll timeEndPeriod(period: u32) -> u32
+    handler time_end_period
+    status partial
+    fails TIMERR_NOCANDO (97) outside the period range or without a matching timeBeginPeriod (stricter than Windows, which documents only the range check)
+    ref timeapi.h timeEndPeriod
+    test winmm::period_services_are_balanced_and_bounded
+
+service winmm.dll timeSetEvent(delay: u32, resolution: u32, procedure: ptr, user: ptr, flags: u32) -> u32
+    handler time_set_event
+    status partial
+    fails 0 when the delay is outside 1-to-65535 milliseconds, the timer table is full, or an event-object or unknown flag is requested; an invalid callback is accepted and faults the guest when it fires
+    ref timeapi.h timeSetEvent, TimeProc
+    test winmm::multimedia_timer_calls_the_guest_callback_on_the_clock
+
+service winmm.dll timeKillEvent(id: u32) -> u32
+    handler time_kill_event
+    status implemented
+    fails MMSYSERR_INVALPARAM (11) for an identifier no live timer holds
+    ref timeapi.h timeKillEvent
+    test winmm::multimedia_timer_calls_the_guest_callback_on_the_clock
+
+service winmm.dll joyGetPosEx(id: u32, info: ptr) -> u32
+    handler joy_get_pos_ex
+    status partial
+    fails MMSYSERR_INVALPARAM (11) for a null info, a dwSize smaller than 52 or zero dwFlags, JOYERR_PARMS (165) outside the four modeled slots; JOYERR_UNPLUGGED (167) without a host snapshot; guest fault on an info it cannot write; the caller's dwFlags is preserved and unsupported members are zero
+    ref joystickapi.h joyGetPosEx, JOYINFOEX
+    test winmm::joystick_snapshots_round_trip_through_the_documented_structures
+
+service winmm.dll waveOutGetNumDevs() -> u32
+    handler wave_out_get_num_devs
+    status implemented
+    fails never: no waveform-audio output device class is modelled
+    ref mmeapi.h waveOutGetNumDevs
+    test winmm::wave_counts_report_no_devices
+
+service winmm.dll waveInGetNumDevs() -> u32
+    handler wave_in_get_num_devs
+    status implemented
+    fails never: no waveform-audio input device class is modelled
+    ref mmeapi.h waveInGetNumDevs
+    test winmm::wave_counts_report_no_devices
+
+service winmm.dll midiOutGetNumDevs() -> u32
+    handler midi_out_get_num_devs
+    status implemented
+    fails never: no MIDI output device class is modelled
+    ref mmeapi.h midiOutGetNumDevs
+    test winmm::wave_counts_report_no_devices
+
+service winmm.dll midiInGetNumDevs() -> u32
+    handler midi_in_get_num_devs
+    status implemented
+    fails never: no MIDI input device class is modelled
+    ref mmeapi.h midiInGetNumDevs
+    test winmm::wave_counts_report_no_devices
+
+service winmm.dll auxGetNumDevs() -> u32
+    handler aux_get_num_devs
+    status implemented
+    fails never: no auxiliary audio device class is modelled
+    ref mmeapi.h auxGetNumDevs
+    test winmm::wave_counts_report_no_devices
