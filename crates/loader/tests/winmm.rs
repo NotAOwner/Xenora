@@ -31,8 +31,6 @@ const IMPORTS: &[(&str, &str)] = &[
     (WINMM, "joyGetNumDevs"),
     (WINMM, "joyGetPos"),
     (WINMM, "joyGetPosEx"),
-    (WINMM, "joyGetThreshold"),
-    (WINMM, "joySetThreshold"),
     (WINMM, "waveOutGetNumDevs"),
     (WINMM, "waveInGetNumDevs"),
     (WINMM, "midiOutGetNumDevs"),
@@ -98,7 +96,7 @@ fn system_time_and_device_caps_use_the_documented_layout() {
     assert_eq!(guest.call("timeGetDevCaps", &[SCRATCH + 0x40, 4]), 97);
     assert_eq!(guest.call("timeGetDevCaps", &[SCRATCH + 0x40, 8]), 0);
     assert_eq!(guest.u32_at(SCRATCH + 0x40), 1); // wPeriodMin
-    assert_eq!(guest.u32_at(SCRATCH + 0x44), 1000); // wPeriodMax
+    assert_eq!(guest.u32_at(SCRATCH + 0x44), 65_535); // wPeriodMax
     // A larger buffer is accepted, as the synthetic timer device does.
     assert_eq!(guest.call("timeGetDevCaps", &[SCRATCH + 0x40, 12]), 0);
     assert_eq!(guest.call("timeGetDevCaps", &[0, 8]), 97);
@@ -112,7 +110,7 @@ fn system_time_and_device_caps_use_the_documented_layout() {
 fn period_services_are_balanced_and_bounded() {
     let (mut guest, _) = guest(&[]);
     assert_eq!(guest.call("timeBeginPeriod", &[0]), 97);
-    assert_eq!(guest.call("timeBeginPeriod", &[1001]), 97);
+    assert_eq!(guest.call("timeBeginPeriod", &[65_536]), 97);
     assert_eq!(guest.call("timeBeginPeriod", &[1]), 0);
     assert_eq!(guest.call("timeBeginPeriod", &[1]), 0);
     // Ending a period that was never begun fails.
@@ -120,9 +118,10 @@ fn period_services_are_balanced_and_bounded() {
     assert_eq!(guest.call("timeEndPeriod", &[1]), 0);
     assert_eq!(guest.call("timeEndPeriod", &[1]), 0);
     assert_eq!(guest.call("timeEndPeriod", &[1]), 97);
-    // Bits above a 32-bit argument are not part of it.
-    assert_eq!(guest.call("timeBeginPeriod", &[0xFFFF_FFFF_0000_03E8]), 0);
-    assert_eq!(guest.call("timeEndPeriod", &[1000]), 0);
+    // The full documented 1-to-65535 millisecond range is accepted, and bits
+    // above a 32-bit argument are not part of it.
+    assert_eq!(guest.call("timeBeginPeriod", &[65_535]), 0);
+    assert_eq!(guest.call("timeEndPeriod", &[0xFFFF_FFFF_0000_FFFF]), 0);
 }
 
 #[test]
@@ -232,6 +231,9 @@ fn joystick_snapshots_round_trip_through_the_documented_structures() {
 
     assert_eq!(guest.call("joyGetNumDevs", &[]), 4);
     // Identifier outside the four modeled slots and unplugged slot.
+    // A null info is checked before the identifier, as Wine does.
+    assert_eq!(guest.call("joyGetPosEx", &[4, 0]), 11);
+    assert_eq!(guest.call("joyGetPosEx", &[1, 0]), 11);
     assert_eq!(guest.call("joyGetPosEx", &[4, SCRATCH]), 165);
     assert_eq!(guest.call("joyGetPosEx", &[1, SCRATCH]), 167);
     // The caller must set dwSize and dwFlags first.
@@ -252,6 +254,13 @@ fn joystick_snapshots_round_trip_through_the_documented_structures() {
     assert_eq!(guest.u32_at(SCRATCH + 40), 9000);
     assert_eq!(guest.u32_at(SCRATCH + 48), 0);
 
+    // A larger JOYINFOEX is accepted; the first 52 bytes are written.
+    guest.memory.write_u32(SCRATCH, 56).unwrap();
+    guest.memory.write_u32(SCRATCH + 4, 0xff).unwrap();
+    assert_eq!(guest.call("joyGetPosEx", &[0, SCRATCH]), 0);
+    assert_eq!(guest.u32_at(SCRATCH + 36), 2);
+    assert_eq!(guest.call("joyGetPosEx", &[0, 0]), 11);
+
     // Zero flags is refused, and unsupported flags are cleared.
     guest.memory.write_u32(SCRATCH + 4, 0).unwrap();
     assert_eq!(guest.call("joyGetPosEx", &[0, SCRATCH]), 11);
@@ -271,16 +280,7 @@ fn joystick_snapshots_round_trip_through_the_documented_structures() {
     assert_eq!(guest.call("joyGetPos", &[4, SCRATCH + 0x100]), 165);
     assert_eq!(guest.call("joyGetPos", &[1, SCRATCH + 0x100]), 167);
     assert_eq!(guest.call("joyGetPos", &[0, 0]), 11);
-
-    // The movement threshold is independent of the connection state.
-    assert_eq!(guest.call("joyGetThreshold", &[0, SCRATCH + 0x200]), 0);
-    assert_eq!(guest.u32_at(SCRATCH + 0x200), 0);
-    assert_eq!(guest.call("joySetThreshold", &[0, 25]), 0);
-    assert_eq!(guest.call("joyGetThreshold", &[0, SCRATCH + 0x200]), 0);
-    assert_eq!(guest.u32_at(SCRATCH + 0x200), 25);
-    assert_eq!(guest.call("joyGetThreshold", &[4, SCRATCH + 0x200]), 165);
-    assert_eq!(guest.call("joyGetThreshold", &[0, 0]), 11);
-    assert_eq!(guest.call("joySetThreshold", &[4, 25]), 165);
+    assert_eq!(guest.call("joyGetPos", &[4, 0]), 11);
 
     assert!(guest.state.set_joystick(0, None));
     assert_eq!(guest.call("joyGetPosEx", &[0, SCRATCH]), 167);

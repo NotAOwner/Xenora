@@ -46,7 +46,7 @@ const MMTIME_BYTES: u32 = 8;
 const TIMECAPS_BYTES: u32 = 8;
 /// The accepted `timeBeginPeriod` range, written to `TIMECAPS`.
 const PERIOD_MIN: u32 = 1;
-const PERIOD_MAX: u32 = 1000;
+const PERIOD_MAX: u32 = 65_535;
 
 /// `timeapi.h` `TIME_PERIODIC`; `TIME_ONESHOT` is zero.
 const TIME_PERIODIC: u32 = 0x0000_0001;
@@ -140,7 +140,6 @@ pub(crate) struct WinmmState {
     timers: BTreeMap<u32, MultimediaTimer>,
     next_timer_id: u32,
     joysticks: [Option<JoystickState>; JOYSTICKS],
-    thresholds: [u32; JOYSTICKS],
 }
 
 impl WinmmState {
@@ -252,8 +251,9 @@ pub(crate) fn time_get_time(
 
 /// `timeGetSystemTime`: the documented `MMTIME` with `wType` `TIME_MS`,
 /// after delivering due multimedia timer callbacks. A buffer smaller than
-/// `MMTIME` is refused with `TIMERR_STRUCT`; a larger one still receives
-/// the eight documented bytes.
+/// `MMTIME` is refused with `TIMERR_STRUCT`, a deliberate stricter
+/// differential (Windows and Wine return zero for any size); a larger buffer
+/// still receives the eight documented bytes.
 pub(crate) fn time_get_system_time(
     state: &Arc<ServicesState>,
     memory: &mut GuestMemory,
@@ -370,15 +370,15 @@ pub(crate) fn joy_get_num_devs(_context: &mut ServiceContext<'_>) -> Outcome<u32
 
 /// `joyGetPos`: the documented `JOYINFO` position and button status.
 pub(crate) fn joy_get_pos(context: &mut ServiceContext<'_>, id: u32, info: u64) -> Outcome<u32> {
+    if info == 0 {
+        return Ok(MMSYSERR_INVALPARAM);
+    }
     if id as usize >= JOYSTICKS {
         return Ok(JOYERR_PARMS);
     }
     let Some(snapshot) = context.state.winmm().joysticks[id as usize] else {
         return Ok(JOYERR_UNPLUGGED);
     };
-    if info == 0 {
-        return Ok(MMSYSERR_INVALPARAM);
-    }
     let position = |axis: u32| axis.min(u32::from(u16::MAX));
     let mut bytes = [0u8; JOYINFO_BYTES as usize];
     for (offset, value) in [
@@ -401,15 +401,15 @@ pub(crate) fn joy_get_pos(context: &mut ServiceContext<'_>, id: u32, info: u64) 
 /// `dwButtonNumber` counts the pressed buttons, as Wine reports it; the
 /// documentation does not define it when several buttons are pressed.
 pub(crate) fn joy_get_pos_ex(context: &mut ServiceContext<'_>, id: u32, info: u64) -> Outcome<u32> {
+    if info == 0 {
+        return Ok(MMSYSERR_INVALPARAM);
+    }
     if id as usize >= JOYSTICKS {
         return Ok(JOYERR_PARMS);
     }
     let Some(snapshot) = context.state.winmm().joysticks[id as usize] else {
         return Ok(JOYERR_UNPLUGGED);
     };
-    if info == 0 {
-        return Ok(MMSYSERR_INVALPARAM);
-    }
     let size = context
         .memory
         .read_u32(info)
@@ -418,7 +418,7 @@ pub(crate) fn joy_get_pos_ex(context: &mut ServiceContext<'_>, id: u32, info: u6
         .memory
         .read_u32(info + 4)
         .map_err(ExitReason::MemoryFault)?;
-    if size != JOYINFOEX_BYTES || flags == 0 {
+    if size < JOYINFOEX_BYTES || flags == 0 {
         return Ok(MMSYSERR_INVALPARAM);
     }
     let requested = flags & JOY_RETURNALL;
@@ -450,39 +450,6 @@ pub(crate) fn joy_get_pos_ex(context: &mut ServiceContext<'_>, id: u32, info: u6
         .memory
         .write_bytes(info, &bytes)
         .map_err(ExitReason::MemoryFault)?;
-    Ok(JOYERR_NOERROR)
-}
-
-/// `joyGetThreshold`: the current movement threshold of a joystick slot.
-pub(crate) fn joy_get_threshold(
-    context: &mut ServiceContext<'_>,
-    id: u32,
-    threshold: u64,
-) -> Outcome<u32> {
-    if id as usize >= JOYSTICKS {
-        return Ok(JOYERR_PARMS);
-    }
-    if threshold == 0 {
-        return Ok(MMSYSERR_INVALPARAM);
-    }
-    let value = context.state.winmm().thresholds[id as usize];
-    context
-        .memory
-        .write_u32(threshold, value)
-        .map_err(ExitReason::MemoryFault)?;
-    Ok(JOYERR_NOERROR)
-}
-
-/// `joySetThreshold`: replace the movement threshold of a joystick slot.
-pub(crate) fn joy_set_threshold(
-    context: &mut ServiceContext<'_>,
-    id: u32,
-    threshold: u32,
-) -> Outcome<u32> {
-    if id as usize >= JOYSTICKS {
-        return Ok(JOYERR_PARMS);
-    }
-    context.state.winmm().thresholds[id as usize] = threshold;
     Ok(JOYERR_NOERROR)
 }
 

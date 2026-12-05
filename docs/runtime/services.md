@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1223 |
+| Services with a declared ABI | 1221 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1208 |
-| Unique handler implementations | 1132 |
+| Generated adapters | 1206 |
+| Unique handler implementations | 1130 |
 | Implemented | 307 |
-| Partial | 910 |
+| Partial | 908 |
 | Stub | 6 |
-| Conformance-tested through guest dispatch | 1223 |
+| Conformance-tested through guest dispatch | 1221 |
 | API-set aliases (not services) | 979 |
 | Independently accepted | 0 |
 
@@ -1226,17 +1226,15 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!ConnectNamedPipe` | `(handle: handle, overlapped: ptr) -> bool32` | partial | 0 with a documented invalid handle, already connected, disconnected or unsupported overlapped error |
 | `kernel32.dll!DisconnectNamedPipe` | `(handle: handle) -> bool32` | partial | 0 with ERROR_INVALID_HANDLE or ERROR_PIPE_NOT_CONNECTED |
 | `winmm.dll!timeGetTime` | `() -> u32` | implemented | never: the injected clock always answers |
-| `winmm.dll!timeGetSystemTime` | `(time: ptr, size: u32) -> u32` | implemented | TIMERR_STRUCT (129) when size is smaller than sizeof(MMTIME); guest fault on a time it cannot write |
+| `winmm.dll!timeGetSystemTime` | `(time: ptr, size: u32) -> u32` | implemented | TIMERR_STRUCT (129) when size is smaller than sizeof(MMTIME) (deliberately stricter than Windows and Wine, which return 0 for any size); guest fault on a time it cannot write |
 | `winmm.dll!timeGetDevCaps` | `(caps: ptr, size: u32) -> u32` | partial | TIMERR_NOCANDO (97) for a null caps or a size smaller than sizeof(TIMECAPS); guest fault on a caps it cannot write |
-| `winmm.dll!timeBeginPeriod` | `(period: u32) -> u32` | partial | TIMERR_NOCANDO (97) outside the 1-to-1000 millisecond period range |
+| `winmm.dll!timeBeginPeriod` | `(period: u32) -> u32` | partial | TIMERR_NOCANDO (97) outside the 1-to-65535 millisecond period range |
 | `winmm.dll!timeEndPeriod` | `(period: u32) -> u32` | partial | TIMERR_NOCANDO (97) outside the period range or without a matching timeBeginPeriod (stricter than Windows, which documents only the range check) |
 | `winmm.dll!timeSetEvent` | `(delay: u32, resolution: u32, procedure: ptr, user: ptr, flags: u32) -> u32` | partial | 0 when the delay is outside 1-to-65535 milliseconds, the timer table is full, or an event-object or unknown flag is requested; an invalid callback is accepted and faults the guest when it fires |
 | `winmm.dll!timeKillEvent` | `(id: u32) -> u32` | implemented | MMSYSERR_INVALPARAM (11) for an identifier no live timer holds |
 | `winmm.dll!joyGetNumDevs` | `() -> u32` | partial | never: the synthetic driver always answers four slots |
 | `winmm.dll!joyGetPos` | `(id: u32, info: ptr) -> u32` | partial | JOYERR_PARMS (165) outside the four modeled slots, MMSYSERR_INVALPARAM (11) for a null info, JOYERR_UNPLUGGED (167) without a host snapshot; guest fault on an info it cannot write |
-| `winmm.dll!joyGetPosEx` | `(id: u32, info: ptr) -> u32` | partial | JOYERR_PARMS (165) outside the four modeled slots, MMSYSERR_INVALPARAM (11) for a null info, a dwSize other than 52 or zero dwFlags, JOYERR_UNPLUGGED (167) without a host snapshot; guest fault on an info it cannot write |
-| `winmm.dll!joyGetThreshold` | `(id: u32, threshold: ptr) -> u32` | partial | JOYERR_PARMS (165) outside the four modeled slots, MMSYSERR_INVALPARAM (11) for a null threshold; guest fault on a threshold it cannot write |
-| `winmm.dll!joySetThreshold` | `(id: u32, threshold: u32) -> u32` | partial | JOYERR_PARMS (165) outside the four modeled slots |
+| `winmm.dll!joyGetPosEx` | `(id: u32, info: ptr) -> u32` | partial | MMSYSERR_INVALPARAM (11) for a null info, JOYERR_PARMS (165) outside the four modeled slots, a dwSize smaller than 52 or zero dwFlags; JOYERR_UNPLUGGED (167) without a host snapshot; guest fault on an info it cannot write |
 | `winmm.dll!waveOutGetNumDevs` | `() -> u32` | implemented | never: no waveform-audio output device class is modelled |
 | `winmm.dll!waveInGetNumDevs` | `() -> u32` | implemented | never: no waveform-audio input device class is modelled |
 | `winmm.dll!midiOutGetNumDevs` | `() -> u32` | implemented | never: no MIDI output device class is modelled |

@@ -9992,7 +9992,7 @@ callback winmm.dll timeGetTime() -> u32
 callback winmm.dll timeGetSystemTime(time: ptr, size: u32) -> u32
     handler time_get_system_time
     status implemented
-    fails TIMERR_STRUCT (129) when size is smaller than sizeof(MMTIME); guest fault on a time it cannot write
+    fails TIMERR_STRUCT (129) when size is smaller than sizeof(MMTIME) (deliberately stricter than Windows and Wine, which return 0 for any size); guest fault on a time it cannot write
     ref timeapi.h timeGetSystemTime, MMTIME
     test winmm::system_time_and_device_caps_use_the_documented_layout
 
@@ -10006,7 +10006,7 @@ service winmm.dll timeGetDevCaps(caps: ptr, size: u32) -> u32
 service winmm.dll timeBeginPeriod(period: u32) -> u32
     handler time_begin_period
     status partial
-    fails TIMERR_NOCANDO (97) outside the 1-to-1000 millisecond period range
+    fails TIMERR_NOCANDO (97) outside the 1-to-65535 millisecond period range
     ref timeapi.h timeBeginPeriod
     test winmm::period_services_are_balanced_and_bounded
 
@@ -10048,22 +10048,8 @@ service winmm.dll joyGetPos(id: u32, info: ptr) -> u32
 service winmm.dll joyGetPosEx(id: u32, info: ptr) -> u32
     handler joy_get_pos_ex
     status partial
-    fails JOYERR_PARMS (165) outside the four modeled slots, MMSYSERR_INVALPARAM (11) for a null info, a dwSize other than 52 or zero dwFlags, JOYERR_UNPLUGGED (167) without a host snapshot; guest fault on an info it cannot write
+    fails MMSYSERR_INVALPARAM (11) for a null info, JOYERR_PARMS (165) outside the four modeled slots, a dwSize smaller than 52 or zero dwFlags; JOYERR_UNPLUGGED (167) without a host snapshot; guest fault on an info it cannot write
     ref joystickapi.h joyGetPosEx, JOYINFOEX
-    test winmm::joystick_snapshots_round_trip_through_the_documented_structures
-
-service winmm.dll joyGetThreshold(id: u32, threshold: ptr) -> u32
-    handler joy_get_threshold
-    status partial
-    fails JOYERR_PARMS (165) outside the four modeled slots, MMSYSERR_INVALPARAM (11) for a null threshold; guest fault on a threshold it cannot write
-    ref joystickapi.h joyGetThreshold
-    test winmm::joystick_snapshots_round_trip_through_the_documented_structures
-
-service winmm.dll joySetThreshold(id: u32, threshold: u32) -> u32
-    handler joy_set_threshold
-    status partial
-    fails JOYERR_PARMS (165) outside the four modeled slots
-    ref joystickapi.h joySetThreshold
     test winmm::joystick_snapshots_round_trip_through_the_documented_structures
 
 service winmm.dll waveOutGetNumDevs() -> u32

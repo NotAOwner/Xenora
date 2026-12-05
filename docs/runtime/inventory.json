@@ -28809,26 +28809,6 @@
       "kind": "name",
       "library": "winmm.dll",
       "source": "typed",
-      "status": "partial",
-      "status_explicit": true,
-      "symbol": "joyGetThreshold"
-    },
-    {
-      "data_import": false,
-      "family": "other",
-      "kind": "name",
-      "library": "winmm.dll",
-      "source": "typed",
-      "status": "partial",
-      "status_explicit": true,
-      "symbol": "joySetThreshold"
-    },
-    {
-      "data_import": false,
-      "family": "other",
-      "kind": "name",
-      "library": "winmm.dll",
-      "source": "typed",
       "status": "implemented",
       "status_explicit": true,
       "symbol": "midiInGetNumDevs"
@@ -37587,7 +37567,7 @@
   "summary": {
     "aliases": 1252,
     "api_set_aliases": 1027,
-    "canonical_services": 2487,
+    "canonical_services": 2485,
     "data_import_services": 24,
     "duplicate_registrations": 0,
     "implemented": 475,
@@ -37595,11 +37575,11 @@
     "libraries": 75,
     "manual_services": 1264,
     "ordinal_aliases": 36,
-    "partial": 1932,
+    "partial": 1930,
     "structural_consistency_findings": 6,
     "stub": 80,
-    "typed_registry_entries": 1223,
-    "typed_services": 1223,
+    "typed_registry_entries": 1221,
+    "typed_services": 1221,
     "wanted_imports": null,
     "wanted_missing": null
   },

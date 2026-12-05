@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1223] = [
+pub static SERVICES: [ServiceMetadata; 1221] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -13318,7 +13318,7 @@ pub static SERVICES: [ServiceMetadata; 1223] = [
         result: "u32",
         status: ServiceStatus::Implemented,
         aliases: &[],
-        failure: "TIMERR_STRUCT (129) when size is smaller than sizeof(MMTIME); guest fault on a time it cannot write",
+        failure: "TIMERR_STRUCT (129) when size is smaller than sizeof(MMTIME) (deliberately stricter than Windows and Wine, which return 0 for any size); guest fault on a time it cannot write",
         reference: "timeapi.h timeGetSystemTime, MMTIME",
         tests: &["winmm::system_time_and_device_caps_use_the_documented_layout"],
     },
@@ -13340,7 +13340,7 @@ pub static SERVICES: [ServiceMetadata; 1223] = [
         result: "u32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "TIMERR_NOCANDO (97) outside the 1-to-1000 millisecond period range",
+        failure: "TIMERR_NOCANDO (97) outside the 1-to-65535 millisecond period range",
         reference: "timeapi.h timeBeginPeriod",
         tests: &["winmm::period_services_are_balanced_and_bounded"],
     },
@@ -13406,30 +13406,8 @@ pub static SERVICES: [ServiceMetadata; 1223] = [
         result: "u32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "JOYERR_PARMS (165) outside the four modeled slots, MMSYSERR_INVALPARAM (11) for a null info, a dwSize other than 52 or zero dwFlags, JOYERR_UNPLUGGED (167) without a host snapshot; guest fault on an info it cannot write",
+        failure: "MMSYSERR_INVALPARAM (11) for a null info, JOYERR_PARMS (165) outside the four modeled slots, a dwSize smaller than 52 or zero dwFlags; JOYERR_UNPLUGGED (167) without a host snapshot; guest fault on an info it cannot write",
         reference: "joystickapi.h joyGetPosEx, JOYINFOEX",
-        tests: &["winmm::joystick_snapshots_round_trip_through_the_documented_structures"],
-    },
-    ServiceMetadata {
-        library: "winmm.dll",
-        symbol: "joyGetThreshold",
-        parameters: &[Parameter { name: "id", kind: "u32" }, Parameter { name: "threshold", kind: "ptr" }],
-        result: "u32",
-        status: ServiceStatus::Partial,
-        aliases: &[],
-        failure: "JOYERR_PARMS (165) outside the four modeled slots, MMSYSERR_INVALPARAM (11) for a null threshold; guest fault on a threshold it cannot write",
-        reference: "joystickapi.h joyGetThreshold",
-        tests: &["winmm::joystick_snapshots_round_trip_through_the_documented_structures"],
-    },
-    ServiceMetadata {
-        library: "winmm.dll",
-        symbol: "joySetThreshold",
-        parameters: &[Parameter { name: "id", kind: "u32" }, Parameter { name: "threshold", kind: "u32" }],
-        result: "u32",
-        status: ServiceStatus::Partial,
-        aliases: &[],
-        failure: "JOYERR_PARMS (165) outside the four modeled slots",
-        reference: "joystickapi.h joySetThreshold",
         tests: &["winmm::joystick_snapshots_round_trip_through_the_documented_structures"],
     },
     ServiceMetadata {
@@ -24587,24 +24565,6 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a1 = call.u64(1)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: u32 = handlers::joy_get_pos_ex(&mut context, a0, a1)?;
-        Ok(result.place(cpu))
-    });
-    let s = state.clone();
-    registry.register_with_status("winmm.dll", "joyGetThreshold", ServiceStatus::Partial, move |args, cpu, memory| {
-        let call = Call::new(args, cpu, memory);
-        let a0 = call.u32(0)?;
-        let a1 = call.u64(1)?;
-        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
-        let result: u32 = handlers::joy_get_threshold(&mut context, a0, a1)?;
-        Ok(result.place(cpu))
-    });
-    let s = state.clone();
-    registry.register_with_status("winmm.dll", "joySetThreshold", ServiceStatus::Partial, move |args, cpu, memory| {
-        let call = Call::new(args, cpu, memory);
-        let a0 = call.u32(0)?;
-        let a1 = call.u32(1)?;
-        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
-        let result: u32 = handlers::joy_set_threshold(&mut context, a0, a1)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();

@@ -12,12 +12,12 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 2487 |
-| Typed registry services | 1223 |
+| Canonical services | 2485 |
+| Typed registry services | 1221 |
 | Manual code registrations | 1264 |
 | Canonical libraries | 75 |
 | Implemented | 475 |
-| Partial | 1932 |
+| Partial | 1930 |
 | Stub | 80 |
 | Data-import services | 24 |
 | Aliases of every kind | 1252 |
@@ -70,7 +70,7 @@ independent acceptance or compatibility claims.
 | <code>vcruntime140.dll</code> | <code>other</code> | 17 | 1 | 16 | 0 | 0 | 17 | 0 | 0 |
 | <code>vcruntime140_1.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>winhttp.dll</code> | <code>other</code> | 25 | 0 | 25 | 0 | 0 | 25 | 0 | 0 |
-| <code>winmm.dll</code> | <code>other</code> | 17 | 17 | 0 | 0 | 8 | 9 | 0 | 0 |
+| <code>winmm.dll</code> | <code>other</code> | 15 | 15 | 0 | 0 | 8 | 7 | 0 | 0 |
 | <code>wintypes.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>ws2_32.dll</code> | <code>windows-networking</code> | 71 | 3 | 68 | 0 | 7 | 64 | 0 | 6 |
 | <code>xapu.dll</code> | <code>other</code> | 5 | 0 | 5 | 0 | 0 | 5 | 0 | 0 |
