@@ -102,8 +102,8 @@ claims = ["CLAIM-AUDIO-M1-NATIVE-PULL", "CLAIM-GUEST-AUDIO-M1-SCHEDULED", "CLAIM
 architecture = "arm64 macOS"
 semantics = "Original PE32+ XAudio2 and WASAPI render clients with scheduled audio callbacks, PCM mixing and sample-rate conversion"
 metal_mapping = "Not applicable; native CoreAudio output and headless PCM capture"
-limitations = "Bounded Windows audio interfaces and codecs. Voice and send filters and a built-in volume meter and reverb are covered by local CPU tests only, outside the native claims of this row, and were not compared with Windows or Xbox audio. No XAPOs implemented by a guest, capture, XMA decoding, physical waveform measurement or Xbox execution. Independent acceptance remains pending."
-test = "cargo test --locked -p xenora-loader --test guest_audio_stream; explicit CoreAudio tests in guest_xaudio2_callbacks and guest_audio_stream"
+limitations = "Bounded Windows audio interfaces and codecs. Voice and send filters, a built-in volume meter and reverb, and WASAPI event-driven buffering, stream clock, render loopback and synthetic capture are covered by local CPU tests only, outside the native claims of this row, and were not compared with Windows or Xbox audio. No XAPOs implemented by a guest, host microphone capture, exclusive mode, XMA decoding, physical waveform measurement or Xbox execution. Independent acceptance remains pending."
+test = "cargo test --locked -p xenora-loader --test guest_audio_stream; explicit CoreAudio tests in guest_xaudio2_callbacks and guest_audio_stream; local CPU tests guest_wasapi_capture and wasapi_services"
 
 [[feature]]
 id = "host-streaming"

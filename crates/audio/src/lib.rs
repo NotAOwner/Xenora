@@ -2,6 +2,7 @@
 
 //! Bounded 48 kHz stereo output for Apple Silicon and deterministic offline tests.
 //! The producer supplies already mixed samples; playback never accesses guest memory.
+//! Stream positions and capture packets are plain bookkeeping with no device access.
 
 #![deny(missing_docs)]
 
@@ -12,6 +13,11 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 mod native;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub use native::{AudioOutput, RealtimeAudio};
+
+mod stream;
+pub use stream::{
+    CapturePacket, CaptureQueue, MAX_SYNTHETIC_FRAMES, PERIOD_FRAMES, StreamClock, SyntheticSource,
+};
 
 /// Sample rate of the mixer output accepted by both sinks.
 pub const SAMPLE_RATE: u32 = 48_000;
@@ -31,6 +37,8 @@ pub enum AudioError {
     InvalidCapacity,
     /// Audio samples must be finite.
     NonFiniteSample,
+    /// A synthetic capture signal exceeded [`MAX_SYNTHETIC_FRAMES`].
+    SourceTooLong,
     /// No matching Core Audio output unit was found.
     DeviceUnavailable,
     /// The dedicated driver thread could not be started or stopped unexpectedly.
@@ -54,6 +62,7 @@ impl std::fmt::Display for AudioError {
                 write!(f, "audio queue capacity must be a bounded power of two")
             }
             Self::NonFiniteSample => write!(f, "audio samples must be finite"),
+            Self::SourceTooLong => write!(f, "the synthetic capture signal is too long"),
             Self::DeviceUnavailable => write!(f, "no native audio output unit is available"),
             Self::DriverStopped => write!(f, "the native audio driver is unavailable"),
             Self::DriverTimeout => write!(f, "the native audio driver did not respond in time"),

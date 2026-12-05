@@ -2608,8 +2608,18 @@ original Xenora implementations; XAPOs implemented by a guest are refused.
 The scheduled loader reads guest audio through its memory
 controller, renders 48 kHz stereo, and dispatches guest voice callbacks
 at playback boundaries. The limited WASAPI default render endpoint uses
-local COM activation and joins the same mix. The native `xenora-audio` crate
+local COM activation and joins the same mix. The default render device also
+offers loopback capture of the final mix, and a synthetic default capture
+device which never opens the host microphone supplies silence or a bounded
+signal loaded by a host harness. The native `xenora-audio` crate
 uses an opt-in CoreAudio AudioUnit and a bounded atomic pull ring.
+
+The scheduled 10 ms audio period is the only clock behind these streams. It
+consumes render queues, records capture packets, advances the `IAudioClock`
+positions and then sets the events of event-driven streams. In the host API,
+`xenora_audio` owns the hardware-free `StreamClock`, `CaptureQueue` and
+`SyntheticSource` types, and `ServicesState` exposes
+`set_wasapi_capture_signal` and `run_wasapi_period` for harnesses.
 The headless PCM capture and guest audio diagnostics remain available
 through `ServicesState`. See the [guest audio contract](runtime/xaudio2.md)
 for supported formats, guest ABI, reproducible tests and limits. Commercial
