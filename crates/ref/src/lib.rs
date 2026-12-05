@@ -4,6 +4,7 @@
 
 pub mod blend;
 pub mod depth;
+pub mod graphics;
 pub mod indexed;
 pub mod texture_sampling;
 
@@ -346,9 +347,39 @@ fn store_typed_component(conversion: TypedBufferConversion, bits: u32) -> u32 {
     }
 }
 
+/// Export target of a graphics shader in the bounded reference subset.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GraphicsExportTarget {
+    RenderTarget { index: u8, done: bool },
+    Depth { done: bool },
+    Position0,
+    Parameter(u8),
+}
+
+/// First or second phase of the paired RDNA interpolation instructions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GraphicsInterpolationPhase {
+    First,
+    Second,
+}
+
 /// Operations decoded independently by the reference interpreter.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Op {
+    /// Graphics export of four consecutive VGPRs.
+    GraphicsExport {
+        target: GraphicsExportTarget,
+        sources: [u8; 4],
+    },
+    /// One RDNA interpolation phase. Graphics reference execution treats a
+    /// matching P1/P2 pair as one center-perspective attribute evaluation.
+    GraphicsInterpolate {
+        phase: GraphicsInterpolationPhase,
+        dst: u8,
+        coordinate: u8,
+        attribute: u8,
+        component: u8,
+    },
     Load {
         data: u8,
         index: u8,
@@ -3368,6 +3399,66 @@ pub fn decode(code: &[u8]) -> Result<Vec<DecodedInstruction>, ReferenceError> {
                     op,
                 });
                 offset += 8;
+                continue;
+            }
+        }
+        if bytes.len() >= 4 {
+            let first = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+            if first & 0xfc00_0000 == 0xf800_0000 {
+                if bytes.len() < 8 {
+                    return Err(error(offset, "truncated graphics export"));
+                }
+                let sources = u32::from_le_bytes(bytes[4..8].try_into().unwrap()).to_le_bytes();
+                let enable = first & 0xf;
+                let target_index = ((first >> 4) & 0x3f) as u8;
+                let compressed = first & (1 << 10) != 0;
+                let done = first & (1 << 11) != 0;
+                let valid_mask = first & (1 << 12) != 0;
+                let reserved = first & 0x03ff_e000 != 0;
+                let target = if enable == 0xf && !compressed && !reserved {
+                    match target_index {
+                        0..=3 if valid_mask => Some(GraphicsExportTarget::RenderTarget {
+                            index: target_index,
+                            done,
+                        }),
+                        8 if valid_mask => Some(GraphicsExportTarget::Depth { done }),
+                        12 if done && !valid_mask => Some(GraphicsExportTarget::Position0),
+                        32..=39 if !done && !valid_mask => {
+                            Some(GraphicsExportTarget::Parameter(target_index - 32))
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                let Some(target) = target else {
+                    return Err(error(offset, "unsupported graphics export form"));
+                };
+                program.push(DecodedInstruction {
+                    offset,
+                    byte_len: 8,
+                    op: Op::GraphicsExport { target, sources },
+                });
+                offset += 8;
+                continue;
+            }
+            if first & 0xfc03_0000 == 0xc800_0000 || first & 0xfc03_0000 == 0xc801_0000 {
+                program.push(DecodedInstruction {
+                    offset,
+                    byte_len: 4,
+                    op: Op::GraphicsInterpolate {
+                        phase: if first & 0x0001_0000 == 0 {
+                            GraphicsInterpolationPhase::First
+                        } else {
+                            GraphicsInterpolationPhase::Second
+                        },
+                        dst: (first >> 18) as u8,
+                        coordinate: first as u8,
+                        attribute: ((first >> 10) & 0x3f) as u8,
+                        component: ((first >> 8) & 3) as u8,
+                    },
+                });
+                offset += 4;
                 continue;
             }
         }
@@ -8509,6 +8600,12 @@ fn execute_wave(
                     }
                     registers[lane][usize::from(dst)] = Some(value);
                 }
+            }
+            Op::GraphicsExport { .. } | Op::GraphicsInterpolate { .. } => {
+                return Err(error(
+                    offset,
+                    "graphics-only instruction in compute execution",
+                ));
             }
         }
         if ds_returning {

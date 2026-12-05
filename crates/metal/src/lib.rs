@@ -30,8 +30,11 @@ pub use compute::{
     BlendDraw, BlendFactor, BlendOperation, BlendPass, BlendState, ColorWriteMask,
     ConstantBufferBinding, DepthCompare, DepthDraw, DepthFill, DepthOutput, DepthPass, DepthState,
     GraphicsColorFormat, GraphicsColorTarget, GraphicsPass, GraphicsPassDraw, GraphicsPassOutput,
-    GuestBuffer, GuestBufferView, IndexBuffer, IndexedDraw, IndexedPass, MetalError, NativeCompute,
-    PipelineCacheStats, RunProfile, Submission, SubmissionGate, validate_msl_source,
+    GuestBuffer, GuestBufferView, IndexBuffer, IndexedDraw, IndexedPass,
+    MAX_TRANSLATED_CONSTANT_BUFFER_BYTES, MAX_TRANSLATED_SCENE_HEIGHT, MAX_TRANSLATED_SCENE_WIDTH,
+    MetalError, NativeCompute, PipelineCacheStats, RunProfile, Submission, SubmissionGate,
+    TranslatedConstantBuffer, TranslatedDepth, TranslatedIndexedOutput, TranslatedIndexedScene,
+    validate_msl_source,
 };
 
 #[cfg(all(target_arch = "aarch64", target_os = "macos"))]

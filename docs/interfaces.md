@@ -2928,7 +2928,7 @@ DMASK, NSA and cache/modifier bits are unsupported.
 
 `XenoraCreateTexture2D` and `XenoraCreateShaderResourceView` accept RGBA8
 (`R8G8B8A8_UNORM`, 28) and BC1 (`BC1_UNORM`, 71). The view must match the
-resource format. Guest textures have one layer, at most 64 by 64 texels. Every
+resource format. Guest textures have one layer, at most 512 by 512 texels. Every
 BC1 level must have dimensions that are multiples of four. Each 4×4 block uses
 eight bytes, in row-major block order without padding. Native BC1 drawing
 requires a device with BC texture support; render targets remain RGBA8.
@@ -2960,11 +2960,11 @@ run.
 | Object | Supported |
 | --- | --- |
 | `create_descriptor_heap` | Shader-visible `CBV_SRV_UAV` (0) or `SAMPLER` (1) heaps of 1–64 descriptors. RTV, DSV and CPU-only heaps are unsupported. |
-| `create_committed_texture2d` | One level of `R8G8B8A8_UNORM` (28) or `BC1_UNORM` (71), 1–64 texels per side. BC1 sizes must be multiples of four. Rows are linear: 4 bytes per texel, or 8 bytes per 4×4 block. Xbox tiling is not handled. |
+| `create_committed_texture2d` | One level of `R8G8B8A8_UNORM` (28) or `BC1_UNORM` (71), 1–512 texels per side. BC1 sizes must be multiples of four. Rows are linear: 4 bytes per texel, or 8 bytes per 4×4 block. Xbox tiling is not handled. |
 | `create_shader_resource_view` | A `Texture2D` view of mip 0 of a single-level, single-slice 2D texture, in the resource's own format. |
 | `create_sampler` | Point filtering (`MIN_MAG_MIP_POINT`), wrap, mirror, clamp, border or mirror-once addressing on U, V and W, no LOD bias and a minimum LOD of 0. Every other address mode is refused. A border address mode is accepted only with one of the three border colours a native Metal sampler can hold: transparent black (`0, 0, 0, 0`), opaque black (`0, 0, 0, 1`) or opaque white (`1, 1, 1, 1`). Any other colour, including one with a NaN component, is refused. The border colour is ignored when no axis uses border addressing, as in D3D12. |
-| `create_root_signature` | Builds the same validated RTS0-shaped runtime model as the standalone payload path. The current executable shader ABI requires unambiguous pixel-visible SRV `t0` and sampler `s0` bindings in space 0. Tables may contain bounded multi-descriptor SRV or sampler ranges with explicit or `APPEND` offsets, and may include unused tables for other stages. Every range must fit within the 64-descriptor heap bound. Root constants, root descriptors, CBV/UAV ranges, static samplers, root flags and range flags remain unsupported. |
-| `create_root_signature_rts0` | Decodes and structurally revalidates a standalone RTS0 payload, rejecting trailing, gap or overlapping payload bytes. The live runtime enforces the same generalized bounded table contract as `create_root_signature`: unambiguous pixel `t0`/`s0` resolution, multi-descriptor SRV/sampler ranges, explicit/`APPEND` offsets, unused non-pixel tables and the 64-descriptor capacity bound. Root constants, root descriptors, CBV/UAV ranges, static samplers, nonzero root flags and descriptor-range flags fail explicitly. The 64 KiB payload cap, parameter/range bounds, root-cost accounting and lifetime ownership are enforced by the shared codec/runtime path. |
+| `create_root_signature` | Builds the same validated RTS0-shaped runtime model as the standalone payload path. The current executable shader ABI requires unambiguous pixel-visible SRV `t0` and sampler `s0` bindings in space 0. Tables may contain bounded multi-descriptor SRV or sampler ranges with explicit or `APPEND` offsets, and may include unused tables for other stages. Every range must fit within the 64-descriptor heap bound. Root constants, root descriptors other than one direct vertex-or-all-visible b0 CBV, CBV/UAV ranges, static samplers, root flags and range flags remain unsupported. |
+| `create_root_signature_rts0` | Decodes and structurally revalidates a standalone RTS0 payload, rejecting trailing, gap or overlapping payload bytes. The live runtime enforces the same generalized bounded table contract as `create_root_signature`: unambiguous pixel `t0`/`s0` resolution, multi-descriptor SRV/sampler ranges, explicit/`APPEND` offsets, unused non-pixel tables and the 64-descriptor capacity bound. Root constants, root descriptors other than one direct vertex-or-all-visible b0 CBV, CBV/UAV ranges, static samplers, nonzero root flags and descriptor-range flags fail explicitly. The 64 KiB payload cap, parameter/range bounds, root-cost accounting and lifetime ownership are enforced by the shared codec/runtime path. |
 | `cmd_set_descriptor_heaps` | At most one heap of each type. |
 | `cmd_set_graphics_root_descriptor_table` | The base must be a GPU handle to a slot of the bound heap of the table's type, on the command list's device. The whole declared table, after explicit/`APPEND` range offsets are resolved, must fit in that heap from the base slot. The descriptor selected for register zero must be filled when a draw reads it. Changing the heaps or binding a different root signature clears every table. Setting the same heaps or the same root signature again keeps them. |
 
@@ -2974,7 +2974,7 @@ value). `offset` returns `None` rather than carry into the next heap. CPU and
 GPU handles are separate spaces. A textured non-indexed `DrawInstanced`
 draws one instance of a triangle list with start instance 0, starting at any
 vertex. Fewer than three vertices or zero instances draw nothing. The sampled texture must be in `COMMON` or a read-only state that includes
-`PIXEL_SHADER_RESOURCE`. The software reference draws at most 4096 pixels. Each vertex record holds a float4 position
+`PIXEL_SHADER_RESOURCE`. The software reference draws at most 262,144 pixels. Each vertex record holds a float4 position
 at byte 0 and a float4 texture coordinate at byte 16, with a stride of at
 least 32. A textured indexed draw uses the resolved index and base vertex
 for both position and texture coordinate. Both paths render every complete
@@ -3105,13 +3105,19 @@ that every backend performs every check in the same place.
   vertex holds a `float4` position plus, for a textured draw, a `float4`
   texture coordinate; sampling is point filtering with clamp addressing.
   Render targets are `R8G8B8A8_UNORM`;
-  sampled textures are `R8G8B8A8_UNORM` or `BC1_UNORM`. Both are at most 64
+  sampled textures are `R8G8B8A8_UNORM` or `BC1_UNORM`. Both are at most 512
   texels per side, and BC1 dimensions must be multiples of four. Viewports
   accept dimensions from 1 through 4096. Shader-visible descriptor heaps hold
-  1 through 64 descriptors, with a 32-byte handle increment. Root signatures
-  consist of exactly one shader-resource-view table at `t0` and one sampler
-  table at `s0`; constant buffers, unordered-access views, render-target
-  views, depth views, upload heaps and readback heaps are not exposed.
+  1 through 64 descriptors, with a 32-byte handle increment. The legacy
+  positional root-signature helper builds exactly one shader-resource-view
+  table at `t0` and one sampler table at `s0`; the RTS0 path admits bounded
+  multi-descriptor SRV/sampler tables and unused non-pixel tables while the
+  executable ABI still resolves pixel-stage `t0` and `s0`. A bounded
+  translated-RDNA2 pipeline path additionally exposes one direct root `b0`
+  constant-buffer view and one `D32_FLOAT` depth target for one complete
+  indexed draw per command list, executed in one pass; unordered-access views,
+  render-target views, stencil views, upload heaps and readback heaps are not
+  exposed.
 - At most 16 timeline fences are live in one graphics context and eight
   distinct fences may be pending on one queue. A host wait is bounded to one
   second and reports a timeout with the completed value when the target is not
