@@ -1871,6 +1871,14 @@ pub struct TranslatedIndexedPassOutput {
     pub stencil: Option<Vec<u8>>,
 }
 
+/// Cull modes used by a bounded DXBC triangle-list render.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DxbcCullMode {
+    None,
+    Front,
+    Back,
+}
+
 pub(super) type NativeTexture = Retained<ProtocolObject<dyn MTLTexture>>;
 
 #[derive(Default)]
@@ -1887,6 +1895,7 @@ pub(super) struct ExtendedTranslatedPass<'a> {
     pub color_surfaces: &'a [Option<NativeTexture>],
     pub depth_surface: Option<&'a NativeTexture>,
     pub strict_texture_types: bool,
+    pub dxbc_viewport: Option<[f32; 6]>,
 }
 
 impl ExtendedTranslatedPass<'_> {
@@ -1971,6 +1980,66 @@ impl NativeCompute {
             .0)
     }
 
+    /// Execute a preflighted DXBC triangle list using the same native
+    /// attachment load/store and readback path as translated graphics.
+    /// Position, auxiliary and vertex constant buffers occupy slots 0, 1 and
+    /// 2 respectively; additional shader bindings remain subject to reflection
+    /// and the supplied scene contract. A viewport supplies x, y, width,
+    /// height, minimum depth and maximum depth.
+    ///
+    /// # Errors
+    /// Refuses invalid viewport, geometry, bindings, attachments, device
+    /// capability or native submission failure.
+    pub fn render_dxbc_pass(
+        &self,
+        pass: &TranslatedIndexedPass<'_>,
+        viewport: [f32; 6],
+        cull: DxbcCullMode,
+    ) -> Result<TranslatedIndexedPassOutput, MetalError> {
+        let [x, y, width, height, near, far] = viewport;
+        if viewport.iter().any(|value| !value.is_finite())
+            || width <= 0.0
+            || height <= 0.0
+            || x.abs() > 32767.0
+            || y.abs() > 32767.0
+            || width > 32767.0
+            || height > 32767.0
+            || !(0.0..=1.0).contains(&near)
+            || !(near..=1.0).contains(&far)
+            || pass
+                .scene
+                .vertex_constants
+                .iter()
+                .any(|binding| binding.slot != 0)
+            || !pass.scene.fragment_constants.is_empty()
+            || pass.colors.len() != 1
+        {
+            return Err(MetalError::new(
+                "DXBC raster",
+                "viewport or bindings outside profile",
+            ));
+        }
+        let raster = RefRasterState {
+            cull: match cull {
+                DxbcCullMode::None => RefCullMode::None,
+                DxbcCullMode::Front => RefCullMode::Front,
+                DxbcCullMode::Back => RefCullMode::Back,
+            },
+            ..Default::default()
+        };
+        Ok(self
+            .render_translated_pass_inner(
+                pass,
+                false,
+                &ExtendedTranslatedPass {
+                    raster,
+                    dxbc_viewport: Some(viewport),
+                    ..Default::default()
+                },
+            )?
+            .0)
+    }
+
     pub(super) fn render_translated_pass_inner(
         &self,
         draw: &TranslatedIndexedPass<'_>,
@@ -1980,7 +2049,7 @@ impl NativeCompute {
         let scene = draw.scene;
         validate_translated_scene(scene, legacy, extended)?;
         if !legacy {
-            validate_translated_pass(draw)?;
+            validate_translated_pass(draw, extended.dxbc_viewport.is_some())?;
         }
         if draw.stencil.is_some() && !self.device.supportsFamily(MTLGPUFamily::Apple7) {
             return Err(MetalError::new(
@@ -2425,14 +2494,25 @@ impl NativeCompute {
             if let Some(depth_state) = depth_state {
                 encoder.setDepthStencilState(Some(&depth_state));
             }
-            encoder.setViewport(MTLViewport {
-                originX: 0.0,
-                originY: 0.0,
-                width: width as f64,
-                height: height as f64,
-                znear: 0.0,
-                zfar: 1.0,
-            });
+            let viewport = match extended.dxbc_viewport {
+                Some([x, y, w, h, near, far]) => MTLViewport {
+                    originX: f64::from(x),
+                    originY: f64::from(y),
+                    width: f64::from(w),
+                    height: f64::from(h),
+                    znear: f64::from(near),
+                    zfar: f64::from(far),
+                },
+                None => MTLViewport {
+                    originX: 0.0,
+                    originY: 0.0,
+                    width: width as f64,
+                    height: height as f64,
+                    znear: 0.0,
+                    zfar: 1.0,
+                },
+            };
+            encoder.setViewport(viewport);
             encoder.setFrontFacingWinding(if draw.front_counter_clockwise {
                 MTLWinding::CounterClockwise
             } else {
@@ -2873,8 +2953,8 @@ fn validate_translated_scene(
         }
         vertex_slots[slot] = true;
     }
-    validate_translated_constants(scene.vertex_constants)?;
-    validate_translated_constants(scene.fragment_constants)?;
+    validate_translated_constants(scene.vertex_constants, extended.dxbc_viewport.is_some())?;
+    validate_translated_constants(scene.fragment_constants, extended.dxbc_viewport.is_some())?;
     if legacy
         && let Some(depth) = scene.depth
         && (!(0.0..=1.0).contains(&depth.clear)
@@ -2885,7 +2965,10 @@ fn validate_translated_scene(
     Ok(())
 }
 
-fn validate_translated_pass(draw: &TranslatedIndexedPass<'_>) -> Result<(), MetalError> {
+fn validate_translated_pass(
+    draw: &TranslatedIndexedPass<'_>,
+    dxbc: bool,
+) -> Result<(), MetalError> {
     let invalid = |reason| MetalError::new("translated indexed pass", reason);
     let [width, height] = draw.scene.extent;
     let pixels = width * height;
@@ -2942,9 +3025,13 @@ fn validate_translated_pass(draw: &TranslatedIndexedPass<'_>) -> Result<(), Meta
                 .iter()
                 .find(|binding| usize::from(binding.slot) == slot)
                 .map_or(0, |binding| binding.bytes.len());
-            if required > MAX_TRANSLATED_CONSTANT_BUFFER_BYTES
-                || actual != required.next_multiple_of(256)
-            {
+            let valid_extent = if dxbc {
+                required <= 65536 && required.is_multiple_of(16) && actual == required
+            } else {
+                required <= MAX_TRANSLATED_CONSTANT_BUFFER_BYTES
+                    && actual == required.next_multiple_of(256)
+            };
+            if !valid_extent {
                 return Err(invalid(
                     "constant buffer length or stage differs from compiler metadata",
                 ));
@@ -2956,6 +3043,7 @@ fn validate_translated_pass(draw: &TranslatedIndexedPass<'_>) -> Result<(), Meta
 
 fn validate_translated_constants(
     constants: &[TranslatedConstantBuffer<'_>],
+    dxbc: bool,
 ) -> Result<(), MetalError> {
     let mut seen = [false; 4];
     for binding in constants {
@@ -2967,12 +3055,16 @@ fn validate_translated_constants(
             ));
         }
         seen[slot] = true;
-        if !(256..=MAX_TRANSLATED_CONSTANT_BUFFER_BYTES).contains(&binding.bytes.len())
-            || !binding.bytes.len().is_multiple_of(256)
-        {
+        let len = binding.bytes.len();
+        let valid = if dxbc {
+            (16..=65536).contains(&len) && len.is_multiple_of(16)
+        } else {
+            (256..=MAX_TRANSLATED_CONSTANT_BUFFER_BYTES).contains(&len) && len.is_multiple_of(256)
+        };
+        if !valid {
             return Err(MetalError::new(
                 "translated indexed scene",
-                "constant buffer length must be a nonzero multiple of 256 up to 4096",
+                "constant buffer length outside the selected profile",
             ));
         }
     }

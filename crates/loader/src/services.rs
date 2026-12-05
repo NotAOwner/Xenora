@@ -47,6 +47,7 @@ pub(crate) mod crypt32;
 mod cxx;
 mod cxx_abi;
 pub mod d2d1;
+pub mod d3d11;
 mod d3d12_xs_fixture;
 mod d3d_root_blob;
 mod d3dcompiler;
@@ -679,6 +680,7 @@ pub struct ServicesState {
     /// Nothing here is global or shared between two `ServicesState` values.
     pub(crate) dstorage: Mutex<dstorage::DStorage>,
     pub(crate) d2d1: Mutex<d2d1::D2D1>,
+    pub(crate) d3d11: Mutex<d3d11::D3d11>,
     pub(crate) dwrite: Mutex<dwrite::DWrite>,
     pub(crate) dxgi: Mutex<dxgi::DxgiState>,
     pub(crate) wic: Mutex<wincodec::WicState>,
@@ -1045,6 +1047,7 @@ impl ServicesState {
             eventing: Mutex::default(),
             dstorage: Mutex::default(),
             d2d1: Mutex::default(),
+            d3d11: Mutex::default(),
             dwrite: Mutex::default(),
             dxgi: Mutex::default(),
             wic: Mutex::default(),
@@ -2023,6 +2026,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     errors::register(registry, &state);
     user32::register(registry, &state);
     dxgi::register(registry, &state);
+    d3d11::register(registry, &state);
     dwrite::register(registry, &state);
     d2d1::register(registry, &state);
     wincodec::register(registry, &state);
@@ -3668,6 +3672,7 @@ pub(crate) mod handlers {
         string_from_guid2,
     };
     pub(crate) use super::d2d1::d2d1_create_factory_typed;
+    pub(crate) use super::d3d11::{d3d11_create_device, d3d11_create_device_and_swapchain};
     pub(crate) use super::dwrite::dwrite_create_factory_typed;
 
     pub(crate) use super::wincodec::{wic_convert_bitmap_source, wic_create_imaging_factory};

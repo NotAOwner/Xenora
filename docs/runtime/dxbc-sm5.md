@@ -49,7 +49,7 @@ Original fixture metadata and field-level guest tests establish the admitted
 profile. Wider compiler-produced reflection variants require additional
 public-format evidence.
 
-## CPU and Metal execution profile
+## Original CPU and Metal execution profile
 
 The semantic verifier checks declarations, register references and masks,
 structured block pairing, resource operands, shader stage and unsupported
@@ -96,6 +96,18 @@ sampling, full clipping/raster precision or arbitrary graphics pipelines.
 The decoder can describe more token forms than the interpreter and translator
 execute. Wider execution semantics remain research work. No Xbox or Windows
 reference result has been demonstrated.
+
+## Bound SM5 execution for D3D11
+
+The original compute and one-triangle entry points retain the shared aperture
+and fixtures described above. The additive bound entry points admit separate
+constant, structured input and raw/structured output buffers, and triangle
+lists with separate vertex constants, persistent color/depth snapshots,
+viewport/scissor, depth comparison/write, culling, blending and point/linear
+clamp/wrap sampling. Trusted MSL binds those distinct apertures; the loader
+compares native readback with CPU preflight before committing guest resource
+updates. See the [guest D3D11 runtime contract](d3d11-dxbc.md) for the admitted
+formats, bounded semantics, local evidence and remaining research.
 
 ## Guest D3DCompiler interface
 

@@ -131,6 +131,7 @@ pub(crate) struct DxgiState {
     // whose last reference was released; no new object may take its place.
     objects: BTreeMap<u64, Option<Object>>,
     vtables: Vtables,
+    released_d3d11_devices: Vec<u64>,
 }
 
 impl DxgiState {
@@ -161,11 +162,8 @@ impl DxgiState {
             return Some(object.refs);
         }
         let object = self.objects.get_mut(&address)?.take()?;
-        if matches!(
-            &object.kind,
-            ObjectKind::SwapChain(_) | ObjectKind::Surface(_)
-        ) {
-            swapchain::release(state, address, object.kind);
+        if let Some(device) = swapchain::release(state, address, object.kind) {
+            self.released_d3d11_devices.push(device);
         }
         if let Some(parent) = object.parent {
             self.release(state, parent);
@@ -779,14 +777,124 @@ fn expose(
         name,
         ServiceStatus::Partial,
         move |args: &Win64Args, cpu: &mut CpuState, memory: &mut GuestMemory| {
-            let mut d = shared.dxgi.lock().expect("DXGI state");
-            Ok::<u64, ExitReason>(method(&mut d, &shared, args, cpu, memory))
+            let (result, released) = {
+                let mut d = shared.dxgi.lock().expect("DXGI state");
+                let result = method(&mut d, &shared, args, cpu, memory);
+                (result, std::mem::take(&mut d.released_d3d11_devices))
+            };
+            finish_device_releases(&shared, released);
+            Ok::<u64, ExitReason>(result)
         },
     );
     let index = registry
         .service_index(INTERNAL, name)
         .expect("registered DXGI method");
     registry.dynamic_trampolines().expose(index)
+}
+
+/// The chain owns a D3D11 device reference transferred by its creator upon
+/// success. DXGI returns any final device references after dropping its lock.
+fn finish_device_releases(state: &ServicesState, released: Vec<u64>) {
+    for device in released {
+        super::d3d11::release_swapchain_device(state, device);
+    }
+}
+
+/// A D3D11 device owns one synthetic adapter reference, and the adapter in
+/// turn retains its factory. The combined device/swapchain path uses that
+/// very factory, so GetParent returns the same live identity.
+pub(super) fn create_d3d11_adapter(
+    state: &ServicesState,
+    memory: &mut GuestMemory,
+) -> Result<u64, u64> {
+    let mut d = state.dxgi.lock().expect("DXGI state");
+    let factory = d.create(memory, ObjectKind::Factory { flags: 0, hwnd: 0 }, None)?;
+    let adapter = d.create(memory, ObjectKind::Adapter, Some(factory));
+    d.release(state, factory);
+    adapter
+}
+
+pub(super) fn return_d3d11_adapter(
+    state: &ServicesState,
+    memory: &mut GuestMemory,
+    adapter: u64,
+    iid: Option<u64>,
+    output: u64,
+) -> Result<u64, u64> {
+    let mut d = state.dxgi.lock().expect("DXGI state");
+    let status = if let Some(iid) = iid {
+        return_interface(&mut d, memory, adapter, iid, output)
+    } else {
+        if !write_output(memory, output, 0) {
+            return Err(E_POINTER);
+        }
+        d.add_ref(adapter).ok_or(E_OUTOFMEMORY)?;
+        if !write_output(memory, output, adapter) {
+            d.release(state, adapter);
+            return Err(E_POINTER);
+        }
+        S_OK
+    };
+    if status == S_OK {
+        Ok(status)
+    } else {
+        Err(status)
+    }
+}
+
+pub(super) fn release_d3d11_adapter(state: &ServicesState, adapter: u64) {
+    let mut d = state.dxgi.lock().expect("DXGI state");
+    if matches!(
+        d.live(adapter).map(|object| &object.kind),
+        Some(ObjectKind::Adapter)
+    ) {
+        d.release(state, adapter);
+    }
+}
+
+pub(super) fn create_d3d11_swapchain(
+    state: &ServicesState,
+    memory: &mut GuestMemory,
+    queue: crate::graphics::GraphicsHandle,
+    desc_addr: u64,
+    device: u64,
+    adapter: u64,
+) -> Result<u64, u64> {
+    let mut d = state.dxgi.lock().expect("DXGI state");
+    let factory = d
+        .live(adapter)
+        .filter(|obj| matches!(obj.kind, ObjectKind::Adapter))
+        .and_then(|obj| obj.parent)
+        .ok_or(DXGI_ERROR_INVALID_CALL)?;
+    swapchain::create_d3d11_swapchain(&mut d, state, memory, queue, desc_addr, device, factory)
+}
+
+pub(super) fn release_d3d11_surface(state: &ServicesState, surface: u64) {
+    let released = {
+        let mut d = state.dxgi.lock().expect("DXGI state");
+        if matches!(
+            d.live(surface).map(|object| &object.kind),
+            Some(ObjectKind::Surface(_))
+        ) {
+            d.release(state, surface);
+        }
+        std::mem::take(&mut d.released_d3d11_devices)
+    };
+    finish_device_releases(state, released);
+}
+
+pub(super) fn release_d3d11_swapchain(state: &ServicesState, swapchain: u64) {
+    let released = {
+        let mut d = state.dxgi.lock().expect("DXGI state");
+        if matches!(
+            d.live(swapchain).map(|object| &object.kind),
+            Some(ObjectKind::SwapChain(_))
+        ) {
+            d.release(state, swapchain);
+        }
+        std::mem::take(&mut d.released_d3d11_devices)
+    };
+    finish_device_releases(state, released);
 }
 
 pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {

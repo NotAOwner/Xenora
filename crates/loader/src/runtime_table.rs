@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1393] = [
+pub static SERVICES: [ServiceMetadata; 1395] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -13642,6 +13642,28 @@ pub static SERVICES: [ServiceMetadata; 1393] = [
         tests: &["guest_d2d_dwrite::guest_d2d_dwrite_interpreter", "guest_d2d_dwrite::guest_d2d_dwrite_arm64_dbt"],
     },
     ServiceMetadata {
+        library: "d3d11.dll",
+        symbol: "D3D11CreateDevice",
+        parameters: &[Parameter { name: "adapter", kind: "ptr" }, Parameter { name: "driver_type", kind: "u32" }, Parameter { name: "software", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "feature_levels", kind: "ptr" }, Parameter { name: "level_count", kind: "u32" }, Parameter { name: "sdk_version", kind: "u32" }, Parameter { name: "device", kind: "ptr" }, Parameter { name: "feature", kind: "ptr" }, Parameter { name: "immediate", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HRESULT for unsupported driver, feature level or flags; invalid SDK, descriptor or output pointers; supports synthetic hardware device and immediate context objects",
+        reference: "d3d11.h D3D11CreateDevice",
+        tests: &["guest_d3d11_dxbc::d3d11_dxbc_interpreter", "guest_d3d11_dxbc::d3d11_dxbc_dbt"],
+    },
+    ServiceMetadata {
+        library: "d3d11.dll",
+        symbol: "D3D11CreateDeviceAndSwapChain",
+        parameters: &[Parameter { name: "adapter", kind: "ptr" }, Parameter { name: "driver_type", kind: "u32" }, Parameter { name: "software", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "feature_levels", kind: "ptr" }, Parameter { name: "level_count", kind: "u32" }, Parameter { name: "sdk_version", kind: "u32" }, Parameter { name: "desc", kind: "ptr" }, Parameter { name: "swapchain", kind: "ptr" }, Parameter { name: "device", kind: "ptr" }, Parameter { name: "feature", kind: "ptr" }, Parameter { name: "immediate", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HRESULT for invalid creation arguments, unsupported swapchain profile or invalid guest output; admits the synthetic windowed DXGI flip chain",
+        reference: "d3d11.h D3D11CreateDeviceAndSwapChain",
+        tests: &["guest_d3d11_dxbc::d3d11_dxbc_interpreter", "guest_d3d11_dxbc::d3d11_dxbc_dbt"],
+    },
+    ServiceMetadata {
         library: "d2d1.dll",
         symbol: "D2D1CreateFactory",
         parameters: &[Parameter { name: "factory_type", kind: "u32" }, Parameter { name: "riid", kind: "ptr" }, Parameter { name: "options", kind: "ptr" }, Parameter { name: "factory", kind: "ptr" }],
@@ -26646,6 +26668,42 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a2 = call.u64(2)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: i32 = handlers::dwrite_create_factory_typed(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3d11.dll", "D3D11CreateDevice", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u32(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let a9 = call.u64(9)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::d3d11_create_device(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3d11.dll", "D3D11CreateDeviceAndSwapChain", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u32(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let a9 = call.u64(9)?;
+        let a10 = call.u64(10)?;
+        let a11 = call.u64(11)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::d3d11_create_device_and_swapchain(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
