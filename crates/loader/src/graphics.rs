@@ -1138,6 +1138,7 @@ pub struct GraphicsContext {
     backend_id: GraphicsBackendId,
     /// The objects of the frame pipeline, which share devices and queues.
     frame: frame::FrameState,
+    raytracing: raytracing::RaytracingState,
 }
 
 impl Default for GraphicsContext {
@@ -1167,6 +1168,7 @@ impl GraphicsContext {
             translated_pass_backend: None,
             backend_id: GraphicsBackendId::SoftwareReference,
             frame: frame::FrameState::default(),
+            raytracing: raytracing::RaytracingState::default(),
         }
     }
 
@@ -4346,6 +4348,7 @@ fn decode_texture(texture: &TextureView<'_>) -> Result<Vec<u8>, GraphicsError> {
 
 /// Top-left fill rule of the draw-composition mask (#1777).
 pub mod frame;
+pub mod raytracing;
 pub mod translated_mrt;
 
 #[cfg(test)]

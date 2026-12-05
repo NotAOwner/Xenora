@@ -248,6 +248,8 @@ kernel objects, WinHTTP objects, Winsock sockets and task-queue handles,
 which `ServicesState::open_handle_count` counts together. Synthetic children
 retain their existing shared kernel object-table policy. Files stay on the
 synthetic `C:` drive and the main image remains available for inspection.
+Changes still cached on a mounted [package drive](#guest-package-drive) are
+written to its overlay when those handles close.
 Completed Win32 process shutdown releases runtime-loaded images and their TLS
 storage as described below. The Win32 process services do not run `atexit`
 functions. `ServicesState::exit_status` reports the committed status. After an
@@ -2742,10 +2744,23 @@ format.
 
 ## Native Metal ray tracing (`xenora_metal::raytracing`)
 
-A host interface for trusted callers that builds Metal acceleration structures
-over triangles and traces bounded ray batches from compute. It is not DXR or an
-Xbox layout, and no guest or loader path calls it. The CPU reference structures
-in `xenora-loader` are separate and unchanged.
+A host interface for authored triangle geometry that builds Metal acceleration
+structures and traces bounded ray batches from compute. The persistent
+`PersistentRaytracingBackend` implements the same bounded tracing contract as
+`xenora_ref::raytracing::SoftwareBackend` and backs the synthetic
+[guest triangle ray tracing ABI](runtime/guest-raytracing.md) in
+`xenora_graphics.dll`. These are Xenora layouts.
+
+Persistent BLAS and TLAS handles remain live until destroyed. A TLAS retains
+its listed BLAS objects and a rebuild replaces only the TLAS after success.
+The persistent context limits live BLAS to 64, live TLAS to 16 and aggregate
+Metal acceleration structure storage to 64 MiB. The software backend builds
+median-split AABB hierarchies at both levels and uses binary64 ray and
+triangle mathematics. Both backends reject exactly singular binary32 affine
+transforms using an error-free determinant expansion. The guest ABI requires
+finite interval endpoints. The persistent native adapter reports capability
+at installation and compiles its intersection pipeline on the first valid
+BLAS creation; the host context retains eager compile and validation.
 
 ### Capability
 
@@ -2782,7 +2797,9 @@ barycentric weights of triangle vertices 1 and 2.
 `TraceOptions` can cull front or back faces, following the Metal intersector's
 default winding, and can skip triangles that are not effectively opaque;
 otherwise every triangle is treated as opaque. No intersection functions are
-bound.
+bound. Persistent guest traces define facing in world space, including
+a winding override for negative-determinant instance transforms. The original
+host trace keeps Metal's default facing convention.
 
 Each build, compaction step and trace commits its own command buffer and waits
 for completion, so bottom-level builds have finished before a top-level build
@@ -2811,9 +2828,20 @@ instance masks, interval limits, culling and opacity options, the triangle,
 instance and ray limits, and recovery after refused requests. CPU-only tests
 cover the input contracts and hand-worked answers of the reference.
 
-Not covered: a device without ray tracing support (the refusal is tested only
-through the capability check itself), any other Apple GPU, behaviour exactly on
-a shared edge or interval limit, which side Metal calls the front, refit, motion,
+The persistent adapter adds three focused native tests with class A local
+evidence on the same Apple M1 Max, covering software/oracle trace parity
+and replacement, world-space culling of reflected instances, count and
+allocation budget refusal and recovery. The allocation test measured
+11,535,104 bytes for each 65,536-triangle BLAS and admitted five under the
+64 MiB cap; a sixth was refused, then destruction allowed a new build.
+The PE witness tests also passed under the interpreter and the ARM64 DBT
+with both backends (`CLAIM-GUEST-RAYTRACING-METAL`).
+The [guest contract](runtime/guest-raytracing.md) specifies the record layouts
+and evidence boundaries.
+
+Not covered: an actual device without ray tracing support (the refusal is tested
+through the capability check or absent adapter), any other Apple GPU, behaviour
+exactly on a shared edge or interval limit, refit, motion,
 curve or bounding-box geometry, intersection functions, ray tracing from render
 stages, performance and Xbox behaviour. Independent acceptance is pending
 (#2868).
@@ -3909,19 +3937,42 @@ Tests include deterministic adversarial path inputs and 10,000-cycle open/close
 churn.
 
 A `UserOverlayVfs` adds one isolated writable user overlay above the same mount
-table. The overlay is a complete shadow tree resolved per complete path before
+table. Its root must be disjoint from every package root. The overlay is a complete shadow tree resolved per complete path before
 the package fallback; writes are confined to the overlay through a synchronized
 temporary file and an atomic rename, keep one overlay entry per virtual path
 across letter case, and are bounded by the 64 MiB file, 4096-file and 256 MiB
 total overlay budgets. Deletes shadow both layers with whiteout markers until a
-new write lifts them. Marker and temporary namespace names are refused as
-virtual components, and symlinks are rejected at construction and on use.
+new write lifts them; deleting a file only the overlay holds leaves no marker.
+Marker and temporary namespace names are refused as virtual components in any
+letter case, and symlinks are rejected at construction and on use.
 
-This is not guest Win32 file-service registration, writable guest storage,
-package compression/encryption, or an authentic Xbox package format. Unicode
-lowercase matching is a documented host approximation rather than exact NTFS
-case-mapping evidence. See `docs/runtime/package-vfs.md`; run the suite with
-`cargo test --locked -p xenora-package-vfs`.
+This is not package compression/encryption or an authentic Xbox package format.
+Unicode lowercase matching is a documented host approximation rather than exact
+NTFS case-mapping evidence. See `docs/runtime/package-vfs.md`; run the suite
+with `cargo test --locked -p xenora-package-vfs`.
+
+### Guest package drive
+
+`ServicesState::mount_package_drive(&PackageDriveConfig)` mounts one package
+directory, and optionally one overlay directory, on the guest drive `P:`
+(`PACKAGE_DRIVE`) before the guest runs. It returns `PackageDriveError` for a
+refused directory or a second mount. The package is never written; without an
+overlay every change fails with `ERROR_ACCESS_DENIED`.
+`ServicesState::sync_package_drive` writes every cached change to the overlay
+and reports the first refusal; a host calls it after the guest stops.
+`try_sync_package_drive` is the non-blocking form for a deadline watchdog.
+`xenora run --package-mount <DIR> [--overlay-dir <DIR>]` uses these calls.
+
+The Win32 file, attribute, search, directory, delete and move services and the
+C runtime's streams and descriptors follow names on `P:`. Services without a
+package drive route refuse such a name instead of resolving it on `C:`.
+Without a mount nothing changes. A file holds at most 64 MiB, the overlay at
+most 256 MiB and 4096 files with unwritten changes counted, and the cache at
+most 512 files and 256 MiB (`MAX_PACKAGE_CACHED_FILES`,
+`MAX_PACKAGE_CACHED_BYTES`). The served and unserved operations, commit points
+and errors are listed in [the package drive
+description](runtime/package-vfs.md#guest-package-drive). This is a synthetic
+drive for original content, not an Xbox package or storage interface.
 
 ### Chunked streaming acceptance guest
 

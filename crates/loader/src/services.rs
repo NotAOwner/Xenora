@@ -64,6 +64,7 @@ pub mod gaming_runtime;
 mod gdk_queue;
 mod graphics;
 mod graphics_frame;
+mod graphics_raytracing;
 mod heap;
 mod http_request;
 mod iocp;
@@ -131,6 +132,10 @@ mod xuser;
 use crate::runtime::HResult;
 pub use crt_arguments::{MAX_PROGRAM_ARGUMENT_BYTES, ProgramArgumentsError};
 pub use crt_streams::MAX_CAPTURED_OUTPUT;
+pub use files::overlay_mount::{
+    MAX_PACKAGE_CACHED_BYTES, MAX_PACKAGE_CACHED_FILES, PACKAGE_DRIVE, PackageDriveConfig,
+    PackageDriveError,
+};
 pub use startup_info::{ProcessStartupInfo, StartupInfoError};
 pub use xinput::{XInputBatteryChargeState, XInputBatteryState, XInputControllerState};
 
@@ -380,6 +385,8 @@ struct ObjectState {
     /// so the running process owns every live view.
     mapping_views: MappingViews,
     next_temp: u32,
+    /// The package directory a host mounted on `P:`, if any.
+    package: Option<files::overlay_mount::PackageDrive>,
     /// Machine-wide pipe end references by handle value, standing in for
     /// the per-process handle tables the machine-wide object table is not.
     pipe_refs: BTreeMap<u64, u32>,
@@ -1229,6 +1236,9 @@ impl ServicesState {
     /// reports it again and changes nothing.
     ///
     /// Every guest handle is closed: kernel objects, sockets and task queues.
+    /// What closed handles left cached on a mounted package drive is written to
+    /// its overlay; a refusal stays pending for
+    /// [`Self::sync_package_drive`] to report.
     /// Files stay on the synthetic drive and the main image remains available
     /// to the host. Explicit Win32 process shutdown releases runtime images
     /// before reaching this point; direct CRT callers still bypass image
@@ -1249,6 +1259,11 @@ impl ServicesState {
             let mut objects = self.objects.lock().expect("guest object state");
             objects.handles.clear();
             objects.locks.clear();
+            if let Some(package) = &objects.package {
+                // A refusal leaves the file pending, so the host's
+                // synchronization meets and reports it.
+                let _pending = package.sync();
+            }
         }
         self.winhttp
             .lock()
@@ -1621,6 +1636,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     synch::register(registry, &state);
     graphics::register(registry, &state);
     graphics_frame::register(registry, &state);
+    graphics_raytracing::register(registry, &state);
     ffx_loader_public::register(registry);
     dstorage::register(registry, &state);
     xg_linear::register(registry);
@@ -6829,6 +6845,13 @@ pub(crate) mod handlers {
                 objects.locks.remove(&file.path);
             }
         }
+        // The handle is closed even when its package file cannot reach the
+        // overlay; the failure is reported and the content stays cached.
+        if let Some(GuestObject::File(file)) = &removed
+            && let Err(error) = objects.file_closed(&file.path)
+        {
+            return context.state.fail(context.teb, error, false);
+        }
         let closed = matches!(handle, CURRENT_PROCESS | CURRENT_THREAD) || removed.is_some();
         if closed {
             Ok(true)
@@ -7526,7 +7549,8 @@ pub(crate) mod handlers {
     pub fn _commit(context: &mut ServiceContext<'_>, fd: i32) -> Outcome<i32> {
         let outcome = {
             let mut streams = context.state.crt_streams();
-            streams.commit_descriptor(fd)
+            let drive = context.state.objects.lock().expect("guest object state");
+            streams.commit_descriptor(&drive, fd)
         };
         or_errno(context, outcome)
     }
