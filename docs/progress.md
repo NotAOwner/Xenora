@@ -21,6 +21,7 @@ reproducible tests, not by estimated game compatibility percentages.
 | guest-graphics-path | arm64 macOS | implemented | guest-frame-readback-passed | verified on Apple M4 and Apple M1 Max | A | One instance per authored textured or indexed draw (a flat non-indexed draw of any positive instance count draws the image of one instance; zero instances draw nothing), a float4 position per vertex at the bound stride plus an optional float4 texture coordinate for a textured draw, R8G8B8A8 render targets and textures of at most 512 by 512 pixels, a point sampler with clamp addressing, and synchronous draw execution and readback. Flat, textured and indexed draws are triangle lists. The legacy translated-RDNA2 path supports one root b0 constant buffer and indexed multi-triangle draws with D32 depth test/write; the original 512 by 512 scene has exact reference and Metal validation on M1 Max. See translated-graphics-attachments and translated-instancing-sampling-indirect for extended translated draws on M1 Max. Upload/readback heaps and render target views remain outside this ABI. |
 | translated-graphics-attachments | arm64 macOS and synthetic gfx1030 | implemented | guest-attachment-readback-passed | verified on Apple M1 Max | A | Bounded indexed triangle lists and translated synthetic shaders. The original 4 by 3 PE fixture has exact color, depth and stencil readback through both CPU execution engines on the software reference and native Metal on Apple M1 Max. The original attachment witness uses one RGBA8 point-clamp texture. The translated instancing and sampling extension is recorded separately. Independent acceptance, Xbox and game execution remain unverified. |
 | translated-instancing-sampling-indirect | arm64 macOS, synthetic gfx1030 and x86-64 PE32+ guest | implemented | guest-cpu-metal-parity-passed | verified on Apple M1 Max | A | Synthetic ABI, 512x512 guest targets/textures, 1-8 mips, 1,024 vertices/instances, 4,096 indices, 65,536 index-instance pairs per draw and 64 records/262,144 pairs per indirect batch. Exact point/BC1 and one-LSB filtered RGB comparison in original fixtures. Canonical BC1 expansion handles measured native interpolation differences. Explicit synthetic derivative LOD rule, no implicit derivative generation, generalized edge precision, GPU-native indirect command submission, game execution or Xbox verification. Maintainer acceptance pending. |
+| translated-shadow-multipass | arm64 macOS, synthetic gfx1030 and x86-64 PE32+ guest | implemented | guest-cpu-metal-parity-passed | verified on Apple M1 Max | A | Synthetic 8x8 known-answer PE; report matched all 1,856 bytes on both reference CPU engines and native Metal. Four logical slots per stage, 16 array layers, eight mips, terminal discard only, synthetic cube direction vectors, implicit comparison sampling restricted to one mip and matching min/mag filters. General geometry precision, asynchronous synchronization, game execution, Xbox verification and independent acceptance remain unestablished. |
 | guest-wic | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | Single-frame decoded RGBA8; 128 MiB encoded, 64 MiB decoded, dimensions at most 8192 per axis. Fixed synthetic 96 DPI, bilinear alias for Fant, no encoding or arbitrary codec plug-ins, progressive JPEG, unsupported color transforms, Windows comparison, native GPU imaging, Xbox hardware or game execution. Independent runtime rerun and maintainer acceptance pending. |
 | guest-dxgi-swapchain | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | synthetic-six-image-witness-passed | verified on Apple M1 Max | A | Two or three buffers, at most 512 by 512 pixels, logical RGBA8 surface aliases for RGBA8 and BGRA8 declarations, synthetic display/timing and waitable credits, bounded explicit capture history. Exact six-frame CPU and native Metal readback passed locally, with Metal API and shader validation. Independent acceptance pending. Game execution, Windows and Xbox comparison remain unsupported. |
 | guest-frame-pipeline | arm64 macOS | implemented | guest-scene-readback-passed | verified on Apple M1 Max | A | A synthetic ABI, not Direct3D 12, with three authored programs instead of translated console shaders; triangle lists, one colour target, a bounded stencil subset, D24S8 depth kept as float, targets up to 1920 by 1080, textures up to 2048 by 2048, 128 MiB per context and eight pending submissions. No game or Xbox execution. |
@@ -282,6 +283,25 @@ would differ from the reference. The evidence is local class A
 `CLAIM-TRANSLATED-MIP-INSTANCE-METAL`). Game execution, arbitrary shaders,
 Windows/Xbox comparison and independent maintainer acceptance remain outside
 these results. See [the translated guest ABI](runtime/guest-graphics.md#translated-instancing-mip-sampling-and-indexed-indirect-draws).
+
+## Translated shadow and multipass rendering
+
+The synthetic translated guest ABI implements depth-only draws and terminal
+fragment discard, comparison sampling, 2D-array and cube views, BC2/3/4/5/7
+textures, R32_FLOAT attachments, vertex texture reads, culling, fill modes,
+triangle strips with restart and line lists. Resource barriers expose
+previously written textures to stage-appropriate shader resource reads. The
+native adapter retains and directly reuses bounded native surfaces across
+synchronous submissions. The original multipass PE records a shadow map,
+instanced scene, line overlay and final attachment-reuse draw. Its analytic
+report includes color, depth, stencil and raw R32_FLOAT values. The complete
+1,856-byte report matched analytic expected values on both reference CPU
+engines and native Metal on Apple M1 Max with API and shader validation.
+Native counters confirmed three sampled-surface reuses and one attachment
+reuse (class A, `CLAIM-GUEST-TRANSLATED-SHADOW-MULTIPASS-METAL`). See the
+[multipass guest ABI](runtime/guest-graphics.md#multipass-translated-graphics)
+for the bounded semantics. Xbox hardware verification, game execution and
+independent acceptance remain unestablished.
 
 ## Guest WASAPI events, clock and capture
 
