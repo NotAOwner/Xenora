@@ -6,15 +6,15 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1239 |
+| Services with a declared ABI | 1310 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1224 |
-| Unique handler implementations | 1148 |
-| Implemented | 299 |
-| Partial | 934 |
+| Generated adapters | 1295 |
+| Unique handler implementations | 1219 |
+| Implemented | 349 |
+| Partial | 955 |
 | Stub | 6 |
-| Conformance-tested through guest dispatch | 1239 |
-| API-set aliases (not services) | 1005 |
+| Conformance-tested through guest dispatch | 1310 |
+| API-set aliases (not services) | 1035 |
 | Independently accepted | 0 |
 
 | Service | Signature | Status | Failure |
@@ -1258,3 +1258,74 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `secur32.dll!DeleteSecurityContext` | `(context: ptr) -> u32` | partial | SEC_E_INVALID_HANDLE for foreign or already deleted context |
 | `secur32.dll!FreeCredentialsHandle` | `(credentials: ptr) -> u32` | partial | SEC_E_INVALID_HANDLE for invalid or already released credentials |
 | `secur32.dll!FreeContextBuffer` | `(buffer: ptr) -> u32` | partial | SEC_E_INVALID_HANDLE for unknown context allocations |
+| `shlwapi.dll!PathCombineA` | `(arg0: ptr, arg1: ptr, arg2: ptr) -> ptr` | implemented | 0 with ERROR_INVALID_PARAMETER for a null output or when both inputs are null, and ERROR_FILENAME_EXCED_RANGE when the joined path would not fit MAX_PATH |
+| `shlwapi.dll!PathCombineW` | `(arg0: ptr, arg1: ptr, arg2: ptr) -> ptr` | implemented | 0 with ERROR_INVALID_PARAMETER for a null output or when both inputs are null, and ERROR_FILENAME_EXCED_RANGE when the joined path would not fit MAX_PATH |
+| `shlwapi.dll!PathAppendA` | `(arg0: ptr, arg1: ptr) -> bool32` | partial | FALSE with ERROR_INVALID_PARAMETER for a null path or name, and ERROR_FILENAME_EXCED_RANGE when the result would not fit MAX_PATH; a base path with a drive and no root is trimmed to its drive before joining, as the API helper documents |
+| `shlwapi.dll!PathAppendW` | `(arg0: ptr, arg1: ptr) -> bool32` | partial | FALSE with ERROR_INVALID_PARAMETER for a null path or name, and ERROR_FILENAME_EXCED_RANGE when the result would not fit MAX_PATH; a base path with a drive and no root is trimmed to its drive before joining, as the API helper documents |
+| `shlwapi.dll!PathCanonicalizeA` | `(arg0: ptr, arg1: ptr) -> bool32` | partial | FALSE with ERROR_INVALID_PARAMETER for a null buffer or input and ERROR_FILENAME_EXCED_RANGE when the canonical path would not fit MAX_PATH; parent references above a root stop at the root, Xenora never escapes it |
+| `shlwapi.dll!PathCanonicalizeW` | `(arg0: ptr, arg1: ptr) -> bool32` | partial | FALSE with ERROR_INVALID_PARAMETER for a null buffer or input and ERROR_FILENAME_EXCED_RANGE when the canonical path would not fit MAX_PATH; parent references above a root stop at the root, Xenora never escapes it |
+| `shlwapi.dll!PathAddBackslashA` | `(arg0: ptr) -> ptr` | implemented | NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE when appending one separator would not fit MAX_PATH |
+| `shlwapi.dll!PathAddBackslashW` | `(arg0: ptr) -> ptr` | implemented | NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE when appending one separator would not fit MAX_PATH |
+| `shlwapi.dll!PathRemoveBackslashA` | `(arg0: ptr) -> ptr` | implemented | NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path; a whole-volume root keeps its separator and the answer points at the terminating null |
+| `shlwapi.dll!PathRemoveBackslashW` | `(arg0: ptr) -> ptr` | implemented | NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path; a whole-volume root keeps its separator and the answer points at the terminating null |
+| `shlwapi.dll!PathRemoveFileSpecA` | `(arg0: ptr) -> bool32` | implemented | FALSE with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path; a root is left unchanged and answers FALSE |
+| `shlwapi.dll!PathRemoveFileSpecW` | `(arg0: ptr) -> bool32` | implemented | FALSE with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path; a root is left unchanged and answers FALSE |
+| `shlwapi.dll!PathStripPathA` | `(arg0: ptr) -> void` | implemented | never with a last error: a null or over-long path is left untouched rather than probed past its terminator |
+| `shlwapi.dll!PathStripPathW` | `(arg0: ptr) -> void` | implemented | never with a last error: a null or over-long path is left untouched rather than probed past its terminator |
+| `shlwapi.dll!PathRemoveExtensionA` | `(arg0: ptr) -> void` | implemented | never with a last error: a null or over-long path is left untouched |
+| `shlwapi.dll!PathRemoveExtensionW` | `(arg0: ptr) -> void` | implemented | never with a last error: a null or over-long path is left untouched |
+| `shlwapi.dll!PathFindFileNameA` | `(arg0: ptr) -> ptr` | implemented | NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path |
+| `shlwapi.dll!PathFindFileNameW` | `(arg0: ptr) -> ptr` | implemented | NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path |
+| `shlwapi.dll!PathFindExtensionA` | `(arg0: ptr) -> ptr` | implemented | NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path; an extension containing no space and following the last dot is the documented rule |
+| `shlwapi.dll!PathFindExtensionW` | `(arg0: ptr) -> ptr` | implemented | NULL with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path; an extension containing no space and following the last dot is the documented rule |
+| `shlwapi.dll!PathRenameExtensionA` | `(arg0: ptr, arg1: ptr) -> bool32` | implemented | FALSE with ERROR_INVALID_PARAMETER for a null path or extension and ERROR_FILENAME_EXCED_RANGE when the result would not fit MAX_PATH |
+| `shlwapi.dll!PathRenameExtensionW` | `(arg0: ptr, arg1: ptr) -> bool32` | implemented | FALSE with ERROR_INVALID_PARAMETER for a null path or extension and ERROR_FILENAME_EXCED_RANGE when the result would not fit MAX_PATH |
+| `shlwapi.dll!PathIsRelativeA` | `(arg0: ptr) -> bool32` | implemented | FALSE with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path |
+| `shlwapi.dll!PathIsRelativeW` | `(arg0: ptr) -> bool32` | implemented | FALSE with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path |
+| `shlwapi.dll!PathIsRootA` | `(arg0: ptr) -> bool32` | implemented | FALSE with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path |
+| `shlwapi.dll!PathIsRootW` | `(arg0: ptr) -> bool32` | implemented | FALSE with ERROR_INVALID_PARAMETER for a null path and ERROR_FILENAME_EXCED_RANGE for an over-long path |
+| `shlwapi.dll!PathFileExistsA` | `(arg0: ptr) -> bool32` | partial | FALSE with ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND or ERROR_INVALID_NAME; only the synthetic C: and P: drives are visible, never a host path |
+| `shlwapi.dll!PathFileExistsW` | `(arg0: ptr) -> bool32` | partial | FALSE with ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND or ERROR_INVALID_NAME; only the synthetic C: and P: drives are visible, never a host path |
+| `shlwapi.dll!PathIsDirectoryA` | `(arg0: ptr) -> bool32` | partial | FALSE with ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND or ERROR_INVALID_NAME for a missing path; an existing file answers FALSE without a last error |
+| `shlwapi.dll!PathIsDirectoryW` | `(arg0: ptr) -> bool32` | partial | FALSE with ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND or ERROR_INVALID_NAME for a missing path; an existing file answers FALSE without a last error |
+| `shlwapi.dll!StrCmpICA` | `(arg0: ptr, arg1: ptr) -> i32` | partial | 0 with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit; folding is ASCII-only, so a non-ASCII pair is compared by code unit instead of locale collation |
+| `shlwapi.dll!StrCmpICW` | `(arg0: ptr, arg1: ptr) -> i32` | partial | 0 with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit; folding is ASCII-only, so a non-ASCII pair is compared by code unit instead of locale collation |
+| `shlwapi.dll!StrCmpNICA` | `(arg0: ptr, arg1: ptr, arg2: u32) -> i32` | partial | 0 with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit; folding is ASCII-only |
+| `shlwapi.dll!StrCmpNICW` | `(arg0: ptr, arg1: ptr, arg2: u32) -> i32` | partial | 0 with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit; folding is ASCII-only |
+| `shlwapi.dll!StrStrA` | `(arg0: ptr, arg1: ptr) -> ptr` | implemented | NULL with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit |
+| `shlwapi.dll!StrStrW` | `(arg0: ptr, arg1: ptr) -> ptr` | implemented | NULL with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit |
+| `shlwapi.dll!StrStrIA` | `(arg0: ptr, arg1: ptr) -> ptr` | partial | NULL with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit; folding is ASCII-only |
+| `shlwapi.dll!StrStrIW` | `(arg0: ptr, arg1: ptr) -> ptr` | partial | NULL with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit; folding is ASCII-only |
+| `shlwapi.dll!StrChrA` | `(arg0: ptr, arg1: u32) -> ptr` | implemented | NULL with ERROR_INVALID_PARAMETER for a null string and ERROR_FILENAME_EXCED_RANGE for an over-long one |
+| `shlwapi.dll!StrChrW` | `(arg0: ptr, arg1: u32) -> ptr` | implemented | NULL with ERROR_INVALID_PARAMETER for a null string and ERROR_FILENAME_EXCED_RANGE for an over-long one |
+| `shlwapi.dll!StrChrIA` | `(arg0: ptr, arg1: u32) -> ptr` | partial | NULL with ERROR_INVALID_PARAMETER for a null string and ERROR_FILENAME_EXCED_RANGE for an over-long one; folding is ASCII-only |
+| `shlwapi.dll!StrChrIW` | `(arg0: ptr, arg1: u32) -> ptr` | partial | NULL with ERROR_INVALID_PARAMETER for a null string and ERROR_FILENAME_EXCED_RANGE for an over-long one; folding is ASCII-only |
+| `shlwapi.dll!StrPBrkA` | `(arg0: ptr, arg1: ptr) -> ptr` | implemented | NULL with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit |
+| `shlwapi.dll!StrPBrkW` | `(arg0: ptr, arg1: ptr) -> ptr` | implemented | NULL with ERROR_INVALID_PARAMETER when a string pointer is null or over the documented limit |
+| `shlwapi.dll!StrToIntA` | `(arg0: ptr) -> i32` | implemented | 0 for a string without a leading decimal integer, as documented, with no last error |
+| `shlwapi.dll!StrToIntW` | `(arg0: ptr) -> i32` | implemented | 0 for a string without a leading decimal integer, as documented, with no last error |
+| `shlwapi.dll!StrToIntExA` | `(arg0: ptr, arg1: u32, arg2: ptr) -> bool32` | implemented | FALSE with ERROR_INVALID_PARAMETER for a null result pointer, and FALSE for a string without a leading integer; STIF_SUPPORT_HEX enables the 0x form |
+| `shlwapi.dll!StrToIntExW` | `(arg0: ptr, arg1: u32, arg2: ptr) -> bool32` | implemented | FALSE with ERROR_INVALID_PARAMETER for a null result pointer, and FALSE for a string without a leading integer; STIF_SUPPORT_HEX enables the 0x form |
+| `shlwapi.dll!StrToInt64ExA` | `(arg0: ptr, arg1: u32, arg2: ptr) -> bool32` | implemented | FALSE with ERROR_INVALID_PARAMETER for a null result pointer, and FALSE for a string without a leading integer; digits past 64 bits wrap |
+| `shlwapi.dll!StrToInt64ExW` | `(arg0: ptr, arg1: u32, arg2: ptr) -> bool32` | implemented | FALSE with ERROR_INVALID_PARAMETER for a null result pointer, and FALSE for a string without a leading integer; digits past 64 bits wrap |
+| `kernel32.dll!PathCchCombine` | `(arg0: ptr, arg1: u64, arg2: ptr, arg3: ptr) -> i32` | implemented | E_INVALIDARG for a null output or an invalid capacity, and PATHCCH_E_FILENAME_TOO_LONG when the joined path exceeds MAX_PATH |
+| `kernel32.dll!PathCchCombineEx` | `(arg0: ptr, arg1: u64, arg2: ptr, arg3: ptr, arg4: u32) -> i32` | implemented | E_INVALIDARG for a null output or an invalid capacity, and PATHCCH_E_FILENAME_TOO_LONG when the joined path exceeds the limit; PATHCCH_ALLOW_LONG_PATHS raises the limit to PATHCCH_MAX_CCH |
+| `kernel32.dll!PathCchAppend` | `(arg0: ptr, arg1: u64, arg2: ptr) -> i32` | implemented | E_INVALIDARG for a null path or an invalid capacity, and PATHCCH_E_FILENAME_TOO_LONG when the appended path exceeds MAX_PATH |
+| `kernel32.dll!PathCchAppendEx` | `(arg0: ptr, arg1: u64, arg2: ptr, arg3: u32) -> i32` | implemented | E_INVALIDARG for a null path or an invalid capacity, and PATHCCH_E_FILENAME_TOO_LONG when the appended path exceeds the limit; PATHCCH_ALLOW_LONG_PATHS raises the limit |
+| `kernel32.dll!PathCchCanonicalize` | `(arg0: ptr, arg1: u64, arg2: ptr) -> i32` | implemented | E_INVALIDARG for a null output or an invalid capacity, and PATHCCH_E_FILENAME_TOO_LONG when the canonical path exceeds MAX_PATH |
+| `kernel32.dll!PathCchCanonicalizeEx` | `(arg0: ptr, arg1: u64, arg2: ptr, arg3: u32) -> i32` | implemented | E_INVALIDARG for a null output or an invalid capacity, and PATHCCH_E_FILENAME_TOO_LONG when the canonical path exceeds the limit; flags other than ALLOW_LONG_PATHS, DO_NOT_NORMALIZE_SEGMENTS, ENSURE_IS_EXTENDED_LENGTH_PATH and ENSURE_TRAILING_SLASH are accepted and ignored rather than guessed at |
+| `kernel32.dll!PathCchRemoveFileSpec` | `(arg0: ptr, arg1: u64) -> i32` | implemented | E_INVALIDARG for a null path or an invalid capacity; S_FALSE when the path was already a root |
+| `kernel32.dll!PathCchAddBackslash` | `(arg0: ptr, arg1: u64) -> i32` | implemented | E_INVALIDARG for a null path or an invalid capacity; S_FALSE when the path already ends with a separator |
+| `kernel32.dll!PathCchAddBackslashEx` | `(arg0: ptr, arg1: u64, arg2: ptr, arg3: ptr) -> i32` | implemented | E_INVALIDARG for a null path or an invalid capacity; S_FALSE when a separator was already present; the optional pointers are left alone when zero |
+| `kernel32.dll!PathCchRemoveBackslash` | `(arg0: ptr, arg1: u64) -> i32` | implemented | E_INVALIDARG for a null path or an invalid capacity; S_FALSE when there was no trailing separator to remove |
+| `kernel32.dll!PathCchRemoveBackslashEx` | `(arg0: ptr, arg1: u64, arg2: ptr, arg3: ptr) -> i32` | implemented | E_INVALIDARG for a null path or an invalid capacity; S_FALSE when there was no trailing separator; the optional pointers are left alone when zero |
+| `kernel32.dll!PathCchFindExtension` | `(arg0: ptr, arg1: u64, arg2: ptr) -> i32` | implemented | E_INVALIDARG for a null path, extension pointer or invalid capacity |
+| `kernel32.dll!PathCchRenameExtension` | `(arg0: ptr, arg1: u64, arg2: ptr) -> i32` | implemented | E_INVALIDARG for a null path or extension, and PATHCCH_E_FILENAME_TOO_LONG when the renamed path would exceed MAX_PATH |
+| `kernel32.dll!PathCchSkipRoot` | `(arg0: ptr, arg1: ptr) -> i32` | implemented | E_INVALIDARG for a null path or root pointer |
+| `kernel32.dll!PathCchIsRoot` | `(arg0: ptr) -> bool32` | implemented | FALSE for a null or over-long path, and for every string the documented root table does not list as a root |
+| `shell32.dll!SHGetKnownFolderPath` | `(arg0: ptr, arg1: u32, arg2: ptr, arg3: ptr) -> i32` | partial | E_POINTER for a null output pointer, E_INVALIDARG for an unknown KNOWNFOLDERID or an unsupported impersonation token, and E_OUTOFMEMORY when the path cannot be allocated; only the synthetic profile folders are created, never a host directory |
+| `shell32.dll!SHGetFolderPathA` | `(arg0: ptr, arg1: i32, arg2: ptr, arg3: u32, arg4: ptr) -> i32` | partial | E_INVALIDARG for a CSIDL outside the documented map or a null buffer; CSIDL_FLAG_CREATE creates the folder in the synthetic drive first |
+| `shell32.dll!SHGetFolderPathW` | `(arg0: ptr, arg1: i32, arg2: ptr, arg3: u32, arg4: ptr) -> i32` | partial | E_INVALIDARG for a CSIDL outside the documented map or a null buffer; CSIDL_FLAG_CREATE creates the folder in the synthetic drive first |
+| `shell32.dll!SHCreateDirectoryExA` | `(arg0: ptr, arg1: ptr, arg2: ptr) -> u32` | partial | ERROR_BAD_PATHNAME for a null or over-long path, ERROR_FILE_EXISTS for an existing file at the name, ERROR_ALREADY_EXISTS when the directory was already there, and the drive error for a path outside the synthetic drives or a read-only package drive |
+| `shell32.dll!SHCreateDirectoryExW` | `(arg0: ptr, arg1: ptr, arg2: ptr) -> u32` | partial | ERROR_BAD_PATHNAME for a null or over-long path, ERROR_FILE_EXISTS for an existing file at the name, ERROR_ALREADY_EXISTS when the directory was already there, and the drive error for a path outside the synthetic drives or a read-only package drive |
+| `shell32.dll!CommandLineToArgvW` | `(arg0: ptr, arg1: ptr) -> ptr` | implemented | NULL with ERROR_INVALID_PARAMETER for a null command line or argument-count pointer, and ERROR_NOT_ENOUGH_MEMORY when the single process-heap block cannot be allocated; the block is freed with LocalFree |
