@@ -22,7 +22,7 @@ link() {
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/xenora-x3daudio-spatial.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 cd "$scratch"
-printf 'LIBRARY kernel32.dll\nEXPORTS\n    ExitProcess\n' > kernel32.def
+printf 'LIBRARY kernel32.dll\nEXPORTS\n    ExitProcess\n    Sleep\n' > kernel32.def
 printf 'LIBRARY xaudio2_9.dll\nEXPORTS\n    XAudio2Create\n' > xaudio2_9.def
 printf 'LIBRARY xapofx1_5.dll\nEXPORTS\n    CreateFX\n' > xapofx1_5.def
 printf 'LIBRARY x3daudio1_7.dll\nEXPORTS\n    X3DAudioInitialize\n    X3DAudioCalculate\n' > x3daudio1_7.def

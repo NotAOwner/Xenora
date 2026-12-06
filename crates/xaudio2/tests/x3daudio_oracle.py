@@ -337,7 +337,8 @@ def generate():
         omega = 2.0 * math.pi * center / rate
         sine = math.sin(omega)
         alpha = sine * math.sinh(math.log(2.0) / 2.0 * bandwidth * omega / sine)
-        a = gain
+        # square root: the cookbook constant squares at the center frequency
+        a = math.sqrt(gain)
         b0 = 1.0 + alpha * a
         b1 = -2.0 * math.cos(omega)
         b2 = 1.0 - alpha * a
@@ -355,10 +356,34 @@ def generate():
         denominator = 1.0 + a1 * cw + a2 * cw2
         return abs(numerator / denominator)
 
+    # The documented FXEQ gain is the linear amplitude ratio at the center
+    # frequency (the range 0.126 to 7.94 spans -18 dB to +18 dB). The oracle
+    # encodes the documented behavior directly: amplitude at the center
+    # frequency equals the gain parameter exactly, independently of any
+    # filter realization.
+    lines.append("eq_documented_center %.9g" % 4.0)
+    # The realization vectors use the cookbook coefficients with the square
+    # root correction the documented semantics require.
     coeffs = biquad_peaking(48000, 800.0, 4.0, 1.0)
     lines.append("eq_center_gain %.9g" % response(coeffs, 48000, 800.0))
     lines.append("eq_nyquist_gain %.9g" % response(coeffs, 48000, 20000.0))
     lines.append("eq_low_gain %.9g" % response(coeffs, 48000, 40.0))
+
+    # --- FXEcho analytic taps: unity impulse, wet=dry=feedback=0.5, one ---
+    # millisecond of delay (48 frames at 48 kHz). The closed form is
+    # geometric: frame zero carries the dry impulse and every echo tap
+    # multiplies the previous one by the feedback.
+    taps = [0.5]
+    value = 0.5
+    for _ in range(5):
+        taps.append(value)
+        value *= 0.5
+    lines.append("echo_taps " + " ".join("%.9g" % value for value in taps))
+
+    # --- FXMasteringLimiter steady state: loudness five hundred means ---
+    # the threshold is one half of full scale, so sustained hot input
+    # settles at one half and never exceeds one.
+    lines.append("limiter_steady_peak %.9g" % 0.5)
 
     return "\n".join(lines) + "\n"
 

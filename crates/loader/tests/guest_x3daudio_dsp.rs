@@ -16,7 +16,9 @@ use xenora_loader::memory::MemoryPermissions;
 use xenora_loader::pe::ParsedPe;
 use xenora_loader::probe::{ProbeConfig, probe_pe_bytes};
 use xenora_loader::services::{MockClock, ServicesState, register_standard_services};
-use xenora_loader::startup::{StartupLayout, run_synthetic_startup};
+use xenora_loader::startup::{
+    StartupLayout, run_synthetic_startup, run_synthetic_startup_scheduled,
+};
 
 const PE: &[u8] = include_bytes!("../../../fixtures/pe/x3daudio-spatial/x3daudio-spatial.exe");
 /// The interleaved stereo samples of one 480-frame quantum.
@@ -46,6 +48,33 @@ fn run_translated() -> Vec<f32> {
         tls_base: 0x3_0000_0000,
     };
     let run = run_synthetic_startup(PE, layout, registry, 20_000_000).unwrap();
+    assert!(
+        run.dbt_metrics.instructions_executed > 0,
+        "the translator must have run guest instructions"
+    );
+    finish(&state, run.execution.exit_reason)
+}
+
+/// The scheduled DBT path with the given timeslice quantum, as the campaign
+/// requires for quanta one and sixty-four.
+fn run_translated_scheduled(quantum: usize) -> Vec<f32> {
+    probe_pe_bytes(PE, &ProbeConfig::default()).expect("the witness PE probes");
+    let (state, registry) = services();
+    let layout = StartupLayout {
+        image_base: 0x2_5000_0000,
+        stack_top: 0x2_0001_0000,
+        tls_base: 0x3_0000_0000,
+    };
+    let run = run_synthetic_startup_scheduled(
+        PE,
+        layout,
+        registry,
+        std::sync::Arc::clone(&state),
+        20_000_000,
+        quantum,
+        |_| {},
+    )
+    .unwrap();
     assert!(
         run.dbt_metrics.instructions_executed > 0,
         "the translator must have run guest instructions"
@@ -162,6 +191,29 @@ fn guest_x3daudio_dsp_interpreter() {
 #[test]
 fn guest_x3daudio_dsp_arm64_dbt() {
     check_audio(&run_translated());
+}
+
+#[test]
+fn guest_x3daudio_dsp_arm64_dbt_quantum1() {
+    check_audio(&run_translated_scheduled(1));
+}
+
+#[test]
+fn guest_x3daudio_dsp_arm64_dbt_quantum64() {
+    check_audio(&run_translated_scheduled(64));
+}
+
+#[test]
+fn guest_x3daudio_dsp_scheduled_quanta_render_bit_identical_audio() {
+    let one = run_translated_scheduled(1);
+    let sixty_four = run_translated_scheduled(64);
+    assert_eq!(one.len(), sixty_four.len());
+    assert!(
+        one.iter()
+            .zip(&sixty_four)
+            .all(|(a, b)| a.to_bits() == b.to_bits()),
+        "quanta one and sixty-four must render bit-identical audio"
+    );
 }
 
 #[test]

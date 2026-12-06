@@ -71,6 +71,17 @@ three real defects during development (an inverted speaker sign, the
 rear-direction bracketing and a wraparound interpolation defect) which were
 fixed in the implementation.
 
+The effects carry their own oracle parity (`crates/xaudio2/tests/dsp_effects.rs`):
+the echo impulse taps are compared with the closed-form geometric expectation,
+the limiter steady state with the analytic threshold, and the equalizer center
+gain with the documented linear amplitude ratio. Deriving the equalizer
+expectation from the parameter documentation rather than the filter
+realization exposed a real defect — the cookbook coefficients square their
+gain constant at the center frequency, so the initial implementation boosted
+twice the documented decibels; the constant is now the square root of the
+documented gain. Deterministic parameter fuzzing renders finite bounded output
+across the documented corners.
+
 ### XAPOFX effects (`xapofx1_5.dll!CreateFX`)
 
 `crates/loader/src/services/xaudio2_effects.rs` implements `CreateFX` for:
@@ -115,13 +126,18 @@ them like the existing effects.
   tests, oracle parity and deterministic fuzzing.
 - `cargo test --locked -p xenora-loader --test guest_x3daudio_dsp` — the
   PE32+ acceptance witness `fixtures/pe/x3daudio-spatial/entry.c` on the
-  x86-64 interpreter and the ARM64 DBT: matrix coefficients are checked
-  exactly in the guest per scenario (front, hard left with Doppler, cone
-  attenuation, multi-segment distance curve), the effect chains are
-  round-tripped, the compressed sine is submitted and pumped, and the host
-  compares the captured stereo render (left-panned first half, right-panned
-  second half, bounded amplitude). A third test requires bit-identical
-  audio under both engines.
+  x86-64 interpreter, the ARM64 DBT and the scheduled ARM64 DBT with
+  timeslice quanta of one and sixty-four instructions: matrix coefficients
+  are checked exactly in the guest per scenario (front, hard left with
+  Doppler, cone attenuation, multi-segment distance curve), the effect
+  chains are round-tripped, the compressed sine is submitted and pumped,
+  and the host compares the captured stereo render (left-panned first half,
+  right-panned second half, bounded amplitude). Further tests require
+  bit-identical audio under both unscheduled engines and across the two
+  scheduled quanta. The witness pumps with a dual-mode loop because the two
+  execution models differ by design: `GetState` drives the offline render
+  contract on the unscheduled paths and is a pure read under the scheduled
+  loader, where the pump worker renders while the guest sleeps.
 
 ## Evidence class
 

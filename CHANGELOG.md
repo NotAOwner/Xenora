@@ -2777,3 +2777,8 @@ remains unsupported.
   chains.
 - The XAudio2 format layer decodes IMA-ADPCM mono and stereo blocks with
   strict validation and bounded corruption behaviour.
+- The witness runs on the x86-64 interpreter, the unscheduled ARM64
+  translator and the scheduled translator at quanta one and sixty-four with
+  bit-identical captured audio; the XAPOFX effects carry independent Python
+  oracle parity, which exposed and fixed an equalizer center-frequency
+  gain-squaring defect.

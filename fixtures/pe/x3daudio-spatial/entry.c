@@ -15,6 +15,7 @@ typedef u32 ULONG;
 
 #define API __declspec(dllimport)
 API void __stdcall ExitProcess(u32 code);
+API void __stdcall Sleep(u32 milliseconds);
 API HRESULT __stdcall XAudio2Create(void **ppv, u32 flags, u32 processor);
 API HRESULT __stdcall CreateFX(const void *clsid, void **ppEffect, const void *pInitData, u32 InitDataByteSize);
 API HRESULT __stdcall X3DAudioInitialize(u32 SpeakerChannelMask, float SpeedOfSound, u8 *Instance);
@@ -486,17 +487,23 @@ void entry(void) {
     truncated.AudioBytes = 3;
     CHECK(source->v->SubmitSourceBuffer(source, &truncated, (const void *)0) != S_OKK);
 
-    /* pump sixteen quanta through the offline contract */
+    /* pump the first half of the render. On the unscheduled offline
+       contract GetState renders one quantum per call; under the scheduled
+       loader GetState is a pure read and the pump worker renders while the
+       guest sleeps, so do both in one bounded loop. */
     {
         XAUDIO2_VOICE_STATE state;
-        int quantum;
-        for (quantum = 0; quantum < 16; quantum++) {
+        int iteration;
+        state.SamplesPlayed = 0;
+        for (iteration = 0; iteration < 4000; iteration++) {
             state.BuffersQueued = 0;
             state.SamplesPlayed = 0;
             state.pCurrentBufferContext = (void *)0;
+            Sleep(2);
             source->v->GetState(source, &state, 0);
+            if (state.SamplesPlayed >= 7680) break;
         }
-        CHECK(state.SamplesPlayed > 0);
+        CHECK(state.SamplesPlayed >= 7680);
     }
 
     /* a hard-right matrix for the second half of the render */
@@ -508,10 +515,14 @@ void entry(void) {
     CHECK(source->v->SetOutputMatrix(source, submix, 1, 6, matrix, 0) == S_OKK);
     {
         XAUDIO2_VOICE_STATE state;
-        int quantum;
-        for (quantum = 0; quantum < 16; quantum++) {
+        int iteration;
+        state.SamplesPlayed = 0;
+        for (iteration = 0; iteration < 4000; iteration++) {
+            Sleep(2);
             source->v->GetState(source, &state, 0);
+            if (state.SamplesPlayed >= 15360) break;
         }
+        CHECK(state.SamplesPlayed >= 15360);
     }
 
     /* teardown */

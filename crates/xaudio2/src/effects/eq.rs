@@ -117,7 +117,11 @@ impl Biquad {
         // Bandwidth in octaves, the textbook hyperbolic relation.
         let alpha =
             sine * (std::f64::consts::LN_2 / 2.0 * f64::from(bandwidth) * omega / sine).sinh();
-        let a = f64::from(gain);
+        // The documented gain is the linear amplitude ratio at the center
+        // frequency. The cookbook coefficients square their gain constant at
+        // the center frequency, so the constant is the square root of the
+        // documented gain.
+        let a = f64::from(gain).sqrt();
         let b0 = 1.0 + alpha * a;
         let b1 = -2.0 * omega.cos();
         let b2 = 1.0 - alpha * a;
