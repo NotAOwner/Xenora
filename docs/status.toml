@@ -90,7 +90,7 @@ claims = ["CLAIM-GUEST-D2D-DWRITE"]
 architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
 semantics = "Public Direct2D/DirectWrite factory, geometry, brush, render-target and text-layout subset over the clean-room xenora-render2d CPU rasterizer and the DXGI swapchain bridge"
 metal_mapping = "Canonical RGBA8 back-buffer frames presented through the existing synchronous MetalPresenter headless ring"
-limitations = "CPU rasterization only, bounded 4,096-pixel extents, 1,024 COM objects per service, 64 session fonts. ClearType, shaping/fallback, CFF, arcs, radial/bitmap brushes, WIC/GDI interop out of scope with documented E_NOTIMPL or inert void returns. Exact pixel regions verified on one synthetic frame locally with Metal validation. Independent acceptance pending. Game execution, Windows and Xbox comparison remain unsupported."
+limitations = "Original witness covers a 128x96 frame, basic font layout, cubic paths and linear gradients with CPU rasterization and native Metal presentation. Canvas extents are bounded at 512 pixels per axis. See guest-d2d-dwrite-wic for extended geometry, shaping and bitmap interop. Independent acceptance pending. Game execution, Windows and Xbox comparison remain unsupported."
 test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d2d_dwrite -- --test-threads=1"
 
 [[feature]]
@@ -115,8 +115,21 @@ claims = ["CLAIM-GUEST-WIC-SOFTWARE"]
 architecture = "arm64 macOS, original PE32+ x86-64 guest"
 semantics = "Bounded public Windows Imaging Component factories, read-only synthetic-VFS and memory streams, decoding PNG, baseline JPEG, BMP and DDS, pixel conversion, scaling, rectangular copies and bitmap locks"
 metal_mapping = "CPU image decoding and existing software draw and DXGI presentation path"
-limitations = "Single-frame decoded RGBA8; 128 MiB encoded, 64 MiB decoded, dimensions at most 8192 per axis. Fixed synthetic 96 DPI, bilinear alias for Fant, no encoding or arbitrary codec plug-ins, progressive JPEG, unsupported color transforms, Windows comparison, native GPU imaging, Xbox hardware or game execution. Independent runtime rerun and maintainer acceptance pending."
+limitations = "Original four-format single-frame witness. 128 MiB encoded, 64 MiB decoded, dimensions at most 8192 per axis, fixed 96 DPI and no arbitrary codec plug-ins or progressive JPEG. See guest-d2d-dwrite-wic for encoding, multi-frame decoding and transform extensions. Windows/Xbox comparison and game execution remain unsupported. Independent runtime rerun and maintainer acceptance pending."
 test = "cargo test --locked -p xenora-loader --test guest_wincodec --test dxgi_swapchain_present"
+
+[[feature]]
+id = "guest-d2d-dwrite-wic"
+implementation = "implemented"
+correctness = "synthetic-pipeline-and-presentation-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-GUEST-D2D-DWRITE-WIC-PIPELINE"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "Bounded vector boolean operations, quadratic and elliptic curves, gradient and bitmap brushes, masked layers, OpenType substitutions and positioning, implicit bidirectional analysis, bitmap transforms and GIF/TIFF decoding and image encoding"
+metal_mapping = "CPU-rendered RGBA8 transferred to and read back from the native MetalGuestPresenter through the existing DXGI bridge"
+limitations = "Local 64x64 synthetic witness; bit-exact PNG/presentation parity on interpreter and ARM64 DBT at quanta 1 and 64 and native Metal at quantum 64. JPEG round-trip PSNR >24 dB. Fixed object-space flattening, 2,048 boolean edges, 512-pixel canvas, eight layers, partial OpenType/Unicode, single-frame encoding and snapshot-backed memory streams. GPU rasterization, Windows/Xbox equivalence and commercial game execution unestablished. Independent static review performed; independent runtime and maintainer acceptance pending."
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d2d_dwrite_wic --test guest_d2d_dwrite -- --test-threads=1"
 
 [[feature]]
 id = "guest-dxgi-swapchain"

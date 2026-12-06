@@ -361,3 +361,71 @@ fn pixel(
         _ => return Err(Error::Invalid("PNG color type")),
     })
 }
+
+pub(crate) fn encode(image: &Image) -> Result<Vec<u8>, Error> {
+    let stride = image.width as usize * 4;
+    let mut filtered = Vec::with_capacity(image.rgba.len() + image.height as usize);
+    let mut sub = vec![0; stride];
+    let mut paeth_row = vec![0; stride];
+    for (y, row) in image.rgba.chunks_exact(stride).enumerate() {
+        for (x, &p) in row.iter().enumerate() {
+            let a = if x >= 4 { row[x - 4] } else { 0 };
+            let b = if y > 0 {
+                image.rgba[(y - 1) * stride + x]
+            } else {
+                0
+            };
+            let c = if y > 0 && x >= 4 {
+                image.rgba[(y - 1) * stride + x - 4]
+            } else {
+                0
+            };
+            sub[x] = p.wrapping_sub(a);
+            paeth_row[x] = p.wrapping_sub(paeth(a, b, c));
+        }
+        let score = |data: &[u8]| {
+            data.iter()
+                .map(|&b| u64::from((b as i8).unsigned_abs()))
+                .sum::<u64>()
+        };
+        let (kind, data) = [(0, row), (1, sub.as_slice()), (4, paeth_row.as_slice())]
+            .into_iter()
+            .min_by_key(|(_, row)| score(row))
+            .unwrap();
+        filtered.push(kind);
+        filtered.extend_from_slice(data);
+    }
+    // RFC 1950 zlib wrapper with RFC 1951 stored blocks.
+    let mut compressed = vec![0x78, 0x01];
+    let blocks = filtered.len().div_ceil(65535);
+    for (i, block) in filtered.chunks(65535).enumerate() {
+        compressed.push(u8::from(i + 1 == blocks));
+        let len = block.len() as u16;
+        compressed.extend_from_slice(&len.to_le_bytes());
+        compressed.extend_from_slice(&(!len).to_le_bytes());
+        compressed.extend_from_slice(block);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for value in filtered {
+        a = (a + u32::from(value)) % 65521;
+        b = (b + a) % 65521;
+    }
+    compressed.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    fn chunk(output: &mut Vec<u8>, name: &[u8; 4], data: &[u8]) {
+        output.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let start = output.len();
+        output.extend_from_slice(name);
+        output.extend_from_slice(data);
+        output.extend_from_slice(&crc32(&output[start..]).to_be_bytes());
+    }
+    let mut output = SIGNATURE.to_vec();
+    let mut header = image.width.to_be_bytes().to_vec();
+    header.extend_from_slice(&image.height.to_be_bytes());
+    header.extend_from_slice(&[8, 6, 0, 0, 0]);
+    chunk(&mut output, b"IHDR", &header);
+    for data in compressed.chunks(1 << 20) {
+        chunk(&mut output, b"IDAT", data);
+    }
+    chunk(&mut output, b"IEND", &[]);
+    Ok(output)
+}

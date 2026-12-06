@@ -707,6 +707,16 @@ test = "cargo test --locked -p xenora-loader --test guest_wincodec --test dxgi_s
 uncertainty = "Synthetic software reference on one local host. No native GPU imaging, Windows comparison, Xbox hardware behavior or game execution. Independent runtime rerun and maintainer acceptance remain pending."
 
 [[claim]]
+id = "CLAIM-GUEST-D2D-DWRITE-WIC-PIPELINE"
+class = "A"
+claim = "An original 64x64 PE32+ x86-64 guest decoded a composed interlaced GIF and a big-endian PackBits TIFF from the synthetic drive, scaled, rotated and clipped bitmap sources, combined an elliptical-arc/quadratic geometry with a rectangle using XOR, queried its area and contents, widened its stroke, checked DirectWrite script and bidirectional callbacks, a GSUB fi ligature and GPOS To class-pair advances, and rasterized masked layers, radial and bitmap brushes and shaped text into DXGI and WIC targets. The guest decoded its own WIC PNG and JPEG outputs from memory streams with exact PNG bytes and JPEG PSNR above 24 dB. The harness verified independently defined pixel regions and byte-exact PNG and presentation parity on the interpreter and ARM64 DBT at quanta 1 and 64 and on the DBT with native Metal presentation at quantum 64, on an Apple M1 Max with Metal API and GPU validation enabled."
+sources = ["crates/loader/tests/guest_d2d_dwrite_wic.rs", "fixtures/pe/d2d-dwrite-wic-pipeline/entry.c", "fixtures/pe/d2d-dwrite-wic-pipeline/generate_images.py", "crates/render2d/tests/extended_geometry.rs", "crates/render2d/tests/shaping.rs", "crates/imaging/tests/extended_vectors.rs", "crates/imaging/tests/imaging_oracle.py", "docs/runtime/render2d-dwrite-wic.md"]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, macOS 27.2.1, native ARM64 host and original PE32+ x86-64 guest"
+test = "cargo test --locked -p xenora-render2d -p xenora-imaging; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d2d_dwrite_wic --test guest_d2d_dwrite -- --test-threads=1"
+uncertainty = "One local Apple Silicon machine and original synthetic inputs. Rasterization, shaping and codecs are CPU operations; native Metal verification is the actual texture upload, presentation and readback. The vector engine is finite precision with a fixed object-space curve tolerance and bounded geometry and layer budgets, and the text/codec profiles are partial. The legacy FillGeometry treatment of hollow figures is retained for the prior witness. Independent static reviews identified and informed fixes; independent runtime reruns and maintainer acceptance are pending. No Windows reference, Xbox hardware agreement, other Apple GPU verification or game execution is established."
+
+[[claim]]
 id = "CLAIM-LOCAL-CNG-PFX-INTEROP"
 class = "A"
 claim = "The dependency-free CNG crate passed 19 local native Rust tests, including RFC ECDSA, X25519 and HKDF, independent RSA-2048/3072 signature and OAEP known answers, exact CNG and DER key encodings, byte-exact password-authenticated PFX output, and modern SHA-256/PBES2 AES-CBC and legacy SHA1/3DES PKCS#12 inputs produced independently by ARM64 OpenSSL 3.5.9. The Python oracle reproduced 13 original checked-in vectors."

@@ -15010,9 +15010,9 @@ pub static SERVICES: [ServiceMetadata; 1894] = [
         result: "i32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "E_INVALIDARG for an unknown factory type, E_POINTER for a null IID or out pointer, E_NOINTERFACE for a foreign IID; the out pointer is nulled first; IDWriteFactory covers system font collection enumeration, VFS-bounded font file references, font faces, text formats and text layouts",
+        failure: "E_INVALIDARG for an unknown factory type, E_POINTER for a null IID or out pointer, E_NOINTERFACE for a foreign IID; the out pointer is nulled first; IDWriteFactory covers system font collection enumeration, VFS-bounded font file references, font faces, text formats, text layouts and a bounded text analyzer",
         reference: "dwrite.h DWriteCreateFactory",
-        tests: &["guest_d2d_dwrite::guest_d2d_dwrite_interpreter", "guest_d2d_dwrite::guest_d2d_dwrite_arm64_dbt"],
+        tests: &["guest_d2d_dwrite::guest_d2d_dwrite_interpreter", "guest_d2d_dwrite::guest_d2d_dwrite_arm64_dbt", "guest_d2d_dwrite_wic::guest_d2d_dwrite_wic_cpu_engines"],
     },
     ServiceMetadata {
         library: "d3d11.dll",
@@ -15043,9 +15043,9 @@ pub static SERVICES: [ServiceMetadata; 1894] = [
         result: "i32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "E_INVALIDARG for an unknown factory type, E_POINTER for a null out pointer; the out pointer is nulled first; ID2D1Factory covers rectangle/rounded-rectangle/ellipse/path geometry construction, stroke styles and DXGI surface render targets",
+        failure: "E_INVALIDARG for an unknown factory type, E_POINTER for a null out pointer; the out pointer is nulled first; ID2D1Factory covers rectangle/rounded-rectangle/ellipse/path geometry construction, stroke styles, DXGI surface render targets and WIC bitmap render targets",
         reference: "d2d1.h D2D1CreateFactory",
-        tests: &["guest_d2d_dwrite::guest_d2d_dwrite_interpreter", "guest_d2d_dwrite::guest_d2d_dwrite_arm64_dbt"],
+        tests: &["guest_d2d_dwrite::guest_d2d_dwrite_interpreter", "guest_d2d_dwrite::guest_d2d_dwrite_arm64_dbt", "guest_d2d_dwrite_wic::guest_d2d_dwrite_wic_cpu_engines"],
     },
     ServiceMetadata {
         library: "windowscodecs.dll",
@@ -15056,7 +15056,7 @@ pub static SERVICES: [ServiceMetadata; 1894] = [
         aliases: &[],
         failure: "HRESULT for invalid SDK version or output pointer",
         reference: "wincodec.h WICCreateImagingFactory_Proxy",
-        tests: &["guest_wincodec::wic_guest_pipeline"],
+        tests: &["guest_wincodec::wic_guest_pipeline", "guest_d2d_dwrite_wic::guest_d2d_dwrite_wic_cpu_engines"],
     },
     ServiceMetadata {
         library: "windowscodecs.dll",
