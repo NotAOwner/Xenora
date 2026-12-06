@@ -398,6 +398,15 @@ int entry(void) {
     CHECK(WaitForSingleObject(event2, 5000) == 0);
     CloseHandle(event2);
 
+    // GetDesc roundtrips the texture desc through the hidden-pointer
+    // (sret) ABI: the 64-byte struct cannot return in RAX, so clang emits
+    // the hidden RDX pointer convention automatically.
+    typedef struct ResourceDesc (*GetDescFn)(u64);
+    GetDescFn getdesc;
+    memcpy(&getdesc, &rt->vtable[10], sizeof(getdesc));
+    struct ResourceDesc got = getdesc((u64)rt);
+    CHECK(got.dimension == 2 && got.width == 64 && got.height == 64 && got.format == 28);
+
     // The triangle covers the center; the clear color is black-opaque.
     u8 *pixels = 0;
     OK(CALL(texreadback, 8, 0ULL, 0ULL, &pixels));

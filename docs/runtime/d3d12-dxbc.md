@@ -53,7 +53,10 @@ what is implemented, how the Win64 COM ABI is handled, and what remains open.
 
 Methods returning structures larger than 8 bytes by value (`GetDesc` on
 resources, `GetResourceAllocationInfo`, `GetCopyableFootprints` layouts)
-receive a hidden return pointer in `RDX`, shifting subsequent arguments.
+receive a hidden return pointer in `RCX`, shifting `this` into `RDX` and
+subsequent arguments further right — verified empirically below, after an
+earlier draft of this implementation placed the pointer in `RDX` and the
+witness caught the mismatch.
 `D3D12_CPU_DESCRIPTOR_HANDLE` and `D3D12_GPU_DESCRIPTOR_HANDLE` are 8-byte
 trivially-copyable structs and are returned in `RAX` with no hidden pointer,
 matching the clang `x86_64-pc-windows` behaviour the witness toolchain
@@ -63,8 +66,10 @@ getters as ordinary scalar-returning calls, and the returned heap-start
 values round-trip correctly through view creation, table binding and the
 verified dispatch output — a hidden-pointer (`sret`) convention would
 misread the handle and fail those checks. The larger-than-8-byte
-`D3D12_RESOURCE_DESC` getter follows the hidden-`RDX`-pointer convention,
-which the witness does not yet exercise.
+`D3D12_RESOURCE_DESC` getter follows the hidden-`RCX`-pointer convention
+with `this` in `RDX`; the witness exercises it through a
+plain-function-pointer vtable call compiled by clang and roundtrips the
+texture dimension, extent and format exactly.
 
 ## Verification so far
 

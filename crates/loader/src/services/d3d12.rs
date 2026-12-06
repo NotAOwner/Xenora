@@ -1377,11 +1377,14 @@ impl D3d12 {
                 Ok(S_OK)
             }
             "GetDesc" => {
-                // sret ABI: RDX is the hidden return pointer for the 64-byte
-                // D3D12_RESOURCE_DESC; documented in docs/runtime/d3d12-dxbc.md.
-                let ret = arg(args, memory, 1)?;
+                // sret ABI, verified against the clang windows-msvc caller:
+                // the hidden return pointer occupies RCX and `this` shifts
+                // to RDX, so the object is argument 1 and the destination
+                // is argument 0. Documented in docs/runtime/d3d12-dxbc.md.
+                let ret = arg(args, memory, 0)?;
+                let real_this = arg(args, memory, 1)?;
                 let (dimension, width, height, format) = {
-                    let r = self.kind(this, |kind| match kind {
+                    let r = self.kind(real_this, |kind| match kind {
                         Kind::Resource(r) => Some(r),
                         _ => None,
                     })?;
