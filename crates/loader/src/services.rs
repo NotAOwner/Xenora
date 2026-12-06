@@ -22,6 +22,7 @@ mod codepages;
 mod com;
 mod com_ext;
 pub mod com_fixture;
+mod cabinet;
 mod compare;
 mod console;
 pub(crate) mod crt;
@@ -729,6 +730,7 @@ pub struct ServicesState {
     pub(crate) crypt32: Mutex<crypt32::Crypt32State>,
     pub(crate) secur32: Mutex<secur32::SspiState>,
     pub(crate) wintrust: Mutex<wintrust::WinTrustState>,
+    pub(crate) cabinet: Mutex<cabinet::CabinetState>,
     /// The legacy CRT's `rand` seeds per thread, independent of the UCRT's —
     /// the two libraries are separate CRT instances on Windows.
     pub(crate) crt_rand_legacy: crt_legacy::RandState,
@@ -1005,6 +1007,7 @@ impl ServicesState {
             crypt32: Mutex::new(crypt32::Crypt32State::default()),
             secur32: Mutex::default(),
             wintrust: Mutex::default(),
+            cabinet: Mutex::default(),
             cng: Mutex::default(),
             crt_rand_legacy: crt_legacy::RandState::default(),
             crt_rand_ucrt: crt_legacy::RandState::default(),
@@ -1769,7 +1772,7 @@ impl ServicesState {
     }
 
     /// Record a guest error and return the documented failure value.
-    fn fail<T>(&self, teb: u64, error: u32, value: T) -> Result<T, ExitReason> {
+    pub(crate) fn fail<T>(&self, teb: u64, error: u32, value: T) -> Result<T, ExitReason> {
         self.set_last_error(teb, error);
         Ok(value)
     }
@@ -2409,6 +2412,12 @@ pub(crate) mod handlers {
         initialize_security_context_w, query_context_attributes_a, query_context_attributes_w,
     };
     pub(crate) use super::wintrust::win_verify_trust;
+    pub(crate) use super::cabinet::{
+        close_compressor, close_decompressor, compress, create_compressor, create_decompressor,
+        decompress, fdi_copy, fdi_create, fdi_destroy, fdi_is_cabinet, query_compressor_information,
+        query_decompressor_information, reset_compressor, reset_decompressor, set_compressor_information,
+        set_decompressor_information,
+    };
 
     pub(crate) use super::delayload::{resolve_delay_loaded_api, resolve_delay_loads_from_dll};
 
