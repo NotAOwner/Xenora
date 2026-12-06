@@ -4936,24 +4936,27 @@ or a performance claim.
 ### Guest Windows Imaging Component (WIC)
 
 The `xenora-imaging` crate returns bounded, tightly packed straight-alpha
-RGBA8 images from PNG, baseline JPEG, BMP/DIB and top-level 2D DDS. PNG
-reuses the exact-output zlib decoder in `xenora-streaming` backed by macOS
+RGBA8 images from PNG, baseline JPEG, BMP/DIB, top-level 2D DDS, GIF and
+TIFF. PNG and TIFF Deflate reuse the exact-output zlib decoder in `xenora-streaming` backed by macOS
 system zlib, and DDS reuses the `xenora-texture` BC decoders. The loader
 registers `windowscodecs.dll` factories for both public WIC class identifiers,
-read-only guest-memory and synthetic-drive streams, single-frame source
-objects, pixel converters, scalers and bitmap locks. Source resolution is a
-fixed synthetic 96 DPI. Pixel-copy strides, rectangles, guest memory and
-reference lifetimes are checked. Fant is implemented as a bilinear alias.
+guest-memory and read-only synthetic-drive streams, multi-frame sources,
+pixel converters, scalers, clippers, flip rotators, encoders and bitmap locks.
+Source resolution is a fixed synthetic 96 DPI. Pixel-copy strides, rectangles, guest memory and
+reference lifetimes are checked. Fant uses area integration, with separate
+nearest, bilinear and cubic modes.
 See the [guest WIC interface contract](runtime/wincodec.md) for supported
-formats, COM methods, arithmetic and explicit unsupported cases.
+formats, COM methods, arithmetic and explicit unsupported cases; the
+[extended pipeline contract](runtime/render2d-dwrite-wic.md) documents
+multi-frame decoding, encoding and WIC/Direct2D interoperation.
 
 ### Explicit guest DXGI presentation
 
 The loader's [`dwrite.dll` and `d2d1.dll` subsets](runtime/d2d-dwrite.md)
 expose the public DirectWrite font collection, face, format and layout
-interfaces and the Direct2D geometry, brush and DXGI-surface render-target
-interfaces. Rasterization is original clean-room CPU work in
-`xenora-render2d`; `EndDraw` flushes exact premultiplied frames into the
+interfaces, the text analyzer, and the Direct2D geometry, brush, layer,
+WIC bitmap and DXGI-surface render-target interfaces. Rasterization is
+original clean-room CPU work in `xenora-render2d`; `EndDraw` flushes exact premultiplied frames into the
 canonical swapchain back buffer through
 `GraphicsContext::dxgi_write_surface_frame`, so `GetBuffer`/`Present`
 interop is unchanged.

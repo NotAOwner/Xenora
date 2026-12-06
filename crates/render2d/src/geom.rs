@@ -6,8 +6,8 @@
 
 /// Flatness tolerance in device units for recursive Bezier subdivision.
 pub const FLATTEN_TOLERANCE: f64 = 0.25;
-/// Maximum recursive subdivision depth; a curve at maximum depth is
-/// approximated by its chord regardless of residual error.
+/// Maximum recursive subdivision depth; curves which still exceed the
+/// tolerance at this depth fail the flattening budget.
 pub const FLATTEN_MAX_DEPTH: u32 = 16;
 /// Bound on the number of flattened points produced for a single curve or
 /// arc, guarding against degenerate inputs.
@@ -170,7 +170,7 @@ impl Matrix3x2 {
     /// Inverse, or `None` when the linear part is singular.
     pub fn invert(self) -> Option<Self> {
         let det = self.m11 * self.m22 - self.m12 * self.m21;
-        if det.abs() < 1e-12 {
+        if !det.is_finite() || det.abs() < 1e-12 || !self.dx.is_finite() || !self.dy.is_finite() {
             return None;
         }
         let inv = 1.0 / det;
@@ -196,17 +196,21 @@ fn flat_enough_quad(p0: Point, c: Point, p1: Point, tolerance: f64) -> bool {
     if len2 < 1e-12 {
         return c.distance(p0) <= tolerance;
     }
-    let area2 = (c.x - p0.x) * chord.y - (c.y - p0.y) * chord.x;
-    area2.abs() / len2.sqrt() <= tolerance
+    let rel = c - p0;
+    let t = ((rel.x * chord.x + rel.y * chord.y) / len2).clamp(0., 1.);
+    c.distance(p0 + chord * t) <= tolerance
 }
 
 fn flatten_quad_into(out: &mut Vec<Point>, p0: Point, c: Point, p1: Point, depth: u32) -> bool {
     if out.len() >= MAX_FLATTENED_POINTS {
         return false;
     }
-    if depth >= FLATTEN_MAX_DEPTH || flat_enough_quad(p0, c, p1, FLATTEN_TOLERANCE) {
+    if flat_enough_quad(p0, c, p1, FLATTEN_TOLERANCE) {
         out.push(p1);
         return true;
+    }
+    if depth >= FLATTEN_MAX_DEPTH {
+        return false;
     }
     let m0 = p0.lerp(c, 0.5);
     let m1 = c.lerp(p1, 0.5);
@@ -218,8 +222,16 @@ fn flatten_quad_into(out: &mut Vec<Point>, p0: Point, c: Point, p1: Point, depth
 /// returned polyline excludes `p0` and ends at `p1`; empty when the point
 /// budget is exhausted.
 pub fn flatten_quadratic(p0: Point, c: Point, p1: Point) -> Vec<Point> {
+    if [p0, c, p1]
+        .iter()
+        .any(|p| !p.x.is_finite() || !p.y.is_finite() || p.x.abs() > 1e12 || p.y.abs() > 1e12)
+    {
+        return Vec::new();
+    }
     let mut out = Vec::new();
-    flatten_quad_into(&mut out, p0, c, p1, 0);
+    if !flatten_quad_into(&mut out, p0, c, p1, 0) {
+        return Vec::new();
+    }
     out
 }
 
@@ -238,9 +250,12 @@ fn flatten_cubic_into(
     if out.len() >= MAX_FLATTENED_POINTS {
         return false;
     }
-    if depth >= FLATTEN_MAX_DEPTH || flat_enough_cubic(p0, c0, c1, p1, FLATTEN_TOLERANCE) {
+    if flat_enough_cubic(p0, c0, c1, p1, FLATTEN_TOLERANCE) {
         out.push(p1);
         return true;
+    }
+    if depth >= FLATTEN_MAX_DEPTH {
+        return false;
     }
     let q0 = p0.lerp(c0, 0.5);
     let q1 = c0.lerp(c1, 0.5);
@@ -254,8 +269,16 @@ fn flatten_cubic_into(
 
 /// Flatten a cubic Bezier. Same contract as [`flatten_quadratic`].
 pub fn flatten_cubic(p0: Point, c0: Point, c1: Point, p1: Point) -> Vec<Point> {
+    if [p0, c0, c1, p1]
+        .iter()
+        .any(|p| !p.x.is_finite() || !p.y.is_finite() || p.x.abs() > 1e12 || p.y.abs() > 1e12)
+    {
+        return Vec::new();
+    }
     let mut out = Vec::new();
-    flatten_cubic_into(&mut out, p0, c0, c1, p1, 0);
+    if !flatten_cubic_into(&mut out, p0, c0, c1, p1, 0) {
+        return Vec::new();
+    }
     out
 }
 
@@ -271,6 +294,20 @@ pub fn flatten_arc(
     large_arc: bool,
     sweep_clockwise: bool,
 ) -> Vec<Point> {
+    if [
+        start.x,
+        start.y,
+        end.x,
+        end.y,
+        radius.x,
+        radius.y,
+        x_axis_rotation,
+    ]
+    .iter()
+    .any(|v| !v.is_finite() || v.abs() > 1e12)
+    {
+        return Vec::new();
+    }
     let mut rx = radius.x.abs();
     let mut ry = radius.y.abs();
     if rx < 1e-12 || ry < 1e-12 || start.distance(end) < 1e-12 {
@@ -291,7 +328,7 @@ pub fn flatten_arc(
     }
     let num = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p;
     let den = rx * rx * y1p * y1p + ry * ry * x1p * x1p;
-    let factor = if den < 1e-12 {
+    let factor = if den == 0.0 {
         0.0
     } else {
         (num.max(0.0) / den).sqrt()
@@ -318,32 +355,45 @@ pub fn flatten_arc(
     let uy = (y1p - cyp) / ry;
     let vx = (-x1p - cxp) / rx;
     let vy = (-y1p - cyp) / ry;
-    let theta1 = angle(1.0, 0.0, ux, uy);
+    let theta1 = uy.atan2(ux);
     let mut delta = angle(ux, uy, vx, vy);
     if sweep_clockwise && delta < 0.0 {
         delta += std::f64::consts::TAU;
     } else if !sweep_clockwise && delta > 0.0 {
         delta -= std::f64::consts::TAU;
     }
-    // Flatten with angular steps sized for the flatten tolerance.
+    // Approximate each arc section with its endpoint-tangent cubic.
+    // Limit the angle further for large ellipses to bound cubic error.
     let max_radius = rx.max(ry);
-    let step = if max_radius <= FLATTEN_TOLERANCE {
-        std::f64::consts::TAU
-    } else {
-        2.0 * (1.0 - FLATTEN_TOLERANCE / max_radius)
-            .clamp(-1.0, 1.0)
-            .acos()
+    let step = (FLATTEN_TOLERANCE / max_radius).powf(1.0 / 6.0).min(1.0);
+    let steps = (delta.abs() / step).ceil().max(1.0) as usize;
+    if steps > MAX_FLATTENED_POINTS {
+        return Vec::new();
+    }
+    let point = |t: f64| {
+        Point::new(
+            cx + cos_phi * rx * t.cos() - sin_phi * ry * t.sin(),
+            cy + sin_phi * rx * t.cos() + cos_phi * ry * t.sin(),
+        )
     };
-    let steps = (delta.abs() / step.max(1e-6)).ceil().max(1.0) as usize;
-    let steps = steps.min(MAX_FLATTENED_POINTS);
-    let mut out = Vec::with_capacity(steps);
-    for i in 1..=steps {
-        let t = theta1 + delta * (i as f64 / steps as f64);
-        let (sin_t, cos_t) = t.sin_cos();
-        out.push(Point {
-            x: cx + cos_phi * rx * cos_t - sin_phi * ry * sin_t,
-            y: cy + sin_phi * rx * cos_t + cos_phi * ry * sin_t,
-        });
+    let tangent = |t: f64| {
+        Point::new(
+            -cos_phi * rx * t.sin() - sin_phi * ry * t.cos(),
+            -sin_phi * rx * t.sin() + cos_phi * ry * t.cos(),
+        )
+    };
+    let mut out = Vec::new();
+    for i in 0..steps {
+        let a = theta1 + delta * i as f64 / steps as f64;
+        let b = theta1 + delta * (i + 1) as f64 / steps as f64;
+        let k = 4.0 / 3.0 * ((b - a) / 4.0).tan();
+        let p0 = if i == 0 { start } else { point(a) };
+        let p1 = point(b);
+        let points = flatten_cubic(p0, p0 + tangent(a) * k, p1 - tangent(b) * k, p1);
+        if points.is_empty() || out.len() + points.len() > MAX_FLATTENED_POINTS {
+            return Vec::new();
+        }
+        out.extend(points);
     }
     if let Some(last) = out.last_mut() {
         *last = end;

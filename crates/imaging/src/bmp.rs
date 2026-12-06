@@ -301,3 +301,64 @@ pub(crate) fn decode(input: &[u8]) -> Result<Image, Error> {
         rgba,
     })
 }
+
+pub(crate) fn encode(image: &Image, alpha: bool, top_down: bool) -> Result<Vec<u8>, Error> {
+    let header = if alpha { 108 } else { 40 };
+    let bytes_per_pixel = if alpha { 4 } else { 3 };
+    let offset = 14 + header;
+    let stride = (image.width as usize * bytes_per_pixel).next_multiple_of(4);
+    let image_size = stride * image.height as usize;
+    let mut output = zeroed(offset + image_size)?;
+    output[..2].copy_from_slice(b"BM");
+    let length = output.len() as u32;
+    let height = if top_down {
+        -(image.height as i32)
+    } else {
+        image.height as i32
+    };
+    for (at, value) in [
+        (2, length),
+        (10, offset as u32),
+        (14, header as u32),
+        (18, image.width),
+        (22, height as u32),
+        (30, if alpha { 3 } else { 0 }),
+        (34, image_size as u32),
+    ] {
+        output[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    if alpha {
+        for (at, value) in [
+            (54, 0x00ff0000u32),
+            (58, 0x0000ff00),
+            (62, 0x000000ff),
+            (66, 0xff000000),
+            (70, 0x73524742),
+        ] {
+            output[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    output[26..28].copy_from_slice(&1u16.to_le_bytes());
+    output[28..30].copy_from_slice(&((bytes_per_pixel * 8) as u16).to_le_bytes());
+    for (y, row) in image
+        .rgba
+        .chunks_exact(image.width as usize * 4)
+        .enumerate()
+    {
+        let target_y = if top_down {
+            y
+        } else {
+            image.height as usize - 1 - y
+        };
+        let target = &mut output[offset + target_y * stride..offset + (target_y + 1) * stride];
+        for (p, q) in row
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(target.chunks_exact_mut(bytes_per_pixel))
+        {
+            q.copy_from_slice(&[p[2], p[1], p[0], p[3]][..bytes_per_pixel]);
+        }
+    }
+    Ok(output)
+}

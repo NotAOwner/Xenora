@@ -7,10 +7,9 @@
 //!
 //! Scope: fonts enter the session either registered host-side (the system
 //! font collection) or read strictly inside the synthetic VFS through
-//! `CreateFontFileReference`-equivalent memory loading. There is no font
-//! fallback, no shaping beyond the cmap/hmtx/kern subset, no typography,
-//! no GDI interop and no text analyzer; those methods are explicit
-//! `E_NOTIMPL` stubs in their correct vtable positions.
+//! `CreateFontFileReference`-equivalent memory loading. Typography and GDI interop are unsupported. The text analyzer supports bounded script,
+//! bidirectional analysis and OpenType substitution and placement. Session
+//! fonts are searched in registration order for missing glyphs.
 
 use super::ServicesState;
 use super::files::{self, GuestFileError};
@@ -21,6 +20,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use xenora_render2d::text::{ParagraphAlignment, TextAlignment, TextLayout};
 use xenora_render2d::ttf::Font;
+mod analyzer;
 
 const INTERNAL: &str = "xenora_dwrite_internal.dll";
 const MAX_OBJECTS: usize = 1024;
@@ -84,6 +84,12 @@ const IID_TEXT_FORMAT: [u8; 16] = guid(
     0x4fd3,
     [0xa1, 0x51, 0x7c, 0x5e, 0x22, 0x5d, 0xb5, 0x5a],
 );
+const IID_ANALYZER: [u8; 16] = guid(
+    0xb7e6163e,
+    0x7f46,
+    0x43b4,
+    [0x84, 0xb3, 0xe4, 0xe6, 0x24, 0x9c, 0x36, 0x5d],
+);
 const IID_TEXT_LAYOUT: [u8; 16] = guid(
     0x53737037,
     0x6d14,
@@ -93,7 +99,7 @@ const IID_TEXT_LAYOUT: [u8; 16] = guid(
 
 /// One font face known to the session, one per registered file.
 pub struct SessionFont {
-    pub font: Font,
+    pub font: Arc<Font>,
     pub family: String,
 }
 
@@ -103,11 +109,13 @@ struct FormatData {
     text_alignment: u32,
     paragraph_alignment: u32,
     word_wrapping: u32,
+    reading_direction: u32,
     face_index: usize,
 }
 
 enum ObjectKind {
     Factory,
+    Analyzer,
     FontCollection,
     FontFamily {
         family_index: usize,
@@ -135,6 +143,7 @@ struct Object {
 #[derive(Default)]
 struct Vtables {
     factory: Vec<u64>,
+    analyzer: Vec<u64>,
     collection: Vec<u64>,
     family: Vec<u64>,
     font: Vec<u64>,
@@ -161,7 +170,10 @@ pub fn register_session_font(state: &Arc<ServicesState>, bytes: &[u8]) -> Result
     if d.fonts.len() >= 64 {
         return Err("session font bound reached".into());
     }
-    d.fonts.push(SessionFont { font, family });
+    d.fonts.push(SessionFont {
+        font: Arc::new(font),
+        family,
+    });
     Ok(())
 }
 
@@ -213,6 +225,7 @@ impl DWrite {
     fn vtable_for(&self, kind: &ObjectKind) -> &Vec<u64> {
         match kind {
             ObjectKind::Factory => &self.vtables.factory,
+            ObjectKind::Analyzer => &self.vtables.analyzer,
             ObjectKind::FontCollection => &self.vtables.collection,
             ObjectKind::FontFamily { .. } => &self.vtables.family,
             ObjectKind::Font { .. } => &self.vtables.font,
@@ -293,6 +306,7 @@ fn query_interface(
     };
     let supported = match &object.kind {
         ObjectKind::Factory => matches!(iid, IID_UNKNOWN | IID_FACTORY),
+        ObjectKind::Analyzer => matches!(iid, IID_UNKNOWN | IID_ANALYZER),
         ObjectKind::FontCollection => matches!(iid, IID_UNKNOWN | IID_FONT_COLLECTION),
         ObjectKind::FontFamily { .. } => matches!(iid, IID_UNKNOWN | IID_FONT_FAMILY),
         ObjectKind::Font { .. } => matches!(iid, IID_UNKNOWN | IID_FONT),
@@ -466,7 +480,10 @@ fn create_font_file_reference(
         return E_OUTOFMEMORY;
     }
     let family = font.family_name().to_string();
-    d.fonts.push(SessionFont { font, family });
+    d.fonts.push(SessionFont {
+        font: Arc::new(font),
+        family,
+    });
     // The file reference object is modeled as a font face on the freshly
     // loaded face index, which is the only use the public flow makes of
     // it before CreateFontFace.
@@ -566,6 +583,7 @@ fn create_text_format(
         text_alignment: 0,
         paragraph_alignment: 0,
         word_wrapping: 0,
+        reading_direction: 0,
         face_index,
     };
     match d.create(memory, ObjectKind::TextFormat(format)) {
@@ -617,6 +635,7 @@ fn create_text_layout(
             text_alignment: format.text_alignment,
             paragraph_alignment: format.paragraph_alignment,
             word_wrapping: format.word_wrapping,
+            reading_direction: format.reading_direction,
             face_index: format.face_index,
         },
         Some(ObjectKind::TextLayout { format, .. }) => FormatData {
@@ -625,6 +644,7 @@ fn create_text_layout(
             text_alignment: format.text_alignment,
             paragraph_alignment: format.paragraph_alignment,
             word_wrapping: format.word_wrapping,
+            reading_direction: format.reading_direction,
             face_index: format.face_index,
         },
         _ => return E_INVALIDARG,
@@ -1049,6 +1069,36 @@ fn format_word_wrapping(
     format_field_u32(d, s, a, c, m, |f| f.word_wrapping)
 }
 
+fn format_reading_direction(
+    d: &mut DWrite,
+    s: &Arc<ServicesState>,
+    a: &Win64Args,
+    c: &mut crate::cpu::CpuState,
+    m: &mut GuestMemory,
+) -> u64 {
+    format_field_u32(d, s, a, c, m, |f| f.reading_direction)
+}
+
+fn set_reading_direction(
+    d: &mut DWrite,
+    _: &Arc<ServicesState>,
+    args: &Win64Args,
+    _: &mut crate::cpu::CpuState,
+    _: &mut GuestMemory,
+) -> u64 {
+    let value = args.rdx as u32;
+    if value > 1 {
+        return E_INVALIDARG;
+    }
+    match d.live_mut(args.rcx).map(|o| &mut o.kind) {
+        Some(ObjectKind::TextFormat(format) | ObjectKind::TextLayout { format, .. }) => {
+            format.reading_direction = value;
+            S_OK
+        }
+        _ => E_INVALIDARG,
+    }
+}
+
 fn format_font_size_bits(
     d: &mut DWrite,
     s: &Arc<ServicesState>,
@@ -1137,7 +1187,7 @@ fn set_word_wrapping(
 /// objects or missing fonts; everything is computed on demand, keeping
 /// the object state minimal and deterministic.
 fn engine_layout<'a>(
-    entry: &'a Font,
+    fonts: &'a [SessionFont],
     text: &[u16],
     format: &FormatData,
     max_width: f32,
@@ -1147,10 +1197,21 @@ fn engine_layout<'a>(
     if string.len() > MAX_TEXT_CHARS {
         return None;
     }
-    let mut layout = TextLayout::new(entry, &string, f64::from(format.size));
+    let mut layout = TextLayout::new(
+        &fonts.get(format.face_index)?.font,
+        &string,
+        f64::from(format.size),
+    );
+    layout.fallback_fonts = fonts
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != format.face_index)
+        .map(|(_, entry)| entry.font.as_ref())
+        .collect();
     layout.max_width = f64::from(max_width);
     layout.max_height = f64::from(max_height);
     layout.word_wrapping = format.word_wrapping == 0;
+    layout.rtl = format.reading_direction == 1;
     layout.h_align = match format.text_alignment {
         1 => TextAlignment::Trailing,
         2 => TextAlignment::Center,
@@ -1185,6 +1246,7 @@ fn layout_metrics_method(
                 text_alignment: format.text_alignment,
                 paragraph_alignment: format.paragraph_alignment,
                 word_wrapping: format.word_wrapping,
+                reading_direction: format.reading_direction,
                 face_index: format.face_index,
             },
             *max_width,
@@ -1192,10 +1254,7 @@ fn layout_metrics_method(
         ),
         _ => return E_INVALIDARG,
     };
-    let Some(entry) = d.fonts.get(format.face_index) else {
-        return E_FAIL;
-    };
-    let Some(engine) = engine_layout(&entry.font, &text, &format, max_width, max_height) else {
+    let Some(engine) = engine_layout(&d.fonts, &text, &format, max_width, max_height) else {
         return E_FAIL;
     };
     let m = engine.metrics();
@@ -1209,7 +1268,11 @@ fn layout_metrics_method(
     put(16, m.height as f32, &mut out);
     put(20, max_width, &mut out);
     put(24, max_height, &mut out);
-    out[28..32].copy_from_slice(&1u32.to_le_bytes()); // maxBidiReorderingDepth
+    let depth = xenora_render2d::text::analysis::bidi_levels(&engine.text, engine.rtl)
+        .into_iter()
+        .max()
+        .map_or(1, |level| u32::from(level) + 1);
+    out[28..32].copy_from_slice(&depth.to_le_bytes()); // maxBidiReorderingDepth
     out[32..36].copy_from_slice(&m.line_count.to_le_bytes());
     if memory.write_bytes(args.rdx, &out).is_err() {
         return E_POINTER;
@@ -1238,6 +1301,7 @@ fn layout_hit_test_point(
                 text_alignment: format.text_alignment,
                 paragraph_alignment: format.paragraph_alignment,
                 word_wrapping: format.word_wrapping,
+                reading_direction: format.reading_direction,
                 face_index: format.face_index,
             },
             *max_width,
@@ -1253,10 +1317,7 @@ fn layout_hit_test_point(
     if metrics_out == 0 {
         return E_POINTER;
     }
-    let Some(entry) = d.fonts.get(format.face_index) else {
-        return E_FAIL;
-    };
-    let Some(engine) = engine_layout(&entry.font, &text, &format, max_width, max_height) else {
+    let Some(engine) = engine_layout(&d.fonts, &text, &format, max_width, max_height) else {
         return E_FAIL;
     };
     let hit = engine.hit_test_point(f64::from(x), f64::from(y));
@@ -1320,6 +1381,7 @@ fn layout_hit_test_text_position(
                 text_alignment: format.text_alignment,
                 paragraph_alignment: format.paragraph_alignment,
                 word_wrapping: format.word_wrapping,
+                reading_direction: format.reading_direction,
                 face_index: format.face_index,
             },
             *max_width,
@@ -1335,10 +1397,7 @@ fn layout_hit_test_text_position(
     if x_out == 0 || y_out == 0 {
         return E_POINTER;
     }
-    let Some(entry) = d.fonts.get(format.face_index) else {
-        return E_FAIL;
-    };
-    let Some(engine) = engine_layout(&entry.font, &text, &format, max_width, max_height) else {
+    let Some(engine) = engine_layout(&d.fonts, &text, &format, max_width, max_height) else {
         return E_FAIL;
     };
     let (x, y) = engine.hit_test_text_position(position, trailing);
@@ -1390,6 +1449,7 @@ fn layout_line_metrics(
                 text_alignment: format.text_alignment,
                 paragraph_alignment: format.paragraph_alignment,
                 word_wrapping: format.word_wrapping,
+                reading_direction: format.reading_direction,
                 face_index: format.face_index,
             },
             *max_width,
@@ -1403,10 +1463,7 @@ fn layout_line_metrics(
     if actual_out == 0 {
         return E_POINTER;
     }
-    let Some(entry) = d.fonts.get(format.face_index) else {
-        return E_FAIL;
-    };
-    let Some(engine) = engine_layout(&entry.font, &text, &format, max_width, max_height) else {
+    let Some(engine) = engine_layout(&d.fonts, &text, &format, max_width, max_height) else {
         return E_FAIL;
     };
     let m = engine.metrics();
@@ -1656,7 +1713,7 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         ("Factory_CreateTextLayout", create_text_layout),
         ("Factory_CreateGdiCompatibleTextLayout", unsupported),
         ("Factory_CreateEllipsisTrimmingSign", unsupported),
-        ("Factory_CreateTextAnalyzer", unsupported),
+        ("Factory_CreateTextAnalyzer", analyzer::create),
         ("Factory_CreateNumberSubstitution", unsupported),
         ("Factory_CreateGlyphRunAnalysis", unsupported),
     ] {
@@ -1728,7 +1785,7 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         ("Format_SetTextAlignment", set_text_alignment as Method),
         ("Format_SetParagraphAlignment", set_paragraph_alignment),
         ("Format_SetWordWrapping", set_word_wrapping),
-        ("Format_SetReadingDirection", unsupported),
+        ("Format_SetReadingDirection", set_reading_direction),
         ("Format_SetFlowDirection", unsupported),
         ("Format_SetIncrementalTabStop", unsupported),
         ("Format_SetTrimming", unsupported),
@@ -1736,7 +1793,7 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         ("Format_GetTextAlignment", format_text_alignment),
         ("Format_GetParagraphAlignment", format_paragraph_alignment),
         ("Format_GetWordWrapping", format_word_wrapping),
-        ("Format_GetReadingDirection", zero_u32),
+        ("Format_GetReadingDirection", format_reading_direction),
         ("Format_GetFlowDirection", zero_u32),
         ("Format_GetIncrementalTabStop", unsupported),
         ("Format_GetTrimming", unsupported),
@@ -1798,7 +1855,9 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
     ] {
         layout.push(expose(registry, name, state, method));
     }
+    let analyzer = analyzer::register(registry, state, &common);
     state.dwrite.lock().expect("DirectWrite state").vtables = Vtables {
+        analyzer,
         factory,
         collection,
         family,
@@ -1812,16 +1871,17 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
 // ------------------------------------------------- cross-service bridge
 
 /// Owned snapshot of everything Direct2D needs to rasterize one guest
-/// text layout. Copying the small synthetic font per draw keeps the two
-/// services decoupled without shared borrows; frame sizes here are in
-/// the kilobytes and the witness frame count is single digits.
+/// text layout. Immutable shared font faces keep drawing independent of
+/// the DirectWrite service lock.
 pub struct GuestTextDraw {
-    pub font: xenora_render2d::Font,
+    pub font: Arc<Font>,
+    pub fallback_fonts: Vec<Arc<Font>>,
     pub text: Vec<u16>,
     pub size: f32,
     pub text_alignment: u32,
     pub paragraph_alignment: u32,
     pub word_wrapping: u32,
+    pub reading_direction: u32,
     pub max_width: f32,
     pub max_height: f32,
 }
@@ -1842,12 +1902,20 @@ impl DWrite {
         };
         let entry = self.fonts.get(format.face_index)?;
         Some(GuestTextDraw {
-            font: entry.font.deep_copy(),
+            font: Arc::clone(&entry.font),
+            fallback_fonts: self
+                .fonts
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != format.face_index)
+                .map(|(_, entry)| Arc::clone(&entry.font))
+                .collect(),
             text: text.clone(),
             size: format.size,
             text_alignment: format.text_alignment,
             paragraph_alignment: format.paragraph_alignment,
             word_wrapping: format.word_wrapping,
+            reading_direction: format.reading_direction,
             max_width: *max_width,
             max_height: *max_height,
         })

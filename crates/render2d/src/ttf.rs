@@ -5,10 +5,14 @@
 //! subset required for text rendering: `head`, `maxp`, `hhea`, `hmtx`,
 //! `name`, `cmap` formats 4 and 12, `loca` short and long, `glyf` simple
 //! and composite glyphs (affine-transformed components), and `kern`
-//! format 0. Everything is bounds-checked: corrupt, truncated or hostile
+//! format 0, and bounded GSUB/GPOS horizontal layout. Everything is
+//! bounds-checked: corrupt, truncated or hostile
 //! input yields an error, never a panic and never unbounded work.
 
 use crate::geom::Point;
+#[path = "opentype.rs"]
+mod opentype;
+pub use opentype::Adjustment;
 
 const MAX_TABLES: usize = 256;
 const MAX_GLYPHS: usize = 65536;
@@ -85,6 +89,8 @@ pub struct Font {
     cmap12: Option<(u32, u32)>,
     kern0: Option<(u32, u32)>,
     family_name: String,
+    gsub: opentype::Layout,
+    gpos: opentype::Layout,
 }
 
 fn be_u16(data: &[u8], at: usize) -> Result<u16, FontError> {
@@ -293,6 +299,16 @@ impl Font {
         {
             family_name = name;
         }
+        let layout = |tag: &[u8; 4], sub| match find(tag) {
+            Some((offset, length)) => opentype::Layout::parse(
+                &data[offset as usize..offset as usize + length as usize],
+                num_glyphs,
+                sub,
+            ),
+            None => Ok(opentype::Layout::default()),
+        };
+        let gsub = layout(b"GSUB", true)?;
+        let gpos = layout(b"GPOS", false)?;
         Ok(Self {
             data: data.to_vec(),
             units_per_em,
@@ -309,7 +325,29 @@ impl Font {
             cmap12,
             kern0,
             family_name,
+            gsub,
+            gpos,
         })
+    }
+
+    pub fn substitute(&self, script: [u8; 4], glyphs: &mut Vec<(u16, usize, usize)>) {
+        self.gsub.substitute(script, glyphs);
+    }
+
+    /// GPOS positioning takes precedence over legacy kern for a covered
+    /// pair, preventing the same kerning adjustment from being applied twice.
+    pub fn position(&self, script: [u8; 4], glyphs: &[u16]) -> Vec<Adjustment> {
+        let mut values = vec![Adjustment::default(); glyphs.len()];
+        let mut paired = vec![false; glyphs.len()];
+        self.gpos.position(script, glyphs, &mut values, &mut paired);
+        for i in 0..glyphs.len().saturating_sub(1) {
+            if !paired[i] {
+                // Preserve existing legacy layout convention: attach to
+                // the following glyph's advance.
+                values[i + 1].advance += i32::from(self.kern_pair(glyphs[i], glyphs[i + 1]));
+            }
+        }
+        values
     }
 
     pub fn metrics(&self) -> FontMetrics {

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Text measurement and layout over the clean-room font parser: advances
-//! with format-0 kerning, word wrapping, horizontal and vertical alignment,
-//! metrics and hit testing. Semantics follow the public DirectWrite
-//! documentation of `IDWriteTextLayout` within the documented scope: a
-//! single uniform format, ASCII space word breaks, left-to-right text.
+//! with bounded OpenType layout, fallback, word wrapping, horizontal and
+//! vertical alignment, metrics and hit testing. The supported uniform
+//! format uses ASCII space breaks and implicit bidirectional levels.
 
 use crate::ttf::Font;
+#[path = "analysis.rs"]
+pub mod analysis;
+use analysis::{FontFallback, ShapedGlyph, reorder};
 
 const MAX_TEXT_CHARS: usize = 16384;
 const MAX_LINES: usize = 512;
@@ -57,11 +59,18 @@ pub struct PlacedGlyph {
     /// Character index this glyph was produced from.
     pub cluster: u32,
     pub advance: f64,
+    pub font_index: usize,
+    pub cluster_end: u32,
+    pub level: u8,
+    pub offset_y: f64,
+    pub offset_x: f64,
 }
 
-/// One uniform-format text layout over a single font face.
+/// One uniform-format text layout with ordered font fallback.
 pub struct TextLayout<'a> {
     pub font: &'a Font,
+    pub fallback_fonts: Vec<&'a Font>,
+    pub rtl: bool,
     pub text: Vec<char>,
     /// Em size in device units (pixels per em).
     pub font_size: f64,
@@ -76,6 +85,8 @@ impl<'a> TextLayout<'a> {
     pub fn new(font: &'a Font, text: &str, font_size: f64) -> Self {
         Self {
             font,
+            fallback_fonts: Vec::new(),
+            rtl: false,
             text: text.chars().take(MAX_TEXT_CHARS).collect(),
             font_size,
             max_width: f64::INFINITY,
@@ -100,25 +111,22 @@ impl<'a> TextLayout<'a> {
         f64::from(self.font.metrics().ascent) * self.scale()
     }
 
-    /// Shaped glyph sequence in logical order: positions are relative to
-    /// the start of their line, before alignment and wrapping. Returns
-    /// (glyph, advance, cluster) rows.
-    fn shape(&self) -> Vec<(u16, f64, u32)> {
-        let scale = self.scale();
-        let mut out = Vec::with_capacity(self.text.len());
-        let mut prev = 0u16;
-        for (index, &ch) in self.text.iter().enumerate() {
-            let glyph = self.font.glyph_index(ch as u32);
-            let kern = if prev != 0 && glyph != 0 {
-                f64::from(self.font.kern_pair(prev, glyph)) * scale
-            } else {
-                0.0
-            };
-            let advance = f64::from(self.font.glyph_metrics(glyph).advance_width) * scale + kern;
-            out.push((glyph, advance, index as u32));
-            prev = glyph;
+    /// Resolve a glyph's face from the primary and fallback sequence.
+    pub(crate) fn font_at(&self, index: usize) -> &'a Font {
+        if index == 0 {
+            self.font
+        } else {
+            self.fallback_fonts[index - 1]
         }
-        out
+    }
+
+    /// Shape in logical order before line breaks and visual reordering.
+    fn shape(&self) -> Vec<ShapedGlyph> {
+        FontFallback {
+            primary: self.font,
+            fallback: &self.fallback_fonts,
+        }
+        .shape(&self.text, self.font_size, self.rtl)
     }
 
     /// Lay out lines. Returns per-line glyph rows with device x positions
@@ -145,6 +153,12 @@ impl<'a> TextLayout<'a> {
             };
             widths.push(pen);
             baselines.push(0.0); // baselines assigned after line count
+            reorder(current, |glyph| glyph.level);
+            let mut x = 0.0;
+            for glyph in current.iter_mut() {
+                glyph.x = x;
+                x += glyph.advance;
+            }
             lines.push(std::mem::take(current));
             true
         };
@@ -160,7 +174,7 @@ impl<'a> TextLayout<'a> {
             let mut saw_space = false;
             let mut newline_at: Option<usize> = None;
             while end < shaped.len() {
-                let ch = self.text[shaped[end].2 as usize];
+                let ch = self.text[shaped[end].cluster];
                 if ch == '\n' {
                     newline_at = Some(end);
                     break;
@@ -168,12 +182,12 @@ impl<'a> TextLayout<'a> {
                 let is_space = ch == ' ';
                 if is_space {
                     saw_space = true;
-                    word_width += shaped[end].1;
+                    word_width += shaped[end].advance;
                 } else {
                     if saw_space {
                         break;
                     }
-                    word_width += shaped[end].1;
+                    word_width += shaped[end].advance;
                     width_no_trailing = word_width;
                 }
                 end += 1;
@@ -190,7 +204,7 @@ impl<'a> TextLayout<'a> {
                 pen = 0.0;
                 force_break = false;
                 // Skip leading spaces at the start of the wrapped line.
-                while i < shaped.len() && self.text[shaped[i].2 as usize] == ' ' {
+                while i < shaped.len() && self.text[shaped[i].cluster] == ' ' {
                     i += 1;
                 }
                 continue;
@@ -198,13 +212,18 @@ impl<'a> TextLayout<'a> {
             // Place the word.
             for row in &shaped[i..end] {
                 current.push(PlacedGlyph {
-                    glyph: row.0,
+                    glyph: row.glyph,
                     x: pen,
                     baseline: 0.0,
-                    cluster: row.2,
-                    advance: row.1,
+                    cluster: row.cluster as u32,
+                    cluster_end: row.cluster_end as u32,
+                    font_index: row.font_index,
+                    level: row.level,
+                    offset_x: row.offset_x,
+                    offset_y: row.offset_y,
+                    advance: row.advance,
                 });
-                pen += row.1;
+                pen += row.advance;
             }
             i = end;
             if let Some(nl) = newline_at {
@@ -265,7 +284,12 @@ impl<'a> TextLayout<'a> {
         let metrics = self.metrics();
         let mut out = Vec::new();
         for (line, width) in lines.iter_mut().zip(widths.iter().copied()) {
-            let x_offset = match self.h_align {
+            let alignment = match (self.h_align, self.rtl) {
+                (TextAlignment::Leading, true) => TextAlignment::Trailing,
+                (TextAlignment::Trailing, true) => TextAlignment::Leading,
+                (a, _) => a,
+            };
+            let x_offset = match alignment {
                 TextAlignment::Leading => 0.0,
                 TextAlignment::Center => {
                     if self.max_width.is_finite() {
@@ -349,7 +373,7 @@ impl<'a> TextLayout<'a> {
                     Some((_, _, d)) => distance < d,
                 };
                 if replace {
-                    best = Some((position, trailing, distance));
+                    best = Some((position, trailing != (glyph.level % 2 == 1), distance));
                 }
             }
         }
@@ -373,8 +397,8 @@ impl<'a> TextLayout<'a> {
     pub fn hit_test_text_position(&self, position: u32, trailing: bool) -> (f64, f64) {
         let glyphs = self.placed_glyphs();
         for glyph in &glyphs {
-            if glyph.cluster == position {
-                let x = if trailing {
+            if glyph.cluster <= position && position < glyph.cluster_end {
+                let x = if trailing != (glyph.level % 2 == 1) {
                     glyph.x + glyph.advance
                 } else {
                     glyph.x

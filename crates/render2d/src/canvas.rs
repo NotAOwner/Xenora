@@ -67,6 +67,55 @@ pub enum Brush {
         end: Point,
         stops: Vec<GradientStop>,
     },
+    RadialGradient {
+        center: Point,
+        origin_offset: Point,
+        radius: Point,
+        stops: Vec<GradientStop>,
+        extend: ExtendMode,
+        transform: Matrix3x2,
+        opacity: f64,
+    },
+    Bitmap {
+        bitmap: Bitmap,
+        extend_x: ExtendMode,
+        extend_y: ExtendMode,
+        interpolation: Interpolation,
+        transform: Matrix3x2,
+        opacity: f64,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExtendMode {
+    Clamp,
+    Wrap,
+    Mirror,
+}
+
+impl ExtendMode {
+    fn extend(self, t: f64) -> f64 {
+        match self {
+            Self::Clamp => t.clamp(0., 1.),
+            Self::Wrap => t.rem_euclid(1.),
+            Self::Mirror => 1. - (t.rem_euclid(2.) - 1.).abs(),
+        }
+    }
+    fn index(self, t: f64, n: u32) -> u32 {
+        let n = n as f64;
+        match self {
+            Self::Clamp => t.clamp(0., n - 1.) as u32,
+            Self::Wrap => t.rem_euclid(n) as u32,
+            Self::Mirror => {
+                let i = t.rem_euclid(2. * n);
+                if i >= n {
+                    (2. * n - 1. - i) as u32
+                } else {
+                    i as u32
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,6 +176,49 @@ impl Bitmap {
             a: f64::from(a) / 255.0,
         }
     }
+    fn sample(&self, p: Point, x: ExtendMode, y: ExtendMode, mode: Interpolation) -> Color {
+        if !p.x.is_finite()
+            || !p.y.is_finite()
+            || self.width == 0
+            || self.height == 0
+            || (self.width as usize)
+                .checked_mul(self.height as usize)
+                .and_then(|n| n.checked_mul(4))
+                != Some(self.pixels.len())
+        {
+            return Color::TRANSPARENT;
+        }
+        let texel = |a: f64, b: f64| self.texel(x.index(a, self.width), y.index(b, self.height));
+        if mode == Interpolation::Nearest {
+            return texel(p.x.floor(), p.y.floor());
+        }
+        let fx = p.x - 0.5;
+        let fy = p.y - 0.5;
+        let u = fx - fx.floor();
+        let v = fy - fy.floor();
+        let mut rgba = [0.; 4];
+        for (a, b, w) in [
+            (0., 0., (1. - u) * (1. - v)),
+            (1., 0., u * (1. - v)),
+            (0., 1., (1. - u) * v),
+            (1., 1., u * v),
+        ] {
+            let c = texel(fx.floor() + a, fy.floor() + b);
+            rgba[0] += c.r * c.a * w;
+            rgba[1] += c.g * c.a * w;
+            rgba[2] += c.b * c.a * w;
+            rgba[3] += c.a * w;
+        }
+        if rgba[3] <= 0. {
+            return Color::TRANSPARENT;
+        }
+        Color::new(
+            rgba[0] / rgba[3],
+            rgba[1] / rgba[3],
+            rgba[2] / rgba[3],
+            rgba[3],
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,6 +227,26 @@ pub enum CanvasError {
     InvalidSize,
     /// Clip stack underflow/overflow or unbalanced begin/end usage.
     ClipStack,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompositeMode {
+    SourceOver,
+    SourceCopy,
+}
+
+pub struct Layer {
+    pub mask: Option<CoverageMask>,
+    pub opacity_mask: Option<Brush>,
+    pub opacity: f64,
+    pub composite: CompositeMode,
+    pub blur_sigma: f64,
+}
+
+struct LayerFrame {
+    parent: Vec<u8>,
+    layer: Layer,
+    inverse: Matrix3x2,
 }
 
 /// RGBA8 straight-alpha framebuffer canvas.
@@ -146,6 +258,7 @@ pub struct Canvas2D {
     transform: Matrix3x2,
     /// Integer device-space clip rectangles, innermost last.
     clips: Vec<[i32; 4]>,
+    layers: Vec<LayerFrame>,
 }
 
 impl Canvas2D {
@@ -163,9 +276,122 @@ impl Canvas2D {
             pixels: vec![0; (width * height * 4) as usize],
             transform: Matrix3x2::IDENTITY,
             clips: Vec::new(),
+            layers: Vec::new(),
         })
     }
 
+    pub fn layer_depth(&self) -> usize {
+        self.layers.len()
+    }
+
+    pub fn discard_layers(&mut self) {
+        if let Some(frame) = self.layers.drain(..).next() {
+            self.pixels = frame.parent;
+        }
+    }
+
+    pub fn push_layer(&mut self, layer: Layer) -> Result<(), CanvasError> {
+        if self.layers.len() >= 8
+            || !layer.opacity.is_finite()
+            || !layer.blur_sigma.is_finite()
+            || !(0. ..=16.).contains(&layer.blur_sigma)
+            || layer.mask.as_ref().is_some_and(|m| {
+                m.width != self.width
+                    || m.height != self.height
+                    || m.alpha.len() != self.pixels.len() / 4
+            })
+        {
+            return Err(CanvasError::ClipStack);
+        }
+        let inverse = self.transform.invert().ok_or(CanvasError::ClipStack)?;
+        let parent = std::mem::replace(
+            &mut self.pixels,
+            vec![0; (self.width * self.height * 4) as usize],
+        );
+        self.layers.push(LayerFrame {
+            parent,
+            layer,
+            inverse,
+        });
+        Ok(())
+    }
+
+    pub fn pop_layer(&mut self) -> Result<(), CanvasError> {
+        let frame = self.layers.pop().ok_or(CanvasError::ClipStack)?;
+        let src = std::mem::replace(&mut self.pixels, frame.parent);
+        let mut premul: Vec<[f64; 4]> = src
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| {
+                let a = p[3] as f64 / 255.;
+                [
+                    p[0] as f64 / 255. * a,
+                    p[1] as f64 / 255. * a,
+                    p[2] as f64 / 255. * a,
+                    a,
+                ]
+            })
+            .collect();
+        if frame.layer.blur_sigma > 0. {
+            gaussian(
+                &mut premul,
+                self.width as usize,
+                self.height as usize,
+                frame.layer.blur_sigma,
+            );
+        }
+        let clip = self.effective_clip();
+        for y in clip[1].max(0)..clip[3].min(self.height as i32) {
+            for x in clip[0].max(0)..clip[2].min(self.width as i32) {
+                let index = y as usize * self.width as usize + x as usize;
+                let mut opacity = frame.layer.opacity.clamp(0., 1.);
+                if let Some(mask) = &frame.layer.mask {
+                    opacity *= mask.alpha[index] as f64 / 255.;
+                }
+                if let Some(brush) = &frame.layer.opacity_mask {
+                    let p = frame
+                        .inverse
+                        .transform_point(Point::new(x as f64 + 0.5, y as f64 + 0.5));
+                    opacity *= Self::eval_brush(brush, p, 1.).3;
+                }
+                let [r, g, b, a] = premul[index];
+                if frame.layer.composite == CompositeMode::SourceCopy {
+                    let d = &mut self.pixels[index * 4..index * 4 + 4];
+                    let da = d[3] as f64 / 255.;
+                    let out = a * opacity + da * (1. - opacity);
+                    for (channel, value) in [r, g, b].into_iter().enumerate() {
+                        d[channel] = if out > 0. {
+                            ((value * opacity + d[channel] as f64 / 255. * da * (1. - opacity))
+                                / out
+                                * 255.)
+                                .round() as u8
+                        } else {
+                            0
+                        };
+                    }
+                    d[3] = (out * 255.).round() as u8;
+                } else {
+                    self.composite_pixel(
+                        index * 4,
+                        r * opacity,
+                        g * opacity,
+                        b * opacity,
+                        a * opacity,
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn replace_pixels(&mut self, pixels: Vec<u8>) -> Result<(), CanvasError> {
+        if pixels.len() != self.pixels.len() || !self.layers.is_empty() {
+            return Err(CanvasError::InvalidSize);
+        }
+        self.pixels = pixels;
+        Ok(())
+    }
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }
@@ -248,6 +474,70 @@ impl Canvas2D {
     fn eval_brush(brush: &Brush, local: Point, opacity: f64) -> (f64, f64, f64, f64) {
         let color = match brush {
             Brush::Solid(color) => color.clamped(),
+            Brush::Bitmap {
+                bitmap,
+                extend_x,
+                extend_y,
+                interpolation,
+                transform,
+                opacity: brush_opacity,
+            } => {
+                let Some(inv) = transform.invert() else {
+                    return (0., 0., 0., 0.);
+                };
+                let mut color = bitmap.sample(
+                    inv.transform_point(local),
+                    *extend_x,
+                    *extend_y,
+                    *interpolation,
+                );
+                color.a *= brush_opacity.clamp(0., 1.);
+                color
+            }
+            Brush::RadialGradient {
+                center,
+                origin_offset,
+                radius,
+                stops,
+                extend,
+                transform,
+                opacity: brush_opacity,
+            } => {
+                let Some(inv) = transform.invert() else {
+                    return (0., 0., 0., 0.);
+                };
+                let p = inv.transform_point(local) - *center;
+                if radius.x <= 0. || radius.y <= 0. {
+                    return (0., 0., 0., 0.);
+                }
+                let f = Point::new(origin_offset.x / radius.x, origin_offset.y / radius.y);
+                let q = Point::new(p.x / radius.x, p.y / radius.y) - f;
+                let a = q.x * q.x + q.y * q.y;
+                let b = 2. * (f.x * q.x + f.y * q.y);
+                let c = f.x * f.x + f.y * f.y - 1.;
+                let discriminant = b * b - 4. * a * c;
+                let t = if a == 0. {
+                    0.
+                } else if discriminant < 0. {
+                    1.
+                } else {
+                    let intersection = (-b + discriminant.sqrt()) / (2. * a);
+                    if intersection > 0. {
+                        1. / intersection
+                    } else {
+                        1.
+                    }
+                };
+                let mut stops: Vec<_> = stops.iter().take(MAX_GRADIENT_STOPS).copied().collect();
+                stops.sort_by(|a, b| a.position.total_cmp(&b.position));
+                let mut color = if stops.is_empty() {
+                    Color::TRANSPARENT
+                } else {
+                    gradient_color(&stops, extend.extend(t))
+                };
+                color.a *= brush_opacity.clamp(0., 1.);
+                color
+            }
             Brush::LinearGradient { start, end, stops } => {
                 let mut stops: Vec<GradientStop> = stops
                     .iter()
@@ -523,16 +813,17 @@ impl Canvas2D {
     /// `origin` in local space. Glyph outlines come from the clean-room
     /// parser and are filled with the winding rule.
     pub fn draw_text_layout(&mut self, layout: &TextLayout<'_>, origin: Point, brush: &Brush) {
-        let scale = layout.scale();
         for glyph in layout.placed_glyphs() {
-            let contours = layout.font.glyph_outline(glyph.glyph);
+            let font = layout.font_at(glyph.font_index);
+            let scale = layout.font_size / f64::from(font.metrics().units_per_em);
+            let contours = font.glyph_outline(glyph.glyph);
             if contours.is_empty() {
                 continue;
             }
             // Font design space is y-up; the device is y-down. The pen
             // position anchors the glyph origin at the baseline.
-            let pen_x = origin.x + glyph.x;
-            let baseline = origin.y + glyph.baseline;
+            let pen_x = origin.x + glyph.x + glyph.offset_x;
+            let baseline = origin.y + glyph.baseline - glyph.offset_y;
             let local: Vec<Vec<Point>> = contours
                 .iter()
                 .map(|contour| {
@@ -583,4 +874,43 @@ fn gradient_color(stops: &[GradientStop], t: f64) -> Color {
         }
     }
     stops[stops.len() - 1].color
+}
+
+fn gaussian(pixels: &mut [[f64; 4]], width: usize, height: usize, sigma: f64) {
+    let radius = (3. * sigma).ceil() as i32;
+    let mut weights: Vec<_> = (-radius..=radius)
+        .map(|i| (-0.5 * (i as f64 / sigma).powi(2)).exp())
+        .collect();
+    let sum = weights.iter().sum::<f64>();
+    for w in &mut weights {
+        *w /= sum;
+    }
+    let mut temporary = vec![[0.; 4]; pixels.len()];
+    for horizontal in [true, false] {
+        let (src, dst): (&[[f64; 4]], &mut [[f64; 4]]) = if horizontal {
+            (&*pixels, &mut temporary)
+        } else {
+            (&temporary, &mut *pixels)
+        };
+        for y in 0..height {
+            for x in 0..width {
+                let mut out = [0.; 4];
+                for (i, &w) in (-radius..=radius).zip(&weights) {
+                    let (sx, sy) = if horizontal {
+                        (x as i32 + i, y as i32)
+                    } else {
+                        (x as i32, y as i32 + i)
+                    };
+                    if sx >= 0 && sy >= 0 && sx < width as i32 && sy < height as i32 {
+                        for (value, channel) in
+                            out.iter_mut().zip(src[sy as usize * width + sx as usize])
+                        {
+                            *value += channel * w;
+                        }
+                    }
+                }
+                dst[y * width + x] = out;
+            }
+        }
+    }
 }
