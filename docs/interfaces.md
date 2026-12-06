@@ -2774,7 +2774,12 @@ it from. None of this has been compared with Windows.
 `xaudio2_9.dll` exposes bounded XAudio2 engine and voice objects, deferred
 operation sets, source/submix routing, validated linear PCM, Microsoft
 RIFF ADPCM and IMA-ADPCM (`0x0011`, mono and stereo block decoding with
-strict validation and bounded corruption behaviour). Voices and sends have
+strict validation and bounded corruption behaviour). XMA2 (`0x0166`)
+source voices accept a bounded mono, stereo, quad and 5.1 profile, with
+incremental packet decoding, sample regions and loops, and grouped ownership
+of fragmented submissions. The standalone WMA Pro decoder consumes configured
+raw frames. See the [XMA2 playback contract](runtime/xaudio2.md#xma2-source-format-and-packet-decoding)
+for its supported profile and synthetic verification limits. Voices and sends have
 the documented state variable filters, and voice effect chains accept a
 built-in volume meter, a built-in reverb and the XAPOFX equalizer, echo and
 mastering limiter created through `xapofx1_5.dll!CreateFX`, all original
