@@ -2577,6 +2577,10 @@ pub(crate) mod handlers {
         setup_destroy_list, setup_enum_device_info, setup_enum_interfaces, setup_get_class_devs,
         setup_get_detail_a, setup_get_detail_w, setup_get_property_a, setup_get_property_w,
     };
+    pub(crate) use super::winsock::{
+        ioctl_socket, wsa_enum_network_events, wsa_event_select, wsa_poll,
+        wsa_wait_for_multiple_events,
+    };
     pub(crate) use super::wintrust::win_verify_trust;
 
     pub(crate) use super::delayload::{resolve_delay_loaded_api, resolve_delay_loads_from_dll};

@@ -37018,7 +37018,7 @@
       "family": "windows-networking",
       "kind": "name",
       "library": "ws2_32.dll",
-      "source": "manual",
+      "source": "typed",
       "status": "partial",
       "status_explicit": true,
       "symbol": "WSAEnumNetworkEvents"
@@ -37028,7 +37028,7 @@
       "family": "windows-networking",
       "kind": "name",
       "library": "ws2_32.dll",
-      "source": "manual",
+      "source": "typed",
       "status": "partial",
       "status_explicit": true,
       "symbol": "WSAEventSelect"
@@ -37108,7 +37108,7 @@
       "family": "windows-networking",
       "kind": "name",
       "library": "ws2_32.dll",
-      "source": "manual",
+      "source": "typed",
       "status": "partial",
       "status_explicit": true,
       "symbol": "WSAPoll"
@@ -37238,7 +37238,7 @@
       "family": "windows-networking",
       "kind": "name",
       "library": "ws2_32.dll",
-      "source": "manual",
+      "source": "typed",
       "status": "partial",
       "status_explicit": true,
       "symbol": "WSAWaitForMultipleEvents"
@@ -37488,7 +37488,7 @@
       "family": "windows-networking",
       "kind": "name",
       "library": "ws2_32.dll",
-      "source": "manual",
+      "source": "typed",
       "status": "partial",
       "status_explicit": true,
       "symbol": "ioctlsocket"
@@ -65353,13 +65353,13 @@
     "implemented": 546,
     "implicit_status_services": 19,
     "libraries": 109,
-    "manual_services": 3243,
+    "manual_services": 3238,
     "ordinal_aliases": 36,
     "partial": 4378,
     "structural_consistency_findings": 6,
     "stub": 84,
-    "typed_registry_entries": 1765,
-    "typed_services": 1765,
+    "typed_registry_entries": 1770,
+    "typed_services": 1770,
     "wanted_imports": null,
     "wanted_missing": null
   },

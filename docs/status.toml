@@ -215,8 +215,20 @@ claims = ["CLAIM-GUEST-WINHTTP-ASYNC"]
 architecture = "arm64 macOS, original PE32+ x86-64 guest"
 semantics = "WINHTTP_FLAG_ASYNC sessions reporting HTTP and WebSocket completions, request errors and cancellation through the guest status callback"
 metal_mapping = "Not applicable; guest runtime networking services"
-limitations = "Cleartext loopback peers only. Transfers run on the calling guest thread without worker threads, so a call returns after its I/O and a transfer in progress cannot be cancelled. No progress notifications, TLS, proxy, Windows or Xbox comparison or commercial game execution; independent maintainer acceptance pending."
+limitations = "Original witness uses cleartext loopback peers. Transfers run on the calling guest thread without worker threads, so a call returns after its I/O and a transfer in progress cannot be cancelled. No progress notifications, proxy, Windows or Xbox comparison or commercial game execution; independent maintainer acceptance pending."
 test = "cargo test --locked -p xenora-loader --test runtime_winhttp_callbacks"
+
+[[feature]]
+id = "guest-winhttp-tls-winsock"
+implementation = "partial"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-WINHTTP-TLS-WINSOCK"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "Session-validated TLS 1.2 WinHTTP HTTPS and secure WebSocket transport, security metadata and callbacks, cooperative Winsock polling and TCP socket events"
+metal_mapping = "Not applicable; guest runtime networking services"
+limitations = "Synthetic localhost WinHTTP peers and process-local Winsock sockets. No certificate-ignore flags, online revocation, external routes, general network-provider behavior, or independent TLS interoperability. Async WinHTTP transfers run on the calling guest thread. Windows and Xbox comparison, game execution and independent maintainer acceptance remain pending."
+test = "cargo test --locked -p xenora-loader --test guest_winhttp_https_winsock"
 
 [[feature]]
 id = "host-streaming"
