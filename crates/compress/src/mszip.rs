@@ -75,7 +75,11 @@ struct Bits<'a> {
 
 impl<'a> Bits<'a> {
     fn new(input: &'a [u8]) -> Self {
-        Self { input, byte: 0, bit: 0 }
+        Self {
+            input,
+            byte: 0,
+            bit: 0,
+        }
     }
     fn bit(&mut self) -> Result<u32> {
         let byte = *self.input.get(self.byte).ok_or(CompressError::Truncated)?;
@@ -159,20 +163,19 @@ impl Huffman {
 }
 
 const LENGTH_BASE: [usize; 29] = [
-    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99,
-    115, 131, 163, 195, 227, 258,
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
+    163, 195, 227, 258,
 ];
 const LENGTH_EXTRA: [u32; 29] = [
-    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5,
-    0,
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
 ];
 const DIST_BASE: [usize; 30] = [
-    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025,
-    1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537,
+    2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
 ];
 const DIST_EXTRA: [u32; 30] = [
-    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12,
-    12, 13, 13,
+    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13,
+    13,
 ];
 
 fn fixed_tables() -> Result<(Huffman, Huffman)> {
@@ -246,7 +249,9 @@ fn inflate_codes(
                         return Err(CompressError::Corrupt);
                     }
                     for _ in 0..length {
-                        if joined.len() - dictionary.len() == expected || length > expected - (joined.len() - dictionary.len()) {
+                        if joined.len() - dictionary.len() == expected
+                            || length > expected - (joined.len() - dictionary.len())
+                        {
                             return Err(CompressError::Corrupt);
                         }
                         let byte = joined[joined.len() - distance];
@@ -287,7 +292,9 @@ pub fn inflate(input: &[u8], expected: usize, dictionary: &[u8]) -> Result<(Vec<
                     return Err(CompressError::Corrupt);
                 }
                 let start = bits.byte;
-                let bytes = input.get(start..start + len).ok_or(CompressError::Truncated)?;
+                let bytes = input
+                    .get(start..start + len)
+                    .ok_or(CompressError::Truncated)?;
                 out.extend_from_slice(bytes);
                 bits.byte += len;
             }
@@ -302,7 +309,9 @@ pub fn inflate(input: &[u8], expected: usize, dictionary: &[u8]) -> Result<(Vec<
                 if hlit > 286 || hdist > 32 {
                     return Err(CompressError::Corrupt);
                 }
-                const ORDER: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+                const ORDER: [usize; 19] = [
+                    16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+                ];
                 let mut code_lengths = [0u8; 19];
                 for index in 0..hclen {
                     code_lengths[ORDER[index]] = bits.bits(3)? as u8;

@@ -9,10 +9,10 @@
 
 pub mod cab;
 pub mod crc32;
+pub mod lzms;
 pub mod mszip;
 pub mod xpress;
 pub mod xpress_huff;
-pub mod lzms;
 
 /// Compression API algorithm numbers documented in `compressapi.h`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,12 +66,16 @@ pub const MAX_INPUT: usize = 64 * 1024 * 1024;
 pub const MAX_OUTPUT: usize = 64 * 1024 * 1024;
 
 fn read_u16le(input: &[u8], offset: usize) -> Result<u16> {
-    let bytes = input.get(offset..offset + 2).ok_or(CompressError::Truncated)?;
+    let bytes = input
+        .get(offset..offset + 2)
+        .ok_or(CompressError::Truncated)?;
     Ok(u16::from_le_bytes(bytes.try_into().unwrap()))
 }
 
 fn read_u32le(input: &[u8], offset: usize) -> Result<u32> {
-    let bytes = input.get(offset..offset + 4).ok_or(CompressError::Truncated)?;
+    let bytes = input
+        .get(offset..offset + 4)
+        .ok_or(CompressError::Truncated)?;
     Ok(u32::from_le_bytes(bytes.try_into().unwrap()))
 }
 
@@ -106,17 +110,39 @@ pub fn compress_buffer(algorithm: Algorithm, input: &[u8]) -> Result<Vec<u8>> {
     header[6] = (crc & 0xff) as u8;
 
     let mut out = header;
-    // Windows buffer mode may terminate with a stored final chunk. Emitting it
-    // is deliberate: it is unambiguous, bounded and valid even when compression
-    // of a small input would expand the data. The raw codec bytes are retained
-    // as the first chunk only when they are smaller than the input.
+    // A compressed chunk is emitted only when it is smaller than its source.
+    // Otherwise the chunk is stored verbatim; the decoder recognizes that
+    // documented final-chunk representation from its size. Do not append both:
+    // a compressed block already accounts for the whole uncompressed payload.
     if raw.len() < input.len() && u32::try_from(raw.len()).is_ok() {
         write_u32le(&mut out, raw.len() as u32);
         out.extend_from_slice(&raw);
+    } else {
+        write_u32le(&mut out, input.len() as u32);
+        out.extend_from_slice(input);
     }
-    write_u32le(&mut out, input.len() as u32);
-    out.extend_from_slice(input);
     Ok(out)
+}
+
+/// Validate the fixed buffer-mode header and return the advertised final
+/// uncompressed size without requiring an output allocation.
+pub fn buffer_uncompressed_size(algorithm: Algorithm, input: &[u8]) -> Result<usize> {
+    if input.len() < BUFFER_HEADER_SIZE || input[..4] != BUFFER_MAGIC {
+        return Err(CompressError::Corrupt);
+    }
+    if read_u16le(input, 4)? as usize != BUFFER_HEADER_SIZE {
+        return Err(CompressError::Corrupt);
+    }
+    let mut crc = crc32::crc32(&input[..6]);
+    crc = crc32::crc32_update(crc, &input[7..BUFFER_HEADER_SIZE]);
+    if input[6] != (crc & 0xff) as u8 || input[7] != algorithm.raw() as u8 {
+        return Err(CompressError::Corrupt);
+    }
+    let size = read_u32le(input, 8)? as usize;
+    if size > MAX_OUTPUT {
+        return Err(CompressError::OutputTooLarge);
+    }
+    Ok(size)
 }
 
 /// Decode a Compression API buffer-mode payload produced in the documented
@@ -145,7 +171,8 @@ pub fn decompress_buffer(algorithm: Algorithm, input: &[u8], max_output: usize) 
     while out.len() < final_size {
         let size = read_u32le(input, pos)? as usize;
         pos = pos.checked_add(4).ok_or(CompressError::Corrupt)?;
-        let data = input.get(pos..pos.checked_add(size).ok_or(CompressError::Corrupt)?)
+        let data = input
+            .get(pos..pos.checked_add(size).ok_or(CompressError::Corrupt)?)
             .ok_or(CompressError::Truncated)?;
         pos = pos.checked_add(size).ok_or(CompressError::Corrupt)?;
         let remaining = final_size - out.len();

@@ -17,12 +17,12 @@ mod bink_container;
 mod bink_playback_fixture;
 mod bink_workers;
 mod bvh_fixture_bridge;
+mod cabinet;
 mod chad_dsp;
 mod codepages;
 mod com;
 mod com_ext;
 pub mod com_fixture;
-mod cabinet;
 mod compare;
 mod console;
 pub(crate) mod crt;
@@ -2383,6 +2383,12 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
 /// Implementations behind the generated adapters. A failure the guest can
 /// observe sets its last error; `Err` stops the guest.
 pub(crate) mod handlers {
+    pub(crate) use super::cabinet::{
+        close_compressor, close_decompressor, compress, create_compressor, create_decompressor,
+        decompress, fdi_copy, fdi_create, fdi_destroy, fdi_is_cabinet,
+        query_compressor_information, query_decompressor_information, reset_compressor,
+        reset_decompressor, set_compressor_information, set_decompressor_information,
+    };
     pub(crate) use super::crypt32::{
         cert_free_certificate_chain, cert_get_certificate_chain, cert_get_name_string_a,
         cert_get_name_string_w, cert_verify_certificate_chain_policy,
@@ -2416,12 +2422,6 @@ pub(crate) mod handlers {
         initialize_security_context_w, query_context_attributes_a, query_context_attributes_w,
     };
     pub(crate) use super::wintrust::win_verify_trust;
-    pub(crate) use super::cabinet::{
-        close_compressor, close_decompressor, compress, create_compressor, create_decompressor,
-        decompress, fdi_copy, fdi_create, fdi_destroy, fdi_is_cabinet, query_compressor_information,
-        query_decompressor_information, reset_compressor, reset_decompressor, set_compressor_information,
-        set_decompressor_information,
-    };
 
     pub(crate) use super::delayload::{resolve_delay_loaded_api, resolve_delay_loads_from_dll};
 

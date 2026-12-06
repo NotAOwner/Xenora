@@ -11665,3 +11665,131 @@ service kernel32.dll SetCurrentDirectoryW(path: ptr) -> bool32
     fails false for inaccessible or invalid directory within the synthetic VFS
     ref processenv.h SetCurrentDirectoryW
     test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service cabinet.dll CreateCompressor(algorithm: u32, routines: ptr, output: ptr) -> bool32
+    handler create_compressor
+    status partial
+    fails false with ERROR_INVALID_PARAMETER for an unknown algorithm, non-null custom allocation routines or a null output pointer
+    ref compressapi.h CreateCompressor
+    test guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract
+    test guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract
+
+service cabinet.dll SetCompressorInformation(compressor: handle, class: u32, information: ptr, size: u64) -> bool32
+    handler set_compressor_information
+    status partial
+    fails false with ERROR_INVALID_HANDLE, ERROR_UNSUPPORTED_TYPE, ERROR_NOT_SUPPORTED or ERROR_INVALID_PARAMETER
+    ref compressapi.h SetCompressorInformation
+    test guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract
+    test guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract
+
+service cabinet.dll QueryCompressorInformation(compressor: handle, class: u32, information: ptr, size: u64) -> bool32
+    handler query_compressor_information
+    status partial
+    fails false with ERROR_INVALID_HANDLE, ERROR_UNSUPPORTED_TYPE, ERROR_NOT_SUPPORTED or ERROR_INSUFFICIENT_BUFFER
+    ref compressapi.h QueryCompressorInformation
+    test guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract
+    test guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract
+
+service cabinet.dll Compress(compressor: handle, input: ptr, input_size: u64, output: ptr, output_size: u64, written: ptr) -> bool32
+    handler compress
+    status partial
+    fails false with ERROR_INVALID_HANDLE, ERROR_INSUFFICIENT_BUFFER with the exact required size, or ERROR_BAD_COMPRESSION_BUFFER
+    ref compressapi.h Compress
+    test guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract
+    test guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract
+
+service cabinet.dll ResetCompressor(compressor: handle) -> bool32
+    handler reset_compressor
+    status partial
+    fails false with ERROR_INVALID_HANDLE
+    ref compressapi.h ResetCompressor
+    test guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract
+    test guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract
+
+service cabinet.dll CloseCompressor(compressor: handle) -> bool32
+    handler close_compressor
+    status partial
+    fails false with ERROR_INVALID_HANDLE
+    ref compressapi.h CloseCompressor
+    test guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract
+    test guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract
+
+service cabinet.dll CreateDecompressor(algorithm: u32, routines: ptr, output: ptr) -> bool32
+    handler create_decompressor
+    status partial
+    fails false with ERROR_INVALID_PARAMETER for an unknown algorithm, non-null custom allocation routines or a null output pointer
+    ref compressapi.h CreateDecompressor
+    test guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract
+    test guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract
+
+service cabinet.dll SetDecompressorInformation(decompressor: handle, class: u32, information: ptr, size: u64) -> bool32
+    handler set_decompressor_information
+    status partial
+    fails false with ERROR_INVALID_HANDLE, ERROR_UNSUPPORTED_TYPE, ERROR_NOT_SUPPORTED or ERROR_INVALID_PARAMETER
+    ref compressapi.h SetDecompressorInformation
+    test guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract
+    test guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract
+
+service cabinet.dll QueryDecompressorInformation(decompressor: handle, class: u32, information: ptr, size: u64) -> bool32
+    handler query_decompressor_information
+    status partial
+    fails false with ERROR_INVALID_HANDLE, ERROR_UNSUPPORTED_TYPE, ERROR_NOT_SUPPORTED or ERROR_INSUFFICIENT_BUFFER
+    ref compressapi.h QueryDecompressorInformation
+    test guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract
+    test guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract
+
+service cabinet.dll Decompress(decompressor: handle, input: ptr, input_size: u64, output: ptr, output_size: u64, written: ptr) -> bool32
+    handler decompress
+    status partial
+    fails false with ERROR_INVALID_HANDLE, ERROR_INSUFFICIENT_BUFFER with the advertised uncompressed size, or ERROR_BAD_COMPRESSION_BUFFER on malformed input
+    ref compressapi.h Decompress
+    test guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract
+    test guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract
+
+service cabinet.dll ResetDecompressor(decompressor: handle) -> bool32
+    handler reset_decompressor
+    status partial
+    fails false with ERROR_INVALID_HANDLE
+    ref compressapi.h ResetDecompressor
+    test guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract
+    test guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract
+
+service cabinet.dll CloseDecompressor(decompressor: handle) -> bool32
+    handler close_decompressor
+    status partial
+    fails false with ERROR_INVALID_HANDLE
+    ref compressapi.h CloseDecompressor
+    test guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract
+    test guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract
+
+service cabinet.dll FDICreate(alloc: ptr, free: ptr, open: ptr, read: ptr, write: ptr, close: ptr, seek: ptr, cpu_type: i32, erf: ptr) -> handle
+    handler fdi_create
+    status partial
+    fails null for an unsupported CPU selector; allocation callbacks are opaque and not invoked by the bounded reader
+    ref fdi.h FDICreate
+    test guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract
+    test guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract
+
+service cabinet.dll FDIIsCabinet(fdi: handle, file: handle, output: ptr) -> bool32
+    handler fdi_is_cabinet
+    status partial
+    fails false for a non-file or malformed cabinet; only synthetic kernel file handles are inspectable
+    ref fdi.h FDIIsCabinet
+    test guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract
+    test guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract
+
+service cabinet.dll FDIDestroy(fdi: handle) -> bool32
+    handler fdi_destroy
+    status partial
+    fails false for an unknown or duplicate FDI handle
+    ref fdi.h FDIDestroy
+    test guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract
+    test guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract
+
+service cabinet.dll FDICopy(fdi: handle, cabinet_name: ptr, cabinet_path: ptr, flags: i32, notify: ptr, decrypt: ptr, user: ptr) -> bool32
+    handler fdi_copy
+    status partial
+    fails false with ERROR_INVALID_HANDLE, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED or ERROR_BAD_COMPRESSION_BUFFER; guest notify callbacks are not invoked in this bounded reader
+    ref fdi.h FDICopy
+    test guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract
+    test guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract

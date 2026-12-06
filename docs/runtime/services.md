@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1420 |
+| Services with a declared ABI | 1436 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1405 |
-| Unique handler implementations | 1328 |
+| Generated adapters | 1421 |
+| Unique handler implementations | 1344 |
 | Implemented | 377 |
-| Partial | 1035 |
+| Partial | 1051 |
 | Stub | 8 |
-| Conformance-tested through guest dispatch | 1420 |
+| Conformance-tested through guest dispatch | 1436 |
 | API-set aliases (not services) | 1125 |
 | Independently accepted | 0 |
 
@@ -1439,3 +1439,19 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!GetCurrentDirectoryW` | `(capacity: u32, buffer: ptr) -> u32` | partial | zero on invalid output; required size including NUL when undersized; synthetic VFS only |
 | `kernel32.dll!SetCurrentDirectoryA` | `(path: ptr) -> bool32` | partial | false for inaccessible or invalid directory within the synthetic VFS |
 | `kernel32.dll!SetCurrentDirectoryW` | `(path: ptr) -> bool32` | partial | false for inaccessible or invalid directory within the synthetic VFS |
+| `cabinet.dll!CreateCompressor` | `(algorithm: u32, routines: ptr, output: ptr) -> bool32` | partial | false with ERROR_INVALID_PARAMETER for an unknown algorithm, non-null custom allocation routines or a null output pointer |
+| `cabinet.dll!SetCompressorInformation` | `(compressor: handle, class: u32, information: ptr, size: u64) -> bool32` | partial | false with ERROR_INVALID_HANDLE, ERROR_UNSUPPORTED_TYPE, ERROR_NOT_SUPPORTED or ERROR_INVALID_PARAMETER |
+| `cabinet.dll!QueryCompressorInformation` | `(compressor: handle, class: u32, information: ptr, size: u64) -> bool32` | partial | false with ERROR_INVALID_HANDLE, ERROR_UNSUPPORTED_TYPE, ERROR_NOT_SUPPORTED or ERROR_INSUFFICIENT_BUFFER |
+| `cabinet.dll!Compress` | `(compressor: handle, input: ptr, input_size: u64, output: ptr, output_size: u64, written: ptr) -> bool32` | partial | false with ERROR_INVALID_HANDLE, ERROR_INSUFFICIENT_BUFFER with the exact required size, or ERROR_BAD_COMPRESSION_BUFFER |
+| `cabinet.dll!ResetCompressor` | `(compressor: handle) -> bool32` | partial | false with ERROR_INVALID_HANDLE |
+| `cabinet.dll!CloseCompressor` | `(compressor: handle) -> bool32` | partial | false with ERROR_INVALID_HANDLE |
+| `cabinet.dll!CreateDecompressor` | `(algorithm: u32, routines: ptr, output: ptr) -> bool32` | partial | false with ERROR_INVALID_PARAMETER for an unknown algorithm, non-null custom allocation routines or a null output pointer |
+| `cabinet.dll!SetDecompressorInformation` | `(decompressor: handle, class: u32, information: ptr, size: u64) -> bool32` | partial | false with ERROR_INVALID_HANDLE, ERROR_UNSUPPORTED_TYPE, ERROR_NOT_SUPPORTED or ERROR_INVALID_PARAMETER |
+| `cabinet.dll!QueryDecompressorInformation` | `(decompressor: handle, class: u32, information: ptr, size: u64) -> bool32` | partial | false with ERROR_INVALID_HANDLE, ERROR_UNSUPPORTED_TYPE, ERROR_NOT_SUPPORTED or ERROR_INSUFFICIENT_BUFFER |
+| `cabinet.dll!Decompress` | `(decompressor: handle, input: ptr, input_size: u64, output: ptr, output_size: u64, written: ptr) -> bool32` | partial | false with ERROR_INVALID_HANDLE, ERROR_INSUFFICIENT_BUFFER with the advertised uncompressed size, or ERROR_BAD_COMPRESSION_BUFFER on malformed input |
+| `cabinet.dll!ResetDecompressor` | `(decompressor: handle) -> bool32` | partial | false with ERROR_INVALID_HANDLE |
+| `cabinet.dll!CloseDecompressor` | `(decompressor: handle) -> bool32` | partial | false with ERROR_INVALID_HANDLE |
+| `cabinet.dll!FDICreate` | `(alloc: ptr, free: ptr, open: ptr, read: ptr, write: ptr, close: ptr, seek: ptr, cpu_type: i32, erf: ptr) -> handle` | partial | null for an unsupported CPU selector; allocation callbacks are opaque and not invoked by the bounded reader |
+| `cabinet.dll!FDIIsCabinet` | `(fdi: handle, file: handle, output: ptr) -> bool32` | partial | false for a non-file or malformed cabinet; only synthetic kernel file handles are inspectable |
+| `cabinet.dll!FDIDestroy` | `(fdi: handle) -> bool32` | partial | false for an unknown or duplicate FDI handle |
+| `cabinet.dll!FDICopy` | `(fdi: handle, cabinet_name: ptr, cabinet_path: ptr, flags: i32, notify: ptr, decrypt: ptr, user: ptr) -> bool32` | partial | false with ERROR_INVALID_HANDLE, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED or ERROR_BAD_COMPRESSION_BUFFER; guest notify callbacks are not invoked in this bounded reader |

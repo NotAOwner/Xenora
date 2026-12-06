@@ -18,7 +18,11 @@ struct BitWriter {
 
 impl BitWriter {
     fn new() -> Self {
-        Self { units: Vec::new(), unit: 0, used: 0 }
+        Self {
+            units: Vec::new(),
+            unit: 0,
+            used: 0,
+        }
     }
     fn bits(&mut self, value: u32, count: u32) {
         for index in (0..count).rev() {
@@ -99,7 +103,9 @@ struct Decoder {
 
 impl Decoder {
     fn new(lengths: [u8; 512]) -> Result<Self> {
-        Ok(Self { codes: canonical(&lengths)? })
+        Ok(Self {
+            codes: canonical(&lengths)?,
+        })
     }
     fn symbol(&self, bits: &mut BitReader<'_>) -> Result<u16> {
         let mut code = 0u32;
@@ -125,35 +131,139 @@ fn read_table(input: &[u8]) -> Result<([u8; 512], &[u8])> {
     Ok((lengths, &input[256..]))
 }
 
+#[derive(Clone, Copy)]
+enum Token {
+    Literal(u8),
+    Match { distance: usize, length: usize },
+}
+
+fn high_bit(distance: usize) -> u32 {
+    31 - (distance as u32).leading_zeros()
+}
+
+fn match_symbol(distance: usize, length: usize) -> usize {
+    let length_class = (length - 3).min(15);
+    256 + length_class + 16 * high_bit(distance) as usize
+}
+
+/// Greedy LZ77 tokenization bounded to the public Huffman format's 65535-byte
+/// window. Xenora currently splits matches at 17 bytes so the encoder never
+/// uses the long-length byte escape; this is less dense but unambiguously
+/// valid. The decoder handles the short form and reports the long escape it
+/// has not yet implemented as unsupported.
+fn tokenize(input: &[u8]) -> Vec<Token> {
+    const HASH_BITS: usize = 15;
+    const NONE: usize = usize::MAX;
+    let mut latest = vec![NONE; 1 << HASH_BITS];
+    let mut tokens = Vec::new();
+    let mut pos = 0usize;
+    while pos < input.len() {
+        let mut best = (0usize, 0usize);
+        if pos + 3 <= input.len() {
+            let hash = usize::try_from(
+                ((u32::from(input[pos]) << 16)
+                    ^ (u32::from(input[pos + 1]) << 8)
+                    ^ u32::from(input[pos + 2]))
+                .wrapping_mul(0x9e37_79b1)
+                    >> (32 - HASH_BITS),
+            )
+            .unwrap();
+            let candidate = latest[hash];
+            latest[hash] = pos;
+            if candidate != NONE {
+                let distance = pos - candidate;
+                if distance <= 65_535 {
+                    let limit = (input.len() - pos).min(17);
+                    let mut length = 0usize;
+                    while length < limit && input[candidate + length] == input[pos + length] {
+                        length += 1;
+                    }
+                    if length >= 3 {
+                        best = (distance, length);
+                    }
+                }
+            }
+        }
+        if best.1 >= 3 {
+            tokens.push(Token::Match {
+                distance: best.0,
+                length: best.1,
+            });
+            let end = (pos + best.1).min(pos + 16);
+            for inner in pos + 1..end {
+                if inner + 3 <= input.len() {
+                    let hash = usize::try_from(
+                        ((u32::from(input[inner]) << 16)
+                            ^ (u32::from(input[inner + 1]) << 8)
+                            ^ u32::from(input[inner + 2]))
+                        .wrapping_mul(0x9e37_79b1)
+                            >> (32 - HASH_BITS),
+                    )
+                    .unwrap();
+                    latest[hash] = inner;
+                }
+            }
+            pos += best.1;
+        } else {
+            tokens.push(Token::Literal(input[pos]));
+            pos += 1;
+        }
+    }
+    tokens
+}
+
+/// The uniform nine-bit canonical tree over all 512 symbols. It satisfies the
+/// MS-XCA completeness requirement exactly and makes the emitted code for a
+/// symbol its nine-bit value. This sacrifices Huffman density but exercises
+/// the real wire format; it is a deliberate bounded first compressor, not a
+/// claimed optimal compressor.
+fn uniform_lengths() -> [u8; 512] {
+    [9u8; 512]
+}
+
 pub fn compress(input: &[u8]) -> Result<Vec<u8>> {
     if input.len() > crate::MAX_INPUT {
         return Err(CompressError::InputTooLarge);
     }
-    // Small/incompressible raw passthrough is a valid Compression API block
-    // representation. This avoids emitting an expansion larger than input.
+    // Very small inputs cannot recover the fixed 256-byte table cost. As in
+    // the Compression API's block-mode behavior, an exact-size block is the
+    // stored/unexpanded representation rather than a compressed bitstream.
     if input.len() < 512 {
         return Ok(input.to_vec());
     }
     let mut out = Vec::new();
-    for chunk in input.chunks(BLOCK) {
-        // A complete canonical tree: EOF length 1, all literals length 9.
-        let mut lengths = [0u8; 512];
-        lengths[256] = 1;
-        for length in lengths.iter_mut().take(256) {
-            *length = 9;
-        }
+    let lengths = uniform_lengths();
+    let codes = canonical(&lengths)?;
+    let mut block_start = 0usize;
+    while block_start < input.len() {
+        let end = (block_start + BLOCK).min(input.len());
         for pair in lengths.chunks_exact(2) {
             out.push(pair[0] | (pair[1] << 4));
         }
-        let codes = canonical(&lengths)?;
+        let tokens = tokenize(&input[block_start..end]);
         let mut writer = BitWriter::new();
-        for &byte in chunk {
-            let (code, count) = codes[usize::from(byte)];
-            writer.bits(code, count);
+        for token in tokens {
+            match token {
+                Token::Literal(byte) => {
+                    let (code, count) = codes[usize::from(byte)];
+                    writer.bits(code, count);
+                }
+                Token::Match { distance, length } => {
+                    let symbol = match_symbol(distance, length);
+                    let (code, count) = codes[symbol];
+                    writer.bits(code, count);
+                    let high = high_bit(distance);
+                    let low = (distance - (1usize << high)) as u32;
+                    writer.bits(low, high);
+                }
+            }
         }
-        let (eof, count) = codes[256];
-        writer.bits(eof, count);
+        if end == input.len() {
+            let (eof, count) = codes[256];
+            writer.bits(eof, count);
+        }
         out.extend_from_slice(&writer.finish());
+        block_start = end;
     }
     Ok(out)
 }
@@ -184,9 +294,6 @@ pub fn decompress(input: &[u8], expected: usize) -> Result<Vec<u8>> {
             let match_symbol = u32::from(symbol - 256);
             let length_class = match_symbol & 15;
             let distance_class = match_symbol >> 4;
-            if distance_class == 0 {
-                return Err(CompressError::Corrupt);
-            }
             let length_minus_three = if length_class < 15 {
                 length_class as usize
             } else {
@@ -220,7 +327,9 @@ pub fn decompress(input: &[u8], expected: usize) -> Result<Vec<u8>> {
         // by the exact table plus consumed coding units, rounded up to whole
         // 16-bit units.
         let consumed_bytes = bits.bit_pos.div_ceil(8).div_ceil(2) * 2;
-        rest = stream.get(consumed_bytes..).ok_or(CompressError::Truncated)?;
+        rest = stream
+            .get(consumed_bytes..)
+            .ok_or(CompressError::Truncated)?;
         if out.len() == expected {
             break;
         }
@@ -238,6 +347,28 @@ mod tests {
     #[test]
     fn literal_round_trip() {
         let input = vec![b'x'; 600];
+        let encoded = compress(&input).unwrap();
+        assert_eq!(decompress(&encoded, input.len()).unwrap(), input);
+    }
+
+    #[test]
+    fn short_match_round_trip() {
+        let mut input = Vec::new();
+        for _ in 0..80 {
+            input.extend_from_slice(b"abcabcxyz");
+        }
+        let encoded = compress(&input).unwrap();
+        assert!(encoded.len() < input.len());
+        assert_eq!(decompress(&encoded, input.len()).unwrap(), input);
+    }
+
+    #[test]
+    fn multi_block_round_trip() {
+        let mut input = Vec::new();
+        for i in 0..70_000usize {
+            input.push((i * 19 + i / 17) as u8);
+        }
+        input.extend_from_slice(&input[..4096].to_vec());
         let encoded = compress(&input).unwrap();
         assert_eq!(decompress(&encoded, input.len()).unwrap(), input);
     }

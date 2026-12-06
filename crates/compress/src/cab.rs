@@ -5,7 +5,7 @@
 //! and CFDATA checksums. Extraction supports uncompressed folders and MSZIP.
 //! LZX and unknown compression types fail explicitly.
 
-use crate::{crc32, mszip, CompressError, Result};
+use crate::{CompressError, Result, crc32, mszip};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CabFile {
@@ -26,15 +26,33 @@ struct Folder {
 #[derive(Clone, Debug)]
 pub struct Cabinet {
     pub files: Vec<CabFile>,
+    pub cabinet_size: u32,
+    pub folder_count: u16,
+    pub file_count: u16,
+    pub set_id: u16,
+    pub cabinet_index: u16,
+    pub has_reserved: bool,
     folders: Vec<Folder>,
     data: Vec<u8>,
 }
 
 fn u16le(input: &[u8], pos: usize) -> Result<u16> {
-    Ok(u16::from_le_bytes(input.get(pos..pos + 2).ok_or(CompressError::Truncated)?.try_into().unwrap()))
+    Ok(u16::from_le_bytes(
+        input
+            .get(pos..pos + 2)
+            .ok_or(CompressError::Truncated)?
+            .try_into()
+            .unwrap(),
+    ))
 }
 fn u32le(input: &[u8], pos: usize) -> Result<u32> {
-    Ok(u32::from_le_bytes(input.get(pos..pos + 4).ok_or(CompressError::Truncated)?.try_into().unwrap()))
+    Ok(u32::from_le_bytes(
+        input
+            .get(pos..pos + 4)
+            .ok_or(CompressError::Truncated)?
+            .try_into()
+            .unwrap(),
+    ))
 }
 
 pub fn parse(input: &[u8]) -> Result<Cabinet> {
@@ -61,14 +79,18 @@ pub fn parse(input: &[u8]) -> Result<Cabinet> {
             return Err(CompressError::Truncated);
         }
         let reserved_header = usize::from(u16le(input, 36)?);
-        header_size = 42usize.checked_add(reserved_header).ok_or(CompressError::Corrupt)?;
+        header_size = 42usize
+            .checked_add(reserved_header)
+            .ok_or(CompressError::Corrupt)?;
         // Per-folder and per-data reserved bytes are not supported by the
         // bounded extractor because their layout shifts every later record.
         if input[38] != 0 || input[39] != 0 {
             return Err(CompressError::Unsupported);
         }
     }
-    let folders_end = header_size.checked_add(folder_count.checked_mul(8).ok_or(CompressError::Corrupt)?).ok_or(CompressError::Corrupt)?;
+    let folders_end = header_size
+        .checked_add(folder_count.checked_mul(8).ok_or(CompressError::Corrupt)?)
+        .ok_or(CompressError::Corrupt)?;
     if folders_end > input.len() || files_offset < folders_end {
         return Err(CompressError::Corrupt);
     }
@@ -130,7 +152,8 @@ pub fn parse(input: &[u8]) -> Result<Cabinet> {
             let compressed = usize::from(u16le(input, pos + 4)?);
             let uncompressed = usize::from(u16le(input, pos + 6)?);
             pos += 8;
-            let bytes = input.get(pos..pos.checked_add(compressed).ok_or(CompressError::Corrupt)?)
+            let bytes = input
+                .get(pos..pos.checked_add(compressed).ok_or(CompressError::Corrupt)?)
                 .ok_or(CompressError::Truncated)?;
             if checksum != 0 && crc32::crc32(bytes) != checksum {
                 return Err(CompressError::CrcMismatch);
@@ -143,6 +166,12 @@ pub fn parse(input: &[u8]) -> Result<Cabinet> {
     }
     Ok(Cabinet {
         files,
+        cabinet_size: cabinet_size as u32,
+        folder_count: folder_count as u16,
+        file_count: file_count as u16,
+        set_id: u16le(input, 32)?,
+        cabinet_index: u16le(input, 34)?,
+        has_reserved: flags & 0x0004 != 0,
         folders,
         data: input.to_vec(),
     })
@@ -150,8 +179,15 @@ pub fn parse(input: &[u8]) -> Result<Cabinet> {
 
 impl Cabinet {
     pub fn extract(&self, name: &str) -> Result<Vec<u8>> {
-        let file = self.files.iter().find(|f| f.name == name).ok_or(CompressError::Corrupt)?;
-        let folder = self.folders.get(usize::from(file.folder_index)).ok_or(CompressError::Corrupt)?;
+        let file = self
+            .files
+            .iter()
+            .find(|f| f.name == name)
+            .ok_or(CompressError::Corrupt)?;
+        let folder = self
+            .folders
+            .get(usize::from(file.folder_index))
+            .ok_or(CompressError::Corrupt)?;
         let mut pos = folder.data_offset;
         let mut plain = Vec::new();
         let compression = folder.compression & 0x000f;
@@ -159,7 +195,10 @@ impl Cabinet {
             let compressed = usize::from(u16le(&self.data, pos + 4)?);
             let uncompressed = usize::from(u16le(&self.data, pos + 6)?);
             pos += 8;
-            let bytes = self.data.get(pos..pos + compressed).ok_or(CompressError::Truncated)?;
+            let bytes = self
+                .data
+                .get(pos..pos + compressed)
+                .ok_or(CompressError::Truncated)?;
             pos += compressed;
             match compression {
                 0 => {
@@ -180,7 +219,9 @@ impl Cabinet {
             }
         }
         let start = usize::try_from(file.folder_offset).map_err(|_| CompressError::Corrupt)?;
-        let end = start.checked_add(file.size as usize).ok_or(CompressError::Corrupt)?;
+        let end = start
+            .checked_add(file.size as usize)
+            .ok_or(CompressError::Corrupt)?;
         let bytes = plain.get(start..end).ok_or(CompressError::Corrupt)?;
         Ok(bytes.to_vec())
     }
