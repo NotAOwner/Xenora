@@ -23,6 +23,8 @@ use xenora_tls::{pk::SigningKey, x509::Certificate};
 
 mod chain;
 pub(crate) use chain::*;
+mod pfx;
+pub(crate) use pfx::*;
 
 const ERROR_INVALID_DATA: u32 = 13;
 const ERROR_INVALID_PARAMETER: u32 = 87;
@@ -99,6 +101,8 @@ struct CertStore {
     certs: Vec<Vec<u8>>,
     root: bool,
     disallowed: bool,
+    pfx_keys: BTreeMap<Vec<u8>, pfx::Association>,
+    pfx_attributes: BTreeMap<Vec<u8>, xenora_cng::pkcs12::Attributes>,
 }
 
 struct CertContext {
@@ -113,6 +117,7 @@ struct CertContext {
     references: u32,
     der: Vec<u8>,
     signing_key: Option<SigningKey>,
+    pfx_key: Option<pfx::Association>,
 }
 
 pub(crate) struct Crypt32State {
@@ -1239,6 +1244,8 @@ pub(crate) fn cert_open_store_typed(
             certs,
             root,
             disallowed,
+            pfx_keys: BTreeMap::new(),
+            pfx_attributes: BTreeMap::new(),
         },
     );
     Ok(handle)
@@ -1341,6 +1348,11 @@ fn create_context(
         free_context_memory(memory, context_guest, der_guest, info_guest);
         return Err(ExitReason::MemoryFault(error));
     }
+    let pfx_key = crypt
+        .stores
+        .get(&store)
+        .and_then(|entry| entry.pfx_keys.get(der))
+        .cloned();
     crypt.contexts.insert(
         context_guest,
         CertContext {
@@ -1353,6 +1365,7 @@ fn create_context(
             references: 1,
             der: der.to_vec(),
             signing_key: None,
+            pfx_key,
         },
     );
     let _ = state;

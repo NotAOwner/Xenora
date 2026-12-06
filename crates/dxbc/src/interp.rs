@@ -82,7 +82,7 @@ pub(crate) fn arity(opcode: u16) -> Option<usize> {
         | 163..=166
         | 169..=171
         | 173..=177 => 3,
-        35 | 38 | 50 | 55 | 69 | 81 | 82 | 167 | 172 => 4,
+        35 | 38 | 50 | 55 | 69 | 81 | 82 | 167 | 168 | 172 => 4,
         71 | 72 => 5,
         _ => return None,
     })
@@ -91,7 +91,7 @@ pub(crate) fn arity(opcode: u16) -> Option<usize> {
 pub(crate) fn destinations(opcode: u16) -> usize {
     match opcode {
         38 | 77 | 81 => 2,
-        2 | 3 | 7 | 8 | 13 | 18 | 21 | 22 | 31 | 48 | 58 | 62 | 164 | 166 | 169..=177 | 190 => 0,
+        2 | 3 | 7 | 8 | 13 | 18 | 21 | 22 | 31 | 48 | 58 | 62 | 164 | 166 | 168..=177 | 190 => 0,
         _ => 1,
     }
 }
@@ -108,6 +108,8 @@ pub(crate) struct Layout {
     pub cbv: usize,
     pub structured: bool,
     pub raw_uav: bool,
+    pub structured_uav: bool,
+    pub bound_compute: bool,
     pub texture: bool,
     pub sampler: bool,
     pub perspective: bool,
@@ -193,7 +195,9 @@ fn validate_operand(
             }
         }
         13 if destination && operand.indices.is_empty() => {}
-        30 if layout.raw_uav && operand.indices.len() == 1 && register == Some(0) => {}
+        30 if (layout.raw_uav || layout.structured_uav)
+            && operand.indices.len() == 1
+            && register == Some(0) => {}
         31 if layout.tgsm != 0 && operand.indices.len() == 1 && register == Some(0) => {}
         32..=34 | 36 if stage == ShaderStage::Compute && operand.indices.is_empty() => {}
         _ => return Err(bad()),
@@ -244,6 +248,13 @@ fn declare_register(ins: &Instruction, registers: &mut [u8], kind: u8) -> Result
 }
 
 pub(crate) fn validate(shader: &Shader) -> Result<Layout, DxbcError> {
+    validate_with_profile(shader, false)
+}
+
+pub(crate) fn validate_with_profile(
+    shader: &Shader,
+    bound_compute: bool,
+) -> Result<Layout, DxbcError> {
     if shader.instructions.len() > MAX_INSTRUCTIONS {
         return Err(DxbcError::new(0, "shader exceeds instruction count limit"));
     }
@@ -266,6 +277,8 @@ pub(crate) fn validate(shader: &Shader) -> Result<Layout, DxbcError> {
         cbv: 0,
         structured: false,
         raw_uav: false,
+        structured_uav: false,
+        bound_compute,
         texture: false,
         sampler: false,
         perspective: true,
@@ -317,9 +330,6 @@ pub(crate) fn validate(shader: &Shader) -> Result<Layout, DxbcError> {
                         .and_then(|op| literal_index(op, 1))
                         .filter(|&len| (1..=4096).contains(&len))
                         .ok_or_else(|| error(ins, "invalid constant buffer size"))?;
-                    if shader.stage == ShaderStage::Vertex && layout.cbv > 3 {
-                        return Err(error(ins, "vertex constant aperture holds three vectors"));
-                    }
                 }
                 162 if shader.stage == ShaderStage::Compute
                     && !layout.structured
@@ -328,8 +338,23 @@ pub(crate) fn validate(shader: &Shader) -> Result<Layout, DxbcError> {
                 {
                     layout.structured = true
                 }
-                157 if shader.stage == ShaderStage::Compute && !layout.raw_uav && slot_zero(30) => {
+                157 if shader.stage == ShaderStage::Compute
+                    && !layout.raw_uav
+                    && !layout.structured_uav
+                    && slot_zero(30) =>
+                {
                     layout.raw_uav = true
+                }
+                158 if shader.stage == ShaderStage::Compute
+                    && layout.bound_compute
+                    && !layout.raw_uav
+                    && !layout.structured_uav
+                    && slot_zero(30)
+                    && operand.is_some_and(|op| op.indices.len() == 1)
+                    && ins.controls == 0
+                    && ins.data.as_slice() == [4] =>
+                {
+                    layout.structured_uav = true
                 }
                 88 if shader.stage == ShaderStage::Pixel
                     && !layout.texture
@@ -491,12 +516,24 @@ pub(crate) fn validate(shader: &Shader) -> Result<Layout, DxbcError> {
         if stack.len() > 32 {
             return Err(error(ins, "structured control flow depth exceeds 32"));
         }
-        if matches!(ins.opcode, 165 | 166 | 167 | 169..=177) {
+        if matches!(ins.opcode, 165..=177) {
             let component = |i: usize| &ins.operands[i];
             let valid = match ins.opcode {
                 165 => component(2).kind == 31,
-                166 => matches!(component(0).kind, 30 | 31) && mask(component(0)) == 1,
-                167 => component(3).kind == 7,
+                166 => {
+                    (component(0).kind == 31 || (component(0).kind == 30 && layout.raw_uav))
+                        && mask(component(0)) == 1
+                }
+                167 => component(3).kind == 7 || (component(3).kind == 30 && layout.structured_uav),
+                168 => {
+                    component(0).kind == 30
+                        && layout.structured_uav
+                        && mask(component(0)) == 1
+                        && matches!(
+                            component(0).components,
+                            ComponentSelection::Mask(1) | ComponentSelection::Scalar
+                        )
+                }
                 169..=177 => component(0).kind == 31,
                 _ => false,
             };
@@ -510,8 +547,15 @@ pub(crate) fn validate(shader: &Shader) -> Result<Layout, DxbcError> {
         for (index, operand) in ins.operands.iter().enumerate() {
             let expected_resource = matches!(
                 (ins.opcode, index),
-                (165, 2) | (166, 0) | (167, 3) | (169..=177, 0) | (69 | 72, 2 | 3)
+                (165, 2) | (166 | 168, 0) | (167, 3) | (169..=177, 0) | (69 | 72, 2 | 3)
             );
+            if expected_resource
+                && layout.bound_compute
+                && matches!(operand.kind, 7 | 30 | 31)
+                && operand.modifier != OperandModifier::None
+            {
+                return Err(error(ins, "resource operand modifier is unsupported"));
+            }
             if !expected_resource && matches!(operand.kind, 6 | 7 | 30 | 31) {
                 return Err(error(ins, "resource operand in a numeric position"));
             }
@@ -617,6 +661,7 @@ struct Invocation {
     steps: usize,
     discarded: bool,
     written: bool,
+    sampler: Option<SamplerState>,
 }
 
 impl Invocation {
@@ -633,6 +678,7 @@ impl Invocation {
             steps: 0,
             discarded: false,
             written: false,
+            sampler: None,
         }
     }
 
@@ -912,6 +958,20 @@ fn run_until_stop(
     tgsm: &mut Shared,
     texture: Option<&Texture>,
 ) -> Result<Stop, DxbcError> {
+    run_until_stop_bound(lane, shader, layout, input, input, uav, tgsm, texture)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_until_stop_bound(
+    lane: &mut Invocation,
+    shader: &Shader,
+    layout: &Layout,
+    input: &[u32],
+    structured: &[u32],
+    uav: &mut [u32],
+    tgsm: &mut Shared,
+    texture: Option<&Texture>,
+) -> Result<Stop, DxbcError> {
     while let Some(ins) = shader.instructions.get(lane.pc) {
         let pc = lane.pc;
         lane.pc += 1;
@@ -979,9 +1039,12 @@ fn run_until_stop(
                 if op == 72 && float(src(lane, 4, false)?[0]) != 0.0 {
                     return Err(error(ins, "only mip zero is bound"));
                 }
-                let sampled = texture
-                    .ok_or_else(|| error(ins, "missing texture"))?
-                    .sample(src(lane, 1, false)?);
+                let texture = texture.ok_or_else(|| error(ins, "missing texture"))?;
+                let uv = src(lane, 1, false)?;
+                let sampled = match lane.sampler {
+                    Some(sampler) => raster::sample_bound(texture, uv, sampler)?,
+                    None => texture.sample(uv),
+                };
                 lane.write(
                     ins,
                     &ins.operands[0],
@@ -1022,16 +1085,44 @@ fn run_until_stop(
             167 => {
                 let index = src(lane, 1, true)?[0] as usize;
                 let offset = src(lane, 2, true)?[0];
-                // t0 has a one-word structure, hence only component x is valid.
+                let source = if ins.operands[3].kind == 30 {
+                    if index != lane.tid {
+                        return Err(error(ins, "UAV reads must be lane-local"));
+                    }
+                    &*uav
+                } else {
+                    structured
+                };
+                // The bound structured record is exactly one dword.
                 if offset != 0
-                    || index >= input.len()
+                    || index >= source.len()
                     || (0..4).any(|i| {
                         mask(&ins.operands[0]) & (1 << i) != 0 && channels(&ins.operands[3])[i] != 0
                     })
                 {
-                    return Err(error(ins, "structured SRV access outside one-word record"));
+                    return Err(error(
+                        ins,
+                        if ins.operands[3].kind == 30 {
+                            "structured UAV access outside one-word record"
+                        } else {
+                            "structured SRV access outside one-word record"
+                        },
+                    ));
                 }
-                lane.write(ins, &ins.operands[0], [input[index]; 4])?;
+                lane.write(ins, &ins.operands[0], [source[index]; 4])?;
+            }
+            168 => {
+                let index = src(lane, 1, true)?[0] as usize;
+                let offset = src(lane, 2, true)?[0];
+                let value = src(lane, 3, true)?[0];
+                if offset != 0 || index >= uav.len() {
+                    return Err(error(ins, "structured UAV access outside one-word record"));
+                }
+                if index != lane.tid {
+                    return Err(error(ins, "UAV writes must be lane-local"));
+                }
+                uav[index] = value;
+                lane.written = true;
             }
             169..=177 => {
                 let address = src(lane, 1, true)?[0];
@@ -1120,19 +1211,106 @@ pub fn execute_compute(shader: &Shader, input: &[u32]) -> Result<Vec<u32>, DxbcE
     }
     let layout = validate(shader)?;
     validate_dispatch(&layout, input.len())?;
-    let mut output = vec![0; input.len()];
+    execute_compute_dispatch(
+        shader,
+        &layout,
+        input,
+        input,
+        vec![0; input.len()],
+        input.len(),
+    )
+}
+
+/// Validate a bound compute dispatch and return its exact invocation count.
+/// The maximum applies independently to the three aperture lengths.
+pub(crate) fn validate_bound_dispatch(
+    layout: &Layout,
+    constant_words: usize,
+    structured_words: usize,
+    uav_words: usize,
+    groups: [u32; 3],
+) -> Result<usize, DxbcError> {
+    let lanes = (groups[0] as usize)
+        .checked_mul(layout.group)
+        .filter(|&lanes| (1..=MAX_WORDS).contains(&lanes))
+        .ok_or_else(|| DxbcError::new(0, "bound dispatch exceeds lane limit or is empty"))?;
+    if groups[1..] != [1, 1]
+        || constant_words > MAX_WORDS
+        || structured_words > MAX_WORDS
+        || uav_words > MAX_WORDS
+        || layout.cbv * 4 > constant_words
+        || (layout.structured && structured_words == 0)
+        || !(layout.raw_uav || layout.structured_uav)
+        || lanes > uav_words
+    {
+        return Err(DxbcError::new(
+            0,
+            "invalid bound 1D dispatch or aperture extent",
+        ));
+    }
+    Ok(lanes)
+}
+
+/// Execute a full 1D dispatch with independent immutable b0/t0 and writable
+/// u0 snapshots. Each invocation must write its own dword; unaddressed
+/// trailing UAV words retain their initial contents. Structured UAVs admit
+/// stride four only, and both their loads and stores must be lane-local.
+pub fn execute_compute_bound(
+    shader: &Shader,
+    constants: &[u32],
+    structured: &[u32],
+    initial_uav: &[u32],
+    groups: [u32; 3],
+) -> Result<Vec<u32>, DxbcError> {
+    if shader.stage != ShaderStage::Compute {
+        return Err(DxbcError::new(0, "expected compute shader"));
+    }
+    let layout = validate_with_profile(shader, true)?;
+    let lanes = validate_bound_dispatch(
+        &layout,
+        constants.len(),
+        structured.len(),
+        initial_uav.len(),
+        groups,
+    )?;
+    execute_compute_dispatch(
+        shader,
+        &layout,
+        constants,
+        structured,
+        initial_uav.to_vec(),
+        lanes,
+    )
+}
+
+fn execute_compute_dispatch(
+    shader: &Shader,
+    layout: &Layout,
+    constants: &[u32],
+    structured: &[u32],
+    mut output: Vec<u32>,
+    lane_count: usize,
+) -> Result<Vec<u32>, DxbcError> {
     let mut steps = 0;
-    for base in (0..input.len()).step_by(layout.group) {
+    for base in (0..lane_count).step_by(layout.group) {
         let mut tgsm = Shared::new(layout.tgsm);
         let mut lanes: Vec<_> = (base..base + layout.group)
-            .map(|id| Invocation::new(&layout, id, [[0; 4]; 2]))
+            .map(|id| Invocation::new(layout, id, [[0; 4]; 2]))
             .collect();
         loop {
             let mut stopped = None;
             for lane in &mut lanes {
                 let previous = lane.steps;
-                let stop =
-                    run_until_stop(lane, shader, &layout, input, &mut output, &mut tgsm, None)?;
+                let stop = run_until_stop_bound(
+                    lane,
+                    shader,
+                    layout,
+                    constants,
+                    structured,
+                    &mut output,
+                    &mut tgsm,
+                    None,
+                )?;
                 steps += lane.steps - previous;
                 if steps > MAX_TOTAL_STEPS {
                     return Err(DxbcError::new(0, "dispatch instruction budget exhausted"));
@@ -1197,6 +1375,12 @@ pub fn render_triangle(
     }
     let vs = validate(vertex)?;
     let ps = validate(pixel)?;
+    if vs.cbv > 3 {
+        return Err(DxbcError::new(
+            0,
+            "legacy vertex constant aperture holds three vectors",
+        ));
+    }
     if texture.is_some_and(|value| !value.validate()) || (ps.texture && texture.is_none()) {
         return Err(DxbcError::new(
             0,
@@ -1316,3 +1500,7 @@ pub fn render_triangle(
     }
     Ok(pixels)
 }
+
+#[path = "raster.rs"]
+mod raster;
+pub use raster::*;

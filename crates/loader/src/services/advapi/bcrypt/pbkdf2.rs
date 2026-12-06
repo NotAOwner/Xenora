@@ -103,7 +103,10 @@ pub(crate) fn bcrypt_derive_key_pbkdf2_typed(
             CngAlgorithm::Sha256 => derive::<Hmac<sha2::Sha256>>,
             CngAlgorithm::Sha384 => derive::<Hmac<sha2::Sha384>>,
             CngAlgorithm::Sha512 => derive::<Hmac<sha2::Sha512>>,
-            CngAlgorithm::Md5 | CngAlgorithm::Rng | CngAlgorithm::Aes => {
+            CngAlgorithm::Md5
+            | CngAlgorithm::Rng
+            | CngAlgorithm::Aes
+            | CngAlgorithm::Asymmetric(_) => {
                 return Err(STATUS_NOT_SUPPORTED);
             }
         };

@@ -46,8 +46,8 @@ pub use graphics_pass::{
 };
 pub use render::{
     BlendDraw, BlendFactor, BlendOperation, BlendPass, BlendState, ColorWriteMask, DepthCompare,
-    DepthDraw, DepthFill, DepthOutput, DepthPass, DepthState, IndexBuffer, IndexedDraw,
-    IndexedPass, MAX_TRANSLATED_CONSTANT_BUFFER_BYTES, MAX_TRANSLATED_SCENE_HEIGHT,
+    DepthDraw, DepthFill, DepthOutput, DepthPass, DepthState, DxbcCullMode, IndexBuffer,
+    IndexedDraw, IndexedPass, MAX_TRANSLATED_CONSTANT_BUFFER_BYTES, MAX_TRANSLATED_SCENE_HEIGHT,
     MAX_TRANSLATED_SCENE_WIDTH, TranslatedColorAttachment, TranslatedConstantBuffer,
     TranslatedDepth, TranslatedDepthAttachment, TranslatedIndexedOutput, TranslatedIndexedPass,
     TranslatedIndexedPassOutput, TranslatedIndexedScene, TranslatedLoad, TranslatedSampledTexture,
@@ -1477,6 +1477,96 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
                 }
                 words
             }))
+        })
+    }
+
+    /// Run a trusted preflighted DXBC compute translation with independent
+    /// constant, structured input and writable output apertures. Buffer slots
+    /// 0, 1 and 2 carry those ranges respectively. The output starts from its
+    /// supplied contents; exactly the requested full one-dimensional groups
+    /// execute. CPU callers must verify bounds and compare all output words.
+    ///
+    /// # Errors
+    /// Refuses invalid sizes, unsupported device limits, shader compilation,
+    /// allocation, dispatch or completion failures.
+    pub fn run_dxbc_compute(
+        &self,
+        source: &str,
+        constants: &[u32],
+        input: &[u32],
+        output: &[u32],
+        group_width: usize,
+        groups: usize,
+    ) -> Result<Vec<u32>, MetalError> {
+        const ENTRY: &str = "dxbc_compute";
+        const MAX_WORDS: usize = 65536;
+        if !(1..=256).contains(&group_width)
+            || groups == 0
+            || group_width
+                .checked_mul(groups)
+                .is_none_or(|lanes| lanes > output.len())
+            || [constants, input, output]
+                .iter()
+                .any(|words| words.len() > MAX_WORDS)
+        {
+            return Err(MetalError::new(
+                "DXBC compute",
+                "dispatch or buffer extent outside profile",
+            ));
+        }
+        validate_source(source, &[ENTRY])?;
+        autoreleasepool(|_| {
+            let layout = BindingLayout::empty()
+                .with_buffer(0)?
+                .with_buffer(1)?
+                .with_buffer(2)?;
+            let (pipeline, _, _) = self.prepare_compute_pipeline(source, ENTRY, layout)?;
+            if group_width > self.pipeline_group_width_limit(&pipeline) {
+                return Err(MetalError::new(
+                    "DXBC compute",
+                    "device or pipeline group width unavailable",
+                ));
+            }
+            let mut buffers = Vec::with_capacity(3);
+            for words in [constants, input, output] {
+                let words = if words.is_empty() { &[0][..] } else { words };
+                if size_of_val(words) > self.device.maxBufferLength() {
+                    return Err(MetalError::new(
+                        "DXBC compute",
+                        "buffer exceeds maxBufferLength",
+                    ));
+                }
+                buffers.push(self.new_buffer(words)?);
+            }
+            let command = self.queue.commandBuffer().ok_or_else(|| {
+                MetalError::new("DXBC compute", "command buffer allocation failed")
+            })?;
+            let encoder = command
+                .computeCommandEncoder()
+                .ok_or_else(|| MetalError::new("DXBC compute", "encoder allocation failed"))?;
+            encoder.setComputePipelineState(&pipeline);
+            // SAFETY: Each retained buffer matches the generated binding
+            // contract and sizes checked by the CPU preflight. An unused
+            // aperture still has a live dummy word. Work is synchronous.
+            unsafe {
+                for (slot, buffer) in buffers.iter().enumerate() {
+                    encoder.setBuffer_offset_atIndex(Some(buffer), 0, slot);
+                }
+            }
+            encoder.dispatchThreadgroups_threadsPerThreadgroup(size(groups), size(group_width));
+            encoder.endEncoding();
+            complete_command(&command)?;
+            let mut result = vec![0u32; output.len()];
+            // SAFETY: The command completed. The third allocation contains
+            // exactly the caller's output word range.
+            unsafe {
+                copy_nonoverlapping(
+                    buffers[2].contents().cast::<u32>().as_ptr(),
+                    result.as_mut_ptr(),
+                    result.len(),
+                );
+            }
+            Ok(result)
         })
     }
 

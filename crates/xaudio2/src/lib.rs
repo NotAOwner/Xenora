@@ -34,11 +34,13 @@ mod operations;
 mod routing;
 pub mod runtime;
 pub mod voice;
+pub mod x3daudio;
+pub mod xma;
 
 pub use buffer::{BufferDesc, Event, VoiceState};
 pub use effects::{
-    EffectDescriptor, EffectId, EffectKind, EffectReadout, MAX_EFFECT_INSTANCES,
-    MAX_EFFECTS_PER_VOICE, MeterLevels, ReverbParameters,
+    EchoParameters, EffectDescriptor, EffectId, EffectKind, EffectReadout, EqParameters,
+    LimiterParameters, MAX_EFFECT_INSTANCES, MAX_EFFECTS_PER_VOICE, MeterLevels, ReverbParameters,
 };
 pub use engine::EngineId;
 pub use filter::{FilterParameters, FilterType};
