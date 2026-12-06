@@ -1939,64 +1939,67 @@ pub(crate) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
         })
         .collect();
     state.d3d12.lock().expect("D3D12 state").vtables = tables;
+}
 
-    let device_state = Arc::clone(state);
-    registry.register_with_status(
-        "d3d12.dll",
-        "D3D12CreateDevice",
-        ServiceStatus::Partial,
-        move |args: &Win64Args, _cpu: &mut CpuState, memory: &mut GuestMemory| {
-            let result = (|| -> Result<u64, u64> {
-                let feature_level = arg(args, memory, 1)? as u32;
-                let riid = arg(args, memory, 2)?;
-                let out = arg(args, memory, 3)?;
-                put64(memory, out, 0)?;
-                if !matches!(feature_level, 0xb000..=0xc100) {
-                    return Err(E_INVALIDARG);
-                }
-                let id = read_guid(memory, riid)?;
-                if id != IID_DEVICE && id != [0, 0, 0, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46]
-                {
-                    return Err(DXGI_ERROR_NOT_FOUND);
-                }
-                let mut d = device_state.d3d12.lock().expect("D3D12 state");
-                let device = d.create(
-                    memory,
-                    Iface::Device,
-                    Kind::Device(Device {
-                        debug: false,
-                        next_gpuva: 0x1_0000_0000,
-                    }),
-                )?;
-                put64(memory, out, device)?;
-                Ok(S_OK)
-            })();
-            result.map(Ok).unwrap_or_else(Ok)
-        },
-    );
+use crate::runtime::ServiceContext;
 
-    let debug_state = Arc::clone(state);
-    registry.register_with_status(
-        "d3d12.dll",
-        "D3D12GetDebugInterface",
-        ServiceStatus::Partial,
-        move |args: &Win64Args, _cpu: &mut CpuState, memory: &mut GuestMemory| {
-            let result = (|| -> Result<u64, u64> {
-                let riid = arg(args, memory, 0)?;
-                let out = arg(args, memory, 1)?;
-                put64(memory, out, 0)?;
-                let id = read_guid(memory, riid)?;
-                if id != IID_DEBUG {
-                    return Err(E_NOINTERFACE);
-                }
-                let mut d = debug_state.d3d12.lock().expect("D3D12 state");
-                let debug = d.create(memory, Iface::Debug, Kind::Debug)?;
-                put64(memory, out, debug)?;
-                Ok(S_OK)
-            })();
-            result.map(Ok).unwrap_or_else(Ok)
-        },
-    );
+/// Typed `services.txt` handler for `d3d12.dll!D3D12CreateDevice`.
+pub(crate) fn d3d12_create_device(
+    context: &mut ServiceContext<'_>,
+    _adapter: u64,
+    minimum_feature_level: u32,
+    riid: u64,
+    device: u64,
+) -> Result<i32, ExitReason> {
+    let result = (|| -> Result<u64, u64> {
+        if device == 0 {
+            return Err(E_POINTER);
+        }
+        put64(context.memory, device, 0)?;
+        if !matches!(minimum_feature_level, 0xb000..=0xc100) {
+            return Err(E_INVALIDARG);
+        }
+        let id = read_guid(context.memory, riid)?;
+        const IID_IUNKNOWN: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46];
+        if id != IID_DEVICE && id != IID_IUNKNOWN {
+            return Err(DXGI_ERROR_NOT_FOUND);
+        }
+        let mut d = context.state.d3d12.lock().expect("D3D12 state");
+        let created = d.create(
+            context.memory,
+            Iface::Device,
+            Kind::Device(Device {
+                debug: false,
+                next_gpuva: 0x1_0000_0000,
+            }),
+        )?;
+        put64(context.memory, device, created)?;
+        Ok(S_OK)
+    })();
+    Ok(result.unwrap_or_else(|error| error) as i32)
+}
+
+/// Typed `services.txt` handler for `d3d12.dll!D3D12GetDebugInterface`.
+pub(crate) fn d3d12_get_debug_interface(
+    context: &mut ServiceContext<'_>,
+    riid: u64,
+    debug: u64,
+) -> Result<i32, ExitReason> {
+    let result = (|| -> Result<u64, u64> {
+        if debug == 0 {
+            return Err(E_POINTER);
+        }
+        put64(context.memory, debug, 0)?;
+        let id = read_guid(context.memory, riid)?;
+        if id != IID_DEBUG {
+            return Err(E_NOINTERFACE);
+        }
+        let mut d = context.state.d3d12.lock().expect("D3D12 state");
+        let created = d.create(context.memory, Iface::Debug, Kind::Debug)?;
+        put64(context.memory, debug, created)?;
+        Ok(S_OK)
+    })();
+    Ok(result.unwrap_or_else(|error| error) as i32)
 }
 
 #[cfg(test)]

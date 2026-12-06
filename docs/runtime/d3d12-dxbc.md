@@ -72,8 +72,4 @@ PE32+ witness remains open work below.
 - Textures are admitted as allocations but copy-footprint subresource
   layouts are only partially honoured; sampler heaps and static samplers
   are accepted but not yet bound.
-- `ID3D12Device` entries are registered directly (like the established
-  dbghelp/d3d11 internal pattern) and not yet through typed `services.txt`
-  rows.
-
 These gaps are tracked in issue #2963 and define the follow-up slices.

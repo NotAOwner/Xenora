@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1423 |
+| Services with a declared ABI | 1425 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1408 |
-| Unique handler implementations | 1331 |
+| Generated adapters | 1410 |
+| Unique handler implementations | 1333 |
 | Implemented | 377 |
-| Partial | 1038 |
+| Partial | 1040 |
 | Stub | 8 |
-| Conformance-tested through guest dispatch | 1423 |
+| Conformance-tested through guest dispatch | 1425 |
 | API-set aliases (not services) | 1125 |
 | Independently accepted | 0 |
 
@@ -1442,3 +1442,5 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!GetCurrentDirectoryW` | `(capacity: u32, buffer: ptr) -> u32` | partial | zero on invalid output; required size including NUL when undersized; synthetic VFS only |
 | `kernel32.dll!SetCurrentDirectoryA` | `(path: ptr) -> bool32` | partial | false for inaccessible or invalid directory within the synthetic VFS |
 | `kernel32.dll!SetCurrentDirectoryW` | `(path: ptr) -> bool32` | partial | false for inaccessible or invalid directory within the synthetic VFS |
+| `d3d12.dll!D3D12CreateDevice` | `(adapter: ptr, minimum_feature_level: u32, riid: ptr, device: ptr) -> i32` | partial | HRESULT for unsupported feature levels, unknown interface identifiers or invalid output; creates the synthetic device whose command, resource and synchronization objects run through the COM vtables |
+| `d3d12.dll!D3D12GetDebugInterface` | `(riid: ptr, debug: ptr) -> i32` | partial | HRESULT for unknown interface identifiers or invalid output; admits the bounded debug interface whose EnableDebugLayer is tracked on devices |

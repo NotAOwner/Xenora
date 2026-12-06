@@ -3684,6 +3684,7 @@ pub(crate) mod handlers {
     };
     pub(crate) use super::d2d1::d2d1_create_factory_typed;
     pub(crate) use super::d3d11::{d3d11_create_device, d3d11_create_device_and_swapchain};
+    pub(crate) use super::d3d12::{d3d12_create_device, d3d12_get_debug_interface};
     pub(crate) use super::dwrite::dwrite_create_factory_typed;
 
     pub(crate) use super::wincodec::{wic_convert_bitmap_source, wic_create_imaging_factory};
