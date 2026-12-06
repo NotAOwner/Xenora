@@ -12,12 +12,12 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 3641 |
+| Canonical services | 3656 |
 | Typed registry services | 1562 |
-| Manual code registrations | 2079 |
+| Manual code registrations | 2094 |
 | Canonical libraries | 94 |
 | Implemented | 546 |
-| Partial | 3012 |
+| Partial | 3027 |
 | Stub | 83 |
 | Data-import services | 24 |
 | Aliases of every kind | 1362 |
@@ -47,7 +47,7 @@ independent acceptance or compatibility claims.
 | <code>d3d12.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>d3d12_xs.dll</code> | <code>other</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>d3dcompiler_47.dll</code> | <code>other</code> | 7 | 7 | 0 | 0 | 0 | 5 | 2 | 0 |
-| <code>dbghelp.dll</code> | <code>other</code> | 18 | 0 | 18 | 0 | 0 | 18 | 0 | 0 |
+| <code>dbghelp.dll</code> | <code>other</code> | 33 | 0 | 33 | 0 | 0 | 33 | 0 | 0 |
 | <code>dstorage.dll</code> | <code>other</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>dwrite.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>dxgi.dll</code> | <code>other</code> | 3 | 0 | 3 | 0 | 0 | 3 | 0 | 0 |

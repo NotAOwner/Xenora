@@ -16,6 +16,7 @@ gpu-tests = []
 [dependencies]
 xenora-render2d = { path = "../render2d" }
 xenora-media = { path = "../media" }
+xenora-pdb = { path = "../pdb" }
 libc = "0.2"
 sha2 = "0.10"
 xenora-texture = { path = "../texture" }
