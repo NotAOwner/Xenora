@@ -16,6 +16,10 @@ const MAX_SIGNATURE_ELEMENTS: usize = 16;
 // Larger reflection inventories can still be inspected through the bounded
 // raw bitcode reader. This cap applies to reconstructed resource metadata.
 const MAX_RESOURCES: usize = 64;
+// Shader flags from the public DXIL entry-point properties table. The
+// double extensions bit is needed by Fma in addition to the doubles bit.
+pub(crate) const SUPPORTED_SHADER_FLAGS: u64 =
+    (1 << 0) | (1 << 1) | (1 << 2) | (1 << 4) | (1 << 6) | (1 << 8) | (1 << 19);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
@@ -1317,7 +1321,7 @@ pub fn decode_ir(blocks: &[Block]) -> Result<Module, Error> {
                     if shader_flags.replace(flags).is_some() {
                         return Err(invalid("duplicate shader flags"));
                     }
-                    if flags & !((1 << 0) | (1 << 1) | (1 << 4) | (1 << 8) | (1 << 19)) != 0 {
+                    if flags & !SUPPORTED_SHADER_FLAGS != 0 {
                         return Err(unsupported("shader flags"));
                     }
                 }

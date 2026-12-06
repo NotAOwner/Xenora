@@ -100,3 +100,11 @@ fn sm60_legacy_structured_load_store_matches_analytic_words() {
     dispatch(&compute, &mut bindings, GROUPS, WAVE_SIZE).unwrap();
     assert_eq!(bindings.uav[0], expected_legacy_structured_words());
 }
+
+#[test]
+fn sm60_double_fma_matches_independent_known_answers() {
+    let compute = module(FMA);
+    let mut bindings = fma_bindings();
+    dispatch(&compute, &mut bindings, [1, 1, 1], WAVE_SIZE).unwrap();
+    assert_eq!(bindings.uav[0], expected_fma_words());
+}

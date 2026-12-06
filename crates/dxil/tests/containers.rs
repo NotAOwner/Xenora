@@ -21,6 +21,7 @@ fn original_dxbc_programs_decode_with_stage_metadata() {
         (IMAGE_STORE, 5, Stage::Compute, 0),
         (WAVE_OPS, 5, Stage::Compute, 3),
         (SCALAR_CAST, 5, Stage::Compute, 1),
+        (FMA, 5, Stage::Compute, 0),
     ] {
         let (header, blocks) = inspect_part(fixture, *b"DXIL").unwrap();
         assert_eq!(header.shader_kind, kind);
@@ -38,6 +39,8 @@ fn original_dxbc_programs_decode_with_stage_metadata() {
     assert_eq!(compute.resources.len(), 3);
     assert_eq!(compute.shader_flags, (1 << 4) | (1 << 19));
     assert_eq!(module(WAVE_OPS).threads, [64, 1, 1]);
+    assert_eq!(module(FMA).threads, [32, 1, 1]);
+    assert_eq!(module(FMA).shader_flags, (1 << 2) | (1 << 4) | (1 << 6));
 }
 
 #[test]
@@ -76,6 +79,7 @@ fn all_container_prefixes_and_bitcode_truncations_are_bounded() {
         IMAGE_STORE,
         WAVE_OPS,
         SCALAR_CAST,
+        FMA,
     ] {
         for size in 0..fixture.len() {
             assert!(parse_dxbc(&fixture[..size]).is_err());
@@ -99,6 +103,7 @@ fn every_single_bit_mutation_in_original_bitcodes_is_bounded() {
         IMAGE_STORE,
         WAVE_OPS,
         SCALAR_CAST,
+        FMA,
     ] {
         let (_, bitcode) = program_bitcode(&fixture[44..]).unwrap();
         let mut mutated = bitcode.to_vec();
@@ -263,6 +268,7 @@ fn seeded_multi_bit_corruption_and_truncation_are_bounded() {
         IMAGE_STORE,
         WAVE_OPS,
         SCALAR_CAST,
+        FMA,
     ];
     for trial in 0..1024 {
         let fixture = fixtures[next() % fixtures.len()];
@@ -284,4 +290,22 @@ fn seeded_multi_bit_corruption_and_truncation_are_bounded() {
                 .and_then(|module| xenora_dxil::validate::validate(&module));
         }
     }
+}
+
+#[test]
+fn fma_requires_double_and_extended_double_shader_flags() {
+    use xenora_dxil::validate::validate;
+
+    let mut parsed = module(FMA);
+    parsed.shader_flags &= !(1 << 6);
+    assert_eq!(
+        validate(&parsed),
+        Err(Error::InvalidDxil("missing Fma shader flags"))
+    );
+    parsed.shader_flags |= 1 << 6;
+    parsed.shader_flags &= !(1 << 2);
+    assert_eq!(
+        validate(&parsed),
+        Err(Error::InvalidDxil("missing double precision shader flag"))
+    );
 }

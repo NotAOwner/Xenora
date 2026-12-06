@@ -45,6 +45,7 @@ pub(crate) fn validate_name(opcode: u32, name: &str) -> Result<(), Error> {
         35..=36 => &["dx.op.binary.f32"],
         37..=40 => &["dx.op.binary.i32"],
         46 => &["dx.op.tertiary.f32"],
+        47 => &["dx.op.tertiary.f64"],
         48..=49 => &["dx.op.tertiary.i32"],
         139 => &["dx.op.rawBufferLoad.i32"],
         140 => &["dx.op.rawBufferStore.i32"],
@@ -65,6 +66,8 @@ pub(crate) fn validate_name(opcode: u32, name: &str) -> Result<(), Error> {
         94 => &["dx.op.groupId.i32"],
         95 => &["dx.op.threadIdInGroup.i32"],
         96 => &["dx.op.flattenedThreadIdInGroup.i32"],
+        101 => &["dx.op.makeDouble.f64"],
+        102 => &["dx.op.splitDouble.f64"],
         110 => &["dx.op.waveIsFirstLane"],
         111 => &["dx.op.waveGetLaneIndex"],
         112 => &["dx.op.waveGetLaneCount"],
@@ -80,7 +83,7 @@ pub(crate) fn validate_name(opcode: u32, name: &str) -> Result<(), Error> {
 }
 
 fn scalar(ty: &Type) -> bool {
-    matches!(ty, Type::Int(1 | 8 | 32) | Type::Float)
+    matches!(ty, Type::Int(1 | 8 | 32) | Type::Float | Type::Double)
 }
 
 fn integer(ty: &Type) -> bool {
@@ -154,6 +157,12 @@ fn ordinary(module: &Module, id: usize) -> Result<(), Error> {
         ),
         "undefined or unsupported operand",
     )?;
+    if *module.value_type(id)? == Type::Double {
+        require(
+            module.shader_flags & (1 << 2) != 0,
+            "missing double precision shader flag",
+        )?;
+    }
     if matches!(module.values[id].kind, ValueKind::Constant(Constant::Null)) {
         supported(scalar(module.value_type(id)?), "non-scalar null operand")?;
     }
@@ -306,7 +315,7 @@ impl Analysis<'_> {
                     no_result(inst)
                 }
             }
-            6..=33 | 35..=40 | 46 | 48..=49 => {
+            6..=33 | 35..=40 | 46..=49 => {
                 let arity = if opcode <= 33 {
                     1
                 } else if opcode <= 40 {
@@ -316,6 +325,10 @@ impl Analysis<'_> {
                 };
                 let arg_type = if matches!(opcode, 30..=33 | 37..=40 | 48..=49) {
                     &i32t
+                } else if opcode == 47 {
+                    let flags = (1 << 2) | (1 << 6);
+                    require(m.shader_flags & flags == flags, "missing Fma shader flags")?;
+                    &Type::Double
                 } else {
                     &float
                 };
@@ -330,6 +343,24 @@ impl Analysis<'_> {
                     arg_type
                 };
                 result_type(m, inst, expected_result)
+            }
+            101 => {
+                require(
+                    m.shader_flags & (1 << 2) != 0,
+                    "missing double precision shader flag",
+                )?;
+                require(args.len() == 2, "MakeDouble arity")?;
+                for &arg in args {
+                    ordinary(m, arg)?;
+                    typed(m, arg, &i32t)?;
+                }
+                result_type(m, inst, &Type::Double)
+            }
+            102 => {
+                require(args.len() == 1, "SplitDouble arity")?;
+                ordinary(m, args[0])?;
+                typed(m, args[0], &Type::Double)?;
+                function_result_fields(m, inst, 2, Some(i32t))
             }
             54..=56 => {
                 require(
@@ -704,9 +735,10 @@ impl Analysis<'_> {
                             opcode: 59 | 60 | 62 | 66 | 68,
                             ..
                         } => indices[0] < 4,
+                        Op::Call { opcode: 102, .. } => indices[0] < 2,
                         _ => false,
                     },
-                    "extractvalue component is not defined by a supported resource load",
+                    "extractvalue component is not defined by a supported intrinsic",
                 )?;
                 let t = result(m, inst)?;
                 require(&m.types[field] == t, "extractvalue result type")?;
@@ -883,7 +915,7 @@ fn validate_layout(module: &Module) -> Result<(), Error> {
         "DXIL version mismatch",
     )?;
     supported(
-        module.shader_flags & !((1 << 0) | (1 << 1) | (1 << 4) | (1 << 8) | (1 << 19)) == 0,
+        module.shader_flags & !crate::dxil::SUPPORTED_SHADER_FLAGS == 0,
         "shader flags",
     )?;
     if module.stage == Stage::Compute {

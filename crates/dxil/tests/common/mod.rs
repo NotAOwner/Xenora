@@ -16,6 +16,7 @@ pub const STRUCTURED_LEGACY: &[u8] =
 pub const SAMPLED_PIXEL: &[u8] = include_bytes!("../../../../fixtures/dxil/sampled-pixel.dxil");
 pub const IMAGE_STORE: &[u8] = include_bytes!("../../../../fixtures/dxil/image-store.dxil");
 pub const WAVE_OPS: &[u8] = include_bytes!("../../../../fixtures/dxil/wave-ops.dxil");
+pub const FMA: &[u8] = include_bytes!("../../../../fixtures/dxil/fma.dxil");
 pub const SCALAR_CAST: &[u8] = include_bytes!("../../../../fixtures/dxil/scalar-cast.dxil");
 
 pub const GROUPS: [u32; 3] = [2, 1, 1];
@@ -196,5 +197,313 @@ pub fn expected_legacy_structured_words() -> Vec<u32> {
     // the final two words retain their original sentinel.
     (0..WORDS)
         .flat_map(|id| [4 * id + 149, 99, STRUCTURED_SENTINEL, STRUCTURED_SENTINEL])
+        .collect()
+}
+
+// Each row is [a, b, c, expected] as IEEE binary64 bit patterns. Finite
+// expectations were derived independently by converting input values to
+// exact rational numbers, multiplying and adding those fractions, then
+// rounding the final fraction once to binary64 (nearest, ties to even).
+// Signed zero and infinity invalid operations follow the IEEE rules.
+// Xenora canonicalizes NaNs to the positive quiet NaN 0x7ff8000000000000.
+const FMA_CASES: [[u64; 4]; 32] = [
+    // 2*3+4.
+    [
+        0x4000_0000_0000_0000,
+        0x4008_0000_0000_0000,
+        0x4010_0000_0000_0000,
+        0x4024_0000_0000_0000,
+    ],
+    // (1+2^-52)*(1-2^-52)-1 = -2^-104.
+    [
+        0x3ff0_0000_0000_0001,
+        0x3fef_ffff_ffff_fffe,
+        0xbff0_0000_0000_0000,
+        0xb970_0000_0000_0000,
+    ],
+    // Negated cancellation gives +2^-104.
+    [
+        0xbff0_0000_0000_0001,
+        0x3fef_ffff_ffff_fffe,
+        0x3ff0_0000_0000_0000,
+        0x3970_0000_0000_0000,
+    ],
+    // Product overflow avoided by cancellation.
+    [
+        0x7fef_ffff_ffff_ffff,
+        0x4000_0000_0000_0000,
+        0xffef_ffff_ffff_ffff,
+        0x7fef_ffff_ffff_ffff,
+    ],
+    // Negative product overflow avoided by cancellation.
+    [
+        0xffef_ffff_ffff_ffff,
+        0x4000_0000_0000_0000,
+        0x7fef_ffff_ffff_ffff,
+        0xffef_ffff_ffff_ffff,
+    ],
+    // Overflow to +infinity.
+    [
+        0x7fef_ffff_ffff_ffff,
+        0x4000_0000_0000_0000,
+        0x0000_0000_0000_0000,
+        0x7ff0_0000_0000_0000,
+    ],
+    // Overflow to -infinity.
+    [
+        0xffef_ffff_ffff_ffff,
+        0x4000_0000_0000_0000,
+        0x0000_0000_0000_0000,
+        0xfff0_0000_0000_0000,
+    ],
+    // Halfway at 1, even low bit.
+    [
+        0x3ff0_0000_0000_0000,
+        0x3ff0_0000_0000_0000,
+        0x3ca0_0000_0000_0000,
+        0x3ff0_0000_0000_0000,
+    ],
+    // Halfway above a value with odd low bit.
+    [
+        0x3ff0_0000_0000_0001,
+        0x3ff0_0000_0000_0000,
+        0x3ca0_0000_0000_0000,
+        0x3ff0_0000_0000_0002,
+    ],
+    // Sticky bit above halfway.
+    [
+        0x3ca0_0000_0000_0001,
+        0x3ff0_0000_0000_0000,
+        0x3ff0_0000_0000_0000,
+        0x3ff0_0000_0000_0001,
+    ],
+    // Sticky bit below halfway.
+    [
+        0x3c9f_ffff_ffff_ffff,
+        0x3ff0_0000_0000_0000,
+        0x3ff0_0000_0000_0000,
+        0x3ff0_0000_0000_0000,
+    ],
+    // Subnormal input preserved.
+    [
+        0x0000_0000_0000_0001,
+        0x3ff0_0000_0000_0000,
+        0x0000_0000_0000_0001,
+        0x0000_0000_0000_0002,
+    ],
+    // Smallest positive subnormal tie rounds to +0.
+    [
+        0x0000_0000_0000_0001,
+        0x3fe0_0000_0000_0000,
+        0x0000_0000_0000_0000,
+        0x0000_0000_0000_0000,
+    ],
+    // Smallest negative subnormal tie rounds to -0.
+    [
+        0x8000_0000_0000_0001,
+        0x3fe0_0000_0000_0000,
+        0x0000_0000_0000_0000,
+        0x8000_0000_0000_0000,
+    ],
+    // Subnormal tie with odd lower result rounds up.
+    [
+        0x0000_0000_0000_0003,
+        0x3fe0_0000_0000_0000,
+        0x0000_0000_0000_0000,
+        0x0000_0000_0000_0002,
+    ],
+    // Normal to subnormal.
+    [
+        0x0010_0000_0000_0000,
+        0x3ff0_0000_0000_0000,
+        0x8000_0000_0000_0001,
+        0x000f_ffff_ffff_ffff,
+    ],
+    // Subnormal to normal.
+    [
+        0x000f_ffff_ffff_ffff,
+        0x3ff0_0000_0000_0000,
+        0x0000_0000_0000_0001,
+        0x0010_0000_0000_0000,
+    ],
+    // Negative zero product plus negative zero.
+    [
+        0x8000_0000_0000_0000,
+        0x3ff0_0000_0000_0000,
+        0x8000_0000_0000_0000,
+        0x8000_0000_0000_0000,
+    ],
+    // Negative zero product plus positive zero.
+    [
+        0x8000_0000_0000_0000,
+        0x3ff0_0000_0000_0000,
+        0x0000_0000_0000_0000,
+        0x0000_0000_0000_0000,
+    ],
+    // Exact cancellation gives +0.
+    [
+        0x3ff0_0000_0000_0000,
+        0x3ff0_0000_0000_0000,
+        0xbff0_0000_0000_0000,
+        0x0000_0000_0000_0000,
+    ],
+    // Negative times negative gives positive zero.
+    [
+        0x8000_0000_0000_0000,
+        0xbff0_0000_0000_0000,
+        0x8000_0000_0000_0000,
+        0x0000_0000_0000_0000,
+    ],
+    // Positive infinity product.
+    [
+        0x7ff0_0000_0000_0000,
+        0x3ff0_0000_0000_0000,
+        0x0000_0000_0000_0000,
+        0x7ff0_0000_0000_0000,
+    ],
+    // Negative infinity product.
+    [
+        0x7ff0_0000_0000_0000,
+        0xbff0_0000_0000_0000,
+        0x0000_0000_0000_0000,
+        0xfff0_0000_0000_0000,
+    ],
+    // Infinite addend dominates finite product.
+    [
+        0x3ff0_0000_0000_0000,
+        0x4000_0000_0000_0000,
+        0xfff0_0000_0000_0000,
+        0xfff0_0000_0000_0000,
+    ],
+    // Opposite infinities yield canonical NaN.
+    [
+        0x7ff0_0000_0000_0000,
+        0x3ff0_0000_0000_0000,
+        0xfff0_0000_0000_0000,
+        0x7ff8_0000_0000_0000,
+    ],
+    // Infinity times zero yields canonical NaN.
+    [
+        0x0000_0000_0000_0000,
+        0x7ff0_0000_0000_0000,
+        0x3ff0_0000_0000_0000,
+        0x7ff8_0000_0000_0000,
+    ],
+    // NaN in a.
+    [
+        0x7ff8_0000_0001_2345,
+        0x3ff0_0000_0000_0000,
+        0x4000_0000_0000_0000,
+        0x7ff8_0000_0000_0000,
+    ],
+    // NaN in b.
+    [
+        0x3ff0_0000_0000_0000,
+        0xfff8_0000_0000_0abc,
+        0x4000_0000_0000_0000,
+        0x7ff8_0000_0000_0000,
+    ],
+    // Signaling NaN in c.
+    [
+        0x3ff0_0000_0000_0000,
+        0x4000_0000_0000_0000,
+        0x7ff0_0000_0000_0001,
+        0x7ff8_0000_0000_0000,
+    ],
+    // Extreme exponent gap, rounded to large addend.
+    [
+        0x0000_0000_0000_0001,
+        0x3ff0_0000_0000_0000,
+        0x7fef_ffff_ffff_ffff,
+        0x7fef_ffff_ffff_ffff,
+    ],
+    // Extreme exponent gap, rounded to large product.
+    [
+        0x7fef_ffff_ffff_ffff,
+        0x3ff0_0000_0000_0000,
+        0x8000_0000_0000_0001,
+        0x7fef_ffff_ffff_ffff,
+    ],
+    // Tiny intermediate retained by fusion.
+    [
+        0x0000_0000_0000_0001,
+        0x3fe0_0000_0000_0000,
+        0x0000_0000_0000_0001,
+        0x0000_0000_0000_0002,
+    ],
+];
+
+fn double_words(bits: u64) -> [u32; 2] {
+    [bits as u32, (bits >> 32) as u32]
+}
+
+fn double_input_bindings(inputs: impl IntoIterator<Item = [u64; 3]>) -> Bindings {
+    let input: Vec<u32> = inputs
+        .into_iter()
+        .flat_map(|[a, b, c]| {
+            let mut words = [0; 8];
+            words[0..2].copy_from_slice(&double_words(a));
+            words[2..4].copy_from_slice(&double_words(b));
+            words[4..6].copy_from_slice(&double_words(c));
+            words
+        })
+        .collect();
+    let output = vec![STRUCTURED_SENTINEL; input.len() / 4];
+    Bindings {
+        srv: vec![input],
+        uav: vec![output],
+        ..Default::default()
+    }
+}
+
+pub fn fma_bindings() -> Bindings {
+    double_input_bindings(FMA_CASES.map(|[a, b, c, _]| [a, b, c]))
+}
+
+pub const FMA_STRESS_GROUPS: u32 = 32;
+
+pub fn fma_stress_bindings() -> Bindings {
+    const SIGN: u64 = 1 << 63;
+    const FRACTION: u64 = (1 << 52) - 1;
+    let mut state = 0x6a09_e667_f3bc_c909u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let inputs = (0..FMA_STRESS_GROUPS * WAVE_SIZE).map(|index| {
+        let (a, b, c) = (next(), next(), next());
+        match index % 4 {
+            // Uniform bit patterns, including both signs and all exponents.
+            0 => [a, b, c],
+            // Subnormal operands, with a product that can underflow.
+            1 => [a & (SIGN | FRACTION), b, c & (SIGN | FRACTION)],
+            // Oppositely signed product and addend with nearby exponents.
+            2 => {
+                let ea = 600 + (a >> 52 & 0x7ff) % 800;
+                let eb = 600 + (b >> 52 & 0x7ff) % 800;
+                let ec = ea + eb - 1023;
+                let va = (a & (SIGN | FRACTION)) | (ea << 52);
+                let vb = (b & (SIGN | FRACTION)) | (eb << 52);
+                let vc = ((a ^ b ^ SIGN) & SIGN) | (c & FRACTION) | (ec << 52);
+                [va, vb, vc]
+            }
+            // Remove the rounded product, exposing the exact fused residual.
+            _ => {
+                let va = (a & (SIGN | FRACTION)) | (1023 << 52);
+                let vb = (b & (SIGN | FRACTION)) | (1023 << 52);
+                let product = f64::from_bits(va) * f64::from_bits(vb);
+                [va, vb, (-product).to_bits()]
+            }
+        }
+    });
+    double_input_bindings(inputs)
+}
+
+pub fn expected_fma_words() -> Vec<u32> {
+    FMA_CASES
+        .iter()
+        .flat_map(|case| double_words(case[3]))
         .collect()
 }

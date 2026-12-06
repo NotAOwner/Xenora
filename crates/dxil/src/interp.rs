@@ -613,6 +613,7 @@ fn call(
     };
     let w = |n| value(n)?.word();
     let f = |n| value(n)?.float();
+    let d = |n| Ok::<_, Error>(f64::from_bits(value(n)?.scalar()?));
     let output = match opcode {
         4 => {
             let id = w(0)? as usize;
@@ -672,6 +673,16 @@ fn call(
         39 => Some(word(w(0)?.max(w(1)?))),
         40 => Some(word(w(0)?.min(w(1)?))),
         46 => Some(float(f(0)? * f(1)? + f(2)?)),
+        47 => {
+            let result = d(0)?.mul_add(d(1)?, d(2)?);
+            // The NaN payload is unspecified. Use one quiet NaN across backends.
+            let bits = if result.is_nan() {
+                0x7ff8_0000_0000_0000
+            } else {
+                result.to_bits()
+            };
+            Some(RuntimeValue::Scalar(bits))
+        }
         48 | 49 => Some(word(w(0)?.wrapping_mul(w(1)?).wrapping_add(w(2)?))),
         54..=56 => {
             let n = (opcode - 52) as usize;
@@ -839,6 +850,16 @@ fn call(
             Some(word(id))
         }
         96 => Some(word(lane.index as u32)),
+        101 => Some(RuntimeValue::Scalar(
+            u64::from(w(0)?) | (u64::from(w(1)?) << 32),
+        )),
+        102 => {
+            let bits = value(0)?.scalar()?;
+            Some(RuntimeValue::Aggregate(vec![
+                word(bits as u32),
+                word((bits >> 32) as u32),
+            ]))
+        }
         _ => return Err(Error::Unsupported("DXIL call interpreter")),
     };
     if result.is_some() != output.is_some() {

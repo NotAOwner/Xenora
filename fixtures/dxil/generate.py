@@ -16,8 +16,10 @@ import struct
 HERE = Path(__file__).resolve().parent
 
 # Public DXIL specification, Shader Flags in Entry Point Metadata:
-# EnableRawAndStructuredBuffers (bit 4) and WaveOps (bit 19).
+# Double-precision (bits 2 and 6), raw/structured (bit 4), and wave (bit 19).
+DOUBLE_PRECISION_FLAG = 1 << 2
 RAW_STRUCTURED_FLAG = 1 << 4
+DOUBLE_EXTENSIONS_FLAG = 1 << 6
 WAVE_OPS_FLAG = 1 << 19
 
 
@@ -741,6 +743,52 @@ def scalar_cast_compute():
     return m.encode(fn.encode())
 
 
+def fma_compute():
+    """SM 6.0 double-precision fused multiply-add with dynamic bit patterns."""
+    m = Module("cs")
+    i, b, c, h = m.i32, m.i1, m.i8, m.handle
+    double = m.ty("double", 4)
+    split = m.struct("dx.types.splitdouble", i, i)
+    entry = declare(m, [
+        ("dx.op.threadId.i32", i, (i, i)),
+        ("dx.op.createHandle", h, (i, c, i, i, b)),
+        ("dx.op.bufferLoad.i32", m.resret, (i, h, i, i)),
+        ("dx.op.bufferStore.i32", m.void, (i, h, i, i, i, i, i, i, c)),
+        ("dx.op.makeDouble.f64", double, (i, i, i)),
+        ("dx.op.tertiary.f64", double, (i, double, double, double)),
+        ("dx.op.splitDouble.f64", split, (i, double)),
+    ])
+    resources = m.node(m.node(m.resource("src", "srv")),
+                       m.node(m.resource("dst", "uav")), 0, 0)
+    m.metadata_nodes(entry, resources=resources, threads=(32, 1, 1),
+                     flags=RAW_STRUCTURED_FLAG | DOUBLE_PRECISION_FLAG | DOUBLE_EXTENSIONS_FLAG)
+    fn = Function(m, 1)
+    z, undef = m.ci(0), m.undef(i)
+    tid = fn.call("dx.op.threadId.i32", 93, z, result="tid")
+    src = fn.call("dx.op.createHandle", 57, m.byte(0), z, z, m.cb(0), result="src")
+    dst = fn.call("dx.op.createHandle", 57, m.byte(1), z, z, m.cb(0), result="dst")
+    offset = fn.binary("offset", tid, m.ci(32), 2)
+    # Each lane owns 32 input bytes (three double bit patterns followed by
+    # two padding words for legacy BufferLoad), and writes eight output bytes.
+    operands = []
+    for index, name in enumerate(("a", "b", "c")):
+        address = fn.binary(f"{name}_offset", offset, m.ci(index * 8))
+        loaded = fn.call("dx.op.bufferLoad.i32", 68, src, address, undef,
+                         result=f"{name}_words")
+        low = fn.extract(f"{name}_low", loaded, 0)
+        high = fn.extract(f"{name}_high", loaded, 1)
+        operands.append(fn.call("dx.op.makeDouble.f64", 101, low, high, result=name))
+    result = fn.call("dx.op.tertiary.f64", 47, *operands, result="result")
+    halves = fn.call("dx.op.splitDouble.f64", 102, result, result="halves")
+    low = fn.extract("result_low", halves, 0)
+    high = fn.extract("result_high", halves, 1)
+    output = fn.binary("output", tid, m.ci(8), 2)
+    fn.call("dx.op.bufferStore.i32", 69, dst, output, undef,
+            low, high, undef, undef, m.byte(3))
+    fn.ret()
+    return m.encode(fn.encode())
+
+
 def retail_digest(data):
     """RFC 1321 rounds with the DXBC retail length-word padding."""
     mask = 0xffffffff
@@ -793,6 +841,7 @@ def main():
         "image-store.dxil": container(5, image_store_compute()),
         "wave-ops.dxil": container(5, wave_ops_compute(), minor=3),
         "scalar-cast.dxil": container(5, scalar_cast_compute(), minor=1),
+        "fma.dxil": container(5, fma_compute()),
     }
     for error in ("abbrev", "phi", "loop", "opcode"):
         outputs[f"bad-{error}.dxil"] = container(5, compute(error))

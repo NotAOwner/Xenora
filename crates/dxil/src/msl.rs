@@ -8,6 +8,7 @@ use crate::{Error, validate};
 
 const MAX_SOURCE: usize = 64 * 1024;
 const MAX_TRANSITIONS: usize = 4096;
+const FMA_HEADER: &str = include_str!("fma.metal");
 const HEADER: &str = r#"#include <metal_stdlib>
 using namespace metal;
 inline uint dx_read(device const uint* b, ulong i, uint n, thread bool& ok) {
@@ -28,6 +29,15 @@ fn emit(out: &mut String, args: std::fmt::Arguments<'_>) {
     out.write_fmt(args).expect("writing String cannot fail");
 }
 
+fn uses_fma(module: &Module) -> bool {
+    module.blocks.iter().any(|block| {
+        block
+            .instructions
+            .iter()
+            .any(|instruction| matches!(instruction.op, Op::Call { opcode: 47, .. }))
+    })
+}
+
 fn handle_type(module: &Module, id: usize) -> bool {
     matches!(module.types.get(id), Some(Type::Struct(fields)) if fields.len() == 1
         && matches!(module.types.get(fields[0]), Some(Type::Pointer { pointee, address_space: 0 })
@@ -45,7 +55,7 @@ fn type_name(module: &Module, id: usize, prefix: &str) -> Result<String, Error> 
         Type::Int(8) => "uchar",
         Type::Int(16) => "ushort",
         Type::Int(32) => "uint",
-        Type::Int(64) => "ulong",
+        Type::Int(64) | Type::Double => "ulong",
         Type::Float => "float",
         Type::Half => "half",
         Type::Pointer {
@@ -185,7 +195,7 @@ impl<'a> Lower<'a> {
                             }
                         }
                         Type::Int(8 | 16 | 32) => format!("{ty}({}u)", *bits as u32),
-                        Type::Int(64) => format!("{bits}ul"),
+                        Type::Int(64) | Type::Double => format!("{bits}ul"),
                         Type::Float => format!("as_type<float>({}u)", *bits as u32),
                         Type::Half => format!("as_type<half>(ushort({}u))", *bits as u16),
                         _ => return Err(unsupported("constant value type")),
@@ -808,6 +818,7 @@ impl<'a> Lower<'a> {
                 a[1]
             ),
             46 => format!("({} * {} + {})", a[0], a[1], a[2]),
+            47 => format!("dx_fma64({}, {}, {})", a[0], a[1], a[2]),
             48 | 49 => format!("({} * {} + {})", a[0], a[1], a[2]),
             54..=56 => {
                 let count = (opcode - 52) as usize;
@@ -862,6 +873,12 @@ impl<'a> Lower<'a> {
                 format!("{intrinsic}[{}]", self.immediate(args[0])?)
             }
             96 => "lid.x".to_owned(),
+            101 => format!("(ulong({}) | (ulong({}) << 32))", a[0], a[1]),
+            102 => {
+                let result = result.ok_or(Error::InvalidDxil("splitDouble result"))?;
+                let ty = self.type_of(result)?;
+                format!("{ty}{{uint({0}), uint({0} >> 32)}}", a[0])
+            }
             110 => "simd_is_first()".to_owned(),
             111 => "lane".to_owned(),
             112 => "simd_width".to_owned(),
@@ -1127,6 +1144,9 @@ pub fn compile(module: &Module) -> Result<String, Error> {
     }
     let lower = Lower::new(module, "Dx")?;
     let mut source = HEADER.to_owned();
+    if uses_fma(module) {
+        source.push_str(FMA_HEADER);
+    }
     lower.structures(&mut source)?;
     source.push_str("kernel void xenora_compute(device const uint* cb [[buffer(0)]],\n");
     for slot in 0..4 {
@@ -1182,6 +1202,9 @@ pub fn compile_raster(vertex: &Module, pixel: &Module) -> Result<String, Error> 
         return Err(unsupported("raster threadgroup memory"));
     }
     let mut source = HEADER.to_owned();
+    if uses_fma(vertex) || uses_fma(pixel) {
+        source.push_str(FMA_HEADER);
+    }
     vs.structures(&mut source)?;
     ps.structures(&mut source)?;
     source.push_str("struct DxVertex { float4 position [[position]]; float4 varying [[center_perspective]]; };\nvertex DxVertex dxil_vertex(uint id [[vertex_id]], device const float4* positions [[buffer(0)]], device const float4* auxiliary [[buffer(1)]]) {\n  device const uint* cb = (device const uint*)auxiliary;\n  float4 position{}, varying{}; uint position_written = 0u, varying_written = 0u;\n");
@@ -1229,6 +1252,9 @@ pub fn compile_image_store(module: &Module) -> Result<String, Error> {
     lower.image_store = true;
     let group = module.threads[0];
     let mut source = HEADER.to_owned();
+    if uses_fma(module) {
+        source.push_str(FMA_HEADER);
+    }
     lower.structures(&mut source)?;
     source.push_str("kernel void dxil_image_store(device const uint* descriptor [[buffer(0)]], device uint* output [[buffer(1)]], device atomic_uint* fault [[buffer(2)]], texture2d<float, access::write> image [[texture(0)]], uint3 tid [[thread_position_in_grid]], uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]], uint3 grid [[threads_per_grid]], uint3 group_size [[threads_per_threadgroup]], uint lane [[thread_index_in_simdgroup]], uint simd_width [[threads_per_simdgroup]]) {\n");
     emit(

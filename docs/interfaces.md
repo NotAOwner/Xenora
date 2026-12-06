@@ -4994,6 +4994,7 @@ program parts, reconstructs admitted LLVM 3.7 IR records and validates a
 bounded Shader Model 6.0–6.3 execution profile. It provides a CPU SSA
 reference with wave32 and groupshared synchronization, and lowers the admitted
 compute, raster and texture-store profiles to the existing native Metal
-interfaces. It is a standalone research component, with no guest Direct3D or
-Xbox-native shader execution claim. See [Public DXIL Shader Model 6](shaders/dxil-sm6.md)
+interfaces. The binary64 Fma lowering performs exact integer software
+arithmetic and rounds once. This standalone research component has no guest
+Direct3D or Xbox-native shader execution claim. See [Public DXIL Shader Model 6](shaders/dxil-sm6.md)
 for supported operations, concrete-input preflight and the evidence boundary.
