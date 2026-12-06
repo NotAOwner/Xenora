@@ -12,12 +12,12 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 3672 |
+| Canonical services | 4023 |
 | Typed registry services | 1578 |
-| Manual code registrations | 2094 |
-| Canonical libraries | 95 |
+| Manual code registrations | 2445 |
+| Canonical libraries | 96 |
 | Implemented | 546 |
-| Partial | 3043 |
+| Partial | 3394 |
 | Stub | 83 |
 | Data-import services | 24 |
 | Aliases of every kind | 1362 |
@@ -94,7 +94,7 @@ independent acceptance or compatibility claims.
 | <code>xenora_audio_fixture.dll</code> | <code>xenora-fixture</code> | 19 | 0 | 19 | 0 | 0 | 19 | 0 | 0 |
 | <code>xenora_bink_fixture.dll</code> | <code>xenora-fixture</code> | 28 | 0 | 28 | 0 | 0 | 28 | 0 | 0 |
 | <code>xenora_bvh_fixture.dll</code> | <code>xenora-fixture</code> | 5 | 0 | 5 | 0 | 0 | 5 | 0 | 0 |
-| <code>xenora_com_objects.dll</code> | <code>xenora-fixture</code> | 23 | 0 | 23 | 0 | 0 | 23 | 0 | 0 |
+| <code>xenora_com_objects.dll</code> | <code>xenora-fixture</code> | 25 | 0 | 25 | 0 | 0 | 25 | 0 | 0 |
 | <code>xenora_d2d1_internal.dll</code> | <code>xenora-fixture</code> | 109 | 0 | 109 | 0 | 0 | 109 | 0 | 0 |
 | <code>xenora_d3d11_internal.dll</code> | <code>xenora-fixture</code> | 288 | 0 | 288 | 0 | 0 | 288 | 0 | 0 |
 | <code>xenora_d3d12_xs_fixture.dll</code> | <code>xenora-fixture</code> | 10 | 0 | 10 | 0 | 0 | 10 | 0 | 0 |
@@ -116,6 +116,7 @@ independent acceptance or compatibility claims.
 | <code>xenora_texture_layout_fixture.dll</code> | <code>xenora-fixture</code> | 4 | 0 | 4 | 0 | 4 | 0 | 0 | 0 |
 | <code>xenora_wasapi.dll</code> | <code>xenora-fixture</code> | 47 | 0 | 47 | 0 | 0 | 47 | 0 | 0 |
 | <code>xenora_wic_internal.dll</code> | <code>xenora-fixture</code> | 137 | 0 | 137 | 0 | 0 | 137 | 0 | 0 |
+| <code>xenora_winrt_system.dll</code> | <code>xenora-fixture</code> | 349 | 0 | 349 | 0 | 0 | 349 | 0 | 0 |
 | <code>xenora_winsock_extensions.dll</code> | <code>xenora-fixture</code> | 3 | 0 | 3 | 0 | 0 | 3 | 0 | 0 |
 | <code>xenora_xaudio2.dll</code> | <code>xenora-fixture</code> | 47 | 0 | 47 | 0 | 0 | 47 | 0 | 0 |
 | <code>xenora_xg_linear_computer.dll</code> | <code>xenora-fixture</code> | 12 | 0 | 12 | 0 | 0 | 12 | 0 | 0 |

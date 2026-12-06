@@ -679,6 +679,7 @@ dependencies = [
  "xenora-streaming",
  "xenora-texture",
  "xenora-tls",
+ "xenora-winrt",
  "xenora-xaudio2",
 ]
 
@@ -781,6 +782,10 @@ dependencies = [
  "hmac",
  "sha2",
 ]
+
+[[package]]
+name = "xenora-winrt"
+version = "0.1.0"
 
 [[package]]
 name = "xenora-xaudio2"

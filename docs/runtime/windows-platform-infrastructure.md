@@ -37,9 +37,10 @@ inventing ownership or marshaling behavior for them.
 ## WinRT activation and restricted errors
 
 WinRT initialization tracks per-thread single-threaded and multithreaded model
-selection. Xenora explicitly registers only `Windows.Storage.Streams.Buffer`;
-other class names fail with class-not-registered rather than fabricated
-activation. Buffer has no zero-argument constructor, so `RoActivateInstance`
+selection. Xenora explicitly registers a bounded set of
+[guest WinRT system classes](winrt-system.md), including Foundation,
+Storage, Streams, JSON and Gamepad. Unknown classes fail with
+class-not-registered. Buffer has no zero-argument constructor, so `RoActivateInstance`
 and `IActivationFactory::ActivateInstance` return `E_NOTIMPL`. Requesting
 `IBufferFactory` yields a parameterized factory whose `Create(capacity)` method
 constructs a real buffer with backing memory, capacity and length behavior.
