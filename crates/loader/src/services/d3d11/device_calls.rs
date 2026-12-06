@@ -3,7 +3,10 @@ use super::{
     D3d11, E_INVALIDARG, E_NOTIMPL, E_POINTER, Interface, Kind, S_OK, ServicesState, View, arg,
     device::{InputLayout, ShaderObject, StateDesc},
     put64,
-    resources::{BufferDesc, Resource, ResourceDesc, Texture2dDesc, ViewDesc, ViewKind},
+    resources::{
+        BufferDesc, Resource, ResourceDesc, Texture1dDesc, Texture2dDesc, Texture3dDesc, ViewDesc,
+        ViewKind,
+    },
 };
 use crate::{imports::Win64Args, memory::GuestMemory};
 use xenora_dxbc::decode::ShaderStage;
@@ -44,19 +47,65 @@ fn put32(memory: &mut GuestMemory, address: u64, value: u32) -> Result<(), u64> 
     memory.write_u32(address, value).map_err(|_| E_POINTER)
 }
 
-// Resource allocation/CPU access capabilities of the bounded profile.
-// Shader use is further restricted by the executable DXBC subset.
+// Public D3D11_FORMAT_SUPPORT flags for the admitted resource and shader
+// operations. The synthetic device does not advertise full FL11 conformance.
 fn format_support(format: u32) -> Result<u32, u64> {
     const BUFFER: u32 = 1;
+    const IA_VERTEX_BUFFER: u32 = 2;
+    const IA_INDEX_BUFFER: u32 = 4;
+    const TEXTURE1D: u32 = 0x10;
     const TEXTURE2D: u32 = 0x20;
+    const TEXTURE3D: u32 = 0x40;
+    const TEXTURECUBE: u32 = 0x80;
+    const SHADER_LOAD: u32 = 0x100;
+    const SHADER_SAMPLE: u32 = 0x200;
+    const SHADER_SAMPLE_COMPARISON: u32 = 0x400;
+    const MIP: u32 = 0x1000;
+    const MIP_AUTOGEN: u32 = 0x2000;
+    const RENDER_TARGET: u32 = 0x4000;
+    const BLENDABLE: u32 = 0x8000;
+    const DEPTH_STENCIL: u32 = 0x10000;
     const CPU_LOCKABLE: u32 = 0x20000;
-    match format {
-        28 | 41..=43 => Ok(BUFFER | TEXTURE2D | CPU_LOCKABLE),
-        87 => Ok(TEXTURE2D | CPU_LOCKABLE),
-        40 | 45 => Ok(TEXTURE2D),
-        2..=4 | 6..=8 | 16..=18 | 30..=32 | 39 | 57 => Ok(BUFFER | CPU_LOCKABLE),
-        _ => Err(E_NOTIMPL),
+    const SHADER_GATHER: u32 = 0x800000;
+    const ALL_TEXTURES: u32 = TEXTURE1D | TEXTURE2D | TEXTURE3D | TEXTURECUBE;
+    let mut support = match format {
+        28 | 39 | 41..=43 => BUFFER | ALL_TEXTURES | CPU_LOCKABLE | MIP,
+        10 | 26 | 61 | 87 => ALL_TEXTURES | CPU_LOCKABLE | MIP,
+        71 | 72 | 74 | 75 | 77 | 78 | 80 | 81 | 83 | 84 | 95 | 96 | 98 | 99 => {
+            TEXTURE2D | TEXTURE3D | TEXTURECUBE | CPU_LOCKABLE | MIP
+        }
+        44 => TEXTURE2D | CPU_LOCKABLE,
+        40 | 45 => TEXTURE1D | TEXTURE2D | TEXTURECUBE | DEPTH_STENCIL,
+        2..=4 | 6..=8 | 16..=18 | 30..=32 | 57 => BUFFER | CPU_LOCKABLE,
+        _ => return Err(E_NOTIMPL),
+    };
+    if super::device::vertex_format(format).is_some() {
+        support |= IA_VERTEX_BUFFER;
     }
+    if super::device::typed_buffer_format(format).is_some() {
+        support |= BUFFER;
+        // The load operation is currently admitted for typed buffer views.
+        // Do not advertise a general load capability for texture formats.
+        if support & ALL_TEXTURES == 0 {
+            support |= SHADER_LOAD;
+        }
+    }
+    if matches!(format, 42 | 57) {
+        support |= IA_INDEX_BUFFER;
+    }
+    if matches!(format, 10 | 26 | 28 | 41 | 61 | 87) {
+        support |= RENDER_TARGET | BLENDABLE | MIP_AUTOGEN | SHADER_GATHER;
+    }
+    if matches!(format, 10 | 26 | 28 | 61 | 71 | 74 | 77 | 80 | 83 | 87 | 98) {
+        support |= SHADER_SAMPLE;
+    }
+    // R32_FLOAT comparison sampling uses one depth mip. Ordinary linear
+    // 32-bit float filtering, including decoded sRGB block views, requires
+    // a separate native GPU capability.
+    if format == 41 {
+        support |= SHADER_SAMPLE_COMPARISON;
+    }
+    Ok(support)
 }
 
 fn check_feature(
@@ -65,7 +114,9 @@ fn check_feature(
     address: u64,
     size: u32,
 ) -> Result<u64, u64> {
-    // The fourteen D3D11.1 optional capabilities are not advertised.
+    // Microsoft groups ConstantBufferOffsetting with ClearView, CopyWithOverlap,
+    // partial updates and dynamic constant-buffer NO_OVERWRITE. The group
+    // is incomplete in this profile, so the optional capabilities stay off.
     if feature == 5 {
         if size != 56 {
             return Err(E_INVALIDARG);
@@ -149,19 +200,26 @@ pub(super) fn call(
         };
     }
     match method {
-        "CreateBuffer" | "CreateTexture2D" => {
+        "CreateBuffer" | "CreateTexture1D" | "CreateTexture2D" | "CreateTexture3D" => {
             let out = args.r9;
             prepare_output(memory, out)?;
-            let (interface, desc) = if method == "CreateBuffer" {
-                (
+            let (interface, desc) = match method {
+                "CreateBuffer" => (
                     Interface::Buffer,
                     ResourceDesc::Buffer(BufferDesc::read(memory, args.rdx)?),
-                )
-            } else {
-                (
+                ),
+                "CreateTexture1D" => (
+                    Interface::Texture1d,
+                    ResourceDesc::Texture1d(Texture1dDesc::read(memory, args.rdx)?),
+                ),
+                "CreateTexture2D" => (
                     Interface::Texture2d,
                     ResourceDesc::Texture2d(Texture2dDesc::read(memory, args.rdx)?),
-                )
+                ),
+                _ => (
+                    Interface::Texture3d,
+                    ResourceDesc::Texture3d(Texture3dDesc::read(memory, args.rdx)?),
+                ),
             };
             let resource = Resource::create(desc, args.r8, memory)?;
             publish(d, memory, address, interface, Kind::Resource(resource), out)
@@ -195,6 +253,7 @@ pub(super) fn call(
                 Kind::View(View {
                     resource: resource_address,
                     desc,
+                    counter: None,
                 }),
                 out,
             )
@@ -228,20 +287,65 @@ pub(super) fn call(
         "CreateSamplerState"
         | "CreateRasterizerState"
         | "CreateDepthStencilState"
-        | "CreateBlendState" => {
+        | "CreateBlendState"
+        | "CreateBlendState1" => {
             let out = args.r8;
             prepare_output(memory, out)?;
             let interface = match method {
                 "CreateSamplerState" => Interface::Sampler,
                 "CreateRasterizerState" => Interface::Rasterizer,
                 "CreateDepthStencilState" => Interface::DepthStencil,
-                "CreateBlendState" => Interface::Blend,
+                "CreateBlendState" | "CreateBlendState1" => Interface::Blend,
                 _ => unreachable!(),
             };
-            let state = StateDesc::read(memory, interface, args.rdx)?;
+            let state = if method == "CreateBlendState1" {
+                StateDesc::read_blend1(memory, args.rdx)?
+            } else {
+                StateDesc::read(memory, interface, args.rdx)?
+            };
             publish(d, memory, address, interface, Kind::State(state), out)
         }
-        "GetImmediateContext" => {
+        "CreateQuery" | "CreatePredicate" => {
+            let out = args.r8;
+            prepare_output(memory, out)?;
+            let predicate = method == "CreatePredicate";
+            let query = super::queries::Query::read(memory, args.rdx, predicate)?;
+            let interface = if predicate {
+                Interface::Predicate
+            } else {
+                Interface::Query
+            };
+            publish(d, memory, address, interface, Kind::Query(query), out)
+        }
+        "CreateDeferredContext" | "CreateDeferredContext1" => {
+            let out = args.r8;
+            prepare_output(memory, out)?;
+            if args.rdx as u32 != 0 {
+                return Err(E_INVALIDARG);
+            }
+            let Some(Kind::Device(device)) = d.live(address).map(|o| &o.kind) else {
+                return Err(E_INVALIDARG);
+            };
+            if device.flags & 1 != 0 {
+                return Err(0x887a_0001);
+            }
+            if out == 0 {
+                return Ok(S_FALSE);
+            }
+            let context = d.create(
+                memory,
+                Interface::Context,
+                Kind::Context(Box::default()),
+                Some(address),
+            )?;
+            d.deferred.insert(context, Vec::new());
+            if let Err(error) = put64(memory, out, context) {
+                d.release(context)?;
+                return Err(error);
+            }
+            Ok(S_OK)
+        }
+        "GetImmediateContext" | "GetImmediateContext1" => {
             put64(memory, args.rdx, 0)?;
             let context = d.immediate(memory, address)?;
             if let Err(error) = put64(memory, args.rdx, context) {
@@ -294,40 +398,48 @@ pub(super) fn write_view_desc(
     memory: &mut GuestMemory,
     pointer: u64,
 ) -> Result<(), u64> {
-    // Sizes include the largest union member of the public ABI. Unused
-    // fields are zeroed; Texture2D SRV has one mip, DSV has a flags word.
+    // Descriptor sizes include the largest union member. Encode the
+    // selected dimension's active union fields and zero padding.
     let mut words = [0u32; 6];
     words[0] = desc.format;
     words[1] = desc.dimension;
     let is_buffer = matches!(desc.dimension, 1 | 11) && interface != Interface::DepthStencilView;
     let size = match interface {
         Interface::ShaderResourceView => {
+            words[2] = desc.first_element;
+            words[3] = desc.num_elements;
             if is_buffer {
-                words[2] = desc.first_element;
-                words[3] = desc.num_elements;
                 words[4] = desc.flags;
-            } else {
-                words[3] = 1;
+            } else if matches!(desc.dimension, 3 | 5 | 10) {
+                words[4] = desc.first_slice;
+                words[5] = if desc.dimension == 10 {
+                    desc.slice_count / 6
+                } else {
+                    desc.slice_count
+                };
             }
             24
         }
-        Interface::UnorderedAccessView => {
+        Interface::UnorderedAccessView | Interface::RenderTargetView => {
+            words[2] = desc.first_element;
             if is_buffer {
-                words[2] = desc.first_element;
                 words[3] = desc.num_elements;
-                words[4] = desc.flags;
-            }
-            20
-        }
-        Interface::RenderTargetView => {
-            if is_buffer {
-                words[2] = desc.first_element;
-                words[3] = desc.num_elements;
+                if interface == Interface::UnorderedAccessView {
+                    words[4] = desc.flags;
+                }
+            } else if matches!(desc.dimension, 3 | 5 | 8) {
+                words[3] = desc.first_slice;
+                words[4] = desc.slice_count;
             }
             20
         }
         Interface::DepthStencilView => {
             words[2] = desc.flags;
+            words[3] = desc.first_element;
+            if matches!(desc.dimension, 2 | 4) {
+                words[4] = desc.first_slice;
+                words[5] = desc.slice_count;
+            }
             24
         }
         _ => return Err(E_INVALIDARG),
@@ -342,4 +454,22 @@ pub(super) fn write_view_desc(
     memory
         .write_bytes(pointer, &bytes[..size])
         .map_err(|_| E_POINTER)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_support_reports_admitted_operations() {
+        // Independent Win32 flag values for RGBA8, D32, R32_FLOAT and BC1.
+        assert_eq!(format_support(28).unwrap() & 0x0000_f202, 0x0000_f202);
+        assert_eq!(format_support(40).unwrap() & 0x0001_0000, 0x0001_0000);
+        assert_eq!(format_support(41).unwrap() & 0x0000_4400, 0x0000_4400);
+        assert_eq!(format_support(71).unwrap() & 0x0000_1200, 0x0000_1200);
+        assert_eq!(format_support(17).unwrap() & 0x101, 0x101); // R32G32_UINT typed buffer load.
+        assert_eq!(format_support(28).unwrap() & 0x100, 0); // Texture loads remain unsupported.
+        assert_eq!(format_support(72).unwrap() & 0x200, 0); // Native float32 filtering is capability-dependent.
+        assert_eq!(format_support(28).unwrap() & 0x0044_0000, 0); // no MSAA or resolve.
+    }
 }

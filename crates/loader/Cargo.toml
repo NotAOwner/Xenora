@@ -41,6 +41,7 @@ xenora-tls = { path = "../tls" }
 xenora-cng = { path = "../cng" }
 xenora-compress = { path = "../compress" }
 xenora-cfb = { path = "../cfb" }
+xenora-rpc = { path = "../rpc" }
 sha1 = "0.10.6"
 md-5 = "0.10.6"
 digest = "0.10.7"

@@ -124,11 +124,11 @@ implementation = "implemented"
 correctness = "synthetic-six-image-witness-passed"
 hardware_verification = "verified"
 hardware_target = "Apple M1 Max"
-claims = ["CLAIM-GUEST-DXGI-PRESENT"]
+claims = ["CLAIM-GUEST-DXGI-PRESENT", "CLAIM-DXGI-PARTIAL-PRESENT-LOCAL"]
 architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
-semantics = "Public DXGI factory, adapter, output and swapchain subset over synthetic USER32 windows and Xenora direct graphics queues"
+semantics = "Public DXGI factory, adapter, output modes and swapchain subset over synthetic USER32 windows, D3D11 devices and Xenora direct graphics queues"
 metal_mapping = "Synchronous RGBA8 upload and blit into bounded native MetalPresenter headless rings"
-limitations = "Two or three buffers, at most 512 by 512 pixels, logical RGBA8 surface aliases for RGBA8 and BGRA8 declarations, synthetic display/timing and waitable credits, bounded explicit capture history. Exact six-frame CPU and native Metal readback passed locally, with Metal API and shader validation. Independent acceptance pending. Game execution, Windows and Xbox comparison remain unsupported."
+limitations = "Two or three buffers, up to 512 by 512 pixels for the original graphics queue path and 2048 by 2048 for D3D11, logical RGBA8 surface aliases for RGBA8 and BGRA8 declarations, synthetic display modes/timing and waitable credits, bounded dirty-region composition and explicit capture history. Exact six-frame CPU and native Metal readback passed locally, with Metal API and shader validation. Independent acceptance pending. Game execution, Windows and Xbox comparison remain unsupported."
 test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test dxgi_swapchain_present -- --test-threads=1"
 
 [[feature]]
@@ -203,8 +203,20 @@ claims = ["CLAIM-AUDIO-M1-NATIVE-PULL", "CLAIM-GUEST-AUDIO-M1-SCHEDULED", "CLAIM
 architecture = "arm64 macOS"
 semantics = "Original PE32+ XAudio2 and WASAPI render clients with scheduled audio callbacks, PCM mixing and sample-rate conversion"
 metal_mapping = "Not applicable; native CoreAudio output and headless PCM capture"
-limitations = "Bounded Windows audio interfaces and codecs. Voice and send filters, a built-in volume meter and reverb, and WASAPI event-driven buffering, stream clock, render loopback and synthetic capture are covered by local CPU tests only, outside the native claims of this row, and were not compared with Windows or Xbox audio. No XAPOs implemented by a guest, host microphone capture, exclusive mode, XMA decoding, physical waveform measurement or Xbox execution. Independent acceptance remains pending."
+limitations = "Bounded Windows audio interfaces and codecs. Voice and send filters, a built-in volume meter and reverb, and WASAPI event-driven buffering, stream clock, render loopback and synthetic capture are covered by local CPU tests only, outside the native claims of this row, and were not compared with Windows or Xbox audio. No XAPOs implemented by a guest, host microphone capture, exclusive mode, XMA1 decoding, physical waveform measurement or Xbox execution. XMA2 headless evidence is recorded separately. Independent acceptance remains pending."
 test = "cargo test --locked -p xenora-loader --test guest_audio_stream; explicit CoreAudio tests in guest_xaudio2_callbacks and guest_audio_stream; local CPU tests guest_wasapi_capture and wasapi_services"
+
+[[feature]]
+id = "guest-xma2-audio"
+implementation = "implemented"
+correctness = "local-codec-oracle-and-dual-engine-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-XAUDIO2-XMA2-M2"]
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Bounded XMA2 source voices, incremental packet and frame decoding, aligned mono/stereo/quad/5.1 mixing, sample regions and loops, grouped fragmented buffer ownership, and generic WMA Pro raw-frame decoding"
+metal_mapping = "Not applicable; CPU audio and headless PCM capture"
+limitations = "Packet-aligned logical extents are limited to 64 MiB and 64 queued physical fragments, with grouped fragment callbacks, bounded decoder seeks and canonical mono/stereo/quad/5.1 source layouts. Unknown transform flags and nonzero codec trim in source voices are refused. Generic WMA Pro frame decoding requires container configuration. Synthetic public-format evidence only; no Windows/Xbox comparison, native device measurement or commercial game compatibility. Independent maintainer acceptance remains pending."
+test = "cargo test --locked -p xenora-xaudio2; cargo test --locked -p xenora-loader --test guest_xaudio2_xma2 --test xaudio2_services"
 
 [[feature]]
 id = "guest-winhttp-async"
@@ -359,11 +371,11 @@ implementation = "implemented"
 correctness = "local-cpu-metal-and-guest-witness-passed"
 hardware_verification = "verified"
 hardware_target = "Apple M1 Max"
-claims = ["CLAIM-DXBC-SM5-LOCAL"]
+claims = ["CLAIM-DXBC-SM5-LOCAL", "CLAIM-DXBC-SM5-EXTENDED-LOCAL"]
 architecture = "ARM64 macOS, SM5.0 DXBC and original PE32+ x86-64 guest"
 semantics = "Checked DXBC container and SM4/SM5 token decoding, bounded CPU and MSL execution, public D3DCompiler blob and shader-reflection services"
-metal_mapping = "Native trusted MSL compute using one-dimensional group memory and atomics, and one-triangle sampled raster with vertex constants, interpolation and discard"
-limitations = "Original synthetic profile and one Apple M1 Max GPU. Bounded one-dimensional compute and one-triangle raster, limited resources and operators, CPU preflight of concrete inputs, partial legacy metadata and public COM operations. Compiler-specific test parts remain unsupported. HLSL compilation is a separate partial feature; no independent Windows, Xbox or game execution evidence. Maintainer acceptance pending."
+metal_mapping = "Native MSL compute over three-dimensional groups with group memory, multiword stores, atomics and explicit texture sampling, and bound triangle-list raster with multiple color attachments, stencil, independent stage-local texture, sampler and typed/raw/structured buffer slots, deterministic pixel UAVs, computed quad derivatives, and comparison sampling"
+limitations = "Original synthetic profile and one Apple M1 Max GPU. Bounded compute and raster workloads, limited resource and operator combinations, CPU preflight of concrete inputs, partial legacy metadata and public COM operations. Compiler-specific test parts remain unsupported. HLSL compilation is a separate partial feature; no independent Windows, Xbox or game execution evidence. Maintainer acceptance pending."
 test = "cargo test --locked -p xenora-dxbc; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-dxbc --features gpu-tests -- --test-threads=1; cargo test --locked -p xenora-loader --test guest_d3dcompiler_dxbc"
 
 [[feature]]
@@ -410,12 +422,12 @@ implementation = "implemented"
 correctness = "local-cpu-metal-guest-witness-passed"
 hardware_verification = "verified"
 hardware_target = "Apple M1 Max"
-claims = ["CLAIM-D3D11-DXBC-LOCAL"]
+claims = ["CLAIM-D3D11-DXBC-LOCAL", "CLAIM-D3D11-GAME-PIPELINE-LOCAL"]
 architecture = "ARM64 macOS, SM5.0 DXBC and original PE32+ x86-64 guest"
-semantics = "Bounded D3D11 device/context COM ABI, checked resources and bindings, independent compute apertures, indexed/non-indexed triangle-list rasterization and logical DXGI back-buffer presentation"
+semantics = "Bounded D3D11 device and immediate/deferred context COM ABI, checked resources and bindings, independent 3D compute apertures, instanced triangle-list rasterization, MRT, HDR, shadow comparison, queries and logical DXGI back-buffer presentation"
 metal_mapping = "Native validated MSL compute and render passes with separate bindings, checked color/depth readback and MetalGuestPresenter"
-limitations = "Original synthetic feature-level 11.0 profile with one-dimensional lane-owned UAV dispatch, bounded slots and formats, one render target, viewport/scissor and limited raster/depth/blend/sampling state. D24S8 uses depth32/stencil8 conversion; precision-sensitive results may be refused. Windows, Xbox and game execution unverified, independent maintainer acceptance pending."
-test = "cargo test --locked -p xenora-loader --test guest_d3d11_dxbc --test dxgi_swapchain_present; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d3d11_dxbc --test dxgi_swapchain_present -- --test-threads=1; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-dxbc --features gpu-tests -- --test-threads=1"
+limitations = "Original synthetic feature-level 11.0 profile with bounded lane-owned UAV dispatch, slots, formats, raster extents and state. D24S8 uses depth32/stencil8 conversion; precision-sensitive results may be refused. No geometry or tessellation shaders, multisample resolve, pixel UAV execution combined with depth/stencil, discard or implicit derivatives, sampled compute combined with hidden counter UAVs, unordered append and concurrent counter operations, physical timestamps or broad game compatibility. Windows, Xbox and game execution unverified, independent maintainer acceptance pending."
+test = "cargo test --locked -p xenora-loader --test guest_d3d11_game_pipeline --test guest_d3d11_dxbc --test dxgi_swapchain_present; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d3d11_game_pipeline --test guest_d3d11_dxbc --test dxgi_swapchain_present -- --test-threads=1; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-dxbc --features gpu-tests -- --test-threads=1"
 
 [[feature]]
 id = "dxil-sm6"
@@ -7146,3 +7158,15 @@ semantics = "Frozen Toolhelp32 snapshots of the synthetic process, live threads,
 metal_mapping = "Not applicable; guest CPU runtime services"
 limitations = "One guest process plus synthetic children, x64 structures only, 1024 captured threads, 256 modules and 256 heaps, a 4096-page working-set walk, and empty device-driver and page-file lists. Memory counters are derived from GuestMemory rather than host resident memory, page faults are zero, and the synthetic device paths and page size are Xenora policy. All evidence is local synthetic guest execution on Apple Silicon at scheduler quanta 1 and 64 and on the x86-64 interpreter; no Windows or Xbox comparison, commercial-title compatibility or game execution is claimed, and independent maintainer acceptance is pending."
 test = "cargo test --locked -p xenora-loader --test runtime_psapi_toolhelp --test guest_psapi_toolhelp --test runtime_snapshot"
+
+[[feature]]
+id = "guest-rpcrt4-ndr"
+implementation = "partial"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-LOCAL-RPCRT4-NDR"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "Bounded dependency-free NDR20 and NDR64 codecs and format readers with FIFO referents, full-pointer aliases within an object, correlation expressions, type serialization, local DCE ES procedure serialization, UUID and binding services, process-local endpoint mapping, descriptor-driven guest callbacks, context handles and SEH"
+metal_mapping = "Not applicable; guest CPU runtime services"
+limitations = "Only process-local ncalrpc invocation and bounded memory serialization. NDR64 is little-endian. Cross-parameter full-pointer aliases, cyclic native traversal, arbitrary recursive metadata, ambiguous repeated pointer layouts, expression padding/address arithmetic, unadmitted MIDL procedure forms and context rundown remain outside the profile. The DCE ES NDR64 procedure envelope is a Xenora extension. No remote transport, SSPI authentication, ORPC/DCOM, Windows runtime, Xbox hardware or game execution evidence. Independent runtime and maintainer acceptance pending."
+test = "cargo test --locked -p xenora-rpc; cargo test --locked -p xenora-loader --test runtime_rpcrt4_ndr --test guest_rpcrt4_ndr; cargo test --locked -p xenora-loader --lib services::rpc::"

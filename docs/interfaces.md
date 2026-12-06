@@ -2640,11 +2640,13 @@ See [Guest WinRT system classes](runtime/winrt-system.md).
 ### Services that call guest code
 
 A service registered as a callback task can call guest functions before it
-returns. The dispatcher reserves 72 bytes of guest stack below the caller's
-return address. That space holds the callback's return address, its 32-byte
-home area and 16 bytes of scratch owned by the service, and it keeps RSP at 8
-modulo 16 on entry, as after a CALL. Each callback receives up to four
-integer register arguments and must preserve the Win64 nonvolatile
+returns. The dispatcher reserves a base 72 bytes of guest stack below the
+caller's return address. That space holds the callback's return address,
+its 32-byte home area and 16 bytes of service scratch. Tasks can request
+up to 32 additional integer argument slots, with the service scratch address
+preserved. Alignment remains RSP at 8 modulo 16 on entry, as after a CALL.
+The callback receives the four Win64 integer register arguments followed
+by any declared stack arguments. It must preserve the Win64 nonvolatile
 registers, or the guest stops with `ServiceAbiViolation`. The callback's RAX
 is passed to the task, which either calls guest code again or returns a value
 to the original caller with its RSP restored. Up to 32 callback frames may be
@@ -2772,7 +2774,12 @@ it from. None of this has been compared with Windows.
 `xaudio2_9.dll` exposes bounded XAudio2 engine and voice objects, deferred
 operation sets, source/submix routing, validated linear PCM, Microsoft
 RIFF ADPCM and IMA-ADPCM (`0x0011`, mono and stereo block decoding with
-strict validation and bounded corruption behaviour). Voices and sends have
+strict validation and bounded corruption behaviour). XMA2 (`0x0166`)
+source voices accept a bounded mono, stereo, quad and 5.1 profile, with
+incremental packet decoding, sample regions and loops, and grouped ownership
+of fragmented submissions. The standalone WMA Pro decoder consumes configured
+raw frames. See the [XMA2 playback contract](runtime/xaudio2.md#xma2-source-format-and-packet-decoding)
+for its supported profile and synthetic verification limits. Voices and sends have
 the documented state variable filters, and voice effect chains accept a
 built-in volume meter, a built-in reverb and the XAPOFX equalizer, echo and
 mastering limiter created through `xapofx1_5.dll!CreateFX`, all original
@@ -4938,9 +4945,11 @@ canonical swapchain back buffer through
 interop is unchanged.
 
 The loader's [`dxgi.dll` subset](runtime/dxgi-swapchain.md) maps a live USER32
-window and Xenora direct queue to a bounded flip-model swapchain. The
+window and either a Xenora direct queue or a D3D11 device to a bounded
+flip-model swapchain. Synthetic display modes, closest matching, Factory5
+tearing capability and windowed ResizeTarget are exposed. The standalone
 `IDXGISurface` guest identity returned by `GetBuffer` is a live alias of a
-swapchain-owned render target. COM references and recorded resource commands
+swapchain-owned render target; the D3D11 path retains a logical texture. COM references and recorded resource commands
 block replacement of a back-buffer. `GraphicsContext::dxgi_presented_frames`
 exposes the recent successful explicit presentations, and
 `dxgi_total_presented_frames` preserves the cumulative count. The native
@@ -5162,14 +5171,26 @@ and checked, reference-counted guest identities. A separate IDXGIDevice
 interface identifies the same controlling device and shares its synthetic
 adapter/factory with the combined swapchain.
 
-Buffer and one-subresource texture storage support validated descriptors,
-views, private byte data, mapped guest transfers and synchronous copies and
-updates. The immediate context retains bindings and records conflicting
-read/write selections. DXBC shaders are checksummed and validated for the
-admitted SM5 profile; input layouts and adjacent shader signatures are checked
-at binding and execution. Draw and Dispatch preflight concrete snapshots on
-the CPU, generate trusted MSL for native execution, and commit only the
-exactly matching results. The loader supplies typed execution requests to
+Buffer and bounded texture mip/array storage support validated descriptors,
+views, private byte data, mapped guest transfers and checked copies and
+updates. The immediate and deferred contexts retain bindings and record
+conflicting read/write selections. Deferred command lists capture references
+and CPU uploads, and replay the admitted commands with restore flags.
+D3D11.1 constant-buffer ranges, indirect work, hidden counter copies, native mip generation and
+synchronous queries are supported in the bounded profile.
+
+DXBC shaders are checksummed and validated for the admitted SM5 profile.
+Input layouts and adjacent shader signatures are checked at binding and
+execution. Up to 16 selected elements populate eight vertex registers. The bound compute path admits three-dimensional dispatch and
+eight constant, buffer/texture input, sampler and writable output slots.
+Explicit LOD/gradient and level-zero comparison sampling run in compute. Raster includes
+per-instance input gathering, native vertex-descriptor streams, eight varyings, up to four RGBA8, scalar or HDR attachments, depth/stencil,
+bounded depth bias, independent vertex and pixel texture, sampler and
+typed/raw/structured buffer SRV bindings, bounded pixel-stage UAV access,
+explicit mip and depth comparison sampling with sampler LOD controls, and
+straight-line computed-value quad derivatives. Draw and
+Dispatch preflight concrete snapshots on the CPU, generate trusted MSL for
+native execution, and commit only the exactly matching results. The loader supplies typed execution requests to
 the host backend, preserving the independent Metal crate. D3D11 logical
 swapchain buffer zero rotates through the live DXGI alias, and successful
 Present unbinds the presented render target.
@@ -5241,3 +5262,15 @@ instead of returning a guessed value.
 See [Guest property store and PROPVARIANT helpers](runtime/propsys.md) for the
 interface table, the serialized layout, the conversion and comparison policy,
 the list of Xenora's own choices, the limits and the local evidence.
+
+## Guest DCE/RPC and NDR serialization
+
+The dependency-free `xenora-rpc` crate provides bounded UUID/string binding
+and NDR wire and type-metadata validation. The typed `rpcrt4.dll` guest
+services own process-local bindings, endpoints, type and procedure
+serialization handles, and context identities. Descriptor-driven local RPC calls use the existing
+guest callback and SEH mechanisms with independent client/server native
+layouts and neutral NDR streams. The RPC layer admits integer-register
+Win64 procedures and bounded additional stack arguments. See the
+[guest RPC contract](runtime/rpcrt4-ndr.md) for scope, public sources,
+procedure envelope provenance, format limits and evidence.

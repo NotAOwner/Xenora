@@ -12,12 +12,12 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 4934 |
-| Typed registry services | 1772 |
-| Manual code registrations | 3162 |
+| Canonical services | 5083 |
+| Typed registry services | 1845 |
+| Manual code registrations | 3238 |
 | Canonical libraries | 109 |
 | Implemented | 546 |
-| Partial | 4306 |
+| Partial | 4455 |
 | Stub | 82 |
 | Data-import services | 24 |
 | Aliases of every kind | 1507 |
@@ -78,7 +78,7 @@ independent acceptance or compatibility claims.
 | <code>oleaut32.dll</code> | <code>other</code> | 45 | 45 | 0 | 0 | 30 | 15 | 0 | 0 |
 | <code>propsys.dll</code> | <code>other</code> | 16 | 16 | 0 | 0 | 0 | 16 | 0 | 0 |
 | <code>psapi.dll</code> | <code>windows-system</code> | 27 | 27 | 0 | 0 | 0 | 27 | 0 | 0 |
-| <code>rpcrt4.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
+| <code>rpcrt4.dll</code> | <code>other</code> | 74 | 74 | 0 | 0 | 1 | 73 | 0 | 0 |
 | <code>secur32.dll</code> | <code>other</code> | 13 | 13 | 0 | 0 | 0 | 13 | 0 | 0 |
 | <code>setupapi.dll</code> | <code>other</code> | 9 | 9 | 0 | 0 | 0 | 9 | 0 | 0 |
 | <code>shell32.dll</code> | <code>other</code> | 6 | 6 | 0 | 0 | 1 | 5 | 0 | 0 |
@@ -104,7 +104,7 @@ independent acceptance or compatibility claims.
 | <code>xenora_bvh_fixture.dll</code> | <code>xenora-fixture</code> | 5 | 0 | 5 | 0 | 0 | 5 | 0 | 0 |
 | <code>xenora_com_objects.dll</code> | <code>xenora-fixture</code> | 25 | 0 | 25 | 0 | 0 | 25 | 0 | 0 |
 | <code>xenora_d2d1_internal.dll</code> | <code>xenora-fixture</code> | 109 | 0 | 109 | 0 | 0 | 109 | 0 | 0 |
-| <code>xenora_d3d11_internal.dll</code> | <code>xenora-fixture</code> | 288 | 0 | 288 | 0 | 0 | 288 | 0 | 0 |
+| <code>xenora_d3d11_internal.dll</code> | <code>xenora-fixture</code> | 363 | 0 | 363 | 0 | 0 | 363 | 0 | 0 |
 | <code>xenora_d3d12_internal.dll</code> | <code>xenora-fixture</code> | 190 | 0 | 190 | 0 | 0 | 190 | 0 | 0 |
 | <code>xenora_d3d12_xs_fixture.dll</code> | <code>xenora-fixture</code> | 10 | 0 | 10 | 0 | 0 | 10 | 0 | 0 |
 | <code>xenora_d3d9_internal.dll</code> | <code>xenora-fixture</code> | 420 | 0 | 420 | 0 | 0 | 420 | 0 | 0 |
@@ -113,7 +113,7 @@ independent acceptance or compatibility claims.
 | <code>xenora_dinput8.dll</code> | <code>xenora-fixture</code> | 56 | 0 | 56 | 0 | 0 | 56 | 0 | 0 |
 | <code>xenora_dstorage_internal.dll</code> | <code>xenora-fixture</code> | 31 | 0 | 31 | 0 | 0 | 31 | 0 | 0 |
 | <code>xenora_dwrite_internal.dll</code> | <code>xenora-fixture</code> | 124 | 0 | 124 | 0 | 0 | 124 | 0 | 0 |
-| <code>xenora_dxgi_internal.dll</code> | <code>xenora-fixture</code> | 81 | 0 | 81 | 0 | 0 | 81 | 0 | 0 |
+| <code>xenora_dxgi_internal.dll</code> | <code>xenora-fixture</code> | 82 | 0 | 82 | 0 | 0 | 82 | 0 | 0 |
 | <code>xenora_fixture.dll</code> | <code>xenora-fixture</code> | 23 | 21 | 2 | 0 | 22 | 1 | 0 | 0 |
 | <code>xenora_gameinput_v0.dll</code> | <code>xenora-fixture</code> | 74 | 0 | 74 | 0 | 0 | 74 | 0 | 0 |
 | <code>xenora_graphics.dll</code> | <code>xenora-fixture</code> | 121 | 0 | 121 | 0 | 121 | 0 | 0 | 0 |
