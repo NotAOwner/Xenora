@@ -531,6 +531,18 @@ trust-control flags are explicitly unsupported, and the two data-file flags
 cannot be combined. This bounded behavior follows the public
 [LoadLibraryEx contract](https://learn.microsoft.com/windows/win32/api/libloaderapi/nf-libloaderapi-loadlibraryexa)
 and [FreeLibrary contract](https://learn.microsoft.com/windows/win32/api/libloaderapi/nf-libloaderapi-freelibrary).
+`CreateToolhelp32Snapshot` captures the process, thread, module and public-heap
+lists the flags request at the instant of the call, and the `Process32`,
+`Thread32`, `Module32` and `Heap32List` enumerations walk that frozen copy with
+the exact x64 structure sizes. `Toolhelp32ReadProcessMemory`, `Heap32First` and
+`Heap32Next` read live state instead, as documented. The typed `psapi.dll`
+surface and its `kernel32.dll!K32` mirrors answer the same synthetic process:
+process and module enumeration, module names and information, NT device paths
+for images and live file views, derived memory and performance counters,
+per-address working-set protection and the truthful empty kernel-driver and
+page-file lists. See
+[Toolhelp32 snapshots and PSAPI process inspection](runtime/psapi-toolhelp32.md).
+
 `GetProcAddress` answers direct guest addresses for dynamic-module exports.
 Every scheduled worker reserves a static TLS pointer array, even before the
 process has loaded any TLS-bearing DLL. Runtime module preparation chooses

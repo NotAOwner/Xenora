@@ -799,3 +799,19 @@ retrieved = "2026-12-06"
 architecture = "Apple M1 Max, native ARM64 macOS 27.2.1 host, original PE32+ x86-64 guest"
 test = "cargo test --locked -p xenora-winrt; cargo test --locked -p xenora-loader --test guest_winrt_system"
 uncertainty = "Local synthetic evidence only. Public interface and generic ID facts and expected outputs were independently rederived, and two independent static reviews prompted corrections. Completion and controller notifications are cooperative; the existing Buffer legacy ID profile remains supported. Mounted P: commit behavior was reviewed statically. No Windows or Xbox runtime, physical controllers, native GPU or real game evidence; independent runtime rerun and maintainer acceptance remain pending."
+
+[[claim]]
+id = "CLAIM-PSAPI-TOOLHELP32"
+class = "A"
+claim = "An original freestanding PE32+ guest created a suspended worker, a private heap with blocks and a large private block, a loaded auxiliary DLL, a file-backed view and private pages, then checked the frozen Toolhelp32 process, thread, module and heap enumerations including heap-list-only and 32-bit-module-only snapshots, live heap block walks, bounded process memory reads, and the PSAPI process, module, mapped-name, private-and-shared memory-counter, performance and working-set queries with their negative paths. The witness exited with status zero locally on the ARM64 dynamic binary translator at scheduler quanta 1 and 64 and on the x86-64 interpreter, and six registry tests drove every Toolhelp32 and PSAPI handler, representative `K32*` mirrors and a psapi API-set alias through the generated adapters."
+sources = [
+    "crates/loader/tests/runtime_psapi_toolhelp.rs",
+    "crates/loader/tests/guest_psapi_toolhelp.rs",
+    "fixtures/pe/psapi-toolhelp32/witness.c",
+    "fixtures/pe/psapi-toolhelp32/build.sh",
+    "docs/runtime/psapi-toolhelp32.md",
+]
+retrieved = "2026-12-06"
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+test = "cargo test --locked -p xenora-loader --test runtime_psapi_toolhelp --test guest_psapi_toolhelp --test runtime_snapshot"
+uncertainty = "Local synthetic evidence only. Expected values come from the public tlhelp32.h and psapi.h contracts, not from a Windows runtime or Xbox observation. Memory counters, synthetic device paths, page size, empty driver and page-file lists and the bounded limits are Xenora policy. No Windows or Xbox comparison and no commercial-title compatibility is claimed; independent runtime rerun and maintainer acceptance remain pending."

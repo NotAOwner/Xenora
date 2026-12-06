@@ -1297,6 +1297,28 @@ impl GuestMemory {
         (mapped as u64, virtual_bytes as u64, heap_bytes as u64)
     }
 
+    /// Committed guest bytes as `(total, private)` for the PSAPI counters.
+    /// Total is every committed byte of the address space. Private excludes
+    /// memory backed by a file: mapped images and every `MapViewOfFile`
+    /// section view, including pagefile-backed ones, are shared commit. All
+    /// heaps (the process heap and `HeapCreate` heaps), thread stacks, virtual
+    /// allocations, module-data views and graphics buffers count as private.
+    pub(crate) fn commitment(&self) -> (u64, u64) {
+        let mut total = 0u64;
+        let mut file_backed = 0u64;
+        for region in &self.regions {
+            let bytes = region.data.len() as u64;
+            total += bytes;
+            if bytes != 0
+                && (self.image_allocation_base(region).is_some()
+                    || region.allocation == AllocationKind::MappedView)
+            {
+                file_backed += bytes;
+            }
+        }
+        (total, total.saturating_sub(file_backed))
+    }
+
     pub(crate) fn crt_errno_address(&mut self, teb: u64) -> Result<u64, MemoryError> {
         if let Some(&address) = self.crt_errno.get(&teb) {
             return Ok(address);
@@ -1325,6 +1347,27 @@ impl GuestMemory {
 
     pub(crate) fn has_heap(&self, heap: u64) -> bool {
         heap == PROCESS_HEAP || self.private_heaps.contains(&heap)
+    }
+
+    /// Declare the image a fixture has already mapped, without running the
+    /// loader pipeline. Startup, package loading and the PE loader set this
+    /// field themselves; registry tests that drive module services directly
+    /// need the same fact without executing an entry point.
+    #[doc(hidden)]
+    pub fn set_main_image(&mut self, base: u64, size: u32, entry_point: u64) {
+        self.main_image = Some(MainImage {
+            base,
+            size,
+            entry_point,
+        });
+    }
+
+    /// Every live heap handle: the process heap first, then the private
+    /// heaps in creation order.
+    pub(crate) fn heap_handles(&self) -> Vec<u64> {
+        let mut heaps = vec![PROCESS_HEAP];
+        heaps.extend(self.private_heaps.iter().rev().copied());
+        heaps
     }
 
     pub(crate) fn destroy_private_heap(&mut self, heap: u64) -> bool {
