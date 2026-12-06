@@ -33,6 +33,7 @@ typedef long status;
 
 #define RRF_RT_REG_NONE 0x00000001u
 #define RRF_RT_REG_SZ 0x00000002u
+#define RRF_RT_REG_EXPAND_SZ 0x00000004u
 #define RRF_RT_REG_DWORD 0x00000010u
 #define RRF_RT_REG_QWORD 0x00000040u
 #define RRF_RT_ANY 0x0000ffffu
@@ -200,6 +201,21 @@ static void check_hklm_reads(void) {
     CHECK(RegOpenKeyExW(HKLM, 0, 0, KEY_READ, &root) == 0, 114);
     CHECK(root == HKLM, 115);
 
+    // The machine root is addressable and enumerates its top-level keys.
+    u32 root_subkeys = 0;
+    u32 root_max_subkey = 0;
+    CHECK(RegQueryInfoKeyW(root, 0, 0, 0, &root_subkeys, &root_max_subkey, 0, 0,
+                           0, 0, 0, 0) == 0, 131);
+    CHECK(root_subkeys == 2 && root_max_subkey == 8, 132);
+    u32 root_name_size = 64;
+    CHECK(RegEnumKeyExW(root, 0, enum_name, &root_name_size, 0, 0, 0, 0) == 0,
+          133);
+    CHECK(wide_equal(enum_name, L"HARDWARE") && root_name_size == 8, 134);
+    root_name_size = 64;
+    CHECK(RegEnumKeyExW(root, 1, enum_name, &root_name_size, 0, 0, 0, 0) == 0,
+          135);
+    CHECK(wide_equal(enum_name, L"SOFTWARE") && root_name_size == 8, 136);
+
     u64 hardware = 0;
     CHECK(RegOpenKeyExW(HKLM, L"HARDWARE\\DESCRIPTION", 0,
                         KEY_READ | KEY_ENUMERATE_SUB_KEYS, &hardware) == 0, 116);
@@ -294,6 +310,11 @@ static void check_current_user_round_trips(void) {
     CHECK(RegQueryValueExW(types, L"NARROWSTRING", 0, &type, out_w, &size) == 0, 213);
     CHECK(type == REG_SZ && size == (u32)sizeof(L"narrow witness"), 214);
     CHECK(wide_equal(out_w, L"narrow witness"), 215);
+    size = (u32)sizeof(out_a);
+    CHECK(RegQueryValueExA(types, "NARROWSTRING", 0, &type, out_a, &size) == 0,
+          534);
+    CHECK(type == REG_SZ && size == (u32)sizeof("narrow witness") &&
+              bytes_equal(out_a, (const u8 *)"narrow witness", size), 535);
 
     // Expandable string stays raw through RegQueryValueEx and is expanded only
     // by RegGetValue without RRF_NOEXPAND.
@@ -307,13 +328,23 @@ static void check_current_user_round_trips(void) {
     CHECK(wide_equal(out_w, L"%XENORA_REG_TEST%\\tail"), 220);
     size = (u32)sizeof(out_w);
     CHECK(RegGetValueW(types, 0, L"Expand", 0, &type, out_w, &size) == 0, 221);
-    CHECK(type == REG_EXPAND_SZ, 222);
+    CHECK(type == REG_SZ, 222);
     CHECK(wide_equal(out_w, L"expanded-value\\tail"), 223);
     CHECK(size == (u32)sizeof(L"expanded-value\\tail"), 224);
     size = (u32)sizeof(out_w);
     CHECK(RegGetValueW(types, 0, L"Expand", RRF_NOEXPAND, &type, out_w, &size) == 0,
           225);
     CHECK(wide_equal(out_w, L"%XENORA_REG_TEST%\\tail"), 226);
+    // RRF_RT_REG_SZ accepts an expandable string, expands it and reports REG_SZ.
+    size = (u32)sizeof(out_w);
+    CHECK(RegGetValueW(types, 0, L"Expand", RRF_RT_REG_SZ, &type, out_w,
+                       &size) == 0, 531);
+    CHECK(type == REG_SZ && wide_equal(out_w, L"expanded-value\\tail") &&
+              size == (u32)sizeof(L"expanded-value\\tail"), 532);
+    // An explicit EXPAND_SZ filter requires RRF_NOEXPAND.
+    size = (u32)sizeof(out_w);
+    CHECK(RegGetValueW(types, 0, L"Expand", RRF_RT_REG_EXPAND_SZ, &type, out_w,
+                       &size) == INVALID_PARAMETER, 533);
 
     // Multi-string keeps its embedded terminators and its final empty string.
     static const wide multi[] = L"alpha\0beta\0gamma\0";
@@ -426,6 +457,8 @@ static void check_sizes_and_get_value(void) {
     size = (u32)sizeof(out_w);
     CHECK(RegGetValueW(types, 0, L"WideString", RRF_RT_REG_DWORD, &type, out_w,
                        &size) == UNSUPPORTED_TYPE, 279);
+    CHECK(size == (u32)sizeof(L"Xenora Registry Witness"), 542);
+    CHECK(type == REG_SZ, 543);
     size = 0;
     CHECK(RegGetValueW(types, 0, L"WideString", RRF_RT_ANY, &type, 0, &size) == 0,
           280);
@@ -457,6 +490,11 @@ static void check_sizes_and_get_value(void) {
                        &size) == 0, 290);
     CHECK(size == (u32)sizeof("Xenora Registry Witness"), 291);
     CHECK(bytes_equal(out_a, (const u8 *)"Xenora Registry Witness", size), 292);
+    size = (u32)sizeof(out_a);
+    CHECK(RegGetValueA(types, 0, "Expand", RRF_RT_REG_SZ, &type, out_a,
+                       &size) == 0, 544);
+    CHECK(type == REG_SZ && size == (u32)sizeof("expanded-value\\tail") &&
+              bytes_equal(out_a, (const u8 *)"expanded-value\\tail", size), 545);
     size = (u32)sizeof(out_w);
     CHECK(RegGetValueW(HKCU, L"Software\\XenoraRegistry\\Missing", L"X", 0, &type,
                        out_w, &size) == FILE_NOT_FOUND, 293);
@@ -710,6 +748,9 @@ static void check_narrow_types(void) {
     CHECK(RegQueryValueExW(key, L"Binary", 0, &type, read_a, &size) == 0, 509);
     CHECK(type == REG_BINARY && size == 3 && bytes_equal(read_a, binary, 3), 510);
     size = (u32)sizeof(read_a);
+    CHECK(RegQueryValueExA(key, "Binary", 0, &type, read_a, &size) == 0, 536);
+    CHECK(type == REG_BINARY && size == 3 && bytes_equal(read_a, binary, 3), 537);
+    size = (u32)sizeof(read_a);
     CHECK(RegQueryValueExA(key, "Dword", 0, &type, read_a, &size) == 0, 511);
     CHECK(type == REG_DWORD && size == 4 &&
               bytes_equal(read_a, (const u8 *)&dword, 4), 512);
@@ -729,6 +770,15 @@ static void check_narrow_types(void) {
     CHECK(RegQueryValueExW(key, L"Qword", 0, &type, out_w, &size) == 0, 519);
     CHECK(type == REG_QWORD && size == 8 &&
               bytes_equal((const u8 *)out_w, (const u8 *)&qword, 8), 520);
+    // The two A-written values that were only read wide are also read narrow.
+    size = (u32)sizeof(read_a);
+    CHECK(RegQueryValueExA(key, "None", 0, &type, read_a, &size) == 0, 527);
+    CHECK(type == REG_NONE && size == 0, 528);
+    size = (u32)sizeof(read_a);
+    CHECK(RegQueryValueExA(key, "Expand", 0, &type, read_a, &size) == 0, 529);
+    CHECK(type == REG_EXPAND_SZ && size == 23 &&
+              bytes_equal(read_a, (const u8 *)"%XENORA_REG_TEST%\\tail", 23),
+          530);
 
     // Unsupported creation options and a security descriptor are refused.
     u64 invalid = 0;

@@ -511,6 +511,7 @@ impl MachineHive {
     fn new(processors: u32) -> Self {
         let mut keys = KeyTree::new();
         for path in [
+            "",
             "SOFTWARE",
             "SOFTWARE\\MICROSOFT",
             "SOFTWARE\\MICROSOFT\\WINDOWS NT",
@@ -1192,26 +1193,81 @@ impl GuestRegistry {
         size: u64,
         wide: bool,
     ) -> RegistryResult<()> {
-        if flags & !RRF_KNOWN != 0 {
+        if size == 0 {
             return Err(ERROR_INVALID_PARAMETER.into());
+        }
+        // RRF_ZEROONFAILURE applies to every failure once the caller has
+        // supplied a size and a data buffer, not only to a short buffer.
+        let capacity = if data != 0 { memory.read_u32(size)? } else { 0 };
+        let zero_on_failure = flags & RRF_ZEROONFAILURE != 0;
+        if flags & !RRF_KNOWN != 0 {
+            return fail_get_value(
+                memory,
+                data,
+                capacity,
+                zero_on_failure,
+                ERROR_INVALID_PARAMETER,
+            );
         }
         if flags & (RRF_SUBKEY_WOW6464KEY | RRF_SUBKEY_WOW6432KEY)
             == (RRF_SUBKEY_WOW6464KEY | RRF_SUBKEY_WOW6432KEY)
         {
-            return Err(ERROR_INVALID_PARAMETER.into());
+            return fail_get_value(
+                memory,
+                data,
+                capacity,
+                zero_on_failure,
+                ERROR_INVALID_PARAMETER,
+            );
         }
-        if size == 0 {
-            return Err(ERROR_INVALID_PARAMETER.into());
+        let explicit = flags & RRF_RT_ANY;
+        if explicit != 0
+            && explicit != RRF_RT_ANY
+            && explicit & RRF_RT_REG_EXPAND_SZ != 0
+            && flags & RRF_NOEXPAND == 0
+            && explicit & RRF_RT_REG_SZ == 0
+        {
+            // winreg.h requires RRF_NOEXPAND for an explicit EXPAND_SZ filter.
+            // Combining it with RRF_RT_REG_SZ uses the documented SZ coercion.
+            return fail_get_value(
+                memory,
+                data,
+                capacity,
+                zero_on_failure,
+                ERROR_INVALID_PARAMETER,
+            );
         }
-        let (hive, base, access) = self.key(key)?;
+        let (hive, base, access) = match self.key(key) {
+            Ok(key) => key,
+            Err(RegistryError::Status(status)) => {
+                return fail_get_value(memory, data, capacity, zero_on_failure, status);
+            }
+            Err(error) => return Err(error),
+        };
         if access & KEY_QUERY_VALUE == 0 {
-            return Err(ERROR_ACCESS_DENIED.into());
+            return fail_get_value(memory, data, capacity, zero_on_failure, ERROR_ACCESS_DENIED);
         }
-        let subkey = read_name(memory, subkey_ptr, wide)?;
-        let path = relative_path(&base, &subkey)?;
-        let value_name = canonical_name(&read_name(memory, value_ptr, wide)?);
-        let capacity = if data != 0 { memory.read_u32(size)? } else { 0 };
-        let zero_on_failure = flags & RRF_ZEROONFAILURE != 0;
+        let subkey = match read_name(memory, subkey_ptr, wide) {
+            Ok(name) => name,
+            Err(RegistryError::Status(status)) => {
+                return fail_get_value(memory, data, capacity, zero_on_failure, status);
+            }
+            Err(error) => return Err(error),
+        };
+        let path = match relative_path(&base, &subkey) {
+            Ok(path) => path,
+            Err(RegistryError::Status(status)) => {
+                return fail_get_value(memory, data, capacity, zero_on_failure, status);
+            }
+            Err(error) => return Err(error),
+        };
+        let value_name = match read_name(memory, value_ptr, wide) {
+            Ok(name) => canonical_name(&name),
+            Err(RegistryError::Status(status)) => {
+                return fail_get_value(memory, data, capacity, zero_on_failure, status);
+            }
+            Err(error) => return Err(error),
+        };
         let value = match self.value(hive, &path, &value_name, &state.guest_profile) {
             Ok(value) => value,
             Err(RegistryError::Status(status)) => {
@@ -1220,20 +1276,14 @@ impl GuestRegistry {
             Err(error) => return Err(error),
         };
         let restriction = match flags & RRF_RT_ANY {
-            0 => RRF_RT_ANY,
+            0 | RRF_RT_ANY => RRF_RT_ANY,
             restriction => restriction,
         };
-        let bit = type_bit(value.kind);
-        if bit == 0 || restriction & bit == 0 {
-            return fail_get_value(
-                memory,
-                data,
-                capacity,
-                zero_on_failure,
-                ERROR_UNSUPPORTED_TYPE,
-            );
-        }
-        let bytes = if value.kind == REG_EXPAND_SZ && flags & RRF_NOEXPAND == 0 {
+        // An expanded REG_EXPAND_SZ is reported as REG_SZ even when the
+        // filter is RRF_RT_ANY; RRF_NOEXPAND keeps the stored type.
+        let expanded = value.kind == REG_EXPAND_SZ && flags & RRF_NOEXPAND == 0;
+        let reported = if expanded { REG_SZ } else { value.kind };
+        let bytes = if expanded {
             expand_value(&value, wide, |units| {
                 String::from_utf16(units)
                     .ok()
@@ -1244,27 +1294,41 @@ impl GuestRegistry {
             value_bytes(&value, wide)?
         };
         let required = bytes.len() as u32;
+        let bit = type_bit(reported);
+        if bit == 0 || restriction & bit == 0 {
+            if zero_on_failure {
+                zero_failed_buffer(memory, data, capacity)?;
+            }
+            memory.check_write(size, 4)?;
+            memory.write_u32(size, required)?;
+            if type_out != 0 {
+                memory.write_u32(type_out, reported)?;
+            }
+            return Err(ERROR_UNSUPPORTED_TYPE.into());
+        }
         if data == 0 {
             memory.check_write(size, 4)?;
             memory.write_u32(size, required)?;
             if type_out != 0 {
-                memory.write_u32(type_out, value.kind)?;
+                memory.write_u32(type_out, reported)?;
             }
             return Ok(());
         }
         if capacity < required {
             if zero_on_failure {
-                memory.check_write(data, capacity as usize)?;
-                memory.write_bytes(data, &vec![0u8; capacity as usize])?;
+                zero_failed_buffer(memory, data, capacity)?;
             }
             memory.check_write(size, 4)?;
             memory.write_u32(size, required)?;
+            if type_out != 0 {
+                memory.write_u32(type_out, reported)?;
+            }
             return Err(ERROR_MORE_DATA.into());
         }
         memory.check_write(size, 4)?;
         memory.write_u32(size, required)?;
         if type_out != 0 {
-            memory.write_u32(type_out, value.kind)?;
+            memory.write_u32(type_out, reported)?;
         }
         memory.check_write(data, bytes.len())?;
         memory.write_bytes(data, &bytes)?;
@@ -1393,6 +1457,27 @@ impl GuestRegistry {
     }
 }
 
+/// Zero the caller's failed buffer without allocating a host buffer whose
+/// size the guest controls. At most the first mebibyte is cleared, the range
+/// is validated before any byte is written, and clearing uses a small chunk.
+fn zero_failed_buffer(memory: &mut GuestMemory, data: u64, capacity: u32) -> RegistryResult<()> {
+    const CHUNK: usize = 4096;
+    const MAX_ZERO: u32 = 1 << 20;
+    let cleared = capacity.min(MAX_ZERO);
+    if data == 0 || cleared == 0 {
+        return Ok(());
+    }
+    memory.check_write(data, cleared as usize)?;
+    let zeros = [0u8; CHUNK];
+    let mut offset = 0u64;
+    while offset < u64::from(cleared) {
+        let length = (u64::from(cleared) - offset).min(CHUNK as u64) as usize;
+        memory.write_bytes(data + offset, &zeros[..length])?;
+        offset += length as u64;
+    }
+    Ok(())
+}
+
 fn fail_get_value(
     memory: &mut GuestMemory,
     data: u64,
@@ -1400,9 +1485,8 @@ fn fail_get_value(
     zero_on_failure: bool,
     status: u32,
 ) -> RegistryResult<()> {
-    if zero_on_failure && data != 0 && capacity != 0 {
-        memory.check_write(data, capacity as usize)?;
-        memory.write_bytes(data, &vec![0u8; capacity as usize])?;
+    if zero_on_failure {
+        zero_failed_buffer(memory, data, capacity)?;
     }
     Err(status.into())
 }
