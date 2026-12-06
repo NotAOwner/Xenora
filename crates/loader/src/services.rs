@@ -3714,6 +3714,17 @@ pub(crate) mod handlers {
         variant_time_to_system_time,
     };
 
+    // OLE Automation array services.
+    pub(crate) use super::oleauto::safearray::{
+        safe_array_access_data, safe_array_alloc_data, safe_array_alloc_descriptor,
+        safe_array_alloc_descriptor_ex, safe_array_copy, safe_array_copy_data, safe_array_create,
+        safe_array_create_ex, safe_array_create_vector, safe_array_create_vector_ex,
+        safe_array_destroy, safe_array_destroy_data, safe_array_destroy_descriptor,
+        safe_array_get_dim, safe_array_get_element, safe_array_get_elemsize, safe_array_get_lbound,
+        safe_array_get_ubound, safe_array_get_vartype, safe_array_lock, safe_array_ptr_of_index,
+        safe_array_put_element, safe_array_redim, safe_array_unaccess_data, safe_array_unlock,
+    };
+
     // Extended COM infrastructure services.
     pub(crate) use super::com_ext::{
         co_create_free_threaded_marshaler, co_decrement_mta_usage, co_get_apartment_type,

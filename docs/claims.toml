@@ -685,3 +685,17 @@ retrieved = "2026-12-05"
 architecture = "Native ARM64 macOS host, original PE32+ x86-64 guests"
 test = "cargo test --locked -p xenora-loader --test guest_peb_ntdll_abi"
 uncertainty = "Class A applies to these local synthetic witnesses. The selected layout is desktop Windows 10 22H2 from public symbols; undocumented fields, Windows native error conversion details, Xbox hardware and game execution remain unverified. Independent runtime rerun and maintainer acceptance are pending."
+
+[[claim]]
+id = "CLAIM-OLEAUTO-SAFEARRAY-LOCAL"
+class = "A"
+claim = "The bounded SAFEARRAY implementation passed six registry-level tests and an original 118-check PE32+ x86-64 witness on the x86-64 interpreter and on the ARM64 dynamic binary translator at scheduler quanta 1 and 64."
+sources = [
+    "crates/loader/tests/runtime_safearray.rs",
+    "crates/loader/tests/guest_oleaut32_safearray.rs",
+    "fixtures/pe/oleauto-safearray/main.cpp",
+]
+retrieved = "2026-12-05"
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+test = "cargo test --locked -p xenora-loader --test runtime_safearray --test guest_oleaut32_safearray"
+uncertainty = "Local synthetic ABI evidence only. There is no Windows runtime or Xbox observation, and the documented rgIndices order is implemented from the reference pages, so agreement with a running oleaut32.dll is unverified."

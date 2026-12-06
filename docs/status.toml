@@ -6972,3 +6972,15 @@ gpu = "fixture verified"
 recognized = true
 decoded = true
 llvm = "three-way passed"
+
+[[feature]]
+id = "guest-oleaut32-safearray"
+implementation = "implemented"
+correctness = "local-registry-and-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-OLEAUTO-SAFEARRAY-LOCAL"]
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Bounded oleaut32.dll SAFEARRAY descriptors on the private OLE Automation heap with the Win64 layout, the documented left-most rgsabound and right-most rgIndices order, deep BSTR and VARIANT element ownership, lock, copy, copy-into-target and redimension contracts, and VT_ARRAY handling in VariantClear, VariantCopy and VariantCopyInd"
+metal_mapping = "Not applicable; guest CPU runtime services"
+limitations = "4096 live descriptors, 16 dimensions and 16 MiB of element storage per array; VT_RECORD, VT_UNKNOWN, VT_DISPATCH, VT_DECIMAL, VT_EMPTY and VT_NULL elements, zero-element creation, foreign descriptors and array coercion in VariantChangeType are refused with documented results. SafeArrayRedim publishes a new pvData, so a guest must re-read it. The rgIndices order follows the published reference without a Windows runtime oracle. All evidence is local synthetic guest execution on Apple Silicon: no Windows or Xbox comparison, no commercial-title compatibility, and independent acceptance remains pending."
+test = "cargo test --locked -p xenora-loader --test runtime_safearray --test guest_oleaut32_safearray --test runtime_eventing_ole"
