@@ -92,7 +92,10 @@ The bound raster profile accepts triangle lists with eight ordinary float4
 vertex inputs, eight varyings with independent interpolation modes, optional dedicated vertex/instance IDs,
 up to four contiguous packed color attachments, optional D32/D24S8
 depth/stencil and an extent of at most 2048 by 2048. It supports constant,
-affine and perspective interpolation, top-level derivatives of declared flat, affine and perspective inputs (including distinct coarse and fine pairs), explicit depth output, front-face input
+affine and perspective interpolation, top-level derivatives of declared flat, affine and perspective inputs and
+computed temporary values in straight-line shader prefixes (including distinct
+coarse and fine pairs using Xenora’s even-aligned quad convention), explicit
+depth output, front-face input
 and conditional discard. Stencil operations include keep, zero, replace,
 increment/decrement with saturation or wrap, and invert. Depth bias is
 restricted to uniform per-draw native bias precision, with exact
@@ -101,13 +104,18 @@ RGBA16 float and R11G11B10 float. The reference retains documented finite
 conversion behavior; native precision-sensitive disagreements are refused. Aliased wireframe has a bounded unclipped nondegenerate triangle profile with uniform varyings, exact line coverage and no derivative or depth-bias state.
 
 In the expanded graphics profile, vertex and pixel constant buffers b0–b7
-are independent, as are pixel textures t0–t7 and samplers s0–s7. The native
+are independent, as are the vertex and pixel textures t0–t7 and samplers s0–s7. The native
 vertex stage maps b0 to buffer 2 and b1–b7 to buffers 10–16; fragment
-constants occupy 10–17. Dedicated system-value metadata uses vertex buffer
-9. A native vertex descriptor binds independent per-vertex or per-instance DWORD streams from preflighted snapshots. Registers that mix rates use the explicit indexed fetch path, with v2–v7 at buffer 17. Typed dimensional RGBA8 textures cover 1D,
-2D arrays, cube and 3D explicit LOD. Ordinary and comparison sampling can
+constants occupy 10–17. Read-only raw and structured SRV buffers use validated, independent
+stage-local apertures. Vertex SRVs map to buffer indices 3–6 and 27–30;
+fragment SRVs map to indices 19–26. Missing bindings and out-of-aperture
+reads are explicit preflight failures, including helper reads required by
+computed derivatives. Dedicated system-value
+metadata uses vertex buffer 9. A native vertex descriptor binds independent per-vertex or per-instance DWORD streams from preflighted snapshots. Registers that mix rates use the explicit indexed fetch path, with v2–v7 at buffer 17. Typed dimensional RGBA8 textures cover 1D,
+2D arrays, cube and 3D explicit LOD, including the vertex stage. Ordinary and comparison sampling can
 coexist in one pixel shader. The additional bounded operators include
-sample_d, sample_b, implicit mip selection from admitted input derivatives, gather4 at mip zero,
+sample_d, sample_b, implicit mip selection from admitted input and computed
+coordinate derivatives, gather4 at mip zero,
 resinfo and bufinfo. D32 comparison textures support point and linear
 percentage-closer filtering. Cube sampling includes adjacent-face linear taps,
 the reference corner average and explicit D3D major-axis tie priority, with
@@ -119,8 +127,9 @@ Local extended known-answer evidence is recorded in CLAIM-DXBC-SM5-EXTENDED-LOCA
 
 GPU source generation is bounded to 64 KiB. The execution profile has no
 general SM4 execution, arbitrary vertex signature packing, unordered append
-and concurrent counter operations, derivatives of computed temporary registers
-and divergent control, geometry/tessellation or commercial-game compatibility.
+and concurrent counter operations, pixel-shader UAV writes, derivative
+execution in divergent control,
+geometry/tessellation or commercial-game compatibility.
 The container decoder recognizes additional token forms for structural
 inspection without admitting them for execution.
 

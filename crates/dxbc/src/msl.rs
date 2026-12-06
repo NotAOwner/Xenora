@@ -10,7 +10,7 @@ use crate::DxbcError;
 use crate::decode::{Instruction, Operand, OperandModifier, Shader, ShaderStage};
 use crate::interp::{
     self, COMPUTE_SLOTS, LOOP_LIMIT, Layout, MAX_STEPS, SamplerLod, atomic_base_opcode, channels,
-    declaration, error, integer_operands, literal_index, mask,
+    declaration, direct_varying, error, integer_operands, literal_index, mask,
 };
 
 const HEADER: &str = r#"#include <metal_stdlib>
@@ -69,6 +69,16 @@ inline float3 dxbc_cube_direction(float3 direction) {
     }
     return as_type<float3>(bits);
 }
+// Normalize before computing the norm to avoid overflow in texel scaling
+// or squared components, keeping the gradient calculation finite.
+inline float dxbc_quad_lod(float2 dx, float2 dy, float2 extent, thread bool& valid) {
+    if (!all(isfinite(dx)) || !all(isfinite(dy))) { valid = false; return 0.0f; }
+    float2 largest = max(abs(dx), abs(dy));
+    float scale = max(largest.x, largest.y);
+    if (scale == 0.0f) return -FLT_MAX;
+    float rho = max(length((dx / scale) * extent), length((dy / scale) * extent));
+    return log2(scale) + log2(rho);
+}
 inline uint4 dxbc_cb(device const uint* cb, ulong i, uint count, thread bool& valid) {
     if (i >= count) { valid = false; return uint4(0u); }
     return uint4(cb[i * 4], cb[i * 4 + 1], cb[i * 4 + 2], cb[i * 4 + 3]);
@@ -94,7 +104,10 @@ fn words(values: &[u32]) -> String {
 }
 
 fn buffer_name(layout: &Layout, name: &str, slot: usize) -> String {
-    if layout.compute_slots || name == "cb" && (layout.stage == ShaderStage::Pixel || slot > 0) {
+    if layout.compute_slots
+        || name == "input" && layout.stage != ShaderStage::Compute
+        || name == "cb" && (layout.stage == ShaderStage::Pixel || slot > 0)
+    {
         format!("{name}_{slot}")
     } else {
         name.into()
@@ -417,6 +430,54 @@ fn atomic_msl(
     Ok(())
 }
 
+/// Emit the established declared-input derivative path, also used when
+/// an optional computed sample does not need actual helper execution.
+fn direct_derivative(
+    source: &mut String,
+    instruction: &Instruction,
+    layout: &Layout,
+    name: &str,
+) -> Result<(), DxbcError> {
+    let op = instruction.opcode;
+    operand_variable(source, instruction, layout, 1, "a", false)?;
+    let register =
+        literal_index(&instruction.operands[1], 0).expect("validated derivative register");
+    let horizontal = matches!(op, 11 | 122 | 123);
+    let coarse = matches!(op, 122 | 124);
+    if layout.interpolation[register] == 2 {
+        // Fragment position.w is reciprocal clip w. The
+        // product of that value and a perspective varying
+        // is affine in screen coordinates, as is 1/w.
+        // Reconstruct the requested pair using those two
+        // affine planes rather than reading helper lanes
+        // via quad shuffles (which may be inactive).
+        let offset = match (horizontal, coarse) {
+            (true, true) | (false, true) => "-float2(uint2(in.position.xy) & 1u)",
+            (true, false) => "float2(-float(uint(in.position.x) & 1u), 0.0f)",
+            (false, false) => "float2(0.0f, -float(uint(in.position.y) & 1u))",
+        };
+        let step = if horizontal {
+            "float2(1.0f, 0.0f)"
+        } else {
+            "float2(0.0f, 1.0f)"
+        };
+        emit(
+            source,
+            format_args!(
+                "    float w = in.position.w;\n    float4 numerator = as_type<float4>(a) * w;\n    float4 nx = dfdx(numerator), ny = dfdy(numerator);\n    float wx = dfdx(w), wy = dfdy(w);\n    float2 p = {offset}, q = p + {step};\n    float4 first = (numerator + nx*p.x + ny*p.y) / (w + wx*p.x + wy*p.y);\n    float4 second = (numerator + nx*q.x + ny*q.y) / (w + wx*q.x + wy*q.y);\n    uint4 {name} = as_type<uint4>(second - first);\n"
+            ),
+        );
+    } else {
+        // Affine slopes are equal for both rows/columns.
+        let function = if horizontal { "dfdx" } else { "dfdy" };
+        emit(
+            source,
+            format_args!("    uint4 {name} = as_type<uint4>({function}(as_type<float4>(a)));\n"),
+        );
+    }
+    Ok(())
+}
+
 fn lower(
     shader: &Shader,
     layout: &Layout,
@@ -432,6 +493,16 @@ fn lower(
         .take_while(|instruction| declaration(instruction.opcode))
         .count();
     emit(source, format_args!("  steps = {declarations}u;\n"));
+    let quad_end = if layout.quad_replay {
+        shader
+            .instructions
+            .iter()
+            .enumerate()
+            .rfind(|(pc, ins)| matches!(ins.opcode, 11 | 12 | 122..=125) || layout.affine_lod[*pc])
+            .map(|(pc, _)| pc)
+    } else {
+        None
+    };
     let mut loops = Vec::new();
     for (pc, instruction) in shader.instructions.iter().enumerate() {
         let op = instruction.opcode;
@@ -446,6 +517,55 @@ fn lower(
                 source,
                 format_args!("  if (++steps > {MAX_STEPS}u) valid = false;\n"),
             );
+        }
+        let replay = quad_end.is_some_and(|end| pc <= end);
+        let derivative = matches!(op, 11 | 12 | 122..=125);
+        let quad_operation = replay && (derivative || layout.affine_lod[pc]);
+        let direct = if quad_operation {
+            direct_varying(&instruction.operands[1], layout)
+        } else {
+            None
+        };
+        if replay {
+            emit(
+                source,
+                format_args!(
+                    "  {{\n  uint first_lane = {pc}u < quad_limit ? 0u : quad_lane;\n  uint end_lane = {pc}u < quad_limit ? 4u : quad_lane + 1u;\n"
+                ),
+            );
+            if quad_operation {
+                if derivative && direct.is_some() {
+                    direct_derivative(source, instruction, layout, "direct_result")?;
+                } else if layout.affine_lod[pc] && matches!(direct, Some(1 | 4)) {
+                    let tex = sample_name("tex", &instruction.operands[2]);
+                    let coord = read(instruction, &instruction.operands[1], layout, false)?;
+                    // A direct affine input does not require prefix replay.
+                    // Evaluate its slope outside the synthetic invocation loop.
+                    let mip_condition = if op == 69 {
+                        format!(" && {tex}.get_num_mip_levels() > 1u")
+                    } else {
+                        String::new()
+                    };
+                    emit(
+                        source,
+                        format_args!(
+                            "    float4 direct_coord = as_type<float4>({coord});\n    float direct_lod = 0.0f;\n    if (quad_limit == 0u{mip_condition}) direct_lod = dxbc_quad_lod(dfdx(direct_coord).xy, dfdy(direct_coord).xy, float2({tex}.get_width(), {tex}.get_height()), valid);\n"
+                        ),
+                    );
+                }
+                // Snapshot operands before any of the four writes, including
+                // when the destination aliases the derivative source.
+                source.push_str("  float4 quad_source[4] = {};\n  for (uint lane = first_lane; lane < end_lane; ++lane) {\n    thread uint4* v = quad_v[lane];\n    thread uint4* r = quad_r[lane];\n    thread uint4* o = quad_o[lane];\n");
+                let value = read(instruction, &instruction.operands[1], layout, false)?;
+                emit(
+                    source,
+                    format_args!("    quad_source[lane] = as_type<float4>({value});\n  }}\n"),
+                );
+            }
+            source.push_str("  for (uint lane = first_lane; lane < end_lane; ++lane) {\n    thread uint4* v = quad_v[lane];\n    thread uint4* r = quad_r[lane];\n    thread uint4* o = quad_o[lane];\n");
+            if layout.depth_output {
+                source.push_str("    thread uint& depth_output = quad_depth[lane];\n");
+            }
         }
         match op {
             31 => {
@@ -504,45 +624,24 @@ fn lower(
                 match op {
                     58 => {}
                     11 | 12 | 122..=125 => {
-                        operand_variable(source, instruction, layout, 1, "a", false)?;
-                        let register = literal_index(&instruction.operands[1], 0)
-                            .expect("validated derivative register");
-                        let horizontal = matches!(op, 11 | 122 | 123);
-                        let coarse = matches!(op, 122 | 124);
-                        if layout.interpolation[register] == 2 {
-                            // Fragment position.w is reciprocal clip w. The
-                            // product of that value and a perspective varying
-                            // is affine in screen coordinates, as is 1/w.
-                            // Reconstruct the requested pair using those two
-                            // affine planes rather than reading helper lanes
-                            // via quad shuffles (which may be inactive).
-                            let offset = match (horizontal, coarse) {
-                                (true, true) | (false, true) => {
-                                    "-float2(uint2(in.position.xy) & 1u)"
-                                }
-                                (true, false) => "float2(-float(uint(in.position.x) & 1u), 0.0f)",
-                                (false, false) => "float2(0.0f, -float(uint(in.position.y) & 1u))",
+                        if replay {
+                            let (first, second) = match op {
+                                122 => ("0u", "1u"),
+                                124 => ("0u", "2u"),
+                                11 | 123 => ("lane & 2u", "(lane & 2u) + 1u"),
+                                _ => ("lane & 1u", "(lane & 1u) + 2u"),
                             };
-                            let step = if horizontal {
-                                "float2(1.0f, 0.0f)"
+                            let result = format!(
+                                "as_type<uint4>(quad_source[{second}] - quad_source[{first}])"
+                            );
+                            let result = if direct.is_some() {
+                                format!("quad_limit == 0u ? direct_result : {result}")
                             } else {
-                                "float2(0.0f, 1.0f)"
+                                result
                             };
-                            emit(
-                                source,
-                                format_args!(
-                                    "    float w = in.position.w;\n    float4 numerator = as_type<float4>(a) * w;\n    float4 nx = dfdx(numerator), ny = dfdy(numerator);\n    float wx = dfdx(w), wy = dfdy(w);\n    float2 p = {offset}, q = p + {step};\n    float4 first = (numerator + nx*p.x + ny*p.y) / (w + wx*p.x + wy*p.y);\n    float4 second = (numerator + nx*q.x + ny*q.y) / (w + wx*q.x + wy*q.y);\n    uint4 result = as_type<uint4>(second - first);\n"
-                                ),
-                            );
+                            emit(source, format_args!("    uint4 result = {result};\n"));
                         } else {
-                            // Affine slopes are equal for both rows/columns.
-                            let function = if horizontal { "dfdx" } else { "dfdy" };
-                            emit(
-                                source,
-                                format_args!(
-                                    "    uint4 result = as_type<uint4>({function}(as_type<float4>(a)));\n"
-                                ),
-                            );
+                            direct_derivative(source, instruction, layout, "result")?;
                         }
                         destination(source, instruction, &instruction.operands[0], "result");
                     }
@@ -601,6 +700,46 @@ fn lower(
                                         ", gradient2d(as_type<float4>(dx).xy * {scale}, as_type<float4>(dy).xy * {scale})"
                                     )
                                 }
+                            }
+                            69 | 74 if quad_operation => {
+                                let tex = sample_name("tex", &instruction.operands[2]);
+                                // Single-mip plain samples skip gradient validation in
+                                // the reference profile. Biased samples always use it.
+                                let lod = if op == 69 {
+                                    format!(
+                                        "{tex}.get_num_mip_levels() == 1u ? 0.0f : dxbc_quad_lod(dx, dy, extent, valid)"
+                                    )
+                                } else {
+                                    "dxbc_quad_lod(dx, dy, extent, valid)".into()
+                                };
+                                let lod = if matches!(direct, Some(1 | 4)) {
+                                    format!("quad_limit == 0u ? direct_lod : ({lod})")
+                                } else {
+                                    lod
+                                };
+                                emit(
+                                    source,
+                                    format_args!(
+                                        "    float2 extent = float2({tex}.get_width(), {tex}.get_height());\n    float2 dx = quad_source[1].xy - quad_source[0].xy;\n    float2 dy = quad_source[2].xy - quad_source[0].xy;\n    float quad_lod = {lod};\n"
+                                    ),
+                                );
+                                if op == 74 {
+                                    operand_variable(
+                                        source,
+                                        instruction,
+                                        layout,
+                                        4,
+                                        "lod_bias",
+                                        false,
+                                    )?;
+                                    source.push_str("    quad_lod = clamp(quad_lod + as_type<float>(lod_bias.x), -FLT_MAX, FLT_MAX);\n");
+                                }
+                                format!(
+                                    ", level(clamp(quad_lod + {}, {}, {}))",
+                                    constant(control.bias),
+                                    constant(control.minimum),
+                                    constant(control.maximum)
+                                )
                             }
                             74 => {
                                 operand_variable(
@@ -1005,6 +1144,21 @@ fn lower(
                 source.push_str("  }\n");
             }
         }
+        if replay {
+            source.push_str("  }\n  }\n");
+            if quad_end == Some(pc) {
+                emit(
+                    source,
+                    format_args!(
+                        "  for (uint i = 0u; i < {}u; ++i) r[i] = quad_r[quad_lane][i];\n  for (uint i = 0u; i < 9u; ++i) o[i] = quad_o[quad_lane][i];\n",
+                        layout.temps.max(1)
+                    ),
+                );
+                if layout.depth_output {
+                    source.push_str("  depth_output = quad_depth[quad_lane];\n");
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -1017,6 +1171,98 @@ fn registers(source: &mut String, layout: &Layout) {
             layout.temps.max(1)
         ),
     );
+}
+
+// Compile the same straight-line instructions for four explicit invocations.
+// MSL quad shuffle results from inactive lanes are undefined. Reconstruct the
+// affine interpolation planes before replay, including uncovered helper pixels.
+fn emit_quad_registers(source: &mut String, shader: &Shader, layout: &Layout) {
+    emit(
+        source,
+        format_args!(
+            "  uint4 quad_v[4][9] = {{}};\n  uint4 quad_r[4][{}] = {{}};\n  uint4 quad_o[4][9] = {{}};\n  uint2 parity = uint2(in.position.xy) & 1u;\n  uint quad_lane = parity.x + 2u * parity.y;\n",
+            layout.temps.max(1)
+        ),
+    );
+    if layout.depth_output {
+        source.push_str("  uint quad_depth[4] = {};\n");
+    }
+    // The last instruction that really needs helper values depends on the
+    // bound mip chain. Plain sample with one mip is a lane-local operation.
+    // Resource dimensions are uniform across all fragment invocations.
+    source.push_str("  uint quad_limit = 0u;\n  bool quad_replay_needed = false;\n");
+    for (pc, instruction) in shader.instructions.iter().enumerate() {
+        let derivative = matches!(instruction.opcode, 11 | 12 | 122..=125);
+        if !derivative && !layout.affine_lod[pc] {
+            continue;
+        }
+        let direct = direct_varying(&instruction.operands[1], layout);
+        let replay_needed = if derivative {
+            direct.is_none()
+        } else {
+            !matches!(direct, Some(1 | 4))
+        };
+        let flag = if replay_needed {
+            " quad_replay_needed = true;"
+        } else {
+            ""
+        };
+        if instruction.opcode == 69 {
+            let tex = sample_name("tex", &instruction.operands[2]);
+            emit(
+                source,
+                format_args!(
+                    "  if ({tex}.get_num_mip_levels() > 1u) {{ quad_limit = {}u;{flag} }}\n",
+                    pc + 1
+                ),
+            );
+        } else {
+            emit(source, format_args!("  quad_limit = {}u;{flag}\n", pc + 1));
+        }
+    }
+    source.push_str("  if (!quad_replay_needed) quad_limit = 0u;\n");
+    source.push_str("  if (quad_limit != 0u) {\n");
+    for (reg, &mode) in layout.interpolation.iter().enumerate() {
+        if mode == 0 {
+            continue;
+        }
+        source.push_str("  {\n");
+        emit(
+            source,
+            format_args!("    float4 value = as_type<float4>(v[{reg}]);\n"),
+        );
+        match mode {
+            1 => emit(
+                source,
+                format_args!(
+                    "    for (uint lane = 0u; lane < 4u; ++lane) quad_v[lane][{reg}] = v[{reg}];\n"
+                ),
+            ),
+            2 => emit(
+                source,
+                format_args!(
+                    "    float w = in.position.w;\n    float4 numerator = value * w;\n    float4 nx = dfdx(numerator), ny = dfdy(numerator);\n    float wx = dfdx(w), wy = dfdy(w);\n    for (uint lane = 0u; lane < 4u; ++lane) {{\n      float2 p = float2(lane & 1u, lane >> 1u) - float2(parity);\n      quad_v[lane][{reg}] = as_type<uint4>((numerator + nx*p.x + ny*p.y) / (w + wx*p.x + wy*p.y));\n    }}\n"
+                ),
+            ),
+            4 => emit(
+                source,
+                format_args!(
+                    "    float4 dx = dfdx(value), dy = dfdy(value);\n    for (uint lane = 0u; lane < 4u; ++lane) {{\n      float2 p = float2(lane & 1u, lane >> 1u) - float2(parity);\n      quad_v[lane][{reg}] = as_type<uint4>(value + dx*p.x + dy*p.y);\n    }}\n"
+                ),
+            ),
+            _ => unreachable!("validated interpolation mode"),
+        }
+        source.push_str("  }\n");
+    }
+    if let Some(reg) = layout.front_face {
+        emit(
+            source,
+            format_args!(
+                "  for (uint lane = 0u; lane < 4u; ++lane) quad_v[lane][{reg}] = v[{reg}];\n"
+            ),
+        );
+    }
+    source.push_str("  }\n  for (uint i = 0u; i < 9u; ++i) quad_v[quad_lane][i] = v[i];\n");
 }
 
 /// Translate a validated compute program for a complete one-dimensional dispatch.
@@ -1303,6 +1549,119 @@ pub fn graphics_msl_bound_with_sampler_lod_stage_in(
     )
 }
 
+fn texture_parameters(source: &mut String, layout: &Layout) {
+    for slot in 0..COMPUTE_SLOTS {
+        let texture_name = if slot == 0 {
+            "tex".into()
+        } else {
+            format!("tex_{slot}")
+        };
+        let sampler_name = if slot == 0 {
+            "samp".into()
+        } else {
+            format!("samp_{slot}")
+        };
+        if layout.textures[slot] != 0 {
+            let kind = if layout.depth_textures[slot] == Some(true) {
+                "depth2d"
+            } else {
+                match layout.textures[slot] {
+                    2 => "texture2d",
+                    3 => "texture2d",
+                    5 => "texture3d",
+                    6 => "texturecube",
+                    8 => "texture2d_array",
+                    _ => unreachable!(),
+                }
+            };
+            emit(
+                source,
+                format_args!(", {kind}<float> {texture_name} [[texture({slot})]]"),
+            );
+        }
+        if layout.samplers[slot].is_some() {
+            emit(
+                source,
+                format_args!(", sampler {sampler_name} [[sampler({slot})]]"),
+            );
+        }
+    }
+}
+
+fn srv_buffer_parameters(source: &mut String, layout: &Layout) {
+    for slot in 0..COMPUTE_SLOTS {
+        if layout.raw_srv[slot] || layout.structured[slot] != 0 {
+            // Vertex attributes occupy 19..26 in the native stage-in path.
+            let binding = if layout.stage == ShaderStage::Vertex {
+                [3, 4, 5, 6, 27, 28, 29, 30][slot]
+            } else {
+                19 + slot
+            };
+            emit(
+                source,
+                format_args!(", device const uint* input_{slot} [[buffer({binding})]]"),
+            );
+        }
+    }
+}
+
+/// Translate a bound pipeline with independent vertex and pixel sampler controls.
+pub fn graphics_msl_bound_with_stage_sampler_lod(
+    vertex: &Shader,
+    pixel: &Shader,
+    vertices_per_instance: Option<usize>,
+    vertex_lod: &[SamplerLod; COMPUTE_SLOTS],
+    pixel_lod: &[SamplerLod; COMPUTE_SLOTS],
+    stage_in: bool,
+) -> Result<String, DxbcError> {
+    graphics_msl_bound_with_stage_resources(
+        vertex,
+        pixel,
+        vertices_per_instance,
+        vertex_lod,
+        pixel_lod,
+        stage_in,
+        [0; COMPUTE_SLOTS],
+        [0; COMPUTE_SLOTS],
+    )
+}
+
+/// Translate a graphics pipeline with independent sampler controls and
+/// validated read-only raw/structured buffer extents for each stage.
+/// Pixel buffer SRVs t0..t7 bind at Metal buffer indices 19..26. Vertex
+/// buffer SRVs use indices 3..6 and 27..30 to avoid native vertex streams.
+#[allow(clippy::too_many_arguments)]
+pub fn graphics_msl_bound_with_stage_resources(
+    vertex: &Shader,
+    pixel: &Shader,
+    vertices_per_instance: Option<usize>,
+    vertex_lod: &[SamplerLod; COMPUTE_SLOTS],
+    pixel_lod: &[SamplerLod; COMPUTE_SLOTS],
+    stage_in: bool,
+    vertex_words: [usize; COMPUTE_SLOTS],
+    pixel_words: [usize; COMPUTE_SLOTS],
+) -> Result<String, DxbcError> {
+    if let Some(count) = vertices_per_instance
+        && (!(3..=1023).contains(&count) || !count.is_multiple_of(3))
+    {
+        return Err(DxbcError::new(0, "invalid instanced triangle-list extent"));
+    }
+    for control in vertex_lod.iter().chain(pixel_lod) {
+        control.validate()?;
+    }
+    graphics_msl_profile_stages(
+        vertex,
+        pixel,
+        true,
+        vertices_per_instance,
+        vertex_lod,
+        pixel_lod,
+        stage_in,
+        vertex_words,
+        pixel_words,
+    )
+}
+
 fn graphics_msl_profile(
     vertex: &Shader,
     pixel: &Shader,
@@ -1310,6 +1669,31 @@ fn graphics_msl_profile(
     vertices_per_instance: Option<usize>,
     sampler_lod: &[SamplerLod; COMPUTE_SLOTS],
     stage_in: bool,
+) -> Result<String, DxbcError> {
+    graphics_msl_profile_stages(
+        vertex,
+        pixel,
+        bound,
+        vertices_per_instance,
+        &[SamplerLod::default(); COMPUTE_SLOTS],
+        sampler_lod,
+        stage_in,
+        [0; COMPUTE_SLOTS],
+        [0; COMPUTE_SLOTS],
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn graphics_msl_profile_stages(
+    vertex: &Shader,
+    pixel: &Shader,
+    bound: bool,
+    vertices_per_instance: Option<usize>,
+    vertex_lod: &[SamplerLod; COMPUTE_SLOTS],
+    sampler_lod: &[SamplerLod; COMPUTE_SLOTS],
+    stage_in: bool,
+    vertex_words: [usize; COMPUTE_SLOTS],
+    pixel_words: [usize; COMPUTE_SLOTS],
 ) -> Result<String, DxbcError> {
     if vertex.stage != ShaderStage::Vertex || pixel.stage != ShaderStage::Pixel {
         return Err(DxbcError::new(0, "expected vertex and pixel stages"));
@@ -1321,6 +1705,8 @@ fn graphics_msl_profile(
     };
     let vs = validate(vertex)?;
     let ps = validate(pixel)?;
+    interp::validate_graphics_buffer_extents(&vs, vertex_words)?;
+    interp::validate_graphics_buffer_extents(&ps, pixel_words)?;
     if !bound && vs.has_vertex_systems() {
         return Err(DxbcError::new(
             0,
@@ -1415,6 +1801,8 @@ fn graphics_msl_profile(
     if vs.has_vertex_systems() {
         source.push_str(", device const uint2* system_ids [[buffer(9)]]");
     }
+    texture_parameters(&mut source, &vs);
+    srv_buffer_parameters(&mut source, &vs);
     source.push_str(") {\n");
     if let Some(count) = vertices_per_instance {
         emit(
@@ -1456,10 +1844,10 @@ fn graphics_msl_profile(
         vertex,
         &vs,
         &mut source,
+        vertex_words,
         [0; COMPUTE_SLOTS],
-        [0; COMPUTE_SLOTS],
-        false,
-        &[SamplerLod::default(); COMPUTE_SLOTS],
+        bound,
+        vertex_lod,
     )?;
     source
         .push_str("  if (!valid) return DxbcVertex{};\n  return DxbcVertex{as_type<float4>(o[0])");
@@ -1504,42 +1892,8 @@ fn graphics_msl_profile(
             );
         }
     }
-    for slot in 0..COMPUTE_SLOTS {
-        let texture_name = if slot == 0 {
-            "tex".into()
-        } else {
-            format!("tex_{slot}")
-        };
-        let sampler_name = if slot == 0 {
-            "samp".into()
-        } else {
-            format!("samp_{slot}")
-        };
-        if ps.textures[slot] != 0 {
-            let kind = if ps.depth_textures[slot] == Some(true) {
-                "depth2d"
-            } else {
-                match ps.textures[slot] {
-                    2 => "texture2d",
-                    3 => "texture2d",
-                    5 => "texture3d",
-                    6 => "texturecube",
-                    8 => "texture2d_array",
-                    _ => unreachable!(),
-                }
-            };
-            emit(
-                &mut source,
-                format_args!(", {kind}<float> {texture_name} [[texture({slot})]]"),
-            );
-        }
-        if ps.samplers[slot].is_some() {
-            emit(
-                &mut source,
-                format_args!(", sampler {sampler_name} [[sampler({slot})]]"),
-            );
-        }
-    }
+    texture_parameters(&mut source, &ps);
+    srv_buffer_parameters(&mut source, &ps);
     source.push_str(") {\n  uint4 v[9] = {};\n");
     for (register, &mode) in ps.interpolation.iter().enumerate() {
         if mode != 0 {
@@ -1559,11 +1913,14 @@ fn graphics_msl_profile(
         source.push_str("  uint depth_output = 0u;\n");
     }
     registers(&mut source, &ps);
+    if ps.quad_replay {
+        emit_quad_registers(&mut source, pixel, &ps);
+    }
     lower(
         pixel,
         &ps,
         &mut source,
-        [0; COMPUTE_SLOTS],
+        pixel_words,
         [0; COMPUTE_SLOTS],
         bound,
         sampler_lod,

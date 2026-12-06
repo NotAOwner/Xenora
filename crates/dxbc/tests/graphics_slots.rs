@@ -1820,3 +1820,249 @@ fn native_sampler_mirror_and_border_addresses() {
         assert_eq!(result.colors[0], expected.repeat(16), "case {index}");
     }
 }
+
+fn vertex_texture_shader() -> Shader {
+    let mut vs = vec![0x0001_0050, 0];
+    emit(&mut vs, 88 | (3 << 11), &[0x0010_70f2, 6, 0x5555]);
+    emit(&mut vs, 90, &[0x0010_6000, 3]);
+    emit(&mut vs, 95, &[0x0010_10f2, 0]);
+    emit(&mut vs, 103, &[0x0010_20f2, 0, 1]);
+    emit(&mut vs, 101, &[0x0010_20f2, 1]);
+    emit(&mut vs, 54, &[0x0010_20f2, 0, 0x0010_1e46, 0]);
+    emit(
+        &mut vs,
+        72,
+        &[
+            0x0010_20f2,
+            1,
+            0x0000_4e46,
+            0.5f32.to_bits(),
+            0.5f32.to_bits(),
+            0,
+            0,
+            0x0010_7e46,
+            6,
+            0x0010_6000,
+            3,
+            0x0000_4001,
+            1.0f32.to_bits(),
+        ],
+    );
+    emit(&mut vs, 62, &[]);
+    decode(vs)
+}
+
+#[test]
+fn vertex_and_pixel_texture_sampler_slots_are_independent() {
+    use xenora_dxbc::interp::{
+        GraphicsStageSampling, RasterPassOptions, render_bound_extended_stages,
+    };
+    let vs = vertex_texture_shader();
+    let ps = dimension_pixel(3, 0.0);
+    let base = Texture {
+        width: 2,
+        height: 2,
+        rgba8: [0, 0, 0, 255].repeat(4),
+    };
+    let mip = [Texture {
+        width: 1,
+        height: 1,
+        rgba8: vec![255, 0, 0, 255],
+    }];
+    let pixel = Texture {
+        width: 2,
+        height: 1,
+        rgba8: vec![255, 0, 0, 255, 0, 255, 0, 255],
+    };
+    let mut vertex_sampling = GraphicsStageSampling::default();
+    vertex_sampling.textures[6] = Some(GraphicsTexture::Rgba8 {
+        base: &base,
+        mip_levels: &mip,
+    });
+    vertex_sampling.samplers[3] = Some(sampler(Filter::Point, None));
+    let mut pixel_sampling = GraphicsSampling::default();
+    pixel_sampling.textures[6] = Some(GraphicsTexture::Rgba8 {
+        base: &pixel,
+        mip_levels: &[],
+    });
+    pixel_sampling.samplers[3] = Some(sampler(Filter::Point, None));
+    let draw = |vertex_sampling| {
+        render_bound_extended_stages(
+            &vs,
+            &ps,
+            &inputs(&[]),
+            &state(),
+            RasterPassOptions {
+                slots: Some(&pixel_sampling),
+                ..Default::default()
+            },
+            vertex_sampling,
+        )
+    };
+    assert_eq!(
+        draw(Some(&vertex_sampling)).unwrap().colors[0],
+        [0, 255, 0, 255].repeat(16)
+    );
+    assert!(draw(None).is_err());
+    assert!(draw(Some(&GraphicsStageSampling::default())).is_err());
+}
+
+#[cfg(feature = "gpu-tests")]
+#[test]
+fn native_vertex_and_pixel_texture_sampler_slots_are_independent() {
+    use xenora_metal::{ColorWriteMask, NativeCompute, dxbc as metal};
+    let gpu = NativeCompute::new().expect("native Metal device");
+    let vs = vertex_texture_shader();
+    let ps = dimension_pixel(3, 0.0);
+    let source = graphics_msl_bound(&vs, &ps).unwrap();
+    let vertex_base = [0, 0, 0, 255].repeat(4);
+    let vertex_mip = [255, 0, 0, 255];
+    let vertex_levels = [vertex_base.as_slice(), vertex_mip.as_slice()];
+    let pixel = [255, 0, 0, 255, 0, 255, 0, 255];
+    let pixel_levels = [pixel.as_slice()];
+    let mut vertex = metal::GraphicsStageSamplingInput::default();
+    vertex.textures[6] = Some(metal::GraphicsTextureInput::Rgba8(metal::TextureMipInput {
+        width: 2,
+        height: 2,
+        levels: &vertex_levels,
+    }));
+    vertex.samplers[3] = Some(native_sampler(Filter::Point, None));
+    let mut textures = [None; 8];
+    textures[6] = Some(metal::GraphicsTextureInput::Rgba8(metal::TextureMipInput {
+        width: 2,
+        height: 1,
+        levels: &pixel_levels,
+    }));
+    let mut samplers = [None; 8];
+    samplers[3] = Some(native_sampler(Filter::Point, None));
+    let pixel = metal::GraphicsSamplingInput {
+        extra_vertex_registers: &[],
+        textures,
+        samplers,
+        vertex_constants: [&[]; 8],
+        pixel_constants: [&[]; 8],
+    };
+    let colors = [metal::ColorInput {
+        rgba8: &INITIAL,
+        blend: None,
+        write_mask: ColorWriteMask::ALL,
+    }];
+    let draw = |vertex_sampling| {
+        metal::render_pass_bound_extended_stages(
+            &gpu,
+            &source,
+            metal::RasterPassInputs {
+                instance_count: 1,
+                vertices: &QUAD,
+                auxiliary: &AUX,
+                vertex_cbv: &[],
+                extent: [4, 4],
+                colors: &colors,
+                depth: None,
+                texture: None,
+            },
+            native_pass(),
+            metal::RasterPassOptions {
+                graphics_sampling: Some(&pixel),
+                ..Default::default()
+            },
+            vertex_sampling,
+        )
+    };
+    assert_eq!(
+        draw(Some(&vertex)).unwrap().colors[0],
+        [0, 255, 0, 255].repeat(16)
+    );
+    assert!(draw(None).is_err());
+}
+
+#[cfg(feature = "gpu-tests")]
+#[test]
+fn native_vertex_and_pixel_buffer_srvs_are_independent() {
+    use xenora_dxbc::msl::graphics_msl_bound_with_stage_resources;
+    use xenora_metal::{ColorWriteMask, NativeCompute, dxbc as metal};
+    let gpu = NativeCompute::new().expect("native Metal device");
+    let mut vs = vec![0x0001_0050, 0];
+    emit(&mut vs, 161, &[0x0010_70f2, 7]);
+    emit(&mut vs, 95, &[0x0010_10f2, 0]);
+    emit(&mut vs, 103, &[0x0010_20f2, 0, 1]);
+    emit(&mut vs, 101, &[0x0010_20f2, 1]);
+    emit(&mut vs, 54, &[0x0010_20f2, 0, 0x0010_1e46, 0]);
+    emit(
+        &mut vs,
+        165,
+        &[0x0010_20f2, 1, 0x0000_4001, 4, 0x0010_7e46, 7],
+    );
+    emit(&mut vs, 62, &[]);
+    let mut ps = vec![0x0000_0050, 0];
+    emit(&mut ps, 162, &[0x0010_70f2, 7, 20]);
+    emit(&mut ps, 98 | (1 << 11), &[0x0010_10f2, 0]);
+    emit(&mut ps, 101, &[0x0010_20f2, 0]);
+    emit(&mut ps, 104, &[1]);
+    emit(
+        &mut ps,
+        167,
+        &[
+            0x0010_00f2,
+            0,
+            0x0000_4001,
+            1,
+            0x0000_4001,
+            4,
+            0x0010_7e46,
+            7,
+        ],
+    );
+    emit(
+        &mut ps,
+        0,
+        &[0x0010_20f2, 0, 0x0010_1e46, 0, 0x0010_0e46, 0],
+    );
+    emit(&mut ps, 62, &[]);
+    let (vs, ps) = (decode(vs), decode(ps));
+    let vertex = [99.0f32, 0.25, 0.0, 0.5, 0.5].map(f32::to_bits);
+    let pixel = [88.0f32, 88., 88., 88., 88., 77., 0.25, 0.5, 0.0, 0.5].map(f32::to_bits);
+    let mut buffers = metal::GraphicsBufferInput::default();
+    buffers.vertex[7] = &vertex;
+    buffers.pixel[7] = &pixel;
+    for stage_in in [false, true] {
+        let source = graphics_msl_bound_with_stage_resources(
+            &vs,
+            &ps,
+            None,
+            &[Default::default(); 8],
+            &[Default::default(); 8],
+            stage_in,
+            buffers.vertex.map(<[u32]>::len),
+            buffers.pixel.map(<[u32]>::len),
+        )
+        .unwrap();
+        let colors = [metal::ColorInput {
+            rgba8: &INITIAL,
+            blend: None,
+            write_mask: ColorWriteMask::ALL,
+        }];
+        let result = metal::render_pass_bound_extended_resources(
+            &gpu,
+            &source,
+            metal::RasterPassInputs {
+                instance_count: 1,
+                vertices: &QUAD,
+                auxiliary: &AUX,
+                vertex_cbv: &[],
+                extent: [4, 4],
+                colors: &colors,
+                depth: None,
+                texture: None,
+            },
+            native_pass(),
+            metal::RasterPassOptions::default(),
+            None,
+            &buffers,
+        )
+        .unwrap();
+        // Raw byte offset four selects the last four VS words. Structured
+        // element one, byte offset four selects the last four PS words.
+        assert_eq!(result.colors[0], [128, 128, 128, 255].repeat(16));
+    }
+}

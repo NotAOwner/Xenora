@@ -15,16 +15,13 @@ use xenora_dxbc::{
     dimensional_texture::{DimensionalTexture, FormattedTexture},
     interp::{
         AddressMode, AlphaBlend, BlendState, BorderColor, Compare, CullMode, DepthAttachment,
-        DepthFormat, DepthSampleTexture, Filter, FormattedColor, GraphicsSampler, GraphicsSampling,
-        GraphicsTexture, RasterBias, RasterInputs, RasterPassOptions, RasterSampling, RasterState,
-        SamplerLod, SamplerState, StencilFace, StencilOp, StencilState, Texture,
-        execute_compute_bound, pixel_writes_depth, render_bound, render_bound_extended,
-        vertex_uses_system_ids,
+        DepthFormat, DepthSampleTexture, Filter, FormattedColor, GraphicsBufferBindings,
+        GraphicsSampler, GraphicsSampling, GraphicsStageSampling, GraphicsTexture, RasterBias,
+        RasterInputs, RasterPassOptions, RasterSampling, RasterState, SamplerLod, SamplerState,
+        StencilFace, StencilOp, StencilState, Texture, execute_compute_bound, pixel_writes_depth,
+        render_bound, render_bound_extended_resources, vertex_uses_system_ids,
     },
-    msl::{
-        compute_msl_bound, graphics_msl_bound_with_sampler_lod,
-        graphics_msl_bound_with_sampler_lod_stage_in,
-    },
+    msl::{compute_msl_bound, graphics_msl_bound_with_stage_resources},
 };
 
 fn shader(d: &D3d11, id: u64, stage: ShaderStage) -> Result<&ShaderObject, u64> {
@@ -164,6 +161,38 @@ fn subrange(d: &D3d11, id: u64, bytes: &[u8]) -> Result<std::ops::Range<usize>, 
         return Err(E_INVALIDARG);
     }
     Ok(start..end)
+}
+
+fn bound_buffer_srv(
+    d: &D3d11,
+    state: &ServicesState,
+    shader: &Shader,
+    slot: usize,
+    view_id: u64,
+) -> Result<Vec<u32>, u64> {
+    let srv = view(d, view_id)?;
+    let ResourceDesc::Buffer(desc) = d.resource(srv.resource)?.desc else {
+        return Err(E_INVALIDARG);
+    };
+    let compatible = if declares_slot(shader, 162, slot) {
+        Some(desc.structure_byte_stride) == declared_stride(shader, 162, slot)
+            && srv.desc.format == 0
+            && srv.desc.flags == 0
+    } else {
+        desc.misc_flags & 0x20 != 0
+            && srv.desc.format == 39
+            && srv.desc.flags == 1
+            && srv.desc.dimension == 11
+    };
+    if !compatible {
+        return Err(E_INVALIDARG);
+    }
+    let backing = read_resource_bytes(d, state, srv.resource)?;
+    let range = subrange(d, view_id, &backing)?;
+    if range.len() > 65536 * 4 {
+        return Err(E_INVALIDARG);
+    }
+    words(&backing[range])
 }
 
 fn only_slot_zero(slots: &[u64]) -> bool {
@@ -349,26 +378,7 @@ fn dispatch_slots(
             bindings.cs.constant_ranges[slot],
         )?;
         if declares_slot(cs, 162, slot) || declares_slot(cs, 161, slot) {
-            let srv = view(d, bindings.cs.resources[slot])?;
-            let ResourceDesc::Buffer(desc) = d.resource(srv.resource)?.desc else {
-                return Err(E_INVALIDARG);
-            };
-            let compatible = if declares_slot(cs, 162, slot) {
-                Some(desc.structure_byte_stride) == declared_stride(cs, 162, slot)
-                    && srv.desc.format == 0
-                    && srv.desc.flags == 0
-            } else {
-                desc.misc_flags & 0x20 != 0
-                    && srv.desc.format == 39
-                    && srv.desc.flags == 1
-                    && srv.desc.dimension == 11
-            };
-            if !compatible {
-                return Err(E_INVALIDARG);
-            }
-            let backing = read_resource_bytes(d, state, srv.resource)?;
-            let range = subrange(d, bindings.cs.resources[slot], &backing)?;
-            structured[slot] = words(&backing[range])?;
+            structured[slot] = bound_buffer_srv(d, state, cs, slot, bindings.cs.resources[slot])?;
         }
         if declares_slot(cs, 157, slot) || declares_slot(cs, 158, slot) {
             let uav = view(d, bindings.uavs[slot])?;
@@ -756,15 +766,15 @@ fn bound_graphics_textures(
     d: &D3d11,
     state: &ServicesState,
     shader: &Shader,
-    b: &Bindings,
+    b: &StageBindings,
+    decoded_bytes: &mut usize,
 ) -> Result<[Option<BoundGraphicsTexture>; 8], u64> {
     let mut textures = std::array::from_fn(|_| None);
-    let mut decoded_bytes = 0usize;
     for (slot, destination) in textures.iter_mut().enumerate() {
         if !declares_slot(shader, 88, slot) {
             continue;
         }
-        let srv = view(d, b.ps.resources[slot])?;
+        let srv = view(d, b.resources[slot])?;
         let comparison = shader.instructions.iter().any(|instruction| {
             matches!(instruction.opcode, 70 | 71)
                 && instruction
@@ -775,18 +785,21 @@ fn bound_graphics_textures(
                     == Some(slot as u64)
         });
         let texture = if comparison {
-            let (width, height, words) = sampled_depth(d, state, b.ps.resources[slot])?;
+            let (width, height, words) = sampled_depth(d, state, b.resources[slot])?;
             BoundGraphicsTexture::Depth {
                 width,
                 height,
                 words,
             }
-        } else if matches!(srv.desc.format, 61 | 41 | 10 | 26 | 95 | 96 | 81 | 84) {
+        } else if matches!(
+            srv.desc.format,
+            61 | 41 | 10 | 26 | 95 | 96 | 81 | 84 | 72 | 75 | 78 | 99
+        ) {
             let resource = d.resource(srv.resource)?;
             let bytes = read_resource_bytes(d, state, srv.resource)?;
             BoundGraphicsTexture::Formatted(resource.sampled_formatted(&bytes, srv.desc)?)
         } else if srv.desc.dimension == 4 {
-            BoundGraphicsTexture::Rgba8(sampled_textures(d, state, b.ps.resources[slot])?)
+            BoundGraphicsTexture::Rgba8(sampled_textures(d, state, b.resources[slot])?)
         } else {
             let resource = d.resource(srv.resource)?;
             let bytes = read_resource_bytes(d, state, srv.resource)?;
@@ -808,10 +821,10 @@ fn bound_graphics_textures(
                 .map(|level| level.rgba8.len())
                 .sum::<usize>(),
         };
-        decoded_bytes = decoded_bytes
+        *decoded_bytes = decoded_bytes
             .checked_add(size)
             .ok_or(super::E_OUTOFMEMORY)?;
-        if decoded_bytes > super::MAX_RESOURCE_TOTAL {
+        if *decoded_bytes > super::MAX_RESOURCE_TOTAL {
             return Err(super::E_OUTOFMEMORY);
         }
         *destination = Some(texture);
@@ -822,7 +835,7 @@ fn bound_graphics_textures(
 fn bound_graphics_samplers(
     d: &D3d11,
     shader: &Shader,
-    b: &Bindings,
+    b: &StageBindings,
 ) -> Result<[Option<GraphicsSampler>; 8], u64> {
     let mut samplers = [None; 8];
     for (slot, destination) in samplers.iter_mut().enumerate() {
@@ -838,7 +851,7 @@ fn bound_graphics_samplers(
         let Some(declaration) = declaration else {
             continue;
         };
-        let id = b.ps.samplers[slot];
+        let id = b.samplers[slot];
         let comparison = declaration.controls == 0x800;
         let (compare_func, address_w) = if id == 0 {
             if comparison {
@@ -872,6 +885,21 @@ fn bound_graphics_samplers(
     Ok(samplers)
 }
 
+fn bound_graphics_buffers(
+    d: &D3d11,
+    state: &ServicesState,
+    shader: &Shader,
+    stage: &StageBindings,
+) -> Result<[Vec<u32>; 8], u64> {
+    let mut buffers: [Vec<u32>; 8] = std::array::from_fn(|_| Vec::new());
+    for (slot, words) in buffers.iter_mut().enumerate() {
+        if declares_slot(shader, 161, slot) || declares_slot(shader, 162, slot) {
+            *words = bound_buffer_srv(d, state, shader, slot, stage.resources[slot])?;
+        }
+    }
+    Ok(buffers)
+}
+
 fn bound_graphics_constants(
     d: &D3d11,
     state: &ServicesState,
@@ -891,13 +919,10 @@ fn bound_graphics_constants(
     Ok(buffers)
 }
 
-fn graphics_sampling<'a>(
+fn stage_graphics_sampling<'a>(
     textures: &'a [Option<BoundGraphicsTexture>; 8],
     samplers: [Option<GraphicsSampler>; 8],
-    vertex_constants: &'a [Vec<u32>; 8],
-    pixel_constants: &'a [Vec<u32>; 8],
-    extra_vertex_registers: &'a [[[f32; 4]; 6]],
-) -> Result<GraphicsSampling<'a>, u64> {
+) -> Result<GraphicsStageSampling<'a>, u64> {
     let mut slots = [None; 8];
     for (slot, texture) in textures.iter().enumerate() {
         slots[slot] = match texture {
@@ -923,12 +948,9 @@ fn graphics_sampling<'a>(
             }
         };
     }
-    Ok(GraphicsSampling {
-        extra_vertex_registers,
+    Ok(GraphicsStageSampling {
         textures: slots,
         samplers,
-        vertex_constants: std::array::from_fn(|slot| vertex_constants[slot].as_slice()),
-        pixel_constants: std::array::from_fn(|slot| pixel_constants[slot].as_slice()),
     })
 }
 
@@ -1381,12 +1403,15 @@ fn vertex_layout_factorable(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn graphics_source(
     vertex: &Shader,
     pixel: &Shader,
     count: u32,
     instances: u32,
     sampling: Option<&GraphicsSampling<'_>>,
+    vertex_sampling: Option<&GraphicsStageSampling<'_>>,
+    buffers: &GraphicsBufferBindings<'_>,
     native_layout: bool,
 ) -> Result<String, u64> {
     let lod = sampling.map_or([SamplerLod::default(); 8], |sampling| {
@@ -1394,16 +1419,20 @@ fn graphics_source(
             .samplers
             .map(|sampler| sampler.map_or_else(SamplerLod::default, |sampler| sampler.lod))
     });
-    let translate = if native_layout {
-        graphics_msl_bound_with_sampler_lod_stage_in
-    } else {
-        graphics_msl_bound_with_sampler_lod
-    };
-    translate(
+    let vertex_lod = vertex_sampling.map_or([SamplerLod::default(); 8], |sampling| {
+        sampling
+            .samplers
+            .map(|sampler| sampler.map_or_else(SamplerLod::default, |sampler| sampler.lod))
+    });
+    graphics_msl_bound_with_stage_resources(
         vertex,
         pixel,
         (instances > 1).then_some(count as usize),
+        &vertex_lod,
         &lod,
+        native_layout,
+        buffers.vertex.map(<[u32]>::len),
+        buffers.pixel.map(<[u32]>::len),
     )
     .map_err(|_| E_INVALIDARG)
 }
@@ -1435,8 +1464,10 @@ pub(super) fn draw(
     }
     let extended_texture = if declares_slot(ps, 88, 0) {
         let srv = view(d, b.ps.resources[0])?;
-        (matches!(srv.desc.format, 61 | 41 | 10 | 26 | 95 | 96 | 81 | 84)
-            && !declares(ps, 70)
+        (matches!(
+            srv.desc.format,
+            61 | 41 | 10 | 26 | 95 | 96 | 81 | 84 | 72 | 75 | 78 | 99
+        ) && !declares(ps, 70)
             && !declares(ps, 71))
             || srv.desc.num_elements > 1 && declares(ps, 69)
     } else {
@@ -1455,7 +1486,13 @@ pub(super) fn draw(
             .try_fold(false, |extended, id| {
                 Ok::<_, u64>(extended || sampler_lod(d, id)? != SamplerLod::default())
             })?;
-    let use_slots = graphics_uses_slots(ps)
+    let vertex_uses_sampling = declares(&vs.shader, 88) || declares(&vs.shader, 90);
+    let uses_buffers = [&vs.shader, ps]
+        .iter()
+        .any(|shader| declares(shader, 161) || declares(shader, 162));
+    let use_slots = uses_buffers
+        || vertex_uses_sampling
+        || graphics_uses_slots(ps)
         || formatted
         || extended_texture
         || extended_constants
@@ -1467,8 +1504,6 @@ pub(super) fn draw(
         || (!extended_constants
             && (!only_slot_zero(&b.vs.constants) || b.ps.constants.iter().any(|&id| id != 0)))
         || (!use_slots && (!only_slot_zero(&b.ps.resources) || !only_slot_zero(&b.ps.samplers)))
-        || b.vs.resources.iter().any(|&id| id != 0)
-        || b.vs.samplers.iter().any(|&id| id != 0)
     {
         return Err(E_NOTIMPL);
     }
@@ -1611,21 +1646,52 @@ pub(super) fn draw(
     } else {
         std::array::from_fn(|_| Vec::new())
     };
+    let mut decoded_bytes = 0;
     let slot_textures = if use_slots {
-        Some(bound_graphics_textures(d, state, ps, b)?)
+        Some(bound_graphics_textures(
+            d,
+            state,
+            ps,
+            &b.ps,
+            &mut decoded_bytes,
+        )?)
     } else {
         None
     };
     let slot_sampling = if let Some(textures) = &slot_textures {
-        Some(graphics_sampling(
-            textures,
-            bound_graphics_samplers(d, ps, b)?,
-            &vertex_constants,
-            &pixel_constants,
-            &extra_vertex_registers,
+        let stage = stage_graphics_sampling(textures, bound_graphics_samplers(d, ps, &b.ps)?)?;
+        Some(GraphicsSampling {
+            extra_vertex_registers: &extra_vertex_registers,
+            textures: stage.textures,
+            samplers: stage.samplers,
+            vertex_constants: std::array::from_fn(|slot| vertex_constants[slot].as_slice()),
+            pixel_constants: std::array::from_fn(|slot| pixel_constants[slot].as_slice()),
+        })
+    } else {
+        None
+    };
+    let vertex_textures = if vertex_uses_sampling {
+        Some(bound_graphics_textures(
+            d,
+            state,
+            &vs.shader,
+            &b.vs,
+            &mut decoded_bytes,
         )?)
     } else {
         None
+    };
+    let vertex_sampling = vertex_textures
+        .as_ref()
+        .map(|textures| {
+            stage_graphics_sampling(textures, bound_graphics_samplers(d, &vs.shader, &b.vs)?)
+        })
+        .transpose()?;
+    let vertex_buffers = bound_graphics_buffers(d, state, &vs.shader, &b.vs)?;
+    let pixel_buffers = bound_graphics_buffers(d, state, ps, &b.ps)?;
+    let buffers = GraphicsBufferBindings {
+        vertex: std::array::from_fn(|slot| vertex_buffers[slot].as_slice()),
+        pixel: std::array::from_fn(|slot| pixel_buffers[slot].as_slice()),
     };
     let comparison = !use_slots && (declares(ps, 70) || declares(ps, 71));
     let shadow = if comparison {
@@ -1735,7 +1801,7 @@ pub(super) fn draw(
         if formatted && slot_sampling.is_none() {
             return Err(E_FAIL);
         }
-        let expected = render_bound_extended(
+        let expected = render_bound_extended_resources(
             &vs.shader,
             ps,
             &inputs,
@@ -1755,6 +1821,8 @@ pub(super) fn draw(
                 formatted: formatted.then_some(formatted_colors.as_slice()),
                 wireframe,
             },
+            vertex_sampling.as_ref(),
+            &buffers,
         )
         .map_err(|error| {
             eprintln!("D3D11 MRT raster refused: {error}");
@@ -1770,6 +1838,8 @@ pub(super) fn draw(
             count,
             instances,
             slot_sampling.as_ref(),
+            vertex_sampling.as_ref(),
+            &buffers,
             native_layout,
         )?;
         let request = if formatted {
@@ -1782,6 +1852,8 @@ pub(super) fn draw(
                 colors: &formatted_colors,
                 stencil,
                 sampling: slot_sampling.as_ref().ok_or(E_FAIL)?,
+                vertex_sampling: vertex_sampling.as_ref(),
+                buffers: &buffers,
                 writes_depth,
                 depth_bias,
                 system_ids: system_ids.as_deref(),
@@ -1797,6 +1869,8 @@ pub(super) fn draw(
                 additional_blends: &blends,
                 stencil,
                 sampling,
+                vertex_sampling: vertex_sampling.as_ref(),
+                buffers: &buffers,
                 writes_depth,
                 depth_bias,
                 system_ids: system_ids.as_deref(),
@@ -1866,6 +1940,8 @@ pub(super) fn draw(
         count,
         instances,
         slot_sampling.as_ref(),
+        None,
+        &buffers,
         native_layout,
     )?;
     let mut result = match backend(

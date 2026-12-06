@@ -5172,7 +5172,10 @@ Input layouts and adjacent shader signatures are checked at binding and
 execution. Up to 16 selected elements populate eight vertex registers. The bound compute path admits three-dimensional dispatch and
 eight constant, structured input and output slots. Raster includes
 per-instance input gathering, native vertex-descriptor streams, eight varyings, up to four RGBA8, scalar or HDR attachments, depth/stencil,
-bounded depth bias, explicit mip and depth comparison sampling with sampler LOD controls. Draw and
+bounded depth bias, independent vertex and pixel texture, sampler and
+raw/structured buffer SRV bindings,
+explicit mip and depth comparison sampling with sampler LOD controls, and
+straight-line computed-value quad derivatives. Draw and
 Dispatch preflight concrete snapshots on the CPU, generate trusted MSL for
 native execution, and commit only the exactly matching results. The loader supplies typed execution requests to
 the host backend, preserving the independent Metal crate. D3D11 logical

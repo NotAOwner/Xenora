@@ -182,7 +182,7 @@ pub(crate) struct Layout {
     pub flat: bool,
     pub interpolation: [u8; 8],
     pub derivatives: bool,
-    pub quad_inputs: [bool; 8],
+    pub quad_replay: bool,
     pub affine_lod: Vec<bool>,
     pub depth_output: bool,
     pub front_face: Option<usize>,
@@ -476,7 +476,7 @@ fn validate_profile(
         flat: false,
         interpolation: [0; 8],
         derivatives: false,
-        quad_inputs: [false; 8],
+        quad_replay: false,
         affine_lod: vec![false; shader.instructions.len()],
         depth_output: false,
         front_face: None,
@@ -492,6 +492,7 @@ fn validate_profile(
     let mut counter_ops = [0u16; COMPUTE_SLOTS];
     let mut returned = false;
     let mut seen_discard = false;
+    let mut replay_prefix = true;
     for (pc, ins) in shader.instructions.iter().enumerate() {
         if declaration(ins.opcode) {
             if body {
@@ -567,9 +568,11 @@ fn validate_profile(
                     };
                     layout.tgsm += words;
                 }
-                161 if shader.stage == ShaderStage::Compute
+                161 if (shader.stage == ShaderStage::Compute || graphics_slots)
                     && binding_slot(7).is_some_and(|slot| {
-                        layout.structured[slot] == 0 && !layout.raw_srv[slot]
+                        layout.structured[slot] == 0
+                            && !layout.raw_srv[slot]
+                            && layout.textures[slot] == 0
                     })
                     && operand.is_some_and(|op| op.indices.len() == 1)
                     && ins.controls == 0 =>
@@ -586,13 +589,15 @@ fn validate_profile(
                         .filter(|&len| (1..=4096).contains(&len))
                         .ok_or_else(|| error(ins, "invalid constant buffer size"))?;
                 }
-                162 if shader.stage == ShaderStage::Compute
+                162 if (shader.stage == ShaderStage::Compute || graphics_slots)
                     && binding_slot(7).is_some_and(|slot| {
-                        layout.structured[slot] == 0 && !layout.raw_srv[slot]
+                        layout.structured[slot] == 0
+                            && !layout.raw_srv[slot]
+                            && layout.textures[slot] == 0
                     })
                     && operand.is_some_and(|op| op.indices.len() == 1)
                     && valid_structure_stride(&ins.data)
-                    && (layout.bound_compute || ins.data[0] == 4) =>
+                    && (layout.bound_compute || graphics_slots || ins.data[0] == 4) =>
                 {
                     layout.structured[binding_slot(7).expect("validated slot")] =
                         ins.data[0] as usize
@@ -620,8 +625,13 @@ fn validate_profile(
                         layout.counter_mask |= 1 << slot;
                     }
                 }
-                88 if shader.stage == ShaderStage::Pixel
-                    && binding_slot(7).is_some_and(|slot| layout.textures[slot] == 0)
+                88 if (shader.stage == ShaderStage::Pixel
+                    || graphics_slots && shader.stage == ShaderStage::Vertex)
+                    && binding_slot(7).is_some_and(|slot| {
+                        layout.textures[slot] == 0
+                            && layout.structured[slot] == 0
+                            && !layout.raw_srv[slot]
+                    })
                     && operand.is_some_and(|op| op.indices.len() == 1)
                     && (if graphics_slots {
                         matches!((ins.controls >> 11) & 31, 2 | 3 | 5 | 6 | 8)
@@ -633,10 +643,12 @@ fn validate_profile(
                     layout.textures[binding_slot(7).expect("validated texture slot")] =
                         ((ins.controls >> 11) & 31) as u8;
                 }
-                90 if shader.stage == ShaderStage::Pixel
+                90 if (shader.stage == ShaderStage::Pixel
+                    || graphics_slots && shader.stage == ShaderStage::Vertex)
                     && binding_slot(6).is_some_and(|slot| layout.samplers[slot].is_none())
                     && operand.is_some_and(|op| op.indices.len() == 1)
-                    && matches!(ins.controls, 0 | 0x800) =>
+                    && (ins.controls == 0
+                        || shader.stage == ShaderStage::Pixel && ins.controls == 0x800) =>
                 {
                     layout.samplers[binding_slot(6).expect("validated sampler slot")] =
                         Some(ins.controls == 0x800);
@@ -855,26 +867,27 @@ fn validate_profile(
             13 => seen_discard = true,
             11 | 12 | 122..=125 => {
                 let source = &ins.operands[1];
-                let input = literal_index(source, 0).filter(|&index| {
-                    layout
-                        .interpolation
-                        .get(index)
-                        .is_some_and(|&mode| mode != 0)
-                });
+                let direct = direct_varying(source, &layout).is_some();
                 if shader.stage != ShaderStage::Pixel
                     || !stack.is_empty()
                     || seen_discard
-                    || source.kind != 1
-                    || input.is_none()
-                    || source.modifier != OperandModifier::None
+                    || !matches!(source.kind, 0 | 1 | 4 | 8)
+                    || source.kind == 1
+                        && literal_index(source, 0).is_none_or(|index| {
+                            layout
+                                .interpolation
+                                .get(index)
+                                .is_none_or(|&mode| mode == 0)
+                        })
+                    || !graphics_slots && !direct
                 {
                     return Err(error(
                         ins,
-                        "derivatives require a top-level interpolated input before discard",
+                        "derivatives require a top-level numeric source before discard",
                     ));
                 }
                 layout.derivatives = true;
-                layout.quad_inputs[input.expect("validated derivative input")] = true;
+                layout.quad_replay |= !direct;
             }
             190 if shader.stage != ShaderStage::Compute
                 || !stack.is_empty()
@@ -891,10 +904,18 @@ fn validate_profile(
                     "typed resource access outside the execution profile",
                 ));
             }
-            165..=189 if shader.stage != ShaderStage::Compute => {
+            165..=189
+                if shader.stage != ShaderStage::Compute
+                    && !(graphics_slots && matches!(ins.opcode, 165 | 167)) =>
+            {
                 return Err(error(ins, "compute resource operation in graphics"));
             }
-            61 | 69..=74 | 109 if shader.stage != ShaderStage::Pixel => {
+            61 | 69..=74 | 109
+                if shader.stage != ShaderStage::Pixel
+                    && !(graphics_slots
+                        && shader.stage == ShaderStage::Vertex
+                        && ins.opcode == 72) =>
+            {
                 return Err(error(ins, "sampling outside pixel stage"));
             }
             61 | 73 | 74 | 109 if !graphics_slots => {
@@ -903,7 +924,7 @@ fn validate_profile(
                     "advanced texture operations require bound graphics",
                 ));
             }
-            121 if shader.stage != ShaderStage::Compute => {
+            121 if shader.stage != ShaderStage::Compute && !graphics_slots => {
                 return Err(error(ins, "bufinfo requires compute buffer resources"));
             }
             _ => {}
@@ -993,6 +1014,9 @@ fn validate_profile(
                 return Err(error(ins, "sample requires a declared texture and sampler"));
             }
             let texture = literal_index(&ins.operands[2], 0).expect("validated texture slot");
+            if layout.textures[texture] == 0 {
+                return Err(error(ins, "sampling requires a texture SRV"));
+            }
             let sampler = literal_index(&ins.operands[3], 0).expect("validated sampler slot");
             let comparison = matches!(ins.opcode, 70 | 71);
             if layout.samplers[sampler] != Some(comparison) {
@@ -1017,23 +1041,23 @@ fn validate_profile(
             }
             if matches!(ins.opcode, 69 | 74) {
                 let coord = &ins.operands[1];
-                let input = literal_index(coord, 0)
-                    .filter(|&index| matches!(layout.interpolation.get(index), Some(1 | 4)));
-                let affine = layout.textures[texture] == 3
+                let varying = direct_varying(coord, &layout);
+                let eligible = layout.textures[texture] == 3
                     && stack.is_empty()
                     && !seen_discard
-                    && coord.kind == 1
-                    && input.is_some()
-                    && coord.modifier == OperandModifier::None;
-                if ins.opcode == 74 && !affine {
+                    && matches!(coord.kind, 0 | 1 | 4 | 8);
+                let replay = !matches!(varying, Some(1 | 4));
+                if ins.opcode == 74 && (!eligible || replay && !replay_prefix) {
                     return Err(error(
                         ins,
-                        "sample_b requires a top-level affine varying coordinate",
+                        "sample_b requires a top-level Texture2D coordinate before discard",
                     ));
                 }
-                if graphics_slots && affine {
+                // Existing single-mip implicit samples need no gradients,
+                // and remain valid after a prefix the quad path cannot replay.
+                if graphics_slots && eligible && (!replay || replay_prefix) {
                     layout.affine_lod[pc] = true;
-                    layout.quad_inputs[input.expect("validated implicit LOD input")] = true;
+                    layout.quad_replay |= replay;
                 }
             }
             if comparison && layout.textures[texture] != 3 {
@@ -1053,12 +1077,30 @@ fn validate_profile(
             }
             layout.depth_textures[texture] = Some(comparison);
         }
-        if ins.opcode == 61 && (ins.operands[2].kind != 7 || ins.controls == 0x1800) {
+        if ins.opcode == 61
+            && (ins.operands[2].kind != 7
+                || ins.controls == 0x1800
+                || literal_index(&ins.operands[2], 0)
+                    .is_none_or(|slot| layout.textures.get(slot).copied().unwrap_or(0) == 0))
+        {
             return Err(error(ins, "invalid resinfo texture or return type"));
         }
-        if ins.opcode == 121 && !matches!(ins.operands[1].kind, 7 | 30) {
+        if ins.opcode == 121
+            && !literal_index(&ins.operands[1], 0).is_some_and(|slot| match ins.operands[1].kind {
+                7 => {
+                    layout.raw_srv.get(slot).copied().unwrap_or(false)
+                        || layout.structured_stride(&ins.operands[1]) != 0
+                }
+                30 => {
+                    layout.raw_uav.get(slot).copied().unwrap_or(false)
+                        || layout.structured_stride(&ins.operands[1]) != 0
+                }
+                _ => false,
+            })
+        {
             return Err(error(ins, "bufinfo requires an SRV or UAV buffer"));
         }
+        replay_prefix &= quad_prefix_instruction(ins, layout.affine_lod[pc]);
     }
     if !stack.is_empty() || !returned || (shader.stage == ShaderStage::Compute && layout.group == 0)
     {
@@ -1073,6 +1115,24 @@ fn validate_profile(
         || shader.stage == ShaderStage::Pixel && layout.pixel_target_count().is_none()
     {
         return Err(DxbcError::new(0, "incomplete graphics output declaration"));
+    }
+    if layout.quad_replay {
+        let end = shader
+            .instructions
+            .iter()
+            .enumerate()
+            .rposition(|(pc, ins)| {
+                matches!(ins.opcode, 11 | 12 | 122..=125) || layout.affine_lod[pc]
+            })
+            .expect("quad replay has a derivative instruction");
+        for (pc, ins) in shader.instructions[..=end].iter().enumerate() {
+            if !quad_prefix_instruction(ins, layout.affine_lod[pc]) {
+                return Err(error(
+                    ins,
+                    "quad replay requires a straight-line prefix with lane-local or quad Texture2D operations",
+                ));
+            }
+        }
     }
     // Resolve lexical loop targets after every matching endloop is known.
     let mut loops = Vec::new();
@@ -1094,6 +1154,72 @@ fn validate_profile(
         }
     }
     Ok(layout)
+}
+
+fn quad_prefix_instruction(ins: &Instruction, implicit_lod: bool) -> bool {
+    !matches!(
+        ins.opcode,
+        2 | 3 | 7 | 8 | 13 | 18 | 21 | 22 | 31 | 48 | 70 | 109
+    ) && (!matches!(ins.opcode, 69 | 74) || implicit_lod)
+}
+
+pub(crate) fn direct_varying(operand: &Operand, layout: &Layout) -> Option<u8> {
+    if operand.kind != 1 || operand.modifier != OperandModifier::None {
+        return None;
+    }
+    layout
+        .interpolation
+        .get(literal_index(operand, 0)?)
+        .copied()
+        .filter(|&mode| mode != 0)
+}
+
+fn quad_operation_required(
+    ins: &Instruction,
+    pc: usize,
+    layout: &Layout,
+    textures: &TextureBindings<'_>,
+) -> bool {
+    match ins.opcode {
+        11 | 12 | 122..=125 => true,
+        74 => layout.affine_lod[pc],
+        69 if layout.affine_lod[pc] => {
+            let slot = literal_index(&ins.operands[2], 0).expect("validated texture slot");
+            textures.textures[slot].is_some_and(|texture| texture.mip_count() > 1)
+        }
+        _ => false,
+    }
+}
+
+/// Actual quad dependencies depend on the mip count in the bound view. The
+/// single-level ordinary sample requires only the covered invocation.
+fn pixel_quad_requirements(
+    shader: &Shader,
+    layout: &Layout,
+    textures: &TextureBindings<'_>,
+) -> ([bool; 8], Option<usize>) {
+    let mut direct_inputs = [false; 8];
+    let mut replay = false;
+    let mut last_quad = None;
+    for (pc, ins) in shader.instructions.iter().enumerate() {
+        if !quad_operation_required(ins, pc, layout, textures) {
+            continue;
+        }
+        last_quad = Some(pc);
+        let source = &ins.operands[1];
+        let varying = direct_varying(source, layout);
+        let direct = if matches!(ins.opcode, 69 | 74) {
+            matches!(varying, Some(1 | 4))
+        } else {
+            varying.is_some()
+        };
+        if direct {
+            direct_inputs[literal_index(source, 0).expect("validated input")] = true;
+        } else {
+            replay = true;
+        }
+    }
+    (direct_inputs, last_quad.filter(|_| replay))
 }
 
 fn source_mask(ins: &Instruction, index: usize, layout: &Layout) -> u8 {
@@ -1174,6 +1300,8 @@ struct Invocation {
     discarded: bool,
     written: u8,
     derivatives: Option<[[Word4; 4]; 8]>,
+    quad_end: Option<usize>,
+    quad_values: Option<[Word4; 4]>,
 }
 
 impl Invocation {
@@ -1198,6 +1326,8 @@ impl Invocation {
             discarded: false,
             written: 0,
             derivatives: None,
+            quad_end: None,
+            quad_values: None,
         }
     }
 
@@ -1499,6 +1629,8 @@ impl Texture {
 
 #[derive(PartialEq, Eq)]
 enum Stop {
+    Quad,
+    QuadEnd,
     Barrier,
     Done,
 }
@@ -1940,6 +2072,15 @@ fn run_until_stop_bound(
 ) -> Result<Stop, DxbcError> {
     while let Some(ins) = shader.instructions.get(lane.pc) {
         let pc = lane.pc;
+        if let Some(end) = lane.quad_end {
+            if pc > end {
+                return Ok(Stop::QuadEnd);
+            }
+            if lane.quad_values.is_none() && quad_operation_required(ins, pc, layout, textures) {
+                return Ok(Stop::Quad);
+            }
+        }
+        let quad_values = lane.quad_values.take();
         lane.pc += 1;
         lane.steps += 1;
         if lane.steps > MAX_STEPS {
@@ -2002,26 +2143,26 @@ fn run_until_stop_bound(
             48 => lane.loops.push(0),
             62 => return Ok(Stop::Done),
             11 | 12 | 122..=125 => {
-                // Read the source for declared component validation, then use
-                // differences evaluated at the rasterizer's helper positions.
                 src(lane, 1, false)?;
-                let derivatives = lane
-                    .derivatives
-                    .ok_or_else(|| error(ins, "missing raster quad derivatives"))?;
-                let input = literal_index(&ins.operands[1], 0).expect("validated derivative input");
-                let derivatives = derivatives[input];
+                let gradients = if let Some(quad_values) = quad_values {
+                    quad_values
+                } else {
+                    let derivatives = lane
+                        .derivatives
+                        .ok_or_else(|| error(ins, "missing raster quad derivatives"))?;
+                    let input =
+                        literal_index(&ins.operands[1], 0).expect("validated derivative input");
+                    derivatives[input]
+                        .map(|gradient| channels(&ins.operands[1]).map(|i| gradient[i]))
+                };
                 let derivative = match op {
-                    122 => derivatives[0],
-                    124 => derivatives[1],
-                    11 | 123 => derivatives[2],
-                    12 | 125 => derivatives[3],
+                    122 => gradients[0],
+                    124 => gradients[1],
+                    11 | 123 => gradients[2],
+                    12 | 125 => gradients[3],
                     _ => unreachable!(),
                 };
-                lane.write(
-                    ins,
-                    &ins.operands[0],
-                    channels(&ins.operands[1]).map(|i| derivative[i]),
-                )?;
+                lane.write(ins, &ins.operands[0], derivative)?;
             }
             70 | 71 => {
                 let (texture, sampler) = textures.get(ins)?;
@@ -2098,15 +2239,17 @@ fn run_until_stop_bound(
                         texture.lod_from_gradients(src(lane, 4, false)?, src(lane, 5, false)?)?,
                     ),
                     69 | 74 if layout.affine_lod[pc] && (texture.mip_count() > 1 || op == 74) => {
-                        let derivatives = lane
-                            .derivatives
-                            .ok_or_else(|| error(ins, "missing implicit LOD quad"))?;
-                        let input = literal_index(&ins.operands[1], 0)
-                            .expect("validated implicit LOD input");
-                        let derivatives = derivatives[input];
-                        let swizzle = channels(&ins.operands[1]);
-                        let dx = swizzle.map(|i| derivatives[0][i]);
-                        let dy = swizzle.map(|i| derivatives[1][i]);
+                        let [dx, dy, ..] = if let Some(quad_values) = quad_values {
+                            quad_values
+                        } else {
+                            let derivatives = lane
+                                .derivatives
+                                .ok_or_else(|| error(ins, "missing implicit LOD quad"))?;
+                            let input = literal_index(&ins.operands[1], 0)
+                                .expect("validated implicit LOD input");
+                            derivatives[input]
+                                .map(|gradient| channels(&ins.operands[1]).map(|i| gradient[i]))
+                        };
                         let bias = if op == 74 {
                             float(src(lane, 4, false)?[0])
                         } else {
@@ -2374,6 +2517,138 @@ fn run_until_stop_bound(
         }
     }
     Err(DxbcError::new(0, "execution fell off end of shader"))
+}
+
+/// Execute four invocations through each quad-dependent instruction, including
+/// helper lanes. Once the final derivative has been supplied, only the covered
+/// lane continues to output-merger processing.
+#[allow(clippy::too_many_arguments)]
+fn run_pixel_quad(
+    mut lanes: [Invocation; 4],
+    covered: usize,
+    last_quad: usize,
+    shader: &Shader,
+    layout: &Layout,
+    input: [&[u32]; COMPUTE_SLOTS],
+    structured: [&[u32]; COMPUTE_SLOTS],
+    textures: &TextureBindings<'_>,
+) -> Result<(Invocation, usize), DxbcError> {
+    let mut uavs = std::array::from_fn(|_| Vec::new());
+    let mut shared = Shared::default();
+    for lane in &mut lanes {
+        lane.quad_end = Some(last_quad);
+    }
+    loop {
+        for lane in &mut lanes {
+            if run_until_stop_bound(
+                lane,
+                shader,
+                layout,
+                input,
+                structured,
+                &mut uavs,
+                &mut shared,
+                textures,
+            )? != Stop::Quad
+            {
+                return Err(DxbcError::new(
+                    0,
+                    "quad instruction did not reach all helper lanes",
+                ));
+            }
+        }
+        let pc = lanes[0].pc;
+        if lanes.iter().any(|lane| lane.pc != pc) {
+            return Err(DxbcError::new(
+                0,
+                "quad instruction reached at different program counters",
+            ));
+        }
+        let ins = &shader.instructions[pc];
+        let mut values = [[0; 4]; 4];
+        for (index, lane) in lanes.iter().enumerate() {
+            values[index] = lane.read(
+                ins,
+                &ins.operands[1],
+                layout,
+                input,
+                false,
+                source_mask(ins, 1, layout),
+            )?;
+        }
+        let difference = |a: usize, b: usize| -> Word4 {
+            std::array::from_fn(|c| (float(values[b][c]) - float(values[a][c])).to_bits())
+        };
+        for (index, lane) in lanes.iter_mut().enumerate() {
+            let row = index & 2;
+            let column = index & 1;
+            lane.quad_values = Some([
+                difference(0, 1),
+                difference(0, 2),
+                difference(row, row + 1),
+                difference(column, column + 2),
+            ]);
+        }
+        if pc == last_quad {
+            break;
+        }
+    }
+    for lane in &mut lanes {
+        if run_until_stop_bound(
+            lane,
+            shader,
+            layout,
+            input,
+            structured,
+            &mut uavs,
+            &mut shared,
+            textures,
+        )? != Stop::QuadEnd
+        {
+            return Err(DxbcError::new(
+                0,
+                "quad replay did not finish at the final derivative instruction",
+            ));
+        }
+    }
+    let helper_steps = lanes
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != covered)
+        .map(|(_, lane)| lane.steps)
+        .sum::<usize>();
+    let mut lane = lanes.into_iter().nth(covered).expect("covered quad lane");
+    lane.quad_end = None;
+    run_until_stop_bound(
+        &mut lane,
+        shader,
+        layout,
+        input,
+        structured,
+        &mut uavs,
+        &mut shared,
+        textures,
+    )?;
+    let steps = lane.steps + helper_steps;
+    Ok((lane, steps))
+}
+
+/// Graphics SRV buffer extents must contain complete records and stay in
+/// the same bounded aperture as compute SRVs.
+pub(crate) fn validate_graphics_buffer_extents(
+    layout: &Layout,
+    words: [usize; COMPUTE_SLOTS],
+) -> Result<(), DxbcError> {
+    for (slot, extent) in words.into_iter().enumerate() {
+        let stride = layout.structured[slot] / 4;
+        if extent > MAX_WORDS
+            || ((stride != 0 || layout.raw_srv[slot]) && extent == 0)
+            || (stride != 0 && !extent.is_multiple_of(stride))
+        {
+            return Err(DxbcError::new(0, "invalid graphics SRV buffer aperture"));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn validate_dispatch(layout: &Layout, words: usize) -> Result<(), DxbcError> {

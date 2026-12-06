@@ -43,9 +43,9 @@ pub use xenora_dxbc::dimensional_texture::{
 };
 pub use xenora_dxbc::interp::{
     AddressMode, AlphaBlend, BlendState, BorderColor, Compare, CullMode, DepthFormat,
-    DepthSampleTexture, Filter, FormattedColor, GraphicsSampler, GraphicsSampling, GraphicsTexture,
-    MrtRasterResult, RasterInputs, RasterResult, RasterState, RasterStatistics, StencilFace,
-    StencilOp, StencilState, Texture,
+    DepthSampleTexture, Filter, FormattedColor, GraphicsBufferBindings, GraphicsSampler,
+    GraphicsSampling, GraphicsStageSampling, GraphicsTexture, MrtRasterResult, RasterInputs,
+    RasterResult, RasterState, RasterStatistics, StencilFace, StencilOp, StencilState, Texture,
 };
 
 pub enum Execution<'a> {
@@ -89,6 +89,8 @@ pub enum Execution<'a> {
         colors: &'a [FormattedColor<'a>],
         stencil: Option<StencilState>,
         sampling: &'a GraphicsSampling<'a>,
+        vertex_sampling: Option<&'a GraphicsStageSampling<'a>>,
+        buffers: &'a GraphicsBufferBindings<'a>,
         writes_depth: bool,
         depth_bias: Option<(f32, f32, f32)>,
         system_ids: Option<&'a [[u32; 2]]>,
@@ -103,6 +105,8 @@ pub enum Execution<'a> {
         additional_blends: &'a [BlendState],
         stencil: Option<StencilState>,
         sampling: &'a GraphicsSampling<'a>,
+        vertex_sampling: Option<&'a GraphicsStageSampling<'a>>,
+        buffers: &'a GraphicsBufferBindings<'a>,
         writes_depth: bool,
         depth_bias: Option<(f32, f32, f32)>,
         system_ids: Option<&'a [[u32; 2]]>,

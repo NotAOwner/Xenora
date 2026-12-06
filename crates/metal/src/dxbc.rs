@@ -170,6 +170,20 @@ pub struct GraphicsSamplingInput<'a> {
     pub pixel_constants: [&'a [u32]; 8],
 }
 
+/// Independent vertex-stage sampled resources.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GraphicsStageSamplingInput<'a> {
+    pub textures: [Option<GraphicsTextureInput<'a>>; 8],
+    pub samplers: [Option<GraphicsSamplerInput>; 8],
+}
+
+/// Read-only, stage-local buffer shader-resource views.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GraphicsBufferInput<'a> {
+    pub vertex: [&'a [u32]; 8],
+    pub pixel: [&'a [u32]; 8],
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct StencilState {
     pub front: TranslatedStencilFace,
@@ -288,7 +302,19 @@ pub fn render_pass_bound(
     inputs: RasterPassInputs<'_>,
     state: RasterPassState,
 ) -> Result<RasterPassOutput, MetalError> {
-    render_pass(gpu, source, inputs, state, None, None, None, None, false)
+    render_pass(
+        gpu,
+        source,
+        inputs,
+        state,
+        None,
+        None,
+        None,
+        None,
+        None,
+        &GraphicsBufferInput::default(),
+        false,
+    )
 }
 
 /// Render with a preflighted D32_FLOAT comparison texture and sampler at
@@ -310,6 +336,8 @@ pub fn render_pass_bound_shadow(
         None,
         None,
         None,
+        None,
+        &GraphicsBufferInput::default(),
         false,
     )
 }
@@ -331,6 +359,8 @@ pub fn render_pass_bound_ids(
         Some(ids),
         None,
         None,
+        None,
+        &GraphicsBufferInput::default(),
         false,
     )
 }
@@ -354,6 +384,8 @@ pub fn render_pass_bound_shadow_ids(
         Some(ids),
         None,
         None,
+        None,
+        &GraphicsBufferInput::default(),
         false,
     )
 }
@@ -376,6 +408,8 @@ pub fn render_pass_bound_slots(
         ids,
         Some(sampling),
         None,
+        None,
+        &GraphicsBufferInput::default(),
         false,
     )
 }
@@ -399,6 +433,8 @@ pub fn render_pass_bound_formatted(
         ids,
         Some(sampling),
         Some(colors),
+        None,
+        &GraphicsBufferInput::default(),
         false,
     )
 }
@@ -422,6 +458,39 @@ pub fn render_pass_bound_extended(
     state: RasterPassState,
     options: RasterPassOptions<'_>,
 ) -> Result<RasterPassOutput, MetalError> {
+    render_pass_bound_extended_stages(gpu, source, inputs, state, options, None)
+}
+
+/// Submit a pass with stage-local texture and sampler slots.
+pub fn render_pass_bound_extended_stages(
+    gpu: &NativeCompute,
+    source: &str,
+    inputs: RasterPassInputs<'_>,
+    state: RasterPassState,
+    options: RasterPassOptions<'_>,
+    vertex_sampling: Option<&GraphicsStageSamplingInput<'_>>,
+) -> Result<RasterPassOutput, MetalError> {
+    render_pass_bound_extended_resources(
+        gpu,
+        source,
+        inputs,
+        state,
+        options,
+        vertex_sampling,
+        &GraphicsBufferInput::default(),
+    )
+}
+
+/// Submit additional checked read-only stage buffer apertures.
+pub fn render_pass_bound_extended_resources(
+    gpu: &NativeCompute,
+    source: &str,
+    inputs: RasterPassInputs<'_>,
+    state: RasterPassState,
+    options: RasterPassOptions<'_>,
+    vertex_sampling: Option<&GraphicsStageSamplingInput<'_>>,
+    buffers: &GraphicsBufferInput<'_>,
+) -> Result<RasterPassOutput, MetalError> {
     render_pass(
         gpu,
         source,
@@ -431,14 +500,18 @@ pub fn render_pass_bound_extended(
         options.system_ids,
         options.graphics_sampling,
         options.formatted_colors,
+        vertex_sampling,
+        buffers,
         options.wireframe,
     )
 }
 
+type NativeGraphicsTexture = Retained<ProtocolObject<dyn MTLTexture>>;
+
 fn upload_graphics_texture(
     gpu: &NativeCompute,
     input: GraphicsTextureInput<'_>,
-) -> Result<Retained<ProtocolObject<dyn MTLTexture>>, MetalError> {
+) -> Result<NativeGraphicsTexture, MetalError> {
     match input {
         GraphicsTextureInput::Rgba8(input) => {
             if input.width == 0
@@ -475,6 +548,79 @@ fn upload_graphics_texture(
     }
 }
 
+fn sampled_texture_bytes<'a>(
+    mut textures: impl Iterator<Item = &'a GraphicsTextureInput<'a>>,
+) -> Option<usize> {
+    textures
+        .try_fold(0usize, |total, texture| {
+            let bytes = match texture {
+                GraphicsTextureInput::Rgba8(texture) => texture
+                    .levels
+                    .iter()
+                    .try_fold(0usize, |size, bytes| size.checked_add(bytes.len())),
+                GraphicsTextureInput::Depth32(texture) => texture.words.len().checked_mul(4),
+                GraphicsTextureInput::Dimensional(texture) => texture
+                    .levels
+                    .iter()
+                    .try_fold(0usize, |size, level| size.checked_add(level.rgba8.len())),
+                GraphicsTextureInput::Formatted(texture) => texture
+                    .levels
+                    .iter()
+                    .try_fold(0usize, |size, level| size.checked_add(level.bytes.len())),
+            }?;
+            total.checked_add(bytes)
+        })
+        .filter(|&total| total <= 128 * 1024 * 1024)
+}
+
+fn upload_stage_textures(
+    gpu: &NativeCompute,
+    sampling: &GraphicsStageSamplingInput<'_>,
+) -> Result<Vec<Option<NativeGraphicsTexture>>, MetalError> {
+    let invalid = |detail| MetalError::new("DXBC raster", detail);
+    if !gpu.device().supports32BitFloatFiltering()
+                && sampling.textures.iter().flatten().any(|texture| {
+                    matches!(texture, GraphicsTextureInput::Formatted(texture) if matches!(texture.format, ColorFormat::R32Float | ColorFormat::Rgba32Float))
+                })
+                && sampling.samplers.iter().flatten().any(|sampler| {
+                    [sampler.desc.min_filter, sampler.desc.mag_filter, sampler.desc.mip_filter].contains(&FilterMode::Linear)
+                })
+            {
+                return Err(invalid("device lacks linear 32-bit float filtering"));
+            }
+    sampling
+        .textures
+        .iter()
+        .map(|texture| {
+            texture
+                .map(|texture| upload_graphics_texture(gpu, texture))
+                .transpose()
+        })
+        .collect::<Result<Vec<_>, MetalError>>()
+}
+
+fn upload_stage_samplers(
+    gpu: &NativeCompute,
+    sampling: &GraphicsStageSamplingInput<'_>,
+) -> Result<Vec<Option<MetalSampler>>, MetalError> {
+    sampling
+        .samplers
+        .iter()
+        .map(|sampler| {
+            sampler
+                .map(|sampler| {
+                    MetalSampler::new_with_address_w(
+                        gpu.device(),
+                        sampler.desc,
+                        sampler.comparison,
+                        sampler.address_w,
+                    )
+                })
+                .transpose()
+        })
+        .collect::<Result<Vec<_>, _>>()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_pass(
     gpu: &NativeCompute,
@@ -485,9 +631,26 @@ fn render_pass(
     system_ids: Option<&[[u32; 2]]>,
     graphics_sampling: Option<&GraphicsSamplingInput<'_>>,
     formatted_colors: Option<&[FormattedColorInput<'_>]>,
+    vertex_sampling: Option<&GraphicsStageSamplingInput<'_>>,
+    buffers: &GraphicsBufferInput<'_>,
     wireframe: bool,
 ) -> Result<RasterPassOutput, MetalError> {
     let invalid = |detail| MetalError::new("DXBC raster", detail);
+    if buffers
+        .vertex
+        .iter()
+        .chain(&buffers.pixel)
+        .any(|words| words.len() > 65536)
+    {
+        return Err(invalid("invalid graphics buffer SRV aperture"));
+    }
+    let uses_stage_bindings = graphics_sampling.is_some()
+        || vertex_sampling.is_some()
+        || buffers
+            .vertex
+            .iter()
+            .chain(&buffers.pixel)
+            .any(|words| !words.is_empty());
     if inputs.texture.is_some() && shadow.is_some()
         || graphics_sampling.is_some() && (inputs.texture.is_some() || shadow.is_some())
     {
@@ -514,6 +677,13 @@ fn render_pass(
         && ((inputs.texture.is_some() || shadow.is_some())
             && uses_border(state.sampler, AddressMode::ClampToEdge)
             || graphics_sampling.is_some_and(|sampling| {
+                sampling
+                    .samplers
+                    .iter()
+                    .flatten()
+                    .any(|sampler| uses_border(sampler.desc, sampler.address_w))
+            })
+            || vertex_sampling.is_some_and(|sampling| {
                 sampling
                     .samplers
                     .iter()
@@ -697,76 +867,42 @@ fn render_pass(
             sampler,
             lod_bias: 0.0,
         });
-    let native_textures = graphics_sampling
-        .map(|sampling| {
-            if !gpu.device().supports32BitFloatFiltering()
-                && sampling.textures.iter().flatten().any(|texture| {
-                    matches!(texture, GraphicsTextureInput::Formatted(texture) if matches!(texture.format, ColorFormat::R32Float | ColorFormat::Rgba32Float))
-                })
-                && sampling.samplers.iter().flatten().any(|sampler| {
-                    [sampler.desc.min_filter, sampler.desc.mag_filter, sampler.desc.mip_filter].contains(&FilterMode::Linear)
-                })
-            {
-                return Err(invalid("device lacks linear 32-bit float filtering"));
-            }
-            let total = sampling
-                .textures
-                .iter()
-                .flatten()
-                .try_fold(0usize, |total, texture| {
-                    let bytes = match texture {
-                        GraphicsTextureInput::Rgba8(texture) => texture
-                            .levels
-                            .iter()
-                            .try_fold(0usize, |size, bytes| size.checked_add(bytes.len())),
-                        GraphicsTextureInput::Depth32(texture) => {
-                            texture.words.len().checked_mul(4)
-                        }
-                        GraphicsTextureInput::Dimensional(texture) => texture
-                            .levels
-                            .iter()
-                            .try_fold(0usize, |size, level| size.checked_add(level.rgba8.len())),
-                        GraphicsTextureInput::Formatted(texture) => texture
-                            .levels
-                            .iter()
-                            .try_fold(0usize, |size, level| size.checked_add(level.bytes.len())),
-                    }?;
-                    total.checked_add(bytes)
-                })
-                .filter(|&total| total <= 128 * 1024 * 1024);
-            if total.is_none() {
-                return Err(invalid("sampled resource snapshot budget exceeds 128 MiB"));
-            }
-            sampling
-                .textures
-                .iter()
-                .map(|texture| {
-                    texture
-                        .map(|texture| upload_graphics_texture(gpu, texture))
-                        .transpose()
-                })
-                .collect::<Result<Vec<_>, MetalError>>()
-        })
+    let empty_graphics = GraphicsSamplingInput {
+        extra_vertex_registers: &[],
+        textures: [None; 8],
+        samplers: [None; 8],
+        vertex_constants: [&[]; 8],
+        pixel_constants: [&[]; 8],
+    };
+    let graphics_sampling = graphics_sampling.or(uses_stage_bindings.then_some(&empty_graphics));
+    let pixel_sampling = graphics_sampling.map(|sampling| GraphicsStageSamplingInput {
+        textures: sampling.textures,
+        samplers: sampling.samplers,
+    });
+    let sampled_textures = pixel_sampling
+        .iter()
+        .flat_map(|sampling| sampling.textures.iter().flatten())
+        .chain(
+            vertex_sampling
+                .into_iter()
+                .flat_map(|sampling| sampling.textures.iter().flatten()),
+        );
+    if sampled_texture_bytes(sampled_textures).is_none() {
+        return Err(invalid("sampled resource snapshot budget exceeds 128 MiB"));
+    }
+    let native_textures = pixel_sampling
+        .as_ref()
+        .map(|sampling| upload_stage_textures(gpu, sampling))
         .transpose()?;
-    let native_samplers = graphics_sampling
-        .map(|sampling| {
-            sampling
-                .samplers
-                .iter()
-                .map(|sampler| {
-                    sampler
-                        .map(|sampler| {
-                            MetalSampler::new_with_address_w(
-                                gpu.device(),
-                                sampler.desc,
-                                sampler.comparison,
-                                sampler.address_w,
-                            )
-                        })
-                        .transpose()
-                })
-                .collect::<Result<Vec<_>, _>>()
-        })
+    let native_samplers = pixel_sampling
+        .as_ref()
+        .map(|sampling| upload_stage_samplers(gpu, sampling))
+        .transpose()?;
+    let native_vertex_textures = vertex_sampling
+        .map(|sampling| upload_stage_textures(gpu, sampling))
+        .transpose()?;
+    let native_vertex_samplers = vertex_sampling
+        .map(|sampling| upload_stage_samplers(gpu, sampling))
         .transpose()?;
     let stage_bindings = native_textures
         .as_ref()
@@ -775,9 +911,21 @@ fn render_pass(
         .map(|((textures, samplers), resources)| DxbcStageBindings {
             textures: std::array::from_fn(|slot| textures[slot].as_deref()),
             samplers: std::array::from_fn(|slot| samplers[slot].as_ref()),
+            vertex_textures: std::array::from_fn(|slot| {
+                native_vertex_textures
+                    .as_ref()
+                    .and_then(|textures| textures[slot].as_deref())
+            }),
+            vertex_samplers: std::array::from_fn(|slot| {
+                native_vertex_samplers
+                    .as_ref()
+                    .and_then(|samplers| samplers[slot].as_ref())
+            }),
             extra_vertex_registers: resources.extra_vertex_registers,
             vertex_constants: resources.vertex_constants,
             pixel_constants: resources.pixel_constants,
+            vertex_buffers: buffers.vertex,
+            pixel_buffers: buffers.pixel,
         });
     let vertex_slot_zero = graphics_sampling
         .map(|resources| resources.vertex_constants[0])

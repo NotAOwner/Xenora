@@ -5,9 +5,9 @@ use xenora_loader::ServicesState;
 use xenora_loader::services::d3d11::{
     self, AddressMode, AlphaBlend, BlendState as GuestBlend, BorderColor,
     ColorFormat as GuestColorFormat, Compare, CullMode, DepthFormat, DepthSampleTexture, Execution,
-    ExecutionResult, Filter, FormattedColor, GraphicsSampling, GraphicsTexture, MrtRasterResult,
-    RasterInputs, RasterResult, RasterState, StencilFace, StencilOp, StencilState, Texture,
-    TextureDimension,
+    ExecutionResult, Filter, FormattedColor, GraphicsBufferBindings, GraphicsSampling,
+    GraphicsStageSampling, GraphicsTexture, MrtRasterResult, RasterInputs, RasterResult,
+    RasterState, StencilFace, StencilOp, StencilState, Texture, TextureDimension,
 };
 use xenora_metal::{
     BlendFactor, BlendOperation, BlendState, ColorWriteMask, DepthCompare, DxbcCullMode,
@@ -121,6 +121,127 @@ fn filter_mode(value: Filter) -> FilterMode {
     }
 }
 
+struct NativeStageTextureLevels<'a> {
+    rgba_levels: [Vec<&'a [u8]>; 8],
+    dimensional_levels: [Vec<metal::TextureLevelInput<'a>>; 8],
+    formatted_levels: [Vec<metal::FormattedTextureLevelInput<'a>>; 8],
+}
+
+impl<'a> NativeStageTextureLevels<'a> {
+    fn new(textures: [Option<GraphicsTexture<'a>>; 8]) -> Self {
+        let rgba_levels: [Vec<&[u8]>; 8] = std::array::from_fn(|slot| match textures[slot] {
+            Some(GraphicsTexture::Rgba8 { base, mip_levels }) => std::iter::once(base)
+                .chain(mip_levels)
+                .map(|texture| texture.rgba8.as_slice())
+                .collect(),
+            _ => Vec::new(),
+        });
+        let dimensional_levels: [Vec<metal::TextureLevelInput<'_>>; 8] =
+            std::array::from_fn(|slot| match textures[slot] {
+                Some(GraphicsTexture::Dimensional(texture)) => texture
+                    .levels
+                    .iter()
+                    .map(|level| metal::TextureLevelInput {
+                        width: level.width,
+                        height: level.height,
+                        depth: level.depth,
+                        rgba8: &level.rgba8,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            });
+        let formatted_levels: [Vec<metal::FormattedTextureLevelInput<'_>>; 8] =
+            std::array::from_fn(|slot| match textures[slot] {
+                Some(GraphicsTexture::Formatted(texture)) => texture
+                    .levels
+                    .iter()
+                    .map(|level| metal::FormattedTextureLevelInput {
+                        width: level.width,
+                        height: level.height,
+                        bytes: &level.bytes,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            });
+
+        Self {
+            rgba_levels,
+            dimensional_levels,
+            formatted_levels,
+        }
+    }
+
+    fn bindings(
+        &self,
+        sampling: &GraphicsStageSampling<'a>,
+    ) -> metal::GraphicsStageSamplingInput<'_> {
+        let Self {
+            rgba_levels,
+            dimensional_levels,
+            formatted_levels,
+        } = self;
+        metal::GraphicsStageSamplingInput {
+            textures: std::array::from_fn(|slot| {
+                sampling.textures[slot].map(|texture| match texture {
+                    GraphicsTexture::Rgba8 { base, .. } => {
+                        metal::GraphicsTextureInput::Rgba8(metal::TextureMipInput {
+                            width: base.width,
+                            height: base.height,
+                            levels: &rgba_levels[slot],
+                        })
+                    }
+                    GraphicsTexture::Depth32(texture) => {
+                        metal::GraphicsTextureInput::Depth32(metal::DepthSampleInput {
+                            width: texture.width,
+                            height: texture.height,
+                            words: texture.words,
+                        })
+                    }
+                    GraphicsTexture::Formatted(texture) => {
+                        metal::GraphicsTextureInput::Formatted(metal::FormattedTextureInput {
+                            format: color_format(texture.format),
+                            levels: &formatted_levels[slot],
+                        })
+                    }
+                    GraphicsTexture::Dimensional(texture) => {
+                        metal::GraphicsTextureInput::Dimensional(metal::DimensionalTextureInput {
+                            dimension: match texture.dimension {
+                                TextureDimension::One => metal::TextureDimension::One,
+                                TextureDimension::Two => metal::TextureDimension::Two,
+                                TextureDimension::TwoArray => metal::TextureDimension::TwoArray,
+                                TextureDimension::Cube => metal::TextureDimension::Cube,
+                                TextureDimension::Three => metal::TextureDimension::Three,
+                            },
+                            levels: &dimensional_levels[slot],
+                        })
+                    }
+                })
+            }),
+            samplers: sampling.samplers.map(|sampler| {
+                sampler.map(|sampler| metal::GraphicsSamplerInput {
+                    desc: SamplerDesc {
+                        min_filter: filter_mode(sampler.state.filter),
+                        mag_filter: filter_mode(sampler.state.filter),
+                        mip_filter: filter_mode(sampler.mip_filter),
+                        address_u: address(sampler.state.address_u),
+                        address_v: address(sampler.state.address_v),
+                        min_lod: sampler.lod.minimum.max(0.0),
+                        max_lod: sampler.lod.maximum.max(0.0),
+                        border_color: border_color(&[
+                            sampler.state.address_u,
+                            sampler.state.address_v,
+                            sampler.address_w,
+                        ]),
+                        ..SamplerDesc::nearest_clamp()
+                    },
+                    comparison: sampler.compare.map(compare),
+                    address_w: address(sampler.address_w),
+                })
+            }),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_slots(
     gpu: &NativeCompute,
@@ -128,105 +249,34 @@ fn render_slots(
     input: metal::RasterPassInputs<'_>,
     config: metal::RasterPassState,
     sampling: &GraphicsSampling<'_>,
+    vertex_sampling: Option<&GraphicsStageSampling<'_>>,
+    buffers: &GraphicsBufferBindings<'_>,
     ids: Option<&[[u32; 2]]>,
     formats: Option<&[FormattedColor<'_>]>,
     wireframe: bool,
 ) -> Result<metal::RasterPassOutput, xenora_metal::MetalError> {
-    let rgba_levels: [Vec<&[u8]>; 8] = std::array::from_fn(|slot| match sampling.textures[slot] {
-        Some(GraphicsTexture::Rgba8 { base, mip_levels }) => std::iter::once(base)
-            .chain(mip_levels)
-            .map(|texture| texture.rgba8.as_slice())
-            .collect(),
-        _ => Vec::new(),
-    });
-    let dimensional_levels: [Vec<metal::TextureLevelInput<'_>>; 8] =
-        std::array::from_fn(|slot| match sampling.textures[slot] {
-            Some(GraphicsTexture::Dimensional(texture)) => texture
-                .levels
-                .iter()
-                .map(|level| metal::TextureLevelInput {
-                    width: level.width,
-                    height: level.height,
-                    depth: level.depth,
-                    rgba8: &level.rgba8,
-                })
-                .collect(),
-            _ => Vec::new(),
-        });
-    let formatted_levels: [Vec<metal::FormattedTextureLevelInput<'_>>; 8] =
-        std::array::from_fn(|slot| match sampling.textures[slot] {
-            Some(GraphicsTexture::Formatted(texture)) => texture
-                .levels
-                .iter()
-                .map(|level| metal::FormattedTextureLevelInput {
-                    width: level.width,
-                    height: level.height,
-                    bytes: &level.bytes,
-                })
-                .collect(),
-            _ => Vec::new(),
-        });
+    let pixel_stage = GraphicsStageSampling {
+        textures: sampling.textures,
+        samplers: sampling.samplers,
+    };
+    let pixel_levels = NativeStageTextureLevels::new(pixel_stage.textures);
+    let native_pixel = pixel_levels.bindings(&pixel_stage);
     let native_sampling = metal::GraphicsSamplingInput {
+        textures: native_pixel.textures,
+        samplers: native_pixel.samplers,
         extra_vertex_registers: sampling.extra_vertex_registers,
         vertex_constants: sampling.vertex_constants,
         pixel_constants: sampling.pixel_constants,
-        textures: std::array::from_fn(|slot| {
-            sampling.textures[slot].map(|texture| match texture {
-                GraphicsTexture::Rgba8 { base, .. } => {
-                    metal::GraphicsTextureInput::Rgba8(metal::TextureMipInput {
-                        width: base.width,
-                        height: base.height,
-                        levels: &rgba_levels[slot],
-                    })
-                }
-                GraphicsTexture::Depth32(texture) => {
-                    metal::GraphicsTextureInput::Depth32(metal::DepthSampleInput {
-                        width: texture.width,
-                        height: texture.height,
-                        words: texture.words,
-                    })
-                }
-                GraphicsTexture::Formatted(texture) => {
-                    metal::GraphicsTextureInput::Formatted(metal::FormattedTextureInput {
-                        format: color_format(texture.format),
-                        levels: &formatted_levels[slot],
-                    })
-                }
-                GraphicsTexture::Dimensional(texture) => {
-                    metal::GraphicsTextureInput::Dimensional(metal::DimensionalTextureInput {
-                        dimension: match texture.dimension {
-                            TextureDimension::One => metal::TextureDimension::One,
-                            TextureDimension::Two => metal::TextureDimension::Two,
-                            TextureDimension::TwoArray => metal::TextureDimension::TwoArray,
-                            TextureDimension::Cube => metal::TextureDimension::Cube,
-                            TextureDimension::Three => metal::TextureDimension::Three,
-                        },
-                        levels: &dimensional_levels[slot],
-                    })
-                }
-            })
-        }),
-        samplers: sampling.samplers.map(|sampler| {
-            sampler.map(|sampler| metal::GraphicsSamplerInput {
-                desc: SamplerDesc {
-                    min_filter: filter_mode(sampler.state.filter),
-                    mag_filter: filter_mode(sampler.state.filter),
-                    mip_filter: filter_mode(sampler.mip_filter),
-                    address_u: address(sampler.state.address_u),
-                    address_v: address(sampler.state.address_v),
-                    min_lod: sampler.lod.minimum.max(0.0),
-                    max_lod: sampler.lod.maximum.max(0.0),
-                    border_color: border_color(&[
-                        sampler.state.address_u,
-                        sampler.state.address_v,
-                        sampler.address_w,
-                    ]),
-                    ..SamplerDesc::nearest_clamp()
-                },
-                comparison: sampler.compare.map(compare),
-                address_w: address(sampler.address_w),
-            })
-        }),
+    };
+    let vertex_levels =
+        vertex_sampling.map(|sampling| NativeStageTextureLevels::new(sampling.textures));
+    let native_vertex = vertex_levels
+        .as_ref()
+        .zip(vertex_sampling)
+        .map(|(levels, sampling)| levels.bindings(sampling));
+    let native_buffers = metal::GraphicsBufferInput {
+        vertex: buffers.vertex,
+        pixel: buffers.pixel,
     };
     if let Some(formats) = formats {
         let native_colors: Vec<_> = formats
@@ -241,7 +291,7 @@ fn render_slots(
                 }
             })
             .collect();
-        metal::render_pass_bound_extended(
+        metal::render_pass_bound_extended_resources(
             gpu,
             source,
             input,
@@ -253,9 +303,11 @@ fn render_slots(
                 wireframe,
                 ..Default::default()
             },
+            native_vertex.as_ref(),
+            &native_buffers,
         )
     } else {
-        metal::render_pass_bound_extended(
+        metal::render_pass_bound_extended_resources(
             gpu,
             source,
             input,
@@ -266,6 +318,8 @@ fn render_slots(
                 wireframe,
                 ..Default::default()
             },
+            native_vertex.as_ref(),
+            &native_buffers,
         )
     }
 }
@@ -286,6 +340,8 @@ fn render(
     depth_bias: Option<(f32, f32, f32)>,
     system_ids: Option<&[[u32; 2]]>,
     graphics_sampling: Option<&GraphicsSampling<'_>>,
+    vertex_sampling: Option<&GraphicsStageSampling<'_>>,
+    buffers: &GraphicsBufferBindings<'_>,
     formats: Option<&[FormattedColor<'_>]>,
     count_visibility: bool,
     instance_count: usize,
@@ -368,7 +424,16 @@ fn render(
     };
     if let Some(sampling) = graphics_sampling {
         return render_slots(
-            gpu, source, input, config, sampling, system_ids, formats, wireframe,
+            gpu,
+            source,
+            input,
+            config,
+            sampling,
+            vertex_sampling,
+            buffers,
+            system_ids,
+            formats,
+            wireframe,
         )
         .map_err(|error| error.to_string());
     }
@@ -482,6 +547,8 @@ pub fn install(state: &ServicesState, gpu: Arc<NativeCompute>) {
             None,
             None,
             None,
+            &GraphicsBufferBindings::default(),
+            None,
             false,
             instance_count,
             false,
@@ -508,6 +575,8 @@ pub fn install(state: &ServicesState, gpu: Arc<NativeCompute>) {
             colors,
             stencil,
             sampling,
+            vertex_sampling,
+            buffers,
             writes_depth,
             depth_bias,
             system_ids,
@@ -529,6 +598,8 @@ pub fn install(state: &ServicesState, gpu: Arc<NativeCompute>) {
                 depth_bias,
                 system_ids,
                 Some(sampling),
+                vertex_sampling,
+                buffers,
                 Some(colors),
                 true,
                 instance_count,
@@ -544,6 +615,8 @@ pub fn install(state: &ServicesState, gpu: Arc<NativeCompute>) {
             additional_blends,
             stencil,
             sampling,
+            vertex_sampling,
+            buffers,
             writes_depth,
             depth_bias,
             system_ids,
@@ -565,6 +638,8 @@ pub fn install(state: &ServicesState, gpu: Arc<NativeCompute>) {
                 depth_bias,
                 system_ids,
                 Some(sampling),
+                vertex_sampling,
+                buffers,
                 None,
                 true,
                 instance_count,
@@ -603,6 +678,8 @@ pub fn install(state: &ServicesState, gpu: Arc<NativeCompute>) {
                 depth_bias,
                 system_ids,
                 None,
+                None,
+                &GraphicsBufferBindings::default(),
                 None,
                 true,
                 instance_count,

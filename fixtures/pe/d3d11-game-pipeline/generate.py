@@ -13,7 +13,7 @@ def fixtures():
     a = runpy.run_path(str(ROOT / "fixtures/dxbc/generate.py"))
     a["OP"].update(add=0, deriv_rtx=11, deriv_rty=12, ge=29, imad=35,
                    movc=55, or_=60, sample_c_lz=71, sample_l=72, ult=79, uge=80, ushr=85, xor=87,
-                   dcl_input_sgv=96, dcl_uav_structured=158, store_structured=168,
+                   dcl_input_sgv=96, dcl_uav_structured=158, dcl_resource_raw=161, store_structured=168,
                    imm_atomic_alloc=178)
     a["KIND"].update(lid_flat=36)
     inst = a["inst"]
@@ -165,6 +165,39 @@ def fixtures():
         inst("ret"),
     ]
 
+    # Distinct textures and read-only buffer views at the same slots in
+    # both graphics stages. The vertex reads mip one and a raw subrange.
+    # The pixel adds a structured subrange and its own texture sample.
+    stage_vertex = [
+        inst("dcl_resource", dst("t", 6), [0x5555], control=3 << 11),
+        inst("dcl_resource_raw", dst("t", 7)),
+        inst("dcl_sampler", operand("s", 3, none=True)),
+        inst("dcl_input", dst("v", 0)),
+        inst("dcl_output_siv", dst("o", 0), [1]),
+        inst("dcl_output", dst("o", 1)),
+        inst("dcl_temps", [2]),
+        inst("mov", dst("o", 0), operand("v", 0)),
+        inst("sample_l", dst("r", 0), imm_float(.5), operand("t", 6),
+             operand("s", 3, none=True), imm_float(1)),
+        inst("ld_raw", dst("r", 1), imm(0), operand("t", 7)),
+        inst("add", dst("o", 1), operand("r", 0), operand("r", 1)),
+        inst("ret"),
+    ]
+    stage_pixel = [
+        inst("dcl_resource", dst("t", 6), [0x5555], control=3 << 11),
+        inst("dcl_resource_structured", dst("t", 7), [20]),
+        inst("dcl_sampler", operand("s", 3, none=True)),
+        inst("dcl_input_ps", dst("v", 0), control=1 << 11),
+        inst("dcl_output", dst("o", 0)),
+        inst("dcl_temps", [2]),
+        inst("sample_l", dst("r", 0), imm_float(.5), operand("t", 6),
+             operand("s", 3, none=True), imm_float(0)),
+        inst("ld_structured", dst("r", 1), imm(0), imm(4), operand("t", 7)),
+        inst("add", dst("r", 0), operand("r", 0), operand("r", 1)),
+        inst("add", dst("o", 0), operand("v", 0), operand("r", 0)),
+        inst("ret"),
+    ]
+
     def container(stage, code, inputs, outputs, temps):
         return a["container"]([
             ("ISGN", a["signature"](inputs)),
@@ -190,6 +223,9 @@ def fixtures():
         "mrt.dxbc": container(0, mrt, [pixel_varying], [target0, target1], 3),
         "post.dxbc": container(0, post, [pixel_varying], [target0], 0),
         "depth.dxbc": container(0, [inst("ret")], [], [], 0),
+        "stage-vertex.dxbc": container(1, stage_vertex, [position],
+                                       [sv_position, vertex_varying], 2),
+        "stage-pixel.dxbc": container(0, stage_pixel, [pixel_varying], [target0], 2),
     }
 
 

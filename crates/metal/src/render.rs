@@ -1890,12 +1890,21 @@ pub(super) struct TranslatedNativeSurfaces {
     visible_fragments: Option<usize>,
 }
 
+// Preserve native DXBC input attributes at 19..26. The ordinary DXBC
+// vertex pass reserves b0 at 2, extra constants at 10..16, IDs at 9,
+// and explicit extra registers at 17.
+const DXBC_VERTEX_SRV_SLOTS: [usize; 8] = [3, 4, 5, 6, 27, 28, 29, 30];
+
 pub(crate) struct DxbcStageBindings<'a> {
+    pub vertex_textures: [Option<&'a ProtocolObject<dyn MTLTexture>>; 8],
+    pub vertex_samplers: [Option<&'a crate::MetalSampler>; 8],
     pub extra_vertex_registers: &'a [[[f32; 4]; 6]],
     pub textures: [Option<&'a ProtocolObject<dyn MTLTexture>>; 8],
     pub samplers: [Option<&'a crate::MetalSampler>; 8],
     pub vertex_constants: [&'a [u32]; 8],
     pub pixel_constants: [&'a [u32]; 8],
+    pub vertex_buffers: [&'a [u32]; 8],
+    pub pixel_buffers: [&'a [u32]; 8],
 }
 
 #[derive(Default)]
@@ -2583,6 +2592,17 @@ impl NativeCompute {
                         dxbc_pixel_constants.push((10 + slot, self.new_buffer(words)?));
                     }
                 }
+                for (slot, words) in bindings.vertex_buffers.iter().enumerate() {
+                    if !words.is_empty() {
+                        dxbc_vertex_constants
+                            .push((DXBC_VERTEX_SRV_SLOTS[slot], self.new_buffer(words)?));
+                    }
+                }
+                for (slot, words) in bindings.pixel_buffers.iter().enumerate() {
+                    if !words.is_empty() {
+                        dxbc_pixel_constants.push((19 + slot, self.new_buffer(words)?));
+                    }
+                }
             }
             let dxbc_depth_range = if let Some([_, _, _, _, near, far]) =
                 extended.dxbc_viewport.filter(|_| draw.writes_depth)
@@ -2742,6 +2762,16 @@ impl NativeCompute {
                     encoder.setFragmentBuffer_offset_atIndex(Some(range), 0, 18);
                 }
                 if let Some(bindings) = extended.dxbc_stage_bindings {
+                    for (slot, texture) in bindings.vertex_textures.iter().enumerate() {
+                        if let Some(texture) = texture {
+                            encoder.setVertexTexture_atIndex(Some(texture), slot);
+                        }
+                    }
+                    for (slot, sampler) in bindings.vertex_samplers.iter().enumerate() {
+                        if let Some(sampler) = sampler {
+                            encoder.setVertexSamplerState_atIndex(Some(sampler.raw()), slot);
+                        }
+                    }
                     for (slot, texture) in bindings.textures.iter().enumerate() {
                         if let Some(texture) = texture {
                             encoder.setFragmentTexture_atIndex(Some(texture), slot);
@@ -3444,10 +3474,34 @@ fn validate_translated_reflection(
         } else {
             read_only
                 && match kind {
+                    MTLBindingType::Buffer
+                        if extended.dxbc_stage_bindings.is_some()
+                            && DXBC_VERTEX_SRV_SLOTS.contains(&slot) =>
+                    {
+                        extended.dxbc_stage_bindings.is_some_and(|bindings| {
+                            DXBC_VERTEX_SRV_SLOTS
+                                .iter()
+                                .position(|&binding| binding == slot)
+                                .is_some_and(|index| !bindings.vertex_buffers[index].is_empty())
+                        })
+                    }
                     MTLBindingType::Buffer => {
                         (!native_attributes && slot <= 1)
                             || (2..6).contains(&slot) && vertex_constants[slot - 2]
                             || slot == 6 && scene.instances.is_some()
+                    }
+                    MTLBindingType::Texture if extended.dxbc_stage_bindings.is_some() => extended
+                        .dxbc_stage_bindings
+                        .and_then(|bindings| bindings.vertex_textures.get(slot))
+                        .and_then(|texture| *texture)
+                        .is_some_and(|texture| reflected_texture_matches(&binding, texture, true)),
+                    MTLBindingType::Sampler if extended.dxbc_stage_bindings.is_some() => {
+                        extended.dxbc_stage_bindings.is_some_and(|bindings| {
+                            bindings
+                                .vertex_samplers
+                                .get(slot)
+                                .is_some_and(Option::is_some)
+                        })
                     }
                     MTLBindingType::Texture => extended
                         .vertex_textures
@@ -3504,12 +3558,30 @@ fn validate_translated_reflection(
                         .textures
                         .get(slot)
                         .and_then(|texture| *texture)
+                        .or_else(|| {
+                            scene
+                                .sampled_textures
+                                .iter()
+                                .find(|resource| usize::from(resource.slot) == slot)
+                                .map(|resource| resource.texture)
+                        })
+                        .or_else(|| {
+                            if slot == 0 {
+                                scene.texture.map(|(texture, _)| texture.raw())
+                            } else {
+                                None
+                            }
+                        })
                         .is_some_and(|texture| reflected_texture_matches(&binding, texture, true)),
                     MTLBindingType::Sampler => {
                         bindings.samplers.get(slot).is_some_and(Option::is_some)
+                            || has_sampled_slot(slot)
                     }
                     MTLBindingType::Buffer if (10..18).contains(&slot) => {
                         !bindings.pixel_constants[slot - 10].is_empty()
+                    }
+                    MTLBindingType::Buffer if (19..27).contains(&slot) => {
+                        !bindings.pixel_buffers[slot - 19].is_empty()
                     }
                     _ => false,
                 }

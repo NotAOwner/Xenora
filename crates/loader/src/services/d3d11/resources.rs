@@ -833,6 +833,28 @@ fn decode_rgba8_level(
     })
 }
 
+// The sRGB variants use the same compressed bit layout as their UNORM
+// counterpart. D3D11.3 sections 3.2.3.7 and 19.1.3.2 define the nonlinear
+// RGB transfer before texture filtering, with alpha remaining linear.
+fn srgb_block_base(format: u32) -> Option<u32> {
+    match format {
+        72 => Some(71),
+        75 => Some(74),
+        78 => Some(77),
+        99 => Some(98),
+        _ => None,
+    }
+}
+
+fn srgb_to_linear(encoded: u8) -> f32 {
+    let c = f64::from(encoded) / 255.0;
+    if c <= 0.04045 {
+        (c / 12.92) as f32
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4) as f32
+    }
+}
+
 fn decode_formatted_level(
     format: u32,
     codec: ColorFormat,
@@ -845,6 +867,26 @@ fn decode_formatted_level(
     let source = bytes
         .get(layout.offset..layout.offset + layout.len)
         .ok_or(E_INVALIDARG)?;
+    if let Some(base_format) = srgb_block_base(format) {
+        let rgba = decode_rgba8_level(base_format, layout, bytes)?;
+        let size = codec.bytes_per_pixel();
+        let mut packed = zeroed((rgba.len() / 4).checked_mul(size).ok_or(E_OUTOFMEMORY)?)?;
+        for (pixel, output) in rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(packed.chunks_exact_mut(size))
+        {
+            let linear = [
+                srgb_to_linear(pixel[0]),
+                srgb_to_linear(pixel[1]),
+                srgb_to_linear(pixel[2]),
+                f32::from(pixel[3]) / 255.0,
+            ];
+            codec.encode(linear, output, 15).map_err(|_| E_INVALIDARG)?;
+        }
+        return Ok(packed);
+    }
     if !matches!(format, 95 | 96 | 81 | 84) {
         let mut packed = Vec::new();
         packed
@@ -1094,7 +1136,7 @@ impl Resource {
             10 | 95 | 96 => ColorFormat::Rgba16Float,
             26 => ColorFormat::R11G11B10Float,
             41 | 81 => ColorFormat::R32Float,
-            84 => ColorFormat::Rgba32Float,
+            72 | 75 | 78 | 84 | 99 => ColorFormat::Rgba32Float,
             61 => ColorFormat::R8Unorm,
             _ => return Err(E_NOTIMPL),
         };
@@ -2206,6 +2248,43 @@ mod tests {
                 .collect();
             assert_eq!(sampled.levels[1].bytes, expected);
             assert_eq!(&sampled.levels[0].bytes[..8], &expected[..8]);
+        }
+    }
+
+    #[test]
+    fn srgb_block_views_linearize_rgb_but_not_alpha() {
+        // Public D3D11.3 transfer function applied to RGB565 endpoint
+        // (132, 130, 132); BC2/BC3 alpha uses linear UNORM.
+        let color = [0x10, 0x84, 0, 0, 0, 0, 0, 0];
+        let bc2 = [[0x88; 8], color].concat();
+        let bc3 = [[128, 0, 0, 0, 0, 0, 0, 0], color].concat();
+        // First texel of the independent mode-zero BC7 reference vector.
+        let bc7 = 0x1d2b85c77a33222c266d903abce250f1u128.to_be_bytes();
+        for (dxgi, block, expected) in [
+            (
+                72,
+                color.as_slice(),
+                [0x3e6c471f, 0x3e6495df, 0x3e6c471f, 0x3f800000],
+            ),
+            (75, &bc2, [0x3e6c471f, 0x3e6495df, 0x3e6c471f, 0x3f088889]),
+            (78, &bc3, [0x3e6c471f, 0x3e6495df, 0x3e6c471f, 0x3f008081]),
+            (99, &bc7, [0x3e55a4e7, 0x3e84308b, 0x3ce8ddba, 0x3f800000]),
+        ] {
+            let desc = ResourceDesc::Texture2d(texture(4, 4, 2, 1, dxgi));
+            let mut res = Resource::create(desc, 0, &GuestMemory::new()).unwrap();
+            res.bytes.copy_from_slice(&[block, block].concat());
+            let view = ViewDesc::read(&res, ViewKind::Srv, &GuestMemory::new(), 0).unwrap();
+            let sampled = res.sampled_formatted(&res.bytes, view).unwrap();
+            assert_eq!(sampled.format, ColorFormat::Rgba32Float);
+            for level in sampled.levels {
+                assert_eq!(
+                    ColorFormat::Rgba32Float
+                        .decode(&level.bytes[..16])
+                        .unwrap()
+                        .map(f32::to_bits),
+                    expected,
+                );
+            }
         }
     }
 

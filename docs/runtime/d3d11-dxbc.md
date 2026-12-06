@@ -146,9 +146,16 @@ single-sample triangles accept the line-mode flags that do not affect their
 coverage. Multisample targets and antialiased or quadrilateral wireframe
 lines are outside this profile.
 
-Pixel texture t0–t7 and sampler s0–s7 slots are independent. Supported
-UNORM BC1/2/3/4/5/7 and signed BC4/5 and BC6H blocks are decoded using the
-existing Xenora codecs into logical RGBA8 or floating-point snapshots.
+Vertex and pixel texture t0–t7 and sampler s0–s7 slots are independent.
+Both graphics stages also admit read-only raw and structured buffer views
+with independent t-slot apertures, checked record strides and bufinfo.
+Absent declared resources and out-of-aperture shader reads are rejected
+in preflight. The public Direct3D runtime defines zero for many such reads. The
+vertex stage admits explicit-LOD sampling. UNORM BC1/2/3/4/5/7 and signed
+BC4/5 and BC6H blocks are decoded using the existing Xenora codecs into
+logical RGBA8 or floating-point snapshots. BC1/2/3/7 sRGB 2D views decode to
+linear RGBA32 float snapshots before filtering, preserving linear alpha.
+Native linear float32 filtering requires the corresponding Metal capability.
 Typed HDR/scalar 2D textures retain their admitted floating-point values.
 The dimensional path supports Texture1D, Texture2DArray, TextureCube and
 Texture3D with explicit LOD. Logical 1D textures use height-one native
@@ -162,16 +169,25 @@ explicit failures.
 
 Sampling supports point/linear filtering, clamp, wrap, mirror, mirror-once and border addresses using the three native Metal border colors. Sampler LOD ranges and bias affect mip selection; generated shader bias operands work on earlier Apple GPU families without requiring native sampler-bias state. sample_l admits explicit LOD. sample_d accepts
 checked 2D gradients, while sample_b and implicit mip selection admit
-top-level declared-input derivatives. gather4 admits the 2D mip-zero profile;
+top-level quad derivatives. gather4 admits the 2D mip-zero profile;
 comparison sample_c and sample_c_lz use an R32_FLOAT depth snapshot and
 point or linear percentage-closer filtering. The admitted derivative
-operators evaluate flat, affine or perspective-correct interpolation of declared inputs v0–v7 at 2-by-2 helper positions before discard or divergence. Coarse derivatives use the top row or left column of the quad, and fine derivatives use the current row or column. The reference and Metal
+operators evaluate flat, affine or perspective-correct interpolation of declared
+inputs v0–v7 at 2-by-2 helper positions before discard or divergence. Computed
+temporary values and computed 2D sampling coordinates replay a straight-line
+shader prefix at all four helper positions when gradients are required. A
+plain sample of a one-level view needs no helper replay. Xenora selects
+even-aligned quads and the top row or left column for coarse derivatives.
+The public SM5 specification leaves those choices to the implementation.
+Fine derivatives use the current row or column. The reference and Metal
 paths both start from existing attachments and preserve pixels outside
 coverage, scissor and successful depth/stencil tests. Library, pipeline,
 execution and differential errors are explicit failures.
 
-Remaining boundaries include limited blend/filter/address cases, arbitrary border colors, computed-temporary or divergent derivative quads, precision-sensitive cube sampling, 1D-array and cube-array shader sampling, sRGB compressed
-view sampling, unordered append and concurrent counter operations,
+Remaining boundaries include limited blend/filter/address cases, arbitrary border colors, divergent derivative quads, precision-sensitive cube
+sampling, 1D-array and cube-array shader sampling, typed compressed views
+beyond the admitted 2D profile, pixel-shader UAV execution, unordered append
+and concurrent counter operations,
 geometry/tessellation stages, general wireframe, multisample resolve and
 depth-clamp mode. Guest vertex data is gathered and checked before native submission; mixed-rate registers use preassembled explicit fetches.
 
@@ -241,7 +257,11 @@ render targets, BC1 mip selection from affine derivatives plus sampler LOD bias,
 D24S8 stencil and independent write masks. The final pass samples both targets
 and presents one frame. It also exercises typed HDR storage and mip generation,
 constant-buffer ranges, command-list replay and ownership, predication, query
-lifetimes and incompatible calls.
+lifetimes and incompatible calls. An isolated full-screen draw binds t6, t7
+and s3 independently in both graphics stages. It uses explicit vertex mip
+selection, nonzero raw and structured view ranges, and a BC1 sRGB texel.
+The guest checks all 16,384 pixels of this draw against the independently
+derived RGBA8 value (186, 121, 186, 255).
 
 The guest checks its UAV words, attachment bytes, occlusion, event, pipeline
 statistics and synthetic-clock timestamps against analytic expectations. The

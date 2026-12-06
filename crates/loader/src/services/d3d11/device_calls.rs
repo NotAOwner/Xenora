@@ -91,7 +91,8 @@ fn format_support(format: u32) -> Result<u32, u64> {
         support |= SHADER_SAMPLE;
     }
     // R32_FLOAT comparison sampling uses one depth mip. Ordinary linear
-    // 32-bit float filtering requires a separate native GPU capability.
+    // 32-bit float filtering, including decoded sRGB block views, requires
+    // a separate native GPU capability.
     if format == 41 {
         support |= SHADER_SAMPLE_COMPARISON;
     }
@@ -457,7 +458,7 @@ mod tests {
         assert_eq!(format_support(40).unwrap() & 0x0001_0000, 0x0001_0000);
         assert_eq!(format_support(41).unwrap() & 0x0000_4400, 0x0000_4400);
         assert_eq!(format_support(71).unwrap() & 0x0000_1200, 0x0000_1200);
-        assert_eq!(format_support(72).unwrap() & 0x200, 0); // sRGB decoder is outside profile.
+        assert_eq!(format_support(72).unwrap() & 0x200, 0); // Native float32 filtering is capability-dependent.
         assert_eq!(format_support(28).unwrap() & 0x0044_0000, 0); // no MSAA or resolve.
     }
 }

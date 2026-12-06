@@ -11,7 +11,8 @@ use crate::{
 
 use super::{
     DxbcError, Invocation, MAX_TOTAL_STEPS, SamplerBinding, Shader, ShaderStage, Shared, Texture,
-    TextureBinding, TextureBindings, Word4, run_until_stop_bound, validate_graphics_bound,
+    TextureBinding, TextureBindings, Word4, pixel_quad_requirements, run_pixel_quad,
+    run_until_stop_bound, validate_graphics_bound, validate_graphics_buffer_extents,
 };
 
 const MAX_VERTICES: usize = 1023;
@@ -270,6 +271,20 @@ pub struct GraphicsSampling<'a> {
     /// may alternatively be supplied by RasterInputs.vertex_cbv.
     pub vertex_constants: [&'a [u32]; super::COMPUTE_SLOTS],
     pub pixel_constants: [&'a [u32]; super::COMPUTE_SLOTS],
+}
+
+/// Independently bound textures and samplers for the vertex shader.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GraphicsStageSampling<'a> {
+    pub textures: [Option<GraphicsTexture<'a>>; super::COMPUTE_SLOTS],
+    pub samplers: [Option<GraphicsSampler>; super::COMPUTE_SLOTS],
+}
+
+/// Stage-local read-only raw and structured buffer SRV apertures.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GraphicsBufferBindings<'a> {
+    pub vertex: [&'a [u32]; super::COMPUTE_SLOTS],
+    pub pixel: [&'a [u32]; super::COMPUTE_SLOTS],
 }
 
 /// Initial packed bytes and independent blend/write state of one color target.
@@ -852,14 +867,16 @@ pub fn render_bound_mrt_stencil(
         None,
         None,
         None,
+        None,
+        None,
         false,
     )
 }
 
 /// Execute with an explicitly bound RGBA8 mip chain. The base level is
 /// inputs.texture and subsequent levels are in descending resolution order.
-/// Mip filtering is independent of the intra-level sampler. Multi-mip
-/// implicit LOD remains unsupported.
+/// Mip filtering is independent of the intra-level sampler. Implicit LOD
+/// uses the admitted top-level Texture2D quad path.
 #[allow(clippy::too_many_arguments)]
 pub fn render_bound_mrt_sampled(
     vertex: &Shader,
@@ -882,6 +899,8 @@ pub fn render_bound_mrt_sampled(
         stencil,
         mip_levels,
         Some(mip_filter),
+        None,
+        None,
         None,
         None,
         None,
@@ -916,6 +935,8 @@ pub fn render_bound_mrt_shadow(
         &[],
         None,
         Some((shadow, compare)),
+        None,
+        None,
         None,
         None,
         None,
@@ -959,6 +980,8 @@ pub fn render_bound_mrt_full(
         None,
         None,
         None,
+        None,
+        None,
         false,
     )
 }
@@ -998,6 +1021,8 @@ pub fn render_bound_mrt_full_ids(
         Some(ids),
         None,
         None,
+        None,
+        None,
         false,
     )
 }
@@ -1030,6 +1055,8 @@ pub fn render_bound_mrt_slots(
         bias,
         ids,
         Some(sampling),
+        None,
+        None,
         None,
         false,
     )
@@ -1065,6 +1092,8 @@ pub fn render_bound_formatted(
         ids,
         Some(sampling),
         Some(colors),
+        None,
+        None,
         false,
     )
 }
@@ -1108,6 +1137,39 @@ pub fn render_bound_extended(
     state: &RasterState,
     options: RasterPassOptions<'_>,
 ) -> Result<MrtRasterResult, DxbcError> {
+    render_bound_extended_stages(vertex, pixel, inputs, state, options, None)
+}
+
+/// Execute with independent vertex and pixel sampling apertures.
+pub fn render_bound_extended_stages(
+    vertex: &Shader,
+    pixel: &Shader,
+    inputs: &RasterInputs<'_>,
+    state: &RasterState,
+    options: RasterPassOptions<'_>,
+    vertex_sampling: Option<&GraphicsStageSampling<'_>>,
+) -> Result<MrtRasterResult, DxbcError> {
+    render_bound_extended_resources(
+        vertex,
+        pixel,
+        inputs,
+        state,
+        options,
+        vertex_sampling,
+        &GraphicsBufferBindings::default(),
+    )
+}
+
+/// Execute with independently bound stage-local texture and buffer SRVs.
+pub fn render_bound_extended_resources(
+    vertex: &Shader,
+    pixel: &Shader,
+    inputs: &RasterInputs<'_>,
+    state: &RasterState,
+    options: RasterPassOptions<'_>,
+    vertex_sampling: Option<&GraphicsStageSampling<'_>>,
+    buffers: &GraphicsBufferBindings<'_>,
+) -> Result<MrtRasterResult, DxbcError> {
     let (levels, filter, shadow) = match options.sampling {
         RasterSampling::Legacy => (&[][..], None, None),
         RasterSampling::Mips { levels, mip_filter } => (levels, Some(mip_filter), None),
@@ -1128,6 +1190,8 @@ pub fn render_bound_extended(
         options.ids,
         options.slots,
         options.formatted,
+        vertex_sampling,
+        Some(buffers),
         options.wireframe,
     )
 }
@@ -1163,6 +1227,47 @@ fn validate_shadow(shadow: DepthSampleTexture<'_>) -> Result<(), DxbcError> {
     Ok(())
 }
 
+fn stage_texture_bindings<'a>(
+    stage: &GraphicsStageSampling<'a>,
+) -> Result<TextureBindings<'a>, DxbcError> {
+    let mut textures = TextureBindings::default();
+    for slot in 0..super::COMPUTE_SLOTS {
+        if let Some(texture) = stage.textures[slot] {
+            textures.textures[slot] = Some(match texture {
+                GraphicsTexture::Rgba8 { base, mip_levels } => {
+                    validate_color_mips(base, mip_levels)?;
+                    TextureBinding::Rgba8 {
+                        base,
+                        mips: mip_levels,
+                    }
+                }
+                GraphicsTexture::Depth32(depth) => {
+                    validate_shadow(depth)?;
+                    TextureBinding::Depth(depth)
+                }
+                GraphicsTexture::Dimensional(texture) => {
+                    texture.validate()?;
+                    TextureBinding::Dimensional(texture)
+                }
+                GraphicsTexture::Formatted(texture) => {
+                    texture.validate()?;
+                    TextureBinding::Formatted(texture)
+                }
+            });
+        }
+        if let Some(sampler) = stage.samplers[slot] {
+            textures.samplers[slot] = Some(SamplerBinding {
+                state: Some(sampler.state),
+                mip_filter: Some(sampler.mip_filter),
+                compare: sampler.compare,
+                address_w: sampler.address_w,
+                lod: sampler.lod,
+            });
+        }
+    }
+    Ok(textures)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_bound_mrt_impl(
     vertex: &Shader,
@@ -1179,6 +1284,8 @@ fn render_bound_mrt_impl(
     ids: Option<&[[u32; 2]]>,
     slots: Option<&GraphicsSampling<'_>>,
     formatted: Option<&[FormattedColor<'_>]>,
+    vertex_sampling: Option<&GraphicsStageSampling<'_>>,
+    buffers: Option<&GraphicsBufferBindings<'_>>,
     wireframe: bool,
 ) -> Result<MrtRasterResult, DxbcError> {
     if vertex.stage != ShaderStage::Vertex || pixel.stage != ShaderStage::Pixel {
@@ -1193,40 +1300,10 @@ fn render_bound_mrt_impl(
                 "conflicting legacy and graphics slot texture bindings",
             ));
         }
-        for slot in 0..super::COMPUTE_SLOTS {
-            if let Some(texture) = slots.textures[slot] {
-                textures.textures[slot] = Some(match texture {
-                    GraphicsTexture::Rgba8 { base, mip_levels } => {
-                        validate_color_mips(base, mip_levels)?;
-                        TextureBinding::Rgba8 {
-                            base,
-                            mips: mip_levels,
-                        }
-                    }
-                    GraphicsTexture::Depth32(depth) => {
-                        validate_shadow(depth)?;
-                        TextureBinding::Depth(depth)
-                    }
-                    GraphicsTexture::Dimensional(texture) => {
-                        texture.validate()?;
-                        TextureBinding::Dimensional(texture)
-                    }
-                    GraphicsTexture::Formatted(texture) => {
-                        texture.validate()?;
-                        TextureBinding::Formatted(texture)
-                    }
-                });
-            }
-            if let Some(sampler) = slots.samplers[slot] {
-                textures.samplers[slot] = Some(SamplerBinding {
-                    state: Some(sampler.state),
-                    mip_filter: Some(sampler.mip_filter),
-                    compare: sampler.compare,
-                    address_w: sampler.address_w,
-                    lod: sampler.lod,
-                });
-            }
-        }
+        textures = stage_texture_bindings(&GraphicsStageSampling {
+            textures: slots.textures,
+            samplers: slots.samplers,
+        })?;
     } else {
         if !mip_levels.is_empty() && inputs.texture.is_none() {
             return Err(DxbcError::new(0, "mip chain requires base texture"));
@@ -1265,7 +1342,11 @@ fn render_bound_mrt_impl(
     }
     let vs = validate_graphics_bound(vertex)?;
     let ps = validate_graphics_bound(pixel)?;
-    let needs_quad = ps.derivatives || ps.affine_lod.iter().any(|&needed| needed);
+    let buffers = buffers.copied().unwrap_or_default();
+    validate_graphics_buffer_extents(&vs, buffers.vertex.map(<[u32]>::len))?;
+    validate_graphics_buffer_extents(&ps, buffers.pixel.map(<[u32]>::len))?;
+    let (quad_inputs, replay_end) = pixel_quad_requirements(pixel, &ps, &textures);
+    let needs_quad = replay_end.is_some() || quad_inputs.iter().any(|&needed| needed);
     if wireframe && (needs_quad || bias.is_some() || ps.front_face.is_some()) {
         return Err(DxbcError::new(
             0,
@@ -1407,6 +1488,30 @@ fn render_bound_mrt_impl(
             "comparison texture requires comparison shader",
         ));
     }
+    let vertex_textures = vertex_sampling
+        .map(stage_texture_bindings)
+        .transpose()?
+        .unwrap_or_default();
+    for slot in 0..super::COMPUTE_SLOTS {
+        if vs.textures[slot] != 0
+            && vertex_textures.textures[slot].is_none_or(|texture| {
+                texture.is_depth() || texture.dimension() != vs.textures[slot]
+            })
+        {
+            return Err(DxbcError::new(
+                0,
+                "missing or mismatched vertex texture slot",
+            ));
+        }
+        if vs.samplers[slot].is_some()
+            && vertex_textures.samplers[slot].is_none_or(|sampler| sampler.compare.is_some())
+        {
+            return Err(DxbcError::new(
+                0,
+                "missing or mismatched vertex sampler slot",
+            ));
+        }
+    }
     let mut steps = 0;
     let mut transformed = Vec::with_capacity(inputs.vertices.len());
     for (i, (position, auxiliary)) in inputs.vertices.iter().zip(inputs.auxiliary).enumerate() {
@@ -1433,10 +1538,10 @@ fn render_bound_mrt_impl(
             vertex,
             &vs,
             vertex_constants,
-            [&[]; super::COMPUTE_SLOTS],
+            buffers.vertex,
             &mut std::array::from_fn(|_| Vec::new()),
             &mut Shared::default(),
-            &textures,
+            &vertex_textures,
         )?;
         steps += lane.steps;
         if lane.initialized_output != vs.outputs {
@@ -1706,12 +1811,16 @@ fn render_bound_mrt_impl(
                     if let Some(register) = ps.front_face {
                         lane.input[register] = [if front { u32::MAX } else { 0 }, 0, 0, 0];
                     }
+                    let mut replay = None;
                     if needs_quad {
                         // Evaluate the same primitive's input planes at all
                         // four sample centers, even for uncovered helper lanes.
                         let x0 = x & !1;
                         let y0 = y & !1;
                         let at = |x: i32, y: i32, register: usize| -> Result<[f32; 4], DxbcError> {
+                            if ps.interpolation[register] == 1 {
+                                return Ok(triangle[0].varying[register].map(|value| value as f32));
+                            }
                             let point = [f64::from(x) + 0.5, f64::from(y) + 0.5];
                             let mut weights: [f64; 3] = std::array::from_fn(|i| {
                                 edge(screen[(i + 1) % 3], screen[(i + 2) % 3], point) / area
@@ -1739,41 +1848,77 @@ fn render_bound_mrt_impl(
                             }
                             Ok(values)
                         };
-                        let mut derivatives = [[[0; 4]; 4]; 8];
-                        for (register, derivative) in derivatives.iter_mut().enumerate() {
-                            if !ps.quad_inputs[register] || ps.interpolation[register] == 1 {
-                                continue;
+                        if replay_end.is_some() {
+                            let mut lanes =
+                                std::array::from_fn(|_| Invocation::new(&ps, 0, [[0; 4]; 2]));
+                            for (index, helper) in lanes.iter_mut().enumerate() {
+                                let helper_x = x0 + (index & 1) as i32;
+                                let helper_y = y0 + (index >> 1) as i32;
+                                for register in 0..8 {
+                                    if ps.interpolation[register] != 0 {
+                                        helper.input[register] =
+                                            at(helper_x, helper_y, register)?.map(f32::to_bits);
+                                    }
+                                }
+                                if let Some(register) = ps.front_face {
+                                    helper.input[register] =
+                                        [if front { u32::MAX } else { 0 }, 0, 0, 0];
+                                }
                             }
-                            let quad = [
-                                at(x0, y0, register)?,
-                                at(x0 + 1, y0, register)?,
-                                at(x0, y0 + 1, register)?,
-                                at(x0 + 1, y0 + 1, register)?,
-                            ];
-                            let difference = |a: usize, b: usize| {
-                                std::array::from_fn(|c| (quad[b][c] - quad[a][c]).to_bits())
-                            };
-                            *derivative = [
-                                difference(0, 1),
-                                difference(0, 2),
-                                difference(2 * (y & 1) as usize, 2 * (y & 1) as usize + 1),
-                                difference((x & 1) as usize, (x & 1) as usize + 2),
-                            ];
+                            replay = Some(lanes);
+                        } else {
+                            let mut derivatives = [[[0; 4]; 4]; 8];
+                            for (register, derivative) in derivatives.iter_mut().enumerate() {
+                                if !quad_inputs[register] || ps.interpolation[register] == 1 {
+                                    continue;
+                                }
+                                let quad = [
+                                    at(x0, y0, register)?,
+                                    at(x0 + 1, y0, register)?,
+                                    at(x0, y0 + 1, register)?,
+                                    at(x0 + 1, y0 + 1, register)?,
+                                ];
+                                let difference = |a: usize, b: usize| {
+                                    std::array::from_fn(|c| (quad[b][c] - quad[a][c]).to_bits())
+                                };
+                                *derivative = [
+                                    difference(0, 1),
+                                    difference(0, 2),
+                                    difference(2 * (y & 1) as usize, 2 * (y & 1) as usize + 1),
+                                    difference((x & 1) as usize, (x & 1) as usize + 2),
+                                ];
+                            }
+                            lane.derivatives = Some(derivatives);
                         }
-                        lane.derivatives = Some(derivatives);
                     }
                     statistics.pixel_invocations += 1;
-                    run_until_stop_bound(
-                        &mut lane,
-                        pixel,
-                        &ps,
-                        pixel_constants,
-                        [&[]; super::COMPUTE_SLOTS],
-                        &mut std::array::from_fn(|_| Vec::new()),
-                        &mut Shared::default(),
-                        &textures,
-                    )?;
-                    steps += lane.steps;
+                    if let Some((lanes, end)) = replay.zip(replay_end) {
+                        let covered = ((x & 1) + 2 * (y & 1)) as usize;
+                        let (result, quad_steps) = run_pixel_quad(
+                            lanes,
+                            covered,
+                            end,
+                            pixel,
+                            &ps,
+                            pixel_constants,
+                            buffers.pixel,
+                            &textures,
+                        )?;
+                        lane = result;
+                        steps += quad_steps;
+                    } else {
+                        run_until_stop_bound(
+                            &mut lane,
+                            pixel,
+                            &ps,
+                            pixel_constants,
+                            buffers.pixel,
+                            &mut std::array::from_fn(|_| Vec::new()),
+                            &mut Shared::default(),
+                            &textures,
+                        )?;
+                        steps += lane.steps;
+                    }
                     if steps > MAX_TOTAL_STEPS {
                         return Err(DxbcError::new(0, "render instruction budget exhausted"));
                     }
