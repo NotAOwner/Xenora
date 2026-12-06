@@ -17,6 +17,7 @@ mod bink_container;
 mod bink_playback_fixture;
 mod bink_workers;
 mod bvh_fixture_bridge;
+mod cabinet;
 mod chad_dsp;
 mod codepages;
 mod com;
@@ -734,6 +735,7 @@ pub struct ServicesState {
     pub(crate) crypt32: Mutex<crypt32::Crypt32State>,
     pub(crate) secur32: Mutex<secur32::SspiState>,
     pub(crate) wintrust: Mutex<wintrust::WinTrustState>,
+    pub(crate) cabinet: Mutex<cabinet::CabinetState>,
     /// The legacy CRT's `rand` seeds per thread, independent of the UCRT's —
     /// the two libraries are separate CRT instances on Windows.
     pub(crate) crt_rand_legacy: crt_legacy::RandState,
@@ -1011,6 +1013,7 @@ impl ServicesState {
             crypt32: Mutex::new(crypt32::Crypt32State::default()),
             secur32: Mutex::default(),
             wintrust: Mutex::default(),
+            cabinet: Mutex::default(),
             cng: Mutex::default(),
             crt_rand_legacy: crt_legacy::RandState::default(),
             crt_rand_ucrt: crt_legacy::RandState::default(),
@@ -1782,7 +1785,7 @@ impl ServicesState {
     }
 
     /// Record a guest error and return the documented failure value.
-    fn fail<T>(&self, teb: u64, error: u32, value: T) -> Result<T, ExitReason> {
+    pub(crate) fn fail<T>(&self, teb: u64, error: u32, value: T) -> Result<T, ExitReason> {
         self.set_last_error(teb, error);
         Ok(value)
     }
@@ -2390,6 +2393,12 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
 /// Implementations behind the generated adapters. A failure the guest can
 /// observe sets its last error; `Err` stops the guest.
 pub(crate) mod handlers {
+    pub(crate) use super::cabinet::{
+        close_compressor, close_decompressor, compress, create_compressor, create_decompressor,
+        decompress, fdi_copy, fdi_create, fdi_destroy, fdi_is_cabinet,
+        query_compressor_information, query_decompressor_information, reset_compressor,
+        reset_decompressor, set_compressor_information, set_decompressor_information,
+    };
     pub(crate) use super::crypt32::{
         cert_free_certificate_chain, cert_get_certificate_chain, cert_get_name_string_a,
         cert_get_name_string_w, cert_verify_certificate_chain_policy,

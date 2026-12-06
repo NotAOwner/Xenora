@@ -7009,3 +7009,16 @@ semantics = "Bounded oleaut32.dll SAFEARRAY descriptors on the private OLE Autom
 metal_mapping = "Not applicable; guest CPU runtime services"
 limitations = "4096 live descriptors, 16 dimensions and 16 MiB of element storage per array; VT_RECORD, VT_UNKNOWN, VT_DISPATCH, VT_DECIMAL, VT_EMPTY and VT_NULL elements, zero-element creation, foreign descriptors and array coercion in VariantChangeType are refused with documented results. SafeArrayRedim publishes a new pvData, so a guest must re-read it. The rgIndices order follows the published reference without a Windows runtime oracle. All evidence is local synthetic guest execution on Apple Silicon: no Windows or Xbox comparison, no commercial-title compatibility, and independent acceptance remains pending."
 test = "cargo test --locked -p xenora-loader --test runtime_safearray --test guest_oleaut32_safearray --test runtime_eventing_ole"
+
+[[feature]]
+id = "guest-cabinet-compress"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+hardware_target = "not-applicable"
+claims = ["CLAIM-GUEST-CABINET-COMPRESS"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "cabinet.dll Compression API buffer/raw services and bounded FDI extraction over the synthetic VFS"
+metal_mapping = "not applicable"
+limitations = "CPU-only synthetic witness. LZMS is licensed vendored pure Rust rather than clean-room MS-XCA work because public MS-XCA does not specify it. FDICopy does not invoke arbitrary guest callbacks. Compression ratio, Windows/Xbox comparison, games and independent acceptance are not claimed."
+test = "cargo test --locked -p xenora-loader --test guest_cabinet_compress"

@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1562] = [
+pub static SERVICES: [ServiceMetadata; 1578] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -15908,6 +15908,182 @@ pub static SERVICES: [ServiceMetadata; 1562] = [
         tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
     },
     ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "CreateCompressor",
+        parameters: &[Parameter { name: "algorithm", kind: "u32" }, Parameter { name: "routines", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_PARAMETER for an unknown algorithm, non-null custom allocation routines or a null output pointer",
+        reference: "compressapi.h CreateCompressor",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "SetCompressorInformation",
+        parameters: &[Parameter { name: "compressor", kind: "handle" }, Parameter { name: "class", kind: "u32" }, Parameter { name: "information", kind: "ptr" }, Parameter { name: "size", kind: "u64" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE, ERROR_UNSUPPORTED_TYPE, ERROR_NOT_SUPPORTED or ERROR_INVALID_PARAMETER",
+        reference: "compressapi.h SetCompressorInformation",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "QueryCompressorInformation",
+        parameters: &[Parameter { name: "compressor", kind: "handle" }, Parameter { name: "class", kind: "u32" }, Parameter { name: "information", kind: "ptr" }, Parameter { name: "size", kind: "u64" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE, ERROR_UNSUPPORTED_TYPE, ERROR_NOT_SUPPORTED or ERROR_INSUFFICIENT_BUFFER",
+        reference: "compressapi.h QueryCompressorInformation",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "Compress",
+        parameters: &[Parameter { name: "compressor", kind: "handle" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "input_size", kind: "u64" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "output_size", kind: "u64" }, Parameter { name: "written", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE, ERROR_INSUFFICIENT_BUFFER with the exact required size, or ERROR_BAD_COMPRESSION_BUFFER",
+        reference: "compressapi.h Compress",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "ResetCompressor",
+        parameters: &[Parameter { name: "compressor", kind: "handle" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE",
+        reference: "compressapi.h ResetCompressor",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "CloseCompressor",
+        parameters: &[Parameter { name: "compressor", kind: "handle" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE",
+        reference: "compressapi.h CloseCompressor",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "CreateDecompressor",
+        parameters: &[Parameter { name: "algorithm", kind: "u32" }, Parameter { name: "routines", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_PARAMETER for an unknown algorithm, non-null custom allocation routines or a null output pointer",
+        reference: "compressapi.h CreateDecompressor",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "SetDecompressorInformation",
+        parameters: &[Parameter { name: "decompressor", kind: "handle" }, Parameter { name: "class", kind: "u32" }, Parameter { name: "information", kind: "ptr" }, Parameter { name: "size", kind: "u64" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE, ERROR_UNSUPPORTED_TYPE, ERROR_NOT_SUPPORTED or ERROR_INVALID_PARAMETER",
+        reference: "compressapi.h SetDecompressorInformation",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "QueryDecompressorInformation",
+        parameters: &[Parameter { name: "decompressor", kind: "handle" }, Parameter { name: "class", kind: "u32" }, Parameter { name: "information", kind: "ptr" }, Parameter { name: "size", kind: "u64" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE, ERROR_UNSUPPORTED_TYPE, ERROR_NOT_SUPPORTED or ERROR_INSUFFICIENT_BUFFER",
+        reference: "compressapi.h QueryDecompressorInformation",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "Decompress",
+        parameters: &[Parameter { name: "decompressor", kind: "handle" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "input_size", kind: "u64" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "output_size", kind: "u64" }, Parameter { name: "written", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE, ERROR_INSUFFICIENT_BUFFER with the advertised uncompressed size, or ERROR_BAD_COMPRESSION_BUFFER on malformed input",
+        reference: "compressapi.h Decompress",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "ResetDecompressor",
+        parameters: &[Parameter { name: "decompressor", kind: "handle" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE",
+        reference: "compressapi.h ResetDecompressor",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "CloseDecompressor",
+        parameters: &[Parameter { name: "decompressor", kind: "handle" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE",
+        reference: "compressapi.h CloseDecompressor",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "FDICreate",
+        parameters: &[Parameter { name: "alloc", kind: "ptr" }, Parameter { name: "free", kind: "ptr" }, Parameter { name: "open", kind: "ptr" }, Parameter { name: "read", kind: "ptr" }, Parameter { name: "write", kind: "ptr" }, Parameter { name: "close", kind: "ptr" }, Parameter { name: "seek", kind: "ptr" }, Parameter { name: "cpu_type", kind: "i32" }, Parameter { name: "erf", kind: "ptr" }],
+        result: "handle",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "null for an unsupported CPU selector; allocation callbacks are opaque and not invoked by the bounded reader",
+        reference: "fdi.h FDICreate",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "FDIIsCabinet",
+        parameters: &[Parameter { name: "fdi", kind: "handle" }, Parameter { name: "file", kind: "handle" }, Parameter { name: "output", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false for a non-file or malformed cabinet; only synthetic kernel file handles are inspectable",
+        reference: "fdi.h FDIIsCabinet",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "FDIDestroy",
+        parameters: &[Parameter { name: "fdi", kind: "handle" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false for an unknown or duplicate FDI handle",
+        reference: "fdi.h FDIDestroy",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "FDICopy",
+        parameters: &[Parameter { name: "fdi", kind: "handle" }, Parameter { name: "cabinet_name", kind: "ptr" }, Parameter { name: "cabinet_path", kind: "ptr" }, Parameter { name: "flags", kind: "i32" }, Parameter { name: "notify", kind: "ptr" }, Parameter { name: "decrypt", kind: "ptr" }, Parameter { name: "user", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED or ERROR_BAD_COMPRESSION_BUFFER; guest notify callbacks are not invoked in this bounded reader",
+        reference: "fdi.h FDICopy",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
         library: "gdi32.dll",
         symbol: "GetStockObject",
         parameters: &[Parameter { name: "index", kind: "i32" }],
@@ -30579,6 +30755,176 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a0 = call.u64(0)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: bool = handlers::set_current_directory_w(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "CreateCompressor", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::create_compressor(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "SetCompressorInformation", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::set_compressor_information(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "QueryCompressorInformation", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::query_compressor_information(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "Compress", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::compress(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "ResetCompressor", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::reset_compressor(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "CloseCompressor", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::close_compressor(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "CreateDecompressor", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::create_decompressor(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "SetDecompressorInformation", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::set_decompressor_information(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "QueryDecompressorInformation", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::query_decompressor_information(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "Decompress", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::decompress(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "ResetDecompressor", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::reset_decompressor(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "CloseDecompressor", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::close_decompressor(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "FDICreate", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.i32(7)?;
+        let a8 = call.u64(8)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::fdi_create(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "FDIIsCabinet", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::fdi_is_cabinet(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "FDIDestroy", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::fdi_destroy(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "FDICopy", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::fdi_copy(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
