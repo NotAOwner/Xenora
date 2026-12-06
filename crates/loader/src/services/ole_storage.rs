@@ -37,6 +37,7 @@ const STG_E_FILEALREADYEXISTS: i32 = 0x8003_0050u32 as i32;
 const STG_E_INVALIDPARAMETER: i32 = 0x8003_0057u32 as i32;
 const STG_E_INVALIDHEADER: i32 = 0x8003_00fbu32 as i32;
 const STG_E_INVALIDNAME: i32 = 0x8003_00fcu32 as i32;
+const STG_E_INVALIDFLAG: i32 = 0x8003_00ffu32 as i32;
 const STG_E_REVERTED: i32 = 0x8003_0102u32 as i32;
 const STG_E_NOTFOUND: i32 = 0x8003_00f5u32 as i32;
 
@@ -1889,9 +1890,14 @@ fn method_impl(
                 let Some(new_name) = wide_string(memory, args.r9, 64)? else {
                     return Ok(STG_E_INVALIDNAME);
                 };
-                if args.get(4, memory).map_err(ExitReason::MemoryFault)? != 0 {
-                    return Ok(STG_E_INVALIDPARAMETER);
+                let flags = args.get(4, memory).map_err(ExitReason::MemoryFault)?;
+                if flags == 2 {
+                    return Ok(E_NOTIMPL);
                 }
+                if flags > 2 {
+                    return Ok(STG_E_INVALIDFLAG);
+                }
+                let copy_only = flags == 1;
                 let target_object = args.r8;
                 let Some(target) = ext
                     .objects
@@ -1922,14 +1928,17 @@ fn method_impl(
                 let Some(child) = source_image.child(node, &element).ok().flatten() else {
                     return Ok(STG_E_NOTFOUND);
                 };
-                if source_image.is_at_or_below(child, target_node) {
-                    return Ok(STG_E_INVALIDFUNCTION);
+                if target_document == document && source_image.is_at_or_below(child, target_node) {
+                    return Ok(STG_E_ACCESSDENIED);
+                }
+                if target_document == document
+                    && node == target_node
+                    && source_image.child(target_node, &new_name).ok().flatten() == Some(child)
+                {
+                    return Ok(STG_E_ACCESSDENIED);
                 }
 
                 if target_document == document {
-                    if node == target_node && element == new_name {
-                        return Ok(S_OK);
-                    }
                     let Some(doc) = ext.documents.get_mut(&document) else {
                         return Ok(invalid_handle());
                     };
@@ -1939,7 +1948,11 @@ fn method_impl(
                             return Err(xenora_cfb::Error::AlreadyExists);
                         }
                         working.copy_element(child, target_node, &new_name)?;
-                        working.destroy_id(child)
+                        if copy_only {
+                            Ok(())
+                        } else {
+                            working.destroy_id(child)
+                        }
                     })();
                     match result {
                         Ok(()) => {
@@ -1967,11 +1980,16 @@ fn method_impl(
                             &new_name,
                             false,
                         )?;
-                        source_working.destroy_id(child)
+                        if copy_only {
+                            Ok(())
+                        } else {
+                            source_working.destroy_id(child)
+                        }
                     })();
                     match result {
                         Ok(()) => {
-                            if let Some(source_doc) = ext.documents.get_mut(&document) {
+                            if !copy_only && let Some(source_doc) = ext.documents.get_mut(&document)
+                            {
                                 source_doc.file = source_working;
                                 source_doc.dirty = true;
                             }

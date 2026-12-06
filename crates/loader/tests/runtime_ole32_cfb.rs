@@ -38,6 +38,7 @@ const STG_E_NOTFOUND: u64 = 0x8003_00f5;
 const STG_E_REVERTED: u64 = 0x8003_0102;
 const STG_E_INVALIDHEADER: u64 = 0x8003_00fb;
 const STG_E_INVALIDPARAMETER: u64 = 0x8003_0057;
+const STG_E_ACCESSDENIED: u64 = 0x8003_0005;
 const OUT: u64 = SCRATCH + 0x40;
 const OBJECT: u64 = SCRATCH;
 const PATH: u64 = SCRATCH + 0x100;
@@ -752,6 +753,45 @@ fn storage_move_element_works_within_and_across_documents() {
         STG_E_NOTFOUND
     );
     assert_eq!(child_stream_text(&mut guest, same_target, "moved"), b"same");
+
+    let copied_source = stream_text(&mut guest, source, source, "copy-me", b"copy");
+    assert_eq!(release(&mut guest, copied_source), 0);
+    write_wide(&mut guest, NAME, "copy-me");
+    write_wide(&mut guest, NAME + 0x40, "copied");
+    assert_eq!(
+        invoke(
+            &mut guest,
+            MOVEELEMENT,
+            source,
+            NAME,
+            same_target,
+            NAME + 0x40,
+            1
+        ),
+        S_OK
+    );
+    assert_eq!(child_stream_text(&mut guest, source, "copy-me"), b"copy");
+    assert_eq!(
+        child_stream_text(&mut guest, same_target, "copied"),
+        b"copy"
+    );
+    write_wide(&mut guest, NAME, "copy-me");
+    assert_eq!(
+        invoke(&mut guest, MOVEELEMENT, source, NAME, source, NAME, 0),
+        STG_E_ACCESSDENIED
+    );
+    assert_eq!(
+        invoke(
+            &mut guest,
+            MOVEELEMENT,
+            source,
+            NAME,
+            same_target,
+            NAME + 0x40,
+            3
+        ),
+        0x8003_00ff
+    );
 
     write_wide(&mut guest, PATH, "C:\\move-target.cfb");
     assert_eq!(

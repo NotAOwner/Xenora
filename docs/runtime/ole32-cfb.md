@@ -48,8 +48,8 @@ Process-local COM objects expose bounded vtables for `IStorage`, `IStream`,
 `STATSTG` uses the Win64 layout; `pwcsName` is allocated from the COM task heap
 so the caller can release it with `CoTaskMemFree`. Implemented storage behavior
 includes nested storages, stream creation/opening, enumeration in canonical
-MS-CFB order, rename, recursive destroy, move within and across documents, and
-recursive merging `CopyTo` with numeric IID exclusions and direct-name SNB
+MS-CFB order, rename, recursive destroy, move/copy within and across documents with explicit
+self/descendant refusal, and recursive merging `CopyTo` with numeric IID exclusions and direct-name SNB
 exclusions. Stream replacement and storage merging follow the public
 `IStorage::CopyTo` rules. Implemented stream behavior includes read, write,
 seek, set-size, copy within and across documents, commit and independent
