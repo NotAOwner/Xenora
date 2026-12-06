@@ -108,6 +108,7 @@ mod msvc_yarn;
 mod named_pipes;
 mod network;
 pub(crate) mod ntdll_abi;
+mod ole_storage;
 mod oleauto;
 mod platform_fixture;
 mod pointer;
@@ -677,6 +678,7 @@ pub struct ServicesState {
     pub(crate) com_ext: Mutex<com_ext::ComExt>,
     dbghelp: Mutex<dbghelp::DebugHelpState>,
     pub(crate) oleauto: Mutex<oleauto::OleAuto>,
+    pub(crate) ole_storage: Mutex<ole_storage::OleStorage>,
     pub(crate) network: Mutex<network::Network>,
     pub(crate) eventing: Mutex<eventing::Eventing>,
     /// The process-local DirectStorage COM objects and host queue factory.
@@ -1050,6 +1052,7 @@ impl ServicesState {
             dbghelp: Mutex::default(),
             com_ext: Mutex::default(),
             oleauto: Mutex::default(),
+            ole_storage: Mutex::default(),
             network: Mutex::default(),
             eventing: Mutex::default(),
             dstorage: Mutex::default(),
@@ -1834,6 +1837,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     xuser::register(registry, &state);
     xgamesave::register(registry, &state);
     com_ext::register_object_methods(registry, &state);
+    ole_storage::register_object_methods(registry, &state);
     xaudio2::register(registry, &state);
     wasapi::register(registry, &state);
     bink_workers::register(registry);
@@ -3763,6 +3767,13 @@ pub(crate) mod handlers {
         co_marshal_inter_thread_interface_in_stream, co_marshal_interface, co_release_marshal_data,
         co_unmarshal_interface, co_wait_for_multiple_handles, create_stream_on_hglobal,
         ro_get_agile_reference,
+    };
+    pub(crate) use super::ole_storage::{
+        create_ilockbytes_on_hglobal, get_hglobal_from_ilockbytes, read_class_stg,
+        read_fmt_user_type_stg, stg_create_docfile, stg_create_docfile_on_ilockbytes,
+        stg_create_storage_ex, stg_is_storage_file, stg_is_storage_ilockbytes, stg_open_storage,
+        stg_open_storage_ex, stg_open_storage_on_ilockbytes, stg_set_times, write_class_stg,
+        write_fmt_user_type_stg,
     };
 
     // WinRT activation and restricted-error services.

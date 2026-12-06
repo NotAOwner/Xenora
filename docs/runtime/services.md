@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1578 |
+| Services with a declared ABI | 1593 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1563 |
-| Unique handler implementations | 1484 |
+| Generated adapters | 1578 |
+| Unique handler implementations | 1499 |
 | Implemented | 377 |
-| Partial | 1193 |
+| Partial | 1208 |
 | Stub | 8 |
-| Conformance-tested through guest dispatch | 1578 |
+| Conformance-tested through guest dispatch | 1593 |
 | API-set aliases (not services) | 1125 |
 | Independently accepted | 0 |
 
@@ -1139,6 +1139,21 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `combase.dll!CoIncrementMTAUsage` | `(cookie: ptr) -> i32` | partial | E_POINTER for a null cookie output; Xenora models process-local MTA lifetime but does not create host worker threads |
 | `combase.dll!CoDecrementMTAUsage` | `(cookie: handle) -> i32` | partial | E_INVALIDARG for a foreign or already consumed cookie |
 | `combase.dll!CoWaitForMultipleHandles` | `(flags: u32, timeout: u32, count: u32, handles: ptr, index: ptr) -> i32` | partial | E_INVALIDARG for malformed inputs, RPC_E_NO_SYNC for a zero count, RPC_S_CALLPENDING on timeout; APC alertability and mutex abandonment are not modelled |
+| `ole32.dll!StgCreateDocfile` | `(name: ptr, mode: u32, reserved: u32, storage: ptr) -> i32` | partial | STG_E_INVALIDNAME for malformed names, STG_E_ACCESSDENIED for read-only creation modes, STG_E_INVALIDHEADER for an existing non-compound file opened without STGM_CREATE; distributed sharing modes are not modeled |
+| `ole32.dll!StgOpenStorage` | `(name: ptr, priority: ptr, mode: u32, snb: ptr, reserved: u32, storage: ptr) -> i32` | partial | STG_E_FILENOTFOUND for a missing file, STG_E_INVALIDHEADER for a non-compound file, STG_E_INVALIDNAME for malformed names |
+| `ole32.dll!StgCreateStorageEx` | `(name: ptr, mode: u32, format: u32, attrs: u32, options: ptr, security: ptr, riid: ptr, storage: ptr) -> i32` | partial | E_NOINTERFACE when riid is not IID_IStorage, STG_E_INVALIDPARAMETER for an unsupported format, or the underlying compound-file errors |
+| `ole32.dll!StgOpenStorageEx` | `(name: ptr, mode: u32, format: u32, attrs: u32, options: ptr, security: ptr, riid: ptr, storage: ptr) -> i32` | partial | E_NOINTERFACE when riid is not IID_IStorage, STG_E_INVALIDPARAMETER for an unsupported format, or the underlying compound-file errors |
+| `ole32.dll!StgIsStorageFile` | `(name: ptr) -> i32` | partial | STG_E_FILENOTFOUND for a missing file and STG_E_INVALIDNAME for malformed names; S_FALSE for a valid non-compound file |
+| `ole32.dll!CreateILockBytesOnHGlobal` | `(global: handle, delete_on_release: bool32, lock_bytes: ptr) -> i32` | partial | E_POINTER for a null output, E_INVALIDARG for a foreign allocation or E_OUTOFMEMORY; initial HGlobal bytes are loaded and serialized images are mirrored back when capacity permits |
+| `ole32.dll!GetHGlobalFromILockBytes` | `(lock_bytes: ptr, global: ptr) -> i32` | partial | E_POINTER for a null output or E_INVALIDARG for an object not created by CreateILockBytesOnHGlobal |
+| `ole32.dll!StgCreateDocfileOnILockBytes` | `(lock_bytes: ptr, mode: u32, reserved: u32, storage: ptr) -> i32` | partial | STG_E_ACCESSDENIED for read-only creation modes or the underlying compound-file errors |
+| `ole32.dll!StgOpenStorageOnILockBytes` | `(lock_bytes: ptr, priority: ptr, mode: u32, snb: ptr, reserved: u32, storage: ptr) -> i32` | partial | STG_E_INVALIDHEADER for bytes that are not a compound file |
+| `ole32.dll!StgIsStorageILockBytes` | `(lock_bytes: ptr) -> i32` | partial | E_INVALIDARG for a foreign object; S_FALSE for valid non-compound bytes |
+| `ole32.dll!WriteClassStg` | `(storage: ptr, clsid: ptr) -> i32` | partial | STG_E_ACCESSDENIED on a read-only storage or E_INVALIDARG for a foreign object |
+| `ole32.dll!ReadClassStg` | `(storage: ptr, clsid: out<16>) -> i32` | partial | E_POINTER for a null output or E_INVALIDARG for a foreign object |
+| `ole32.dll!WriteFmtUserTypeStg` | `(storage: ptr, format: u32, user_type: ptr) -> i32` | partial | E_INVALIDARG for a null or oversized numeric clipboard format input and STG_E_ACCESSDENIED on read-only storage |
+| `ole32.dll!ReadFmtUserTypeStg` | `(storage: ptr, format: ptr, user_type: ptr) -> i32` | partial | STG_E_NOTFOUND when no CompObj stream exists or STG_E_READFAULT for malformed presentation-cache bytes |
+| `ole32.dll!StgSetTimes` | `(name: ptr, creation_time: ptr, access_time: ptr, modified_time: ptr) -> i32` | partial | STG_E_FILENOTFOUND for a missing file or STG_E_INVALIDNAME for malformed names |
 | `combase.dll!CreateStreamOnHGlobal` | `(global: handle, delete_on_release: bool32, stream: ptr) -> i32` | partial | E_POINTER for a null output, E_INVALIDARG for memory not owned by the process heap, or E_OUTOFMEMORY; CopyTo, locking and Clone explicitly fail as unsupported |
 | `combase.dll!CoCreateFreeThreadedMarshaler` | `(outer: ptr, marshaler: ptr) -> i32` | partial | E_POINTER for a null output or E_OUTOFMEMORY; aggregation delegation is stored but cross-apartment proxy semantics are not modelled |
 | `combase.dll!CoMarshalInterface` | `(stream: ptr, iid: ptr, object: ptr, destination: u32, reserved: ptr, flags: u32) -> i32` | partial | CO_E_NOTINITIALIZED before COM initialization, E_INVALIDARG or E_NOINTERFACE for invalid inputs, CO_E_NOT_SUPPORTED outside MSHCTX_INPROC/MSHLFLAGS_NORMAL or for objects Xenora did not create |

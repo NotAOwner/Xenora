@@ -741,6 +741,16 @@ test = "cargo test --locked -p xenora-dxil; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDAT
 uncertainty = "One local GPU and original synthetic workloads within a bounded executable profile. Concrete CPU preflight is required. Binary64 Fma uses integer software arithmetic on Metal and does not establish a native FP64 capability. General binary64 arithmetic and full LLVM or SM6 compatibility are outside the profile. DXC validation, Windows or Xbox comparison, guest graphics integration, game execution and independent runtime acceptance remain unestablished."
 
 [[claim]]
+id = "CLAIM-GUEST-OLE32-CFB-STORAGE"
+class = "A"
+claim = "An original freestanding PE32+ guest exercised ole32.dll structured storage: file-backed compound document creation and reopening, MiniFAT threshold migration in both directions, enough sibling streams to rotate the red-black directory tree, stream cloning, task-memory STATSTG names, enumeration, rename, recursive destroy, class IDs, transactional commit and revert, HGlobal-backed memory documents and reopening, version-4 STGOPTIONS, CompObj clipboard-format/user-type round trips, duplicate creation, read-only denial, overlong names and corrupt/missing-file results. The witness exited with status zero locally on the ARM64 DBT at scheduler quanta 1 and 64 and on the x86-64 interpreter. xenora-cfb passed its unit, DIFAT, transaction, migration, corruption and reciprocal byte-exact Python-oracle tests, while direct runtime tests covered vtables, nested recursive copy, cross-document moves, merge/exclusion copy semantics, transaction isolation and HGlobal writeback."
+sources = ["crates/loader/tests/guest_ole32_cfb.rs", "fixtures/pe/ole32-cfb-storage/witness.c", "crates/cfb/src/lib.rs", "crates/cfb/tests/python_oracle.rs", "crates/loader/tests/runtime_ole32_cfb.rs", "docs/runtime/ole32-cfb.md"]
+retrieved = "2026-12-07"
+architecture = "Apple Silicon, macOS, native ARM64 host with an x86-64 PE32+ guest"
+test = "cargo test --locked -p xenora-cfb; cargo test --locked -p xenora-loader --test runtime_ole32_cfb --test guest_ole32_cfb"
+uncertainty = "Original synthetic vectors and one local host. Process-local compacting storage only; no distributed locking, COM/RPC marshaling, multi-process sharing, Windows or Xbox comparison, game execution or independent maintainer acceptance. OLE property sets, distributed locking, COM/RPC marshaling, stream region locking, asynchronous storage and multi-process sharing remain outside the model."
+
+[[claim]]
 id = "CLAIM-GUEST-CABINET-COMPRESS"
 class = "A"
 claim = "An original freestanding PE32+ guest exercised cabinet.dll compressor and decompressor handles, prior size queries, MSZIP, XPRESS, XPRESS_HUFF and LZMS round trips, information-class validation, reset, corrupt-input and closed-handle errors, FDIIsCabinet, and extraction of a synthetic multi-file MSZIP cabinet through the synthetic VFS. The witness exited with status zero locally on the ARM64 DBT at scheduler quanta 1 and 64 and on the x86-64 interpreter. xenora-compress also passed its codec, oracle, cabinet CRC and truncation/corruption tests."

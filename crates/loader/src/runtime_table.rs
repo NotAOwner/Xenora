@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1578] = [
+pub static SERVICES: [ServiceMetadata; 1593] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -12338,6 +12338,171 @@ pub static SERVICES: [ServiceMetadata; 1578] = [
         failure: "E_INVALIDARG for malformed inputs, RPC_E_NO_SYNC for a zero count, RPC_S_CALLPENDING on timeout; APC alertability and mutex abandonment are not modelled",
         reference: "combaseapi.h CoWaitForMultipleHandles",
         tests: &["runtime_com_extensions::com_wait_for_multiple_handles_reports_signaled_index_and_timeout"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "StgCreateDocfile",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "mode", kind: "u32" }, Parameter { name: "reserved", kind: "u32" }, Parameter { name: "storage", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STG_E_INVALIDNAME for malformed names, STG_E_ACCESSDENIED for read-only creation modes, STG_E_INVALIDHEADER for an existing non-compound file opened without STGM_CREATE; distributed sharing modes are not modeled",
+        reference: "objbase.h StgCreateDocfile",
+        tests: &["runtime_ole32_cfb::file_storage_create_is_detected_and_reopens"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "StgOpenStorage",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "priority", kind: "ptr" }, Parameter { name: "mode", kind: "u32" }, Parameter { name: "snb", kind: "ptr" }, Parameter { name: "reserved", kind: "u32" }, Parameter { name: "storage", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STG_E_FILENOTFOUND for a missing file, STG_E_INVALIDHEADER for a non-compound file, STG_E_INVALIDNAME for malformed names",
+        reference: "objbase.h StgOpenStorage",
+        tests: &["runtime_ole32_cfb::file_storage_create_is_detected_and_reopens"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "StgCreateStorageEx",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "mode", kind: "u32" }, Parameter { name: "format", kind: "u32" }, Parameter { name: "attrs", kind: "u32" }, Parameter { name: "options", kind: "ptr" }, Parameter { name: "security", kind: "ptr" }, Parameter { name: "riid", kind: "ptr" }, Parameter { name: "storage", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_NOINTERFACE when riid is not IID_IStorage, STG_E_INVALIDPARAMETER for an unsupported format, or the underlying compound-file errors",
+        reference: "objbase.h StgCreateStorageEx",
+        tests: &["runtime_ole32_cfb::file_storage_create_is_detected_and_reopens"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "StgOpenStorageEx",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "mode", kind: "u32" }, Parameter { name: "format", kind: "u32" }, Parameter { name: "attrs", kind: "u32" }, Parameter { name: "options", kind: "ptr" }, Parameter { name: "security", kind: "ptr" }, Parameter { name: "riid", kind: "ptr" }, Parameter { name: "storage", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_NOINTERFACE when riid is not IID_IStorage, STG_E_INVALIDPARAMETER for an unsupported format, or the underlying compound-file errors",
+        reference: "objbase.h StgOpenStorageEx",
+        tests: &["runtime_ole32_cfb::file_storage_create_is_detected_and_reopens"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "StgIsStorageFile",
+        parameters: &[Parameter { name: "name", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STG_E_FILENOTFOUND for a missing file and STG_E_INVALIDNAME for malformed names; S_FALSE for a valid non-compound file",
+        reference: "objbase.h StgIsStorageFile",
+        tests: &["runtime_ole32_cfb::missing_file_and_wrong_format_have_documented_results"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "CreateILockBytesOnHGlobal",
+        parameters: &[Parameter { name: "global", kind: "handle" }, Parameter { name: "delete_on_release", kind: "bool32" }, Parameter { name: "lock_bytes", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_POINTER for a null output, E_INVALIDARG for a foreign allocation or E_OUTOFMEMORY; initial HGlobal bytes are loaded and serialized images are mirrored back when capacity permits",
+        reference: "objbase.h CreateILockBytesOnHGlobal",
+        tests: &["runtime_ole32_cfb::hglobal_lockbytes_loads_initial_bytes_and_writes_back_compound_image"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "GetHGlobalFromILockBytes",
+        parameters: &[Parameter { name: "lock_bytes", kind: "ptr" }, Parameter { name: "global", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_POINTER for a null output or E_INVALIDARG for an object not created by CreateILockBytesOnHGlobal",
+        reference: "objbase.h GetHGlobalFromILockBytes",
+        tests: &["runtime_ole32_cfb::memory_lockbytes_storage_is_detected"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "StgCreateDocfileOnILockBytes",
+        parameters: &[Parameter { name: "lock_bytes", kind: "ptr" }, Parameter { name: "mode", kind: "u32" }, Parameter { name: "reserved", kind: "u32" }, Parameter { name: "storage", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STG_E_ACCESSDENIED for read-only creation modes or the underlying compound-file errors",
+        reference: "objbase.h StgCreateDocfileOnILockBytes",
+        tests: &["runtime_ole32_cfb::memory_lockbytes_storage_is_detected"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "StgOpenStorageOnILockBytes",
+        parameters: &[Parameter { name: "lock_bytes", kind: "ptr" }, Parameter { name: "priority", kind: "ptr" }, Parameter { name: "mode", kind: "u32" }, Parameter { name: "snb", kind: "ptr" }, Parameter { name: "reserved", kind: "u32" }, Parameter { name: "storage", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STG_E_INVALIDHEADER for bytes that are not a compound file",
+        reference: "objbase.h StgOpenStorageOnILockBytes",
+        tests: &["runtime_ole32_cfb::memory_lockbytes_storage_is_detected"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "StgIsStorageILockBytes",
+        parameters: &[Parameter { name: "lock_bytes", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for a foreign object; S_FALSE for valid non-compound bytes",
+        reference: "objbase.h StgIsStorageILockBytes",
+        tests: &["runtime_ole32_cfb::memory_lockbytes_storage_is_detected"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "WriteClassStg",
+        parameters: &[Parameter { name: "storage", kind: "ptr" }, Parameter { name: "clsid", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STG_E_ACCESSDENIED on a read-only storage or E_INVALIDARG for a foreign object",
+        reference: "objidl.h WriteClassStg",
+        tests: &["runtime_ole32_cfb::class_id_round_trips_on_file_storage"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "ReadClassStg",
+        parameters: &[Parameter { name: "storage", kind: "ptr" }, Parameter { name: "clsid", kind: "out<16>" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_POINTER for a null output or E_INVALIDARG for a foreign object",
+        reference: "objidl.h ReadClassStg",
+        tests: &["runtime_ole32_cfb::class_id_round_trips_on_file_storage"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "WriteFmtUserTypeStg",
+        parameters: &[Parameter { name: "storage", kind: "ptr" }, Parameter { name: "format", kind: "u32" }, Parameter { name: "user_type", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for a null or oversized numeric clipboard format input and STG_E_ACCESSDENIED on read-only storage",
+        reference: "objidl.h WriteFmtUserTypeStg",
+        tests: &["runtime_ole32_cfb::fmt_user_type_compobj_round_trips_and_uses_task_memory"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "ReadFmtUserTypeStg",
+        parameters: &[Parameter { name: "storage", kind: "ptr" }, Parameter { name: "format", kind: "ptr" }, Parameter { name: "user_type", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STG_E_NOTFOUND when no CompObj stream exists or STG_E_READFAULT for malformed presentation-cache bytes",
+        reference: "objidl.h ReadFmtUserTypeStg",
+        tests: &["runtime_ole32_cfb::fmt_user_type_compobj_round_trips_and_uses_task_memory"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "StgSetTimes",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "creation_time", kind: "ptr" }, Parameter { name: "access_time", kind: "ptr" }, Parameter { name: "modified_time", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STG_E_FILENOTFOUND for a missing file or STG_E_INVALIDNAME for malformed names",
+        reference: "objbase.h StgSetTimes",
+        tests: &["runtime_ole32_cfb::file_storage_create_is_detected_and_reopens"],
     },
     ServiceMetadata {
         library: "combase.dll",
@@ -27578,6 +27743,168 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a4 = call.u64(4)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: i32 = handlers::co_wait_for_multiple_handles(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "StgCreateDocfile", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::stg_create_docfile(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "StgOpenStorage", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::stg_open_storage(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "StgCreateStorageEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::stg_create_storage_ex(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "StgOpenStorageEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::stg_open_storage_ex(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "StgIsStorageFile", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::stg_is_storage_file(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "CreateILockBytesOnHGlobal", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.bool32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::create_ilockbytes_on_hglobal(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "GetHGlobalFromILockBytes", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_hglobal_from_ilockbytes(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "StgCreateDocfileOnILockBytes", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::stg_create_docfile_on_ilockbytes(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "StgOpenStorageOnILockBytes", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::stg_open_storage_on_ilockbytes(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "StgIsStorageILockBytes", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::stg_is_storage_ilockbytes(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "WriteClassStg", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::write_class_stg(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "ReadClassStg", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.out::<16>(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::read_class_stg(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "WriteFmtUserTypeStg", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::write_fmt_user_type_stg(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "ReadFmtUserTypeStg", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::read_fmt_user_type_stg(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "StgSetTimes", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::stg_set_times(&mut context, a0, a1, a2, a3)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
