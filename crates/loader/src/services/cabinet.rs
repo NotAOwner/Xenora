@@ -328,6 +328,16 @@ pub(crate) fn compress(
         return fail(context.state, context.teb, ERROR_INVALID_HANDLE, false);
     };
     let source = read(context.memory, input, input_size)?;
+    if entry.raw {
+        let block_limit = match entry.algorithm {
+            Algorithm::Mszip => 32 * 1024,
+            Algorithm::Lzms => entry.block_size as usize,
+            Algorithm::Xpress | Algorithm::XpressHuff => xenora_compress::MAX_INPUT,
+        };
+        if source.len() > block_limit {
+            return fail(context.state, context.teb, ERROR_INVALID_PARAMETER, false);
+        }
+    }
     let encoded = if entry.raw {
         xenora_compress::compress_raw(entry.algorithm, &source)
     } else {

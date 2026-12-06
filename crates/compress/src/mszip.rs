@@ -211,9 +211,6 @@ fn inflate_codes(
     out: &mut Vec<u8>,
 ) -> Result<()> {
     loop {
-        if out.len() == expected {
-            return Ok(());
-        }
         let symbol = lit.decode(bits)?;
         match symbol {
             0..=255 => {
@@ -236,22 +233,21 @@ fn inflate_codes(
                     return Err(CompressError::Corrupt);
                 }
                 let distance = DIST_BASE[dsym] + bits.bits(DIST_EXTRA[dsym])? as usize;
+                if length > expected - out.len() {
+                    return Err(CompressError::Corrupt);
+                }
                 if distance <= out.len() {
                     copy_match(out, expected, distance, length)?;
                 } else {
                     // MSZIP permits the match to reach into the preceding
                     // block/dictionary. Resolve those leading bytes through a
-                    // temporary concatenated view without exposing host memory.
+                    // temporary concatenated view. Appending to that view also
+                    // implements overlap inside the match itself.
                     let mut joined = Vec::with_capacity(dictionary.len() + out.len() + length);
                     joined.extend_from_slice(dictionary);
                     joined.extend_from_slice(out);
-                    if distance > joined.len() {
-                        return Err(CompressError::Corrupt);
-                    }
                     for _ in 0..length {
-                        if joined.len() - dictionary.len() == expected
-                            || length > expected - (joined.len() - dictionary.len())
-                        {
+                        if distance > joined.len() {
                             return Err(CompressError::Corrupt);
                         }
                         let byte = joined[joined.len() - distance];

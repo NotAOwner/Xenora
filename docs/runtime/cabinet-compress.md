@@ -50,7 +50,7 @@ notification or file-I/O callbacks.
 ## Evidence and limits
 
 `cargo test --locked -p xenora-compress` covers codec round trips, independent
-zlib oracle bytes, Microsoft XPRESS examples, truncation/corruption robustness,
+zlib oracle bytes, including a three-block sliding-dictionary chain, Microsoft XPRESS examples, truncation/corruption robustness,
 MS-CAB checksum validation and a two-file cabinet. The original PE32+ witness in
 `fixtures/pe/cabinet-compress/` passes locally under the ARM64 DBT at quanta 1
 and 64 and under the x86-64 interpreter. It exercises MSZIP, XPRESS,

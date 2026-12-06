@@ -179,6 +179,33 @@ fn cabinet_header(
 }
 
 #[test]
+fn mszip_decodes_independent_multiblock_zlib_dictionary_chain() {
+    // Python/zlib independently compressed three raw-DEFLATE blocks of the
+    // repeating byte pattern 0,1,...,255. Blocks two and three were compressed
+    // with all preceding plaintext as zdict; zlib itself uses the last 32 KiB
+    // as the deflate window. This catches accidental loss of sliding history.
+    let first = "edcf874208000040c1526820a1411a84a29422251a3293b434901295910889541ac86c50149576329a76146959953253f68eb2a2ad7cc8bb3f3801c13e42c27dfbf5171115131f307090c460c92143874949cbc80e1f2137525e415169d468e53163c7a9a88e9fa0a63e5143739296f6e4293a5375f5a6e94f9f616068643cd364d6ec3973e7cd375d60b6d07c9185a595b5cd625b3b7b87254b97392e77725ee1b27295ab9bfbea356bd779acf7dcb0d16bd3e62dde5b7db66df7dde1e71fb03330283864d7ee3da17bf7ed3f70f050587844e4e12351d1478fc5c41e3f11179f703231293925352d3de354e6e93367cf6565e7e4e6e59fbf70f1d2e52b570bae5d2f2cba71b3f85649695979c5ed3b77efddafacaa7e5053fbf0d1e3274f9fd53daf6f78f1f2d5eb376fdfbdfff0f1d3e72f8d5fbf35357ffff1f3d7ef963f7f5bdbda3b3abbbafff508f0e7cf9f3f7ffefcf9f3e7cf9f3f7ffefcf9f3e7cf9f3f7ffefcf9f3e7cf9f3f7ffefcf9f3e7cf9f3f7ffefcf9f3e7cf9f3f7ffefcf9f3e7cf9f3f7ffefcf9f3e7cf9f3f7ffefcf9f3e7cf9f3f7ffefcf9f3e7cf9f3f7ffefcf9f3e7cf9f3f7ffefcf9f3e7cf9f3f7ffefcf9f3e7cf9f3f7ffefcf9f3e7cf9f3f7ffefcf9f3e7cf9f3f7ffefcf9f3e7cf9f3f7ffeffffbd";
+    let second = "edcf8100000000c3207fe9ef226590bfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfff3a";
+    let third = "edcfb100000000c0207feb49ec2c83fcfdfdfdfdfdfdfdfdfdfdfdfdfdfdfdfddf7f";
+    fn hexbytes(text: &str) -> Vec<u8> {
+        (0..text.len())
+            .step_by(2)
+            .map(|index| u8::from_str_radix(&text[index..index + 2], 16).unwrap())
+            .collect()
+    }
+    let mut compressed = Vec::new();
+    for part in [first, second, third] {
+        compressed.extend_from_slice(b"CK");
+        compressed.extend_from_slice(&hexbytes(part));
+    }
+    let expected: Vec<u8> = (0..70_000).map(|index| (index % 256) as u8).collect();
+    assert_eq!(
+        mszip::decompress(&compressed, expected.len(), b"").unwrap(),
+        expected
+    );
+}
+
+#[test]
 fn mszip_cabinet_uses_independent_zlib_streams_and_sliding_dictionary() {
     // Independent Python/zlib oracle:
     // first plaintext is (b"abcabcabcabc" * 100)[:1200], compressed with a
