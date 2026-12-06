@@ -549,7 +549,7 @@ uncertainty = "Reference vectors used microsoft/DirectStorage commit 1a68f632f0c
 [[claim]]
 id = "CLAIM-ZSTD-RFC8878-M1"
 class = "A"
-claim = "The original safe-Rust xenora-compress Zstandard decoder exactly reproduced deterministic plaintext for RFC 8878 vectors covering concatenated/skippable frames, checksums, compressed Huffman literals in one-stream and four-stream form, treeless literals, custom FSE sequences, repeat offsets, multi-block output and raw/formatted dictionaries, while 8192 deterministic malformed inputs returned typed errors without a panic."
+claim = "The original safe-Rust xenora-compress Zstandard decoder exactly reproduced deterministic plaintext for RFC 8878 vectors covering concatenated/skippable frames, checksums, all frame-content-size field widths including the two-byte +256 rule, compressed Huffman literals in one-stream and four-stream form, treeless literals, predefined/custom-FSE/RLE/repeat sequence-table modes, all six repeat-offset Offset_Value/ll0 shapes, multi-block output and raw/formatted dictionaries, while byte-by-byte truncations, 1024 random-bitstream probes and 16384 deterministic mutation/truncation/append inputs completed without a panic."
 sources = ["crates/compress/src/zstd", "crates/compress/tests/zstd_oracle.rs", "crates/compress/tests/vectors"]
 retrieved = "2026-12-06"
 architecture = "Apple M1 Max, macOS, native arm64 Rust debug tests"
@@ -559,12 +559,12 @@ uncertainty = "Positive vectors were generated out-of-tree by the public zstd co
 [[claim]]
 id = "CLAIM-DSTORAGE-ZSTD-D3D12-M1"
 class = "A"
-claim = "The guest DirectStorage COM adapter decoded Zstandard file requests into live COM ID3D12Resource buffer and texture destinations, filled multiple mip subresources, advanced a live COM ID3D12Fence with its Win32 completion event, fed the streamed buffer to the existing DXBC compute witness, and reported checksum, alignment, bounds and released-resource failures in the DirectStorage error record."
+claim = "The guest DirectStorage COM adapter decoded Zstandard file requests into live COM ID3D12Resource buffer and texture destinations, decoded stored-block GDeflate requests into a second live COM texture through texture-region and multiple-subresources destinations, filled multiple mip subresources, advanced a live COM ID3D12Fence with its Win32 completion event, fed the streamed buffer to the existing DXBC compute witness, and reported checksum, alignment, bounds, wrong-COM-type and released-resource failures through the DirectStorage status array, queue error event and error record."
 sources = ["crates/loader/src/services/dstorage.rs", "crates/loader/src/services/d3d12.rs", "crates/loader/tests/dstorage_zstd_d3d12.rs", "crates/loader/tests/guest_dstorage_zstd_d3d12.rs", "fixtures/pe/dstorage-zstd-d3d12"]
 retrieved = "2026-12-06"
 architecture = "Apple M1 Max, macOS, native arm64 Rust debug tests; guest PE32+ executed on ARM64 DBT and x86-64 interpreter at quanta 1 and 64"
 test = "cargo test --locked -p xenora-loader --test dstorage_zstd_d3d12 --test guest_dstorage_zstd_d3d12"
-uncertainty = "Synthetic original witnesses and Xenora's tightly packed resource backing only. No GPU-private backing, TILES destination, GPU Zstandard decode, authentic Xbox IDStorage*X ABI, commercial title asset, Windows/Xbox hardware comparison or independent maintainer acceptance is claimed."
+uncertainty = "Synthetic original witnesses and Xenora's tightly packed resource backing only. Descriptor shape and writable backing are validated, but the full D3D12 barrier/resource-state machine and COPY_DEST conformance are not yet modeled. No GPU-private backing, TILES destination, GPU Zstandard decode, authentic Xbox IDStorage*X ABI, commercial title asset, Windows/Xbox hardware comparison or independent maintainer acceptance is claimed."
 
 [[claim]]
 id = "CLAIM-XGAMESAVE-PUBLIC-BOUNDS"
@@ -985,3 +985,13 @@ retrieved = "2026-12-06"
 architecture = "arm64 macOS, synthetic PE32+ x86-64 guests"
 test = "python3 crates/xaudio2/tests/xma_decode_oracle.py --check; cargo test --locked -p xenora-xaudio2; cargo test --locked -p xenora-loader --test guest_xaudio2_xma2 --test xaudio2_services"
 uncertainty = "Local synthetic evidence from public format reading only. The numerical prefix codebooks, critical frequencies, run/level values and default matrices derive from FFmpeg n7.1 libavcodec/wmaprodata.h at revision b08d7969c550a804a59511c7b83f2dd8cc0499b8, licensed LGPL-2.1-or-later; copyright and modifications are recorded in tables.rs. The implementation is original Rust. No proprietary encoder, Xbox or Windows runtime comparison, hardware XMA decoder or commercial-title compatibility. Grouped fragment ownership, metadata sample coordinates and generic LFE cutoff are Xenora policy. Nonzero codec trim at the voice boundary, unknown flags, unsupported layouts and untraversed packet suffixes remain outside the demonstrated behavior. Independent maintainer acceptance is pending."
+
+[[claim]]
+id = "CLAIM-GUEST-DSOUND-WINMM"
+class = "A"
+claim = "An original freestanding PE32+ guest enumerates DirectSound, controls render and capture COM objects, shares and wraps a circular PCM buffer, applies deferred spatial and effect parameters, receives play/stop events, verifies synthetic loopback PCM, navigates a WAVE virtual-drive file with MMIO and plays its exact samples through the WinMM waveform FIFO and guest function callback. The headless mix agrees across the x86-64 interpreter and ARM64 dynamic binary translator at scheduler quanta one and sixty-four. The Rust core matches independent Python analytical gain, radial Doppler, ring, RIFF, echo and parametric EQ vectors. Registry witnesses exercise wave input, reset, volume and window/thread callbacks, full-duplex creation and malformed inputs."
+sources = ["crates/dsound/tests/dsound_oracle.py", "crates/dsound/tests/oracle.rs", "crates/dsound/tests/core.rs", "crates/dsound/tests/riff.rs", "crates/loader/tests/guest_dsound_winmm.rs", "crates/loader/tests/runtime_dsound_winmm.rs", "crates/loader/tests/winmm.rs", "crates/loader/src/services/dsound/mod.rs", "crates/loader/src/services/winmm/wave.rs", "fixtures/pe/dsound-winmm-audio/entry.c", "docs/runtime/dsound-winmm.md"]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, macOS 27.2.1, native ARM64 host, original PE32+ x86-64 guest"
+test = "python3 crates/dsound/tests/dsound_oracle.py --check; cargo test --locked -p xenora-dsound; cargo test --locked -p xenora-loader --test guest_dsound_winmm --test runtime_dsound_winmm --test winmm --test guest_audio_stream; cargo test --locked -p xenora-loader --lib services::dsound::tests; cargo test --locked -p xenora-loader --lib staggered_wave_outputs_align_to_absolute_periods; fixtures/pe/dsound-winmm-audio/build.sh --check"
+uncertainty = "Local synthetic headless CPU evidence. DSP algorithms are original bounded approximations; DirectSound state changes are period-quantized, the output is stereo, WinMM capture is synthetic silence and DirectSound capture is synthetic loopback. No Windows DMO binary comparison, native audio device measurement, microphone capture, Xbox hardware, commercial game execution or independent maintainer acceptance."

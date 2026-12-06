@@ -20,6 +20,10 @@ for stem in ["buffer", "mip0", "mips"]:
     data = (HERE / f"{stem}.zst").read_bytes()
     parts.append(array(f"{stem}_zstd", data))
     parts.append("")
+for stem in ["gmip0", "gmips"]:
+    data = (HERE / f"{stem}.gd").read_bytes()
+    parts.append(array(f"{stem}_gdeflate", data))
+    parts.append("")
 out = "\n".join(parts)
 if "--check" in sys.argv:
     if not (HERE / "payloads.h").exists() or (HERE / "payloads.h").read_text() != out:

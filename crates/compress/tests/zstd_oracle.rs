@@ -20,7 +20,14 @@ fn round_trip(name: &str) {
 
 #[test]
 fn reference_cli_vectors() {
-    for name in ["empty", "small", "medium", "large", "randomish"] {
+    for name in [
+        "empty",
+        "small",
+        "medium",
+        "large",
+        "randomish",
+        "repeatcoverage",
+    ] {
         round_trip(name);
     }
 }
@@ -103,7 +110,21 @@ fn checksum_mutation_is_rejected() {
 fn deterministic_malformed_inputs_do_not_panic() {
     let (compressed, _) = vector("medium");
     let mut state = 0x1234_5678u32;
-    for index in 0..8192usize {
+    for end in 0..compressed.len() {
+        let _ = decode_bounded(&compressed[..end], 64 * 1024);
+    }
+    for _ in 0..1024usize {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let len = 4 + (state as usize % 124);
+        let mut random = Vec::with_capacity(len);
+        random.extend_from_slice(&0xfd2f_b528u32.to_le_bytes());
+        while random.len() < len {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            random.push((state >> 24) as u8);
+        }
+        let _ = decode_bounded(&random, 64 * 1024);
+    }
+    for index in 0..16384usize {
         let mut mutated = compressed.clone();
         state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         let byte = (state >> 24) as usize;

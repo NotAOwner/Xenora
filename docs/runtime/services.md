@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1845 |
+| Services with a declared ABI | 1894 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1830 |
-| Unique handler implementations | 1723 |
+| Generated adapters | 1879 |
+| Unique handler implementations | 1772 |
 | Implemented | 377 |
-| Partial | 1461 |
+| Partial | 1510 |
 | Stub | 7 |
-| Conformance-tested through guest dispatch | 1845 |
+| Conformance-tested through guest dispatch | 1894 |
 | API-set aliases (not services) | 1270 |
 | Independently accepted | 0 |
 
@@ -1504,11 +1504,60 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `winmm.dll!timeSetEvent` | `(delay: u32, resolution: u32, procedure: ptr, user: ptr, flags: u32) -> u32` | partial | 0 when the delay is outside 1-to-65535 milliseconds, the timer table is full, or an event-object or unknown flag is requested; an invalid callback is accepted and faults the guest when it fires |
 | `winmm.dll!timeKillEvent` | `(id: u32) -> u32` | implemented | MMSYSERR_INVALPARAM (11) for an identifier no live timer holds |
 | `winmm.dll!joyGetPosEx` | `(id: u32, info: ptr) -> u32` | partial | MMSYSERR_INVALPARAM (11) for a null info, a dwSize smaller than 52 or zero dwFlags, JOYERR_PARMS (165) outside the four modeled slots; JOYERR_UNPLUGGED (167) without a host snapshot; guest fault on an info it cannot write; the caller's dwFlags is preserved and unsupported members are zero |
-| `winmm.dll!waveOutGetNumDevs` | `() -> u32` | implemented | never: no waveform-audio output device class is modelled |
-| `winmm.dll!waveInGetNumDevs` | `() -> u32` | implemented | never: no waveform-audio input device class is modelled |
+| `winmm.dll!waveOutGetNumDevs` | `() -> u32` | implemented | never: one synthetic waveform-output device |
+| `winmm.dll!waveInGetNumDevs` | `() -> u32` | implemented | never: one synthetic waveform-input device |
 | `winmm.dll!midiOutGetNumDevs` | `() -> u32` | implemented | never: no MIDI output device class is modelled |
 | `winmm.dll!midiInGetNumDevs` | `() -> u32` | implemented | never: no MIDI input device class is modelled |
 | `winmm.dll!auxGetNumDevs` | `() -> u32` | implemented | never: no auxiliary audio device class is modelled |
+| `winmm.dll!waveOutGetDevCapsA` | `(device: u64, caps: ptr, size: u32) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveOutGetDevCapsW` | `(device: u64, caps: ptr, size: u32) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveOutOpen` | `(out: ptr, device: u64, format: ptr, callback: u64, instance: u64, flags: u32) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveOutClose` | `(handle: ptr) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveOutPrepareHeader` | `(handle: ptr, header: ptr, size: u32) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveOutUnprepareHeader` | `(handle: ptr, header: ptr, size: u32) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveOutWrite` | `(handle: ptr, header: ptr, size: u32) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveOutReset` | `(handle: ptr) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveOutGetPosition` | `(handle: ptr, time: ptr, size: u32) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveOutPause` | `(handle: ptr) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveOutRestart` | `(handle: ptr) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveOutSetVolume` | `(handle: ptr, volume: u32) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveOutGetVolume` | `(handle: ptr, volume: ptr) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveOutGetErrorTextA` | `(error: u32, text: ptr, count: u32) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveOutGetErrorTextW` | `(error: u32, text: ptr, count: u32) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveInGetDevCapsA` | `(device: u64, caps: ptr, size: u32) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveInGetDevCapsW` | `(device: u64, caps: ptr, size: u32) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveInOpen` | `(out: ptr, device: u64, format: ptr, callback: u64, instance: u64, flags: u32) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveInClose` | `(handle: ptr) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveInPrepareHeader` | `(handle: ptr, header: ptr, size: u32) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveInUnprepareHeader` | `(handle: ptr, header: ptr, size: u32) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveInAddBuffer` | `(handle: ptr, header: ptr, size: u32) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveInReset` | `(handle: ptr) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveInGetPosition` | `(handle: ptr, time: ptr, size: u32) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveInStart` | `(handle: ptr) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!waveInStop` | `(handle: ptr) -> u32` | partial | MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions |
+| `winmm.dll!mmioOpenA` | `(name: ptr, info: ptr, flags: u32) -> ptr` | partial | null handle on invalid path, mode, memory range, or resource limit |
+| `winmm.dll!mmioOpenW` | `(name: ptr, info: ptr, flags: u32) -> ptr` | partial | null handle on invalid path, mode, memory range, or resource limit |
+| `winmm.dll!mmioClose` | `(handle: ptr, flags: u32) -> u32` | partial | MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks |
+| `winmm.dll!mmioDescend` | `(handle: ptr, child: ptr, parent: ptr, flags: u32) -> u32` | partial | MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks |
+| `winmm.dll!mmioAscend` | `(handle: ptr, chunk: ptr, flags: u32) -> u32` | partial | MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks |
+| `winmm.dll!mmioRead` | `(handle: ptr, output: ptr, count: i32) -> i32` | partial | -1 for invalid handle, pointer, count or offset |
+| `winmm.dll!mmioSeek` | `(handle: ptr, offset: i32, origin: i32) -> i32` | partial | -1 for invalid handle, pointer, count or offset |
+| `winmm.dll!mmioGetInfo` | `(handle: ptr, info: ptr, flags: u32) -> u32` | partial | MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks |
+| `winmm.dll!mmioSetInfo` | `(handle: ptr, info: ptr, flags: u32) -> u32` | partial | MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks |
+| `winmm.dll!mmioAdvance` | `(handle: ptr, info: ptr, flags: u32) -> u32` | partial | MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks |
+| `winmm.dll!mmioStringToFOURCCA` | `(text: ptr, flags: u32) -> u32` | partial | 0 for invalid string or flags |
+| `winmm.dll!mmioStringToFOURCCW` | `(text: ptr, flags: u32) -> u32` | partial | 0 for invalid string or flags |
+| `dsound.dll!DirectSoundCreate` | `(device: ptr, output: ptr, outer: ptr) -> u32` | partial | DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid device, output, aggregation or bounded-object exhaustion |
+| `dsound.dll!DirectSoundCreate8` | `(device: ptr, output: ptr, outer: ptr) -> u32` | partial | DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid device, output, aggregation or bounded-object exhaustion |
+| `dsound.dll!DirectSoundCaptureCreate` | `(device: ptr, output: ptr, outer: ptr) -> u32` | partial | DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid device, output, aggregation or bounded-object exhaustion |
+| `dsound.dll!DirectSoundCaptureCreate8` | `(device: ptr, output: ptr, outer: ptr) -> u32` | partial | DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid device, output, aggregation or bounded-object exhaustion |
+| `dsound.dll!DirectSoundEnumerateA` | `(procedure: ptr, context: ptr) -> u32` | partial | DSERR_INVALIDPARAM for invalid callback or DSERR_OUTOFMEMORY for exhausted scratch memory |
+| `dsound.dll!DirectSoundEnumerateW` | `(procedure: ptr, context: ptr) -> u32` | partial | DSERR_INVALIDPARAM for invalid callback or DSERR_OUTOFMEMORY for exhausted scratch memory |
+| `dsound.dll!DirectSoundCaptureEnumerateA` | `(procedure: ptr, context: ptr) -> u32` | partial | DSERR_INVALIDPARAM for invalid callback or DSERR_OUTOFMEMORY for exhausted scratch memory |
+| `dsound.dll!DirectSoundCaptureEnumerateW` | `(procedure: ptr, context: ptr) -> u32` | partial | DSERR_INVALIDPARAM for invalid callback or DSERR_OUTOFMEMORY for exhausted scratch memory |
+| `dsound.dll!GetDeviceID` | `(source: ptr, destination: ptr) -> u32` | partial | E_POINTER for invalid input or output span |
+| `dsound.dll!DirectSoundFullDuplexCreate` | `(capture: ptr, render: ptr, capture_desc: ptr, render_desc: ptr, window: ptr, level: u32, output: ptr, capture_output: ptr, render_output: ptr, outer: ptr) -> u32` | partial | DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid descriptors, aggregation or bounded-object exhaustion |
+| `dsound.dll!DirectSoundFullDuplexCreate8` | `(capture: ptr, render: ptr, capture_desc: ptr, render_desc: ptr, window: ptr, level: u32, output: ptr, capture_output: ptr, render_output: ptr, outer: ptr) -> u32` | partial | DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid descriptors, aggregation or bounded-object exhaustion |
 | `xapofx1_5.dll!CreateFX` | `(clsid: ptr, effect: ptr, init_data: ptr, init_data_byte_size: u32) -> i32` | partial | REGDB_E_CLASSNOTREG for an unknown class identifier, E_POINTER for a null class or out pointer, E_INVALIDARG for malformed initialization data; the out pointer is nulled first; creates FXEQ, FXEcho, FXMasteringLimiter and FXReverb plus the XAudio 2.7 class identifier aliases |
 | `x3daudio1_7.dll!X3DAudioInitialize` | `(speaker_channel_mask: u32, speed_of_sound: f32, instance: ptr) -> i32` | partial | E_INVALIDARG for an unsupported speaker mask or a non-positive speed of sound, E_POINTER for a null or unwritable out pointer; supports mono, stereo, quad, surround, 5.1 and 7.1 masks |
 | `x3daudio1_7.dll!X3DAudioCalculate` | `(instance: ptr, listener: ptr, emitter: ptr, flags: u32, dsp_settings: ptr) -> void` | partial | nothing: the public contract returns void; invalid input is refused silently and counted in diagnostics with no guest memory written; matrix coefficients, delay times, LPF coefficients, reverb level, Doppler factor and emitter angle of the documented flags are supported |

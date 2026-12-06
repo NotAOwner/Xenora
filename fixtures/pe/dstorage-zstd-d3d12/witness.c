@@ -88,6 +88,8 @@ struct ErrorRecord { u32 failure_count, padding; i32 hresult, command_type; u8 p
 static const u16 buffer_path[] = {'C',':','\\','b','u','f','.','z','s','t',0};
 static const u16 mip0_path[] = {'C',':','\\','m','i','p','0','.','z','s','t',0};
 static const u16 mips_path[] = {'C',':','\\','m','i','p','s','.','z','s','t',0};
+static const u16 gmip0_path[] = {'C',':','\\','g','m','i','p','0','.','g','d',0};
+static const u16 gmips_path[] = {'C',':','\\','g','m','i','p','s','.','g','d',0};
 static const u16 unaligned_path[] = {'C',':','\\','u','n','a','l','i','g','n','.','z','s','t',0};
 
 static void zero(void *ptr, u32 bytes) {
@@ -103,16 +105,22 @@ static void write_payload(const u16 *path, const void *bytes, u32 length) {
     CloseHandle(file);
 }
 
-static void make_file_request(struct Request *request, Obj *file, u64 offset, u32 compressed,
-                              u64 destination_type, u32 uncompressed, u64 tag) {
+static void make_file_request_format(struct Request *request, Obj *file, u64 offset, u32 compressed,
+                                     u64 destination_type, u32 uncompressed, u64 tag, u64 compression) {
     zero(request, sizeof(*request));
-    request->options_compression = 2; // DSTORAGE_COMPRESSION_FORMAT_ZSTD
+    request->options_compression = compression;
     request->options_types = destination_type << 1; // file source = 0
     request->source.file.source = file;
     request->source.file.offset = offset;
     request->source.file.size = compressed;
     request->uncompressed_size = uncompressed;
     request->cancellation_tag = tag;
+}
+
+static void make_file_request(struct Request *request, Obj *file, u64 offset, u32 compressed,
+                              u64 destination_type, u32 uncompressed, u64 tag) {
+    make_file_request_format(request, file, offset, compressed, destination_type,
+                             uncompressed, tag, 2); // DSTORAGE_COMPRESSION_FORMAT_ZSTD
 }
 
 static void expect_error(Obj *queue, u32 hresult) {
@@ -164,6 +172,20 @@ static void expected_texture_byte(u32 index, u8 rgba[4]) {
     rgba[0] ^= (u8)((index & 3) * 0); // keeps the independent byte index explicit without changing data
 }
 
+static u8 expected_gdeflate_byte(u32 index) {
+    static const u8 chain[20] = {
+        255,0,0,255, 0,0,255,255, 255,255,0,255, 0,255,255,255, 170,85,34,255,
+    };
+    if (index >= 64) return chain[index - 64];
+    u32 texel = index / 4;
+    u32 channel = index & 3;
+    if (texel == 0) return channel == 1 || channel == 3 ? 255 : 0;
+    if (channel == 0) return (u8)((texel * 37) & 0xff);
+    if (channel == 1) return (u8)((texel * 11) & 0xff);
+    if (channel == 2) return (u8)((texel * 53) & 0xff);
+    return 255;
+}
+
 static Obj *create_resource(Obj *dev, struct HeapProps *heap, u64 width, u32 height, u16 mips,
                             u32 dimension, u64 state) {
     struct ResourceDesc desc;
@@ -186,6 +208,8 @@ int entry(void) {
     write_payload(buffer_path, buffer_zstd, sizeof(buffer_zstd));
     write_payload(mip0_path, mip0_zstd, sizeof(mip0_zstd));
     write_payload(mips_path, mips_zstd, sizeof(mips_zstd));
+    write_payload(gmip0_path, gmip0_gdeflate, sizeof(gmip0_gdeflate));
+    write_payload(gmips_path, gmips_gdeflate, sizeof(gmips_gdeflate));
     static u8 unaligned[1 + sizeof(mip0_zstd)];
     unaligned[0] = 0;
     for (u32 index = 0; index < sizeof(mip0_zstd); index++) unaligned[index + 1] = mip0_zstd[index];
@@ -220,6 +244,7 @@ int entry(void) {
     Obj *target = create_resource(dev, &default_heap, 256, 1, 1, 0, 0);
     Obj *readback = create_resource(dev, &readback_heap, 256, 1, 1, 0, 0x400);
     Obj *texture = create_resource(dev, &upload_heap, 4, 4, 3, 2, 0x400);
+    Obj *gdtexture = create_resource(dev, &upload_heap, 4, 4, 3, 2, 0x400);
     Obj *victim = create_resource(dev, &upload_heap, 256, 1, 1, 0, 0x400);
 
     Obj *storage_fence = 0;
@@ -236,9 +261,12 @@ int entry(void) {
     OK(CALL(factory, 3, &storage_desc, &iid_dstorage_queue, &storage_queue));
     CHECK(storage_queue != 0);
     Obj *buffer_file = 0, *mip0_file = 0, *mips_file = 0, *unaligned_file = 0;
+    Obj *gmip0_file = 0, *gmips_file = 0;
     OK(CALL(factory, 4, buffer_path, &iid_file, &buffer_file));
     OK(CALL(factory, 4, mip0_path, &iid_file, &mip0_file));
     OK(CALL(factory, 4, mips_path, &iid_file, &mips_file));
+    OK(CALL(factory, 4, gmip0_path, &iid_file, &gmip0_file));
+    OK(CALL(factory, 4, gmips_path, &iid_file, &gmips_file));
     OK(CALL(factory, 4, unaligned_path, &iid_file, &unaligned_file));
     Obj *status = 0;
     OK(CALL(factory, 5, 4ULL, 0ULL, &iid_status, &status));
@@ -266,6 +294,22 @@ int entry(void) {
     request.destination.multiple.first_subresource = 1;
     CALL(storage_queue, 3, &request);
 
+    make_file_request_format(&request, gmip0_file, 0, sizeof(gmip0_gdeflate), 2, 64, 0x34, 1);
+    request.destination.texture_region.resource = (u64)gdtexture;
+    request.destination.texture_region.subresource = 0;
+    request.destination.texture_region.left = 0;
+    request.destination.texture_region.top = 0;
+    request.destination.texture_region.front = 0;
+    request.destination.texture_region.right = 4;
+    request.destination.texture_region.bottom = 4;
+    request.destination.texture_region.back = 1;
+    CALL(storage_queue, 3, &request);
+
+    make_file_request_format(&request, gmips_file, 0, sizeof(gmips_gdeflate), 3, 20, 0x35, 1);
+    request.destination.multiple.resource = (u64)gdtexture;
+    request.destination.multiple.first_subresource = 1;
+    CALL(storage_queue, 3, &request);
+
     CALL(storage_queue, 4, status, 0ULL);
     CALL(storage_queue, 5, storage_fence, 9ULL);
     CALL(storage_queue, 6);
@@ -287,6 +331,13 @@ int entry(void) {
         CHECK(mapped[index] == rgba[index & 3]);
     }
     CALL(texture, 9, 0ULL, 0ULL);
+    mapped = 0;
+    OK(CALL(gdtexture, 8, 0ULL, 0ULL, &mapped));
+    CHECK(mapped != 0);
+    for (u32 index = 0; index < TEXTURE_BYTES; index++) {
+        CHECK(mapped[index] == expected_gdeflate_byte(index));
+    }
+    CALL(gdtexture, 9, 0ULL, 0ULL);
     mapped = 0;
     OK(CALL(input, 8, 0ULL, 0ULL, &mapped));
     CHECK(mapped != 0);
@@ -364,7 +415,13 @@ int entry(void) {
     request.destination.texture_region.bottom = 4;
     request.destination.texture_region.back = 1;
     CALL(storage_queue, 3, &request);
+    CALL(storage_queue, 4, status, 1ULL);
     CALL(storage_queue, 6);
+    CHECK(CALL(status, 3, 1ULL) == 1);
+    CHECK(HR(CALL(status, 4, 1ULL)) == E_DSTORAGE_DECOMPRESSION_ERROR);
+    u64 error_event = CALL(storage_queue, 9, 0ULL);
+    CHECK(error_event != 0);
+    CHECK(WaitForSingleObject(error_event, 0) == 0);
     expect_error(storage_queue, E_DSTORAGE_DECOMPRESSION_ERROR);
 
     make_file_request(&request, unaligned_file, 1, sizeof(mip0_zstd), 2, 64, 0x42);
@@ -388,6 +445,14 @@ int entry(void) {
     request.destination.texture_region.right = 5;
     request.destination.texture_region.bottom = 4;
     request.destination.texture_region.back = 1;
+    CALL(storage_queue, 3, &request);
+    expect_error(storage_queue, E_INVALIDARG);
+
+    // A live COM object of the wrong type is foreign to the resource contract.
+    make_file_request(&request, mips_file, 0, sizeof(mips_zstd), 1, 20, 0x45);
+    request.destination.buffer.resource = (u64)dev;
+    request.destination.buffer.offset = 0;
+    request.destination.buffer.size = 20;
     CALL(storage_queue, 3, &request);
     expect_error(storage_queue, E_INVALIDARG);
 

@@ -598,6 +598,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "xenora-dsound"
+version = "0.1.0"
+
+[[package]]
 name = "xenora-dxbc"
 version = "0.1.0"
 dependencies = [
@@ -688,6 +692,7 @@ dependencies = [
  "xenora-cng",
  "xenora-compress",
  "xenora-d3d9",
+ "xenora-dsound",
  "xenora-dxbc",
  "xenora-frame",
  "xenora-gameinput",

@@ -8,7 +8,13 @@ case $# in
 esac
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH= cd -- "$here/../../.." && pwd)
-if "$check"; then python3 "$here/generate.py" --check; else python3 "$here/generate.py"; fi
+if "$check"; then
+    python3 "$here/generate-gdeflate.py" --check
+    python3 "$here/generate.py" --check
+else
+    python3 "$here/generate-gdeflate.py"
+    python3 "$here/generate.py"
+fi
 clang=${CLANG:-/opt/homebrew/opt/llvm/bin/clang}
 if [ -z "${CLANG:-}" ] && [ ! -x "$clang" ]; then clang=$(command -v clang); fi
 linker=$(sh "$root/scripts/find-win64-linker.sh")

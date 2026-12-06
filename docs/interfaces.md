@@ -1851,8 +1851,9 @@ it is absent from `xinput1_4.dll` and `xinputuap.dll`. Both GUID output ranges
 are validated before mutation. A connected virtual controller succeeds with
 two `GUID_NULL` values because Xenora exposes no headset endpoint, while a
 disconnected slot returns `ERROR_DEVICE_NOT_CONNECTED`. This is only the
-legacy identifier boundary: no DirectSound device, audio render path, capture
-path or headset is implemented. The ordinal-only xinput1_3 exports remain
+legacy controller identifier boundary: the guest exposes no controller-specific
+DirectSound render or capture endpoint or headset. The standalone synthetic
+DirectSound device is documented under [guest waveform audio](runtime/dsound-winmm.md). The ordinal-only xinput1_3 exports remain
 unsupported because their public contracts are undocumented.
 
 `XInputGetCapabilities` is available on the same four library names for a
@@ -2808,6 +2809,21 @@ The headless PCM capture and guest audio diagnostics remain available
 through `ServicesState`. See the [guest audio contract](runtime/xaudio2.md)
 for supported formats, guest ABI, reproducible tests and limits. Commercial
 Xbox execution is unsupported.
+
+## DirectSound and waveform audio
+
+The [DirectSound and WinMM contract](runtime/dsound-winmm.md) admits bounded
+COM render and capture objects, shared circular PCM buffers with independent
+playback controls, fractional source-frame advancement, software spatial
+controls and effect parameters. The cooperative guest scheduler advances a
+separate 48 kHz stereo legacy mix, signals guest notifications and runs WinMM
+function callbacks through callback tasks. `waveOutGetNumDevs` and
+`waveInGetNumDevs` each expose one synthetic device; memory and guest-VFS
+MMIO streams provide bounded RIFF chunk navigation. Host harnesses observe
+retained PCM through `ServicesState::take_legacy_audio_samples`. DirectSound
+capture receives synthetic loopback, while waveform capture supplies silence.
+These are headless synthetic desktop API contracts with no physical audio
+or Xbox compatibility claim.
 
 ## Host media synchronization and guest source reader
 

@@ -98,6 +98,7 @@ retired prototype's fixture and coverage record is in
 - [Packaged scene fixture](../fixtures/pe/package-scene/README.md) — Relocate a guest DLL, render two reference frames and export the guest file through the CLI.
 - [GDeflate tiled streams](runtime/gdeflate.md) — Bounded clean-room tiled-stream decoding, validation limits, vector provenance and non-goals.
 - [Guest audio runtime](runtime/xaudio2.md) — XAudio2 voices and deferred commands, PCM, ADPCM and bounded XMA2 decoding, audio routing, guest callback scheduling, the native CoreAudio sink and the WASAPI render, loopback, synthetic capture and stream clock boundary.
+- [Guest DirectSound and waveform audio](runtime/dsound-winmm.md) — Circular PCM buffers, spatial controls and effects, synthetic capture, WinMM waveform queues and callbacks, and bounded RIFF/MMIO navigation.
 - [cabinet.dll compression](runtime/cabinet-compress.md) — Compression API services, MSZIP/XPRESS/XPRESS_HUFF/LZMS bounds, FDI extraction and provenance.
 - [Guest DCE/RPC and NDR serialization](runtime/rpcrt4-ndr.md) — Process-local UUIDs, bindings, endpoint mapping, NDR20/NDR64 codecs, MES type and procedure pickling, guest invocation and context lifetimes.
 - [ole32 structured storage](runtime/ole32-cfb.md) — Clean-room MS-CFB compound files, process-local storage/stream COM objects, transactions and memory-backed lock bytes.
