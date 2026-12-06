@@ -294,6 +294,18 @@ limitations = "No CFB block padding, other CFB segment sizes, CCM, chained GCM, 
 test = "cargo test --locked -p xenora-loader --test runtime_bcrypt_aes --test runtime_bcrypt_pbkdf2 --test guest_cng_cipher"
 
 [[feature]]
+id = "guest-cng-ncrypt-pkcs12"
+implementation = "implemented"
+correctness = "local-core-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-LOCAL-CNG-PFX-INTEROP", "CLAIM-LOCAL-CNG-NCRYPT-WITNESS"]
+architecture = "ARM64 macOS host, synthetic PE32+ x86-64 guest"
+semantics = "Bounded asymmetric BCrypt operations, named and ephemeral NCrypt keys with explicit in-memory profiles, authenticated PFX import/export, certificate key association and single-signer or single-recipient CMS"
+metal_mapping = "Not applicable; CPU-only runtime services"
+limitations = "RSA 2048/3072, ECDSA/ECDH P-256/P-384 and X25519 agreement with RFC key formats. PFX/CMS profiles bounded; legacy CryptoAPI translation, generic Windows X25519 ECC blob encoding, hardware key storage, actual Windows persistence, constant-time assurance, Windows or Xbox comparison and game execution unsupported or unverified. Independent acceptance pending."
+test = "cargo test --locked -p xenora-cng; cargo test --locked -p xenora-loader --lib services::ncrypt::tests; cargo test --locked -p xenora-loader --lib services::crypt32::pfx::tests; cargo test --locked -p xenora-loader --test guest_cng_ncrypt_pfx"
+
+[[feature]]
 id = "guest-threadpool-callbacks"
 implementation = "implemented"
 correctness = "local-dbt-and-interpreter-witness-passed"

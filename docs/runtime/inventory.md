@@ -12,13 +12,13 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 4213 |
-| Typed registry services | 1696 |
+| Canonical services | 4257 |
+| Typed registry services | 1740 |
 | Manual code registrations | 2517 |
-| Canonical libraries | 102 |
+| Canonical libraries | 103 |
 | Implemented | 546 |
-| Partial | 3584 |
-| Stub | 83 |
+| Partial | 3627 |
+| Stub | 84 |
 | Data-import services | 24 |
 | Aliases of every kind | 1507 |
 | API-set aliases | 1214 |
@@ -37,12 +37,12 @@ independent acceptance or compatibility claims.
 | <code>api-ms-win-core-psm-appnotify-l1-1-0.dll</code> | <code>windows-system</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>api-ms-win-core-psm-appnotify-l1-1-1.dll</code> | <code>windows-system</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>api-ms-win-crt-private-l1-1-0.dll</code> | <code>c-runtime</code> | 2 | 0 | 2 | 0 | 2 | 0 | 0 | 0 |
-| <code>bcrypt.dll</code> | <code>other</code> | 16 | 16 | 0 | 0 | 5 | 11 | 0 | 0 |
+| <code>bcrypt.dll</code> | <code>other</code> | 25 | 25 | 0 | 0 | 5 | 20 | 0 | 0 |
 | <code>bink2scarlett.dll</code> | <code>other</code> | 27 | 0 | 27 | 0 | 0 | 27 | 0 | 0 |
 | <code>cabinet.dll</code> | <code>other</code> | 16 | 16 | 0 | 0 | 0 | 16 | 0 | 0 |
 | <code>chad.dll</code> | <code>other</code> | 5 | 0 | 5 | 0 | 0 | 5 | 0 | 0 |
 | <code>combase.dll</code> | <code>other</code> | 58 | 58 | 0 | 0 | 24 | 34 | 0 | 0 |
-| <code>crypt32.dll</code> | <code>other</code> | 22 | 22 | 0 | 0 | 0 | 22 | 0 | 0 |
+| <code>crypt32.dll</code> | <code>other</code> | 34 | 34 | 0 | 0 | 0 | 34 | 0 | 0 |
 | <code>d2d1.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>d3d11.dll</code> | <code>other</code> | 2 | 2 | 0 | 0 | 0 | 2 | 0 | 0 |
 | <code>d3d12.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
@@ -70,6 +70,7 @@ independent acceptance or compatibility claims.
 | <code>msvcp140_atomic_wait.dll</code> | <code>other</code> | 12 | 12 | 0 | 0 | 3 | 9 | 0 | 0 |
 | <code>msvcp140_codecvt_ids.dll</code> | <code>other</code> | 4 | 4 | 0 | 4 | 0 | 4 | 0 | 0 |
 | <code>msvcrt.dll</code> | <code>c-runtime</code> | 39 | 30 | 9 | 7 | 13 | 26 | 0 | 7 |
+| <code>ncrypt.dll</code> | <code>other</code> | 23 | 23 | 0 | 0 | 0 | 22 | 1 | 0 |
 | <code>ntdll.dll</code> | <code>other</code> | 49 | 45 | 4 | 0 | 16 | 33 | 0 | 0 |
 | <code>oleaut32.dll</code> | <code>other</code> | 45 | 45 | 0 | 0 | 30 | 15 | 0 | 0 |
 | <code>propsys.dll</code> | <code>other</code> | 16 | 16 | 0 | 0 | 0 | 16 | 0 | 0 |

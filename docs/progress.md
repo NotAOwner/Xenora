@@ -38,6 +38,7 @@ reproducible tests, not by estimated game compatibility percentages.
 | guest-media-foundation-av | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-interpreter-and-metal-witness-passed | verified on Apple M1 Max | A | Public Windows interfaces and guest VFS C:/mounted P: only, 64 MiB input, 128 MiB aggregate byte-stream/decoded cache, one video and optional mono/stereo audio track. No scaling, resampling, guest IStream, asynchronous source reading, network, protected content, physical device timing, Windows/Xbox or game compatibility. Local CPU/Metal witness evidence on one Apple M1 Max; independent acceptance pending. |
 | guest-process-ipc | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable |  | Bounded synthetic session with up to 64 concurrent scheduled processes and 1,024 lifetime child launches, one job per member, and no arbitrary executable launch, cross-session global namespace, remote pipes or Windows commit-charge accounting. Original PE32+ witness passed locally at quanta 1 and 64 under both CPU engines. Independent acceptance pending. Xbox and game execution unsupported. |
 | guest-cng-aes-pbkdf2 | arm64 macOS | implemented | local-dbt-and-interpreter-witness-passed | not-applicable |  | No CFB block padding, other CFB segment sizes, CCM, chained GCM, HMAC-MD5 PBKDF2, key import/export or algorithm pseudo-handles for these paths. PBKDF2 is bounded to 2^24 iteration-blocks per call. Padding failure status, padded-decrypt size queries and updated IV bytes are not compared with Windows. Cipher round keys and HMAC states are not wiped, and no side-channel claim is made. Independent acceptance remains pending. |
+| guest-cng-ncrypt-pkcs12 | ARM64 macOS host, synthetic PE32+ x86-64 guest | implemented | local-core-dbt-and-interpreter-witness-passed | not-applicable | A | RSA 2048/3072, ECDSA/ECDH P-256/P-384 and X25519 agreement with RFC key formats. PFX/CMS profiles bounded; legacy CryptoAPI translation, generic Windows X25519 ECC blob encoding, hardware key storage, actual Windows persistence, constant-time assurance, Windows or Xbox comparison and game execution unsupported or unverified. Independent acceptance pending. |
 | guest-threadpool-callbacks | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable |  | Cooperative single-threaded callback execution only. Pool priorities and thread limits are bounded metadata, callbacks do not run in parallel or preempt guest code, wait objects poll at scheduler boundaries, and no Windows scheduling, timer-console behavior, Xbox execution or commercial-title compatibility is claimed. Independent acceptance remains pending. |
 | guest-tls-x509-sspi | ARM64 macOS, synthetic PE32+ x86-64 guest | implemented | local-core-dbt-and-interpreter-witness-passed | not-applicable | A | Bounded DER, X.509, PKCS#7, PE and SSPI profiles. Original synthetic credentials and peers. Variable-time asymmetric arithmetic, no host trust or external sockets, network revocation, general-purpose TLS library, Windows or Xbox comparison, protected content or game execution. Independent acceptance pending. |
 | guest-shell-paths | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | MAX_PATH semantics only for the shlwapi subset; the PathCch flags other than PATHCCH_ALLOW_LONG_PATHS, PATHCCH_DO_NOT_NORMALIZE_SEGMENTS, PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH and PATHCCH_ENSURE_TRAILING_SLASH are accepted and ignored; known folders are a fixed public table for the synthetic profile and no host directory is created. Case folding is ASCII-only, PathIsDirectoryEmpty is deliberately absent, and no Windows or Xbox comparison, real package mount or commercial-title compatibility is claimed. Independent acceptance remains pending. |
@@ -437,6 +438,23 @@ x86-64 PE program passed on the interpreter and the ARM64 translator in local
 runs on Apple Silicon. The [documented choices](interfaces.md#cng-aes-block-modes-and-pbkdf2)
 have not been compared with Windows or Xbox, and independent acceptance is
 pending.
+
+## Guest asymmetric cryptography, key storage and PKCS#12
+
+Issue #2976 extends the BCrypt profile with bounded asymmetric operations,
+key formats and key derivation. An explicit in-memory NCrypt software
+storage profile provides named and ephemeral keys, policy-checked
+operations and protected profile-local transport. Crypt32 imports and
+exports password-authenticated PKCS#12 archives, associates certificates
+with private keys, converts public-key information, and creates bounded
+CMS SignedData and EnvelopedData messages. All 19 CNG tests passed
+locally, including independent Python encodings and native OpenSSL
+archives. The original PE32+ witness passed on the ARM64 DBT at
+quanta 1 and 64 and the x86-64 interpreter, with two guest startups
+per mode sharing an explicit storage profile. See the
+[implementation and limits](runtime/cng-ncrypt-pkcs12.md) for the
+reproduction commands and bounded evidence. Windows and Xbox comparison
+and independent acceptance remain pending.
 
 ## Guest WinHTTP asynchronous completions
 

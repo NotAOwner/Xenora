@@ -8076,6 +8076,8 @@ service bcrypt.dll BCryptOpenAlgorithmProvider(output: ptr, algorithm: ptr, impl
     ref bcrypt.h BCryptOpenAlgorithmProvider
     test runtime_bcrypt::default_and_named_rng_providers_have_independent_lifetimes
     test runtime_bcrypt::invalid_provider_arguments_leave_guest_memory_untouched
+    note Also opens bounded RSA, named ECC, X25519 and KDF provider identifiers.
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
 
 service bcrypt.dll BCryptGenRandom(provider: ptr, buffer: ptr, length: u64, flags: u64) -> u64
     handler bcrypt_gen_random
@@ -8109,6 +8111,8 @@ service bcrypt.dll BCryptEncrypt(key: handle, input: ptr, input_length: u32, pad
     test runtime_bcrypt_gcm::bcrypt_aes_gcm_matches_published_nist_vectors
     test runtime_bcrypt_aes::aes_modes_match_sp800_38a_vectors
     test runtime_bcrypt_aes::block_padding_round_trips_and_rejects_corruption
+    note Finalized asymmetric RSA keys also accept PKCS1 and OAEP padding with exact transfer sizes.
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
 
 service bcrypt.dll BCryptDecrypt(key: handle, input: ptr, input_length: u32, padding: ptr, iv: ptr, iv_length: u32, output: ptr, output_length: u32, result: ptr, flags: u64) -> u64
     handler bcrypt_decrypt
@@ -8118,6 +8122,8 @@ service bcrypt.dll BCryptDecrypt(key: handle, input: ptr, input_length: u32, pad
     test runtime_bcrypt_gcm::bcrypt_aes_gcm_rejects_bad_modes_tags_and_buffers
     test runtime_bcrypt_aes::aes_modes_match_sp800_38a_vectors
     test runtime_bcrypt_aes::block_padding_round_trips_and_rejects_corruption
+    note Finalized asymmetric RSA keys validate PKCS1 and OAEP padding before guest output.
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
 
 service bcrypt.dll BCryptDestroyKey(key: handle) -> u64
     handler bcrypt_destroy_key
@@ -8125,6 +8131,8 @@ service bcrypt.dll BCryptDestroyKey(key: handle) -> u64
     fails STATUS_INVALID_HANDLE for a foreign or already destroyed key
     ref bcrypt.h BCryptDestroyKey
     test runtime_bcrypt_gcm::bcrypt_aes_gcm_lifecycle_and_size_queries
+    note Destroys pending or finalized asymmetric key handles as well.
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
 
 service bcrypt.dll BCryptDeriveKeyPBKDF2(prf: handle, password: ptr, password_length: u32, salt: ptr, salt_length: u32, iterations: u64, derived: ptr, derived_length: u32, flags: u32) -> u64
     handler bcrypt_derive_key_pbkdf2
@@ -14159,3 +14167,327 @@ service shlwapi.dll SHStrDupW(source: ptr, copy: ptr) -> i32
     test runtime_propsys::sh_str_dup_w_allocates_from_the_task_heap
     test guest_propsys::guest_propsys_interpreter
     test guest_propsys::guest_propsys_arm64_dbt
+
+# Bounded asymmetric CNG services.
+service bcrypt.dll BCryptGenerateKeyPair(algorithm_handle: handle, output: ptr, bits: u32, flags: u32) -> u64
+    handler bcrypt_generate_key_pair
+    status partial
+    fails STATUS_INVALID_PARAMETER for unsupported size or arguments, STATUS_INVALID_HANDLE for a foreign provider
+    note creates a pending RSA-2048/3072, ECDSA/ECDH P-256/P-384 or X25519 key handle
+    ref bcrypt.h BCryptGenerateKeyPair
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service bcrypt.dll BCryptFinalizeKeyPair(handle: handle, flags: u32) -> u64
+    handler bcrypt_finalize_key_pair
+    status partial
+    fails STATUS_INVALID_HANDLE for foreign or already finalized handles, STATUS_INVALID_PARAMETER for flags
+    ref bcrypt.h BCryptFinalizeKeyPair
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service bcrypt.dll BCryptImportKeyPair(algorithm_handle: handle, import_key: handle, blob_type: ptr, output: ptr, input: ptr, input_length: u32, flags: u32) -> u64
+    handler bcrypt_import_key_pair
+    status partial
+    fails STATUS_INVALID_PARAMETER for malformed or incompatible blobs, STATUS_INVALID_HANDLE for foreign provider
+    ref bcrypt.h BCryptImportKeyPair
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service bcrypt.dll BCryptExportKey(key: handle, export_key: handle, blob_type: ptr, output: ptr, output_length: u32, result: ptr, flags: u32) -> u64
+    handler bcrypt_export_key
+    status partial
+    fails STATUS_INVALID_HANDLE for stale or pending key, STATUS_BUFFER_TOO_SMALL with exact required size
+    ref bcrypt.h BCryptExportKey
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service bcrypt.dll BCryptSignHash(key: handle, padding: ptr, digest: ptr, digest_len: u32, signature: ptr, signature_len: u32, result: ptr, flags: u32) -> u64
+    handler bcrypt_sign_hash
+    status partial
+    fails STATUS_INVALID_HANDLE for stale or unfinalized key, STATUS_INVALID_PARAMETER for incompatible padding or digest
+    ref bcrypt.h BCryptSignHash
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service bcrypt.dll BCryptVerifySignature(key: handle, padding: ptr, digest: ptr, digest_len: u32, signature: ptr, signature_len: u32, flags: u32) -> u64
+    handler bcrypt_verify_signature
+    status partial
+    fails STATUS_INVALID_SIGNATURE for a signature mismatch, STATUS_INVALID_HANDLE for stale or pending key
+    ref bcrypt.h BCryptVerifySignature
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service bcrypt.dll BCryptSecretAgreement(private: handle, public: handle, output: ptr, flags: u32) -> u64
+    handler bcrypt_secret_agreement
+    status partial
+    fails STATUS_INVALID_PARAMETER for incompatible algorithms or invalid agreement, STATUS_INVALID_HANDLE for stale or pending key
+    ref bcrypt.h BCryptSecretAgreement
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service bcrypt.dll BCryptDestroySecret(secret: handle) -> u64
+    handler bcrypt_destroy_secret
+    status partial
+    fails STATUS_INVALID_HANDLE for a stale or foreign secret
+    ref bcrypt.h BCryptDestroySecret
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service bcrypt.dll BCryptDeriveKey(secret: handle, kdf: ptr, params: ptr, output: ptr, length: u32, result: ptr, flags: u32) -> u64
+    handler bcrypt_derive_key
+    status partial
+    fails STATUS_INVALID_HANDLE for a stale secret, STATUS_INVALID_PARAMETER for malformed descriptors, STATUS_NOT_SUPPORTED for unimplemented parameters
+    note supports HASH, HMAC, HKDF, SP800_56A_CONCAT and the synthetic counter-HMAC agreement convenience
+    ref bcrypt.h BCryptDeriveKey
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+# Synthetic NCrypt key storage.
+
+service ncrypt.dll NCryptOpenStorageProvider(out: ptr, provider: ptr, flags: u32) -> u32
+    handler ncrypt_open_storage_provider
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptOpenStorageProvider
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptEnumStorageProviders(count: ptr, list: ptr, flags: u32) -> u32
+    handler ncrypt_enum_storage_providers
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptEnumStorageProviders
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptIsAlgSupported(provider: handle, name: ptr, flags: u32) -> u32
+    handler ncrypt_is_alg_supported
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptIsAlgSupported
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptEnumAlgorithms(provider: handle, operations: u32, count: ptr, list: ptr, flags: u32) -> u32
+    handler ncrypt_enum_algorithms
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptEnumAlgorithms
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptCreatePersistedKey(provider: handle, out: ptr, alg: ptr, name: ptr, legacy: u32, flags: u32) -> u32
+    handler ncrypt_create_persisted_key
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptCreatePersistedKey
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptOpenKey(provider: handle, out: ptr, name: ptr, legacy: u32, flags: u32) -> u32
+    handler ncrypt_open_key
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptOpenKey
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptFinalizeKey(key: handle, flags: u32) -> u32
+    handler ncrypt_finalize_key
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptFinalizeKey
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptDeleteKey(key: handle, flags: u32) -> u32
+    handler ncrypt_delete_key
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptDeleteKey
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptFreeObject(object: handle) -> u32
+    handler ncrypt_free_object
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptFreeObject
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptFreeBuffer(address: ptr) -> u32
+    handler ncrypt_free_buffer
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptFreeBuffer
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptGetProperty(object: handle, name: ptr, output: ptr, length: u32, result: ptr, flags: u32) -> u32
+    handler ncrypt_get_property
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptGetProperty
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptSetProperty(object: handle, name: ptr, input: ptr, length: u32, flags: u32) -> u32
+    handler ncrypt_set_property
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptSetProperty
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptImportKey(provider: handle, import_key: handle, kind: ptr, params: ptr, out: ptr, input: ptr, length: u32, flags: u32) -> u32
+    handler ncrypt_import_key
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptImportKey
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptExportKey(key: handle, export_key: handle, kind: ptr, params: ptr, output: ptr, length: u32, result: ptr, flags: u32) -> u32
+    handler ncrypt_export_key
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptExportKey
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptIsKeyHandle(key: handle) -> bool32
+    handler ncrypt_is_key_handle
+    status partial
+    fails 0 for invalid key handle
+    ref ncrypt.h NCryptIsKeyHandle
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptTranslateHandle(provider: ptr, key: ptr, legacy_provider: handle, legacy_key: handle, legacy_spec: u32, flags: u32) -> u32
+    handler ncrypt_translate_handle
+    status stub
+    fails NTE_NOT_SUPPORTED
+    ref ncrypt.h NCryptTranslateHandle
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptSignHash(key: handle, padding: ptr, digest: ptr, digest_len: u32, signature: ptr, signature_len: u32, result: ptr, flags: u32) -> u32
+    handler ncrypt_sign_hash
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptSignHash
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptVerifySignature(key: handle, padding: ptr, digest: ptr, digest_len: u32, signature: ptr, signature_len: u32, flags: u32) -> u32
+    handler ncrypt_verify_signature
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptVerifySignature
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptEncrypt(key: handle, input: ptr, input_len: u32, padding: ptr, output: ptr, output_len: u32, result: ptr, flags: u32) -> u32
+    handler ncrypt_encrypt
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptEncrypt
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptDecrypt(key: handle, input: ptr, input_len: u32, padding: ptr, output: ptr, output_len: u32, result: ptr, flags: u32) -> u32
+    handler ncrypt_decrypt
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptDecrypt
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptSecretAgreement(private: handle, public: handle, out: ptr, flags: u32) -> u32
+    handler ncrypt_secret_agreement
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptSecretAgreement
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptDeriveKey(secret: handle, kdf: ptr, params: ptr, output: ptr, length: u32, result: ptr, flags: u32) -> u32
+    handler ncrypt_derive_key
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptDeriveKey
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptEnumKeys(provider: handle, scope: ptr, output: ptr, enum_state: ptr, flags: u32) -> u32
+    handler ncrypt_enum_keys
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters or exhaustion
+    ref ncrypt.h NCryptEnumKeys
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+# PKCS#12 and CMS guest services.
+
+service crypt32.dll PFXIsPFXBlob(blob: ptr) -> bool32
+    handler pfx_is_pfx_blob
+    status partial
+    fails FALSE for invalid blob pointer, malformed DER or unsupported PFX envelope
+    note recognizes bounded DER PFX with password-integrity envelope
+    ref wincrypt.h PFXIsPFXBlob
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service crypt32.dll PFXVerifyPassword(blob: ptr, pwd: ptr, flags: u32) -> bool32
+    handler pfx_verify_password
+    status partial
+    fails FALSE for invalid password MAC, unsupported hash, malformed blob, or flags
+    ref wincrypt.h PFXVerifyPassword
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service crypt32.dll PFXImportCertStore(blob: ptr, pwd: ptr, flags: u32) -> handle
+    handler pfx_import_cert_store
+    status partial
+    fails null for failed integrity, unsupported bags or flags, invalid private key or unmatched certificate
+    note imports bounded RSA or P-256 key and certificate bags into local stores, with ephemeral or one-key named NCrypt storage
+    ref wincrypt.h PFXImportCertStore
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service crypt32.dll PFXExportCertStoreEx(store: handle, blob: ptr, pwd: ptr, reserved: ptr, flags: u32) -> bool32
+    handler pfx_export_cert_store_ex
+    status partial
+    fails FALSE for invalid arguments, insufficient output or required but unavailable private keys
+    note emits authenticated PBES2 AES-256-CBC private-key bags and certificate bags respecting export policy
+    ref wincrypt.h PFXExportCertStoreEx
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service crypt32.dll PFXExportCertStore(store: handle, blob: ptr, pwd: ptr, flags: u32) -> bool32
+    handler pfx_export_cert_store
+    status partial
+    fails FALSE for invalid arguments, insufficient output or required but unavailable private keys
+    ref wincrypt.h PFXExportCertStore
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service crypt32.dll CryptAcquireCertificatePrivateKey(cert: ptr, flags: u32, reserved: ptr, key_out: ptr, spec_out: ptr, free_out: ptr) -> bool32
+    handler crypt_acquire_certificate_private_key
+    status partial
+    fails FALSE for invalid arguments or missing certificate private key
+    note returns caller-owned NCrypt handle for an associated local private key
+    ref wincrypt.h CryptAcquireCertificatePrivateKey
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service crypt32.dll CryptFindCertificateKeyProvInfo(cert: ptr, flags: u32, reserved: ptr) -> bool32
+    handler crypt_find_certificate_key_prov_info
+    status partial
+    fails FALSE for missing named provider or invalid context
+    ref wincrypt.h CryptFindCertificateKeyProvInfo
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service crypt32.dll CryptImportPublicKeyInfoEx2(encoding: u32, info: ptr, flags: u32, aux: ptr, out: ptr) -> bool32
+    handler crypt_import_public_key_info_ex2
+    status partial
+    fails FALSE for invalid or unsupported certificate public key information
+    note imports RSA or P-256/P-384 subject public key information as a BCrypt key
+    ref wincrypt.h CryptImportPublicKeyInfoEx2
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service crypt32.dll CryptSignMessage(para: ptr, detached: bool32, count: u32, data: ptr, lengths: ptr, out: ptr, out_len: ptr) -> bool32
+    handler crypt_sign_message
+    status partial
+    fails FALSE for malformed signer information, unsupported flags or algorithms, missing private key or short output
+    note produces bounded SHA-256 RSA or P-256 SignedData with attached or detached data and a single certificate
+    ref wincrypt.h CryptSignMessage
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service crypt32.dll CryptExportPublicKeyInfoFromBCryptKeyHandle(handle: handle, encoding: u32, requested_oid: ptr, flags: u32, aux: ptr, out: ptr, out_len: ptr) -> bool32
+    handler crypt_export_public_key_info_from_bcrypt_key_handle
+    status partial
+    fails FALSE for unknown handle, incompatible requested OID, flags or short output
+    note exports public OID, parameters and key bits in a caller-owned Win64 certificate public-key information buffer
+    ref wincrypt.h CryptExportPublicKeyInfoFromBCryptKeyHandle
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service crypt32.dll CryptEncryptMessage(para: ptr, count: u32, recipients: ptr, data: ptr, len: u32, out: ptr, out_len: ptr) -> bool32
+    handler crypt_encrypt_message
+    status partial
+    fails FALSE for invalid recipient, unsupported flags or encryption algorithm, or short output
+    note emits one-recipient CMS EnvelopedData with RSA PKCS1 key transport and AES-256-CBC
+    ref wincrypt.h CryptEncryptMessage
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service crypt32.dll CryptDecryptMessage(para: ptr, data: ptr, len: u32, out: ptr, out_len: ptr, cert_out: ptr) -> bool32
+    handler crypt_decrypt_message
+    status partial
+    fails FALSE for malformed data, incorrect content padding, unavailable private key, unsupported algorithms or short output
+    note decrypts bounded DER one-recipient EnvelopedData through the matching certificate store NCrypt association
+    ref wincrypt.h CryptDecryptMessage
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four

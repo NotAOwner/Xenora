@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1696 |
+| Services with a declared ABI | 1740 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1681 |
-| Unique handler implementations | 1574 |
+| Generated adapters | 1725 |
+| Unique handler implementations | 1618 |
 | Implemented | 377 |
-| Partial | 1311 |
-| Stub | 8 |
-| Conformance-tested through guest dispatch | 1696 |
+| Partial | 1354 |
+| Stub | 9 |
+| Conformance-tested through guest dispatch | 1740 |
 | API-set aliases (not services) | 1270 |
 | Independently accepted | 0 |
 
@@ -1715,3 +1715,47 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `propsys.dll!VariantToPropVariant` | `(variant: ptr, value: ptr) -> i32` | partial | E_INVALIDARG for a null pointer, a SAFEARRAY this runtime did not create or one with more than one dimension; DISP_E_BADVARTYPE for the by-reference date, string and interface forms Learn lists and for PROPVARIANT-only types; stops the guest for other by-reference forms, VARIANT arrays, interface, record and decimal types; a VT_BSTR stays VT_BSTR because Learn states no conversion |
 | `propsys.dll!PropVariantToVariant` | `(value: ptr, variant: ptr) -> i32` | partial | E_INVALIDARG for a null pointer; applies the conversions Learn lists (LPSTR, LPWSTR and CLSID to VT_BSTR, FILETIME to VT_DATE, vectors to one-dimensional SAFEARRAYs); stops the guest for VT_BLOB (the IStream bridge is not modelled), an empty vector (SafeArrayCreate refuses zero elements) and the types Learn lists as unconvertible |
 | `shlwapi.dll!SHStrDupW` | `(source: ptr, copy: ptr) -> i32` | partial | E_INVALIDARG for a null pointer, with the output nulled; E_OUTOFMEMORY when the task allocator fails; the guest frees the copy with CoTaskMemFree; exists because the SDK inline InitPropVariantFromString calls it, as propsys.dll exports no such function |
+| `bcrypt.dll!BCryptGenerateKeyPair` | `(algorithm_handle: handle, output: ptr, bits: u32, flags: u32) -> u64` | partial | STATUS_INVALID_PARAMETER for unsupported size or arguments, STATUS_INVALID_HANDLE for a foreign provider |
+| `bcrypt.dll!BCryptFinalizeKeyPair` | `(handle: handle, flags: u32) -> u64` | partial | STATUS_INVALID_HANDLE for foreign or already finalized handles, STATUS_INVALID_PARAMETER for flags |
+| `bcrypt.dll!BCryptImportKeyPair` | `(algorithm_handle: handle, import_key: handle, blob_type: ptr, output: ptr, input: ptr, input_length: u32, flags: u32) -> u64` | partial | STATUS_INVALID_PARAMETER for malformed or incompatible blobs, STATUS_INVALID_HANDLE for foreign provider |
+| `bcrypt.dll!BCryptExportKey` | `(key: handle, export_key: handle, blob_type: ptr, output: ptr, output_length: u32, result: ptr, flags: u32) -> u64` | partial | STATUS_INVALID_HANDLE for stale or pending key, STATUS_BUFFER_TOO_SMALL with exact required size |
+| `bcrypt.dll!BCryptSignHash` | `(key: handle, padding: ptr, digest: ptr, digest_len: u32, signature: ptr, signature_len: u32, result: ptr, flags: u32) -> u64` | partial | STATUS_INVALID_HANDLE for stale or unfinalized key, STATUS_INVALID_PARAMETER for incompatible padding or digest |
+| `bcrypt.dll!BCryptVerifySignature` | `(key: handle, padding: ptr, digest: ptr, digest_len: u32, signature: ptr, signature_len: u32, flags: u32) -> u64` | partial | STATUS_INVALID_SIGNATURE for a signature mismatch, STATUS_INVALID_HANDLE for stale or pending key |
+| `bcrypt.dll!BCryptSecretAgreement` | `(private: handle, public: handle, output: ptr, flags: u32) -> u64` | partial | STATUS_INVALID_PARAMETER for incompatible algorithms or invalid agreement, STATUS_INVALID_HANDLE for stale or pending key |
+| `bcrypt.dll!BCryptDestroySecret` | `(secret: handle) -> u64` | partial | STATUS_INVALID_HANDLE for a stale or foreign secret |
+| `bcrypt.dll!BCryptDeriveKey` | `(secret: handle, kdf: ptr, params: ptr, output: ptr, length: u32, result: ptr, flags: u32) -> u64` | partial | STATUS_INVALID_HANDLE for a stale secret, STATUS_INVALID_PARAMETER for malformed descriptors, STATUS_NOT_SUPPORTED for unimplemented parameters |
+| `ncrypt.dll!NCryptOpenStorageProvider` | `(out: ptr, provider: ptr, flags: u32) -> u32` | partial | SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation |
+| `ncrypt.dll!NCryptEnumStorageProviders` | `(count: ptr, list: ptr, flags: u32) -> u32` | partial | SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation |
+| `ncrypt.dll!NCryptIsAlgSupported` | `(provider: handle, name: ptr, flags: u32) -> u32` | partial | SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation |
+| `ncrypt.dll!NCryptEnumAlgorithms` | `(provider: handle, operations: u32, count: ptr, list: ptr, flags: u32) -> u32` | partial | SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation |
+| `ncrypt.dll!NCryptCreatePersistedKey` | `(provider: handle, out: ptr, alg: ptr, name: ptr, legacy: u32, flags: u32) -> u32` | partial | SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation |
+| `ncrypt.dll!NCryptOpenKey` | `(provider: handle, out: ptr, name: ptr, legacy: u32, flags: u32) -> u32` | partial | SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation |
+| `ncrypt.dll!NCryptFinalizeKey` | `(key: handle, flags: u32) -> u32` | partial | SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation |
+| `ncrypt.dll!NCryptDeleteKey` | `(key: handle, flags: u32) -> u32` | partial | SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation |
+| `ncrypt.dll!NCryptFreeObject` | `(object: handle) -> u32` | partial | SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation |
+| `ncrypt.dll!NCryptFreeBuffer` | `(address: ptr) -> u32` | partial | SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation |
+| `ncrypt.dll!NCryptGetProperty` | `(object: handle, name: ptr, output: ptr, length: u32, result: ptr, flags: u32) -> u32` | partial | SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation |
+| `ncrypt.dll!NCryptSetProperty` | `(object: handle, name: ptr, input: ptr, length: u32, flags: u32) -> u32` | partial | SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation |
+| `ncrypt.dll!NCryptImportKey` | `(provider: handle, import_key: handle, kind: ptr, params: ptr, out: ptr, input: ptr, length: u32, flags: u32) -> u32` | partial | SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation |
+| `ncrypt.dll!NCryptExportKey` | `(key: handle, export_key: handle, kind: ptr, params: ptr, output: ptr, length: u32, result: ptr, flags: u32) -> u32` | partial | SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation |
+| `ncrypt.dll!NCryptIsKeyHandle` | `(key: handle) -> bool32` | partial | 0 for invalid key handle |
+| `ncrypt.dll!NCryptTranslateHandle` | `(provider: ptr, key: ptr, legacy_provider: handle, legacy_key: handle, legacy_spec: u32, flags: u32) -> u32` | stub | NTE_NOT_SUPPORTED |
+| `ncrypt.dll!NCryptSignHash` | `(key: handle, padding: ptr, digest: ptr, digest_len: u32, signature: ptr, signature_len: u32, result: ptr, flags: u32) -> u32` | partial | SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation |
+| `ncrypt.dll!NCryptVerifySignature` | `(key: handle, padding: ptr, digest: ptr, digest_len: u32, signature: ptr, signature_len: u32, flags: u32) -> u32` | partial | SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation |
+| `ncrypt.dll!NCryptEncrypt` | `(key: handle, input: ptr, input_len: u32, padding: ptr, output: ptr, output_len: u32, result: ptr, flags: u32) -> u32` | partial | SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation |
+| `ncrypt.dll!NCryptDecrypt` | `(key: handle, input: ptr, input_len: u32, padding: ptr, output: ptr, output_len: u32, result: ptr, flags: u32) -> u32` | partial | SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation |
+| `ncrypt.dll!NCryptSecretAgreement` | `(private: handle, public: handle, out: ptr, flags: u32) -> u32` | partial | SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation |
+| `ncrypt.dll!NCryptDeriveKey` | `(secret: handle, kdf: ptr, params: ptr, output: ptr, length: u32, result: ptr, flags: u32) -> u32` | partial | SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation |
+| `ncrypt.dll!NCryptEnumKeys` | `(provider: handle, scope: ptr, output: ptr, enum_state: ptr, flags: u32) -> u32` | partial | SECURITY_STATUS NTE error for invalid handle, parameters or exhaustion |
+| `crypt32.dll!PFXIsPFXBlob` | `(blob: ptr) -> bool32` | partial | FALSE for invalid blob pointer, malformed DER or unsupported PFX envelope |
+| `crypt32.dll!PFXVerifyPassword` | `(blob: ptr, pwd: ptr, flags: u32) -> bool32` | partial | FALSE for invalid password MAC, unsupported hash, malformed blob, or flags |
+| `crypt32.dll!PFXImportCertStore` | `(blob: ptr, pwd: ptr, flags: u32) -> handle` | partial | null for failed integrity, unsupported bags or flags, invalid private key or unmatched certificate |
+| `crypt32.dll!PFXExportCertStoreEx` | `(store: handle, blob: ptr, pwd: ptr, reserved: ptr, flags: u32) -> bool32` | partial | FALSE for invalid arguments, insufficient output or required but unavailable private keys |
+| `crypt32.dll!PFXExportCertStore` | `(store: handle, blob: ptr, pwd: ptr, flags: u32) -> bool32` | partial | FALSE for invalid arguments, insufficient output or required but unavailable private keys |
+| `crypt32.dll!CryptAcquireCertificatePrivateKey` | `(cert: ptr, flags: u32, reserved: ptr, key_out: ptr, spec_out: ptr, free_out: ptr) -> bool32` | partial | FALSE for invalid arguments or missing certificate private key |
+| `crypt32.dll!CryptFindCertificateKeyProvInfo` | `(cert: ptr, flags: u32, reserved: ptr) -> bool32` | partial | FALSE for missing named provider or invalid context |
+| `crypt32.dll!CryptImportPublicKeyInfoEx2` | `(encoding: u32, info: ptr, flags: u32, aux: ptr, out: ptr) -> bool32` | partial | FALSE for invalid or unsupported certificate public key information |
+| `crypt32.dll!CryptSignMessage` | `(para: ptr, detached: bool32, count: u32, data: ptr, lengths: ptr, out: ptr, out_len: ptr) -> bool32` | partial | FALSE for malformed signer information, unsupported flags or algorithms, missing private key or short output |
+| `crypt32.dll!CryptExportPublicKeyInfoFromBCryptKeyHandle` | `(handle: handle, encoding: u32, requested_oid: ptr, flags: u32, aux: ptr, out: ptr, out_len: ptr) -> bool32` | partial | FALSE for unknown handle, incompatible requested OID, flags or short output |
+| `crypt32.dll!CryptEncryptMessage` | `(para: ptr, count: u32, recipients: ptr, data: ptr, len: u32, out: ptr, out_len: ptr) -> bool32` | partial | FALSE for invalid recipient, unsupported flags or encryption algorithm, or short output |
+| `crypt32.dll!CryptDecryptMessage` | `(para: ptr, data: ptr, len: u32, out: ptr, out_len: ptr, cert_out: ptr) -> bool32` | partial | FALSE for malformed data, incorrect content padding, unavailable private key, unsupported algorithms or short output |

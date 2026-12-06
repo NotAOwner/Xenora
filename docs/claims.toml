@@ -657,6 +657,26 @@ test = "cargo test --locked -p xenora-loader --test guest_wincodec --test dxgi_s
 uncertainty = "Synthetic software reference on one local host. No native GPU imaging, Windows comparison, Xbox hardware behavior or game execution. Independent runtime rerun and maintainer acceptance remain pending."
 
 [[claim]]
+id = "CLAIM-LOCAL-CNG-PFX-INTEROP"
+class = "A"
+claim = "The dependency-free CNG crate passed 19 local native Rust tests, including RFC ECDSA, X25519 and HKDF, independent RSA-2048/3072 signature and OAEP known answers, exact CNG and DER key encodings, byte-exact password-authenticated PFX output, and modern SHA-256/PBES2 AES-CBC and legacy SHA1/3DES PKCS#12 inputs produced independently by ARM64 OpenSSL 3.5.9. The Python oracle reproduced 13 original checked-in vectors."
+sources = ["crates/cng/tests/oracle.py", "crates/cng/tests/oracle_formats.rs", "crates/cng/tests/pfx_interop.rs", "crates/cng/tests/fixtures/README.md", "crates/cng/src/rsa.rs", "docs/runtime/cng-ncrypt-pkcs12.md"]
+retrieved = "2026-12-06"
+architecture = "Native ARM64 macOS 27.2.1 Rust tests and ARM64 OpenSSL 3.5.9"
+test = "python3 crates/cng/tests/oracle.py --check; cargo test --locked -p xenora-cng"
+uncertainty = "Bounded synthetic input profiles and variable-time arithmetic. Independent acceptance pending. No Windows, Xbox, commercial-title or production security assurance."
+
+[[claim]]
+id = "CLAIM-LOCAL-CNG-NCRYPT-WITNESS"
+class = "A"
+claim = "An original freestanding Win64 PE32+ witness passed locally on the native ARM64 dynamic binary translator at scheduler quanta 1 and 64 and the x86-64 interpreter. It exercises BCrypt RSA, ECDSA, ECDH and X25519, key blobs and derivation; NCrypt policy and transport, cross-startup named-key reopen and signature verification, properties, enumeration and deletion; PFX authentication, import/export, certificate associations and public-key conversion; and CMS SignedData and EnvelopedData. Each mode executes two guest startups with separate handles and a shared synthetic profile."
+sources = ["fixtures/pe/cng-ncrypt-pfx/cng_ncrypt_pfx.c", "fixtures/pe/cng-ncrypt-pfx/build.sh", "crates/loader/tests/guest_cng_ncrypt_pfx.rs", "docs/runtime/cng-ncrypt-pkcs12.md"]
+retrieved = "2026-12-06"
+architecture = "Native ARM64 macOS 27.2.1 host, original PE32+ x86-64 guest"
+test = "fixtures/pe/cng-ncrypt-pfx/build.sh --check; cargo test --locked -p xenora-loader --test guest_cng_ncrypt_pfx"
+uncertainty = "Local synthetic evidence, bounded algorithms, profile-local storage and formats. Two independent static reviews prompted corrections; independent runtime rerun and maintainer acceptance pending. Windows and Xbox comparison, commercial titles and game execution unverified."
+
+[[claim]]
 id = "CLAIM-LOCAL-TLS-X509"
 class = "A"
 claim = "Xenora's native ARM64 TLS core passes 19 known-answer, certificate-path, signed-data, parser-robustness and in-memory TLS 1.2 tests for the bounded profile. The original PE32+ witness passes under the ARM64 dynamic binary translator at quanta 1 and 64 and under the x86-64 interpreter, including the public guest certificate structures, both TLS suites, signed-file and memory verification, and negative cases. A separate deterministic-clock run verifies expired Authenticode content."
