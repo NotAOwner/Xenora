@@ -6,15 +6,15 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1845 |
+| Services with a declared ABI | 1882 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1830 |
-| Unique handler implementations | 1723 |
+| Generated adapters | 1867 |
+| Unique handler implementations | 1756 |
 | Implemented | 377 |
-| Partial | 1461 |
+| Partial | 1498 |
 | Stub | 7 |
-| Conformance-tested through guest dispatch | 1845 |
-| API-set aliases (not services) | 1270 |
+| Conformance-tested through guest dispatch | 1882 |
+| API-set aliases (not services) | 1315 |
 | Independently accepted | 0 |
 
 | Service | Signature | Status | Failure |
@@ -195,19 +195,19 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!GetUserDefaultLCID` | `() -> u32` | partial | never |
 | `kernel32.dll!GetUserDefaultLangID` | `() -> u32` | partial | never |
 | `kernel32.dll!GetUserDefaultLocaleName` | `(output: ptr, count: i32) -> i32` | partial | 0 with ERROR_INSUFFICIENT_BUFFER for a small or null output; stops the guest for memory that faults |
-| `kernel32.dll!GetLocaleInfoW` | `(lcid: u32, kind: u32, output: ptr, count: i32) -> i32` | partial | 0 with ERROR_INVALID_PARAMETER for another locale, an unknown type or the number form, with ERROR_INSUFFICIENT_BUFFER for a small or null output; stops the guest for memory that faults |
-| `kernel32.dll!GetLocaleInfoA` | `(lcid: u32, kind: u32, output: ptr, count: i32) -> i32` | partial | 0 with ERROR_INVALID_PARAMETER for another locale, an unknown type or the number form, with ERROR_INSUFFICIENT_BUFFER for a small or null output; stops the guest for memory that faults |
-| `kernel32.dll!GetLocaleInfoEx` | `(name: ptr, kind: u32, output: ptr, count: i32) -> i32` | partial | 0 with ERROR_INVALID_PARAMETER for another locale, an unknown type or the number form, with ERROR_INSUFFICIENT_BUFFER for a small or null output; stops the guest for memory that faults |
+| `kernel32.dll!GetLocaleInfoW` | `(lcid: u32, kind: u32, output: ptr, count: i32) -> i32` | partial | 0 for unknown locale or field, invalid flags or output size, or inaccessible guest memory |
+| `kernel32.dll!GetLocaleInfoA` | `(lcid: u32, kind: u32, output: ptr, count: i32) -> i32` | partial | 0 for unknown locale or field, invalid flags or output size, or inaccessible guest memory |
+| `kernel32.dll!GetLocaleInfoEx` | `(name: ptr, kind: u32, output: ptr, count: i32) -> i32` | partial | 0 for unknown locale or field, invalid flags or output size, or inaccessible guest memory |
 | `kernel32.dll!lstrlenA` | `(text: ptr) -> i32` | partial | never |
 | `kernel32.dll!lstrlenW` | `(text: ptr) -> i32` | partial | never |
 | `kernel32.dll!lstrcpyA` | `(destination: ptr, source: ptr) -> ptr` | partial | never |
 | `kernel32.dll!lstrcmpA` | `(left: ptr, right: ptr) -> i32` | partial | never |
 | `kernel32.dll!lstrcmpW` | `(left: ptr, right: ptr) -> i32` | partial | never |
 | `kernel32.dll!lstrcmpiA` | `(left: ptr, right: ptr) -> i32` | partial | never |
-| `kernel32.dll!CompareStringA` | `(lcid: u32, flags: u32, left: ptr, left_count: i32, right: ptr, right_count: i32) -> i32` | partial | sets ERROR_INVALID_PARAMETER for another locale or unsupported flags |
-| `kernel32.dll!CompareStringW` | `(lcid: u32, flags: u32, left: ptr, left_count: i32, right: ptr, right_count: i32) -> i32` | partial | sets ERROR_INVALID_PARAMETER for another locale or unsupported flags |
-| `kernel32.dll!GetStringTypeW` | `(kind: u32, source: ptr, count: i32, output: ptr) -> bool32` | partial | sets ERROR_INVALID_PARAMETER for CT_CTYPE2 and CT_CTYPE3 |
-| `kernel32.dll!LCMapStringW` | `(lcid: u32, flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32` | partial | sets ERROR_INVALID_PARAMETER for unsupported flags or another locale, ERROR_INSUFFICIENT_BUFFER for a small output |
+| `kernel32.dll!CompareStringA` | `(lcid: u32, flags: u32, left: ptr, left_count: i32, right: ptr, right_count: i32) -> i32` | partial | 0 for unknown locale, invalid flags or invalid source strings |
+| `kernel32.dll!CompareStringW` | `(lcid: u32, flags: u32, left: ptr, left_count: i32, right: ptr, right_count: i32) -> i32` | partial | 0 for unknown locale, invalid flags or invalid source strings |
+| `kernel32.dll!GetStringTypeW` | `(kind: u32, source: ptr, count: i32, output: ptr) -> bool32` | partial | 0 for an unknown classification kind, invalid UTF-16 or inaccessible output |
+| `kernel32.dll!LCMapStringW` | `(lcid: u32, flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32` | partial | 0 for unknown locale or invalid flags, malformed input or insufficient output |
 | `kernel32.dll!GetStdHandle` | `(kind: u32) -> u64` | partial | sets ERROR_INVALID_PARAMETER for an unknown device |
 | `kernel32.dll!SetStdHandle` | `(kind: u32, handle: u64) -> bool32` | partial | sets ERROR_INVALID_PARAMETER for an unknown device |
 | `kernel32.dll!GetConsoleCP` | `() -> u32` | partial | never |
@@ -467,7 +467,7 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `msvcp140.dll!_Mtx_unlock` | `(mtx: ptr) -> u64` | implemented | with the object-validation answer malformed storage meets |
 | `msvcp140.dll!_Mtx_current_owns` | `(mtx: ptr) -> u64` | implemented | with the object-validation answer malformed storage meets |
 | `msvcp140.dll!_Mtx_getconcrtcs` | `(mtx: ptr) -> u64` | implemented | with the object-validation answer malformed storage meets |
-| `kernel32.dll!LocaleNameToLCID` | `(name: ptr, flags: u32) -> u32` | partial | returns zero for an unmodeled locale; last error is not set |
+| `kernel32.dll!LocaleNameToLCID` | `(name: ptr, flags: u32) -> u32` | partial | 0 with ERROR_INVALID_PARAMETER for an unknown locale or ERROR_INVALID_FLAGS for unsupported flags |
 | `kernel32.dll!GetUserDefaultGeoName` | `(buffer: ptr, count: i32) -> i32` | partial | returns zero when count is less than three; last error is not set |
 | `msvcp140.dll!_Mtxinit` | `(object: ptr) -> u64` | partial | unsupported for storage the critical-section machinery rejects |
 | `msvcp140.dll!_Mtxdst` | `(object: ptr) -> u64` | partial | with the critical-section machinery's answer for storage it does not carry |
@@ -661,7 +661,7 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!GetNativeSystemInfo` | `(out: ptr) -> u64` | partial | never of its own: the native structure equals the emulated one on the simulated machine exactly as documented |
 | `kernel32.dll!GlobalMemoryStatusEx` | `(status: ptr) -> u64` | partial | 0 with ERROR_INVALID_PARAMETER for a mis-sized structure exactly as documented |
 | `kernel32.dll!GetSystemTime` | `(out: ptr) -> u64` | partial | never of its own: the injected clock system-time fields are written exactly as documented |
-| `kernel32.dll!GetLocalTime` | `(out: ptr) -> u64` | partial | never of its own: the guest time zone is UTC, so local time equals system time exactly as documented |
+| `kernel32.dll!GetLocalTime` | `(out: ptr) -> u64` | partial | invalid time or guest memory fault; uses the session timezone, UTC by default |
 | `kernel32.dll!GetSystemTimePreciseAsFileTime` | `(out: ptr) -> u64` | partial | never of its own: the injected clock file time is written exactly as documented |
 | `kernel32.dll!GetWindowsDirectoryA` | `(buffer: ptr, size: u32) -> u64` | partial | never of its own: a small buffer answers the required size, terminator included, exactly as documented |
 | `kernel32.dll!GetSystemDirectoryA` | `(buffer: ptr, size: u32) -> u64` | partial | never of its own: a small buffer answers the required size, terminator included, exactly as documented |
@@ -1864,3 +1864,40 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `rpcrt4.dll!I_RpcMapWin32Status` | `(code: u32) -> i32` | partial | maps the admitted public status values; unknown values map to STATUS_UNSUCCESSFUL |
 | `rpcrt4.dll!RpcRaiseException` | `(code: u32) -> void` | partial | raises the requested noncontinuable guest SEH exception |
 | `rpcrt4.dll!RpcExceptionFilter` | `(code: u32) -> i32` | partial | returns the documented fatal or non-fatal disposition |
+| `normaliz.dll!NormalizeString` | `(form: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32` | partial | 0 or negative index for invalid UTF-16; negative required size for insufficient space |
+| `kernel32.dll!NormalizeString` | `(form: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32` | partial | 0 or negative index for invalid UTF-16; negative required size for insufficient space |
+| `normaliz.dll!IsNormalizedString` | `(form: u32, source: ptr, count: i32) -> bool32` | partial | 0 for non-normalized input or malformed UTF-16; last error distinguishes the cases |
+| `kernel32.dll!IsNormalizedString` | `(form: u32, source: ptr, count: i32) -> bool32` | partial | 0 for non-normalized input or malformed UTF-16; last error distinguishes the cases |
+| `normaliz.dll!IdnToAscii` | `(flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32` | partial | 0 with ERROR_INVALID_NAME for an invalid domain or other input or output error |
+| `kernel32.dll!IdnToAscii` | `(flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32` | partial | 0 with ERROR_INVALID_NAME for an invalid domain or other input or output error |
+| `normaliz.dll!IdnToUnicode` | `(flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32` | partial | 0 with ERROR_INVALID_NAME for an invalid domain or other input or output error |
+| `kernel32.dll!IdnToUnicode` | `(flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32` | partial | 0 with ERROR_INVALID_NAME for an invalid domain or other input or output error |
+| `normaliz.dll!IdnToNameprepUnicode` | `(flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32` | partial | 0 with ERROR_INVALID_NAME for an invalid domain or other input or output error |
+| `kernel32.dll!IdnToNameprepUnicode` | `(flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32` | partial | 0 with ERROR_INVALID_NAME for an invalid domain or other input or output error |
+| `kernel32.dll!CompareStringEx` | `(locale: ptr, flags: u32, left: ptr, left_count: i32, right: ptr, right_count: i32, version: ptr, reserved: ptr, sort_handle: u64) -> i32` | partial | 0 for invalid parameters, flags, source data or insufficient output |
+| `kernel32.dll!CompareStringOrdinal` | `(left: ptr, left_count: i32, right: ptr, right_count: i32, ignore_case: u32) -> i32` | partial | 0 for invalid parameters, flags, source data or insufficient output |
+| `kernel32.dll!LCMapStringEx` | `(locale: ptr, flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32, version: ptr, reserved: ptr, sort_handle: u64) -> i32` | partial | 0 for invalid parameters, flags, source data or insufficient output |
+| `kernel32.dll!FindNLSString` | `(lcid: u32, flags: u32, source: ptr, source_count: i32, value: ptr, value_count: i32, found: ptr) -> i32` | partial | -1 for no match or invalid input; last error distinguishes the cases |
+| `kernel32.dll!FindNLSStringEx` | `(locale: ptr, flags: u32, source: ptr, source_count: i32, value: ptr, value_count: i32, found: ptr, version: ptr, reserved: ptr, sort_handle: u64) -> i32` | partial | -1 for no match or invalid input; last error distinguishes the cases |
+| `kernel32.dll!FoldStringA` | `(flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32` | partial | 0 for invalid parameters, flags, source data or insufficient output |
+| `kernel32.dll!FoldStringW` | `(flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32` | partial | 0 for invalid parameters, flags, source data or insufficient output |
+| `kernel32.dll!LCIDToLocaleName` | `(lcid: u32, output: ptr, count: i32, flags: u32) -> i32` | partial | 0 for invalid parameters, flags, source data or insufficient output |
+| `kernel32.dll!IsValidLocaleName` | `(name: ptr) -> bool32` | partial | 0 for an unknown locale name |
+| `kernel32.dll!IsValidLocale` | `(lcid: u32, flags: u32) -> bool32` | partial | 0 for an unknown locale ID or invalid flags |
+| `kernel32.dll!ResolveLocaleName` | `(name: ptr, output: ptr, count: i32) -> i32` | partial | 0 for invalid parameters, flags, source data or insufficient output |
+| `kernel32.dll!EnumSystemLocalesEx` | `(callback: ptr, flags: u32, param: u64, reserved: ptr) -> bool32` | partial | 0 for invalid parameters, flags, source data or insufficient output |
+| `kernel32.dll!GetNumberFormatEx` | `(locale: ptr, flags: u32, value: ptr, format: ptr, output: ptr, count: i32) -> i32` | partial | 0 for invalid parameters, flags, source data or insufficient output |
+| `kernel32.dll!GetNumberFormatW` | `(lcid: u32, flags: u32, value: ptr, format: ptr, output: ptr, count: i32) -> i32` | partial | 0 for invalid parameters, flags, source data or insufficient output |
+| `kernel32.dll!GetCurrencyFormatEx` | `(locale: ptr, flags: u32, value: ptr, format: ptr, output: ptr, count: i32) -> i32` | partial | 0 for invalid parameters, flags, source data or insufficient output |
+| `kernel32.dll!GetCurrencyFormatW` | `(lcid: u32, flags: u32, value: ptr, format: ptr, output: ptr, count: i32) -> i32` | partial | 0 for invalid parameters, flags, source data or insufficient output |
+| `kernel32.dll!GetCalendarInfoEx` | `(locale: ptr, calendar: u32, reserved: ptr, kind: u32, output: ptr, count: i32, value: ptr) -> i32` | partial | 0 for invalid parameters, flags, source data or insufficient output |
+| `kernel32.dll!GetTimeZoneInformation` | `(out: ptr) -> u32` | partial | TIME_ZONE_ID_INVALID for invalid time or output |
+| `kernel32.dll!GetDynamicTimeZoneInformation` | `(out: ptr) -> u32` | partial | TIME_ZONE_ID_INVALID for invalid time or output |
+| `kernel32.dll!SetTimeZoneInformation` | `(input: ptr) -> bool32` | partial | 0 for invalid rule or input |
+| `kernel32.dll!SetDynamicTimeZoneInformation` | `(input: ptr) -> bool32` | partial | 0 for invalid rule or input |
+| `kernel32.dll!EnumDynamicTimeZoneInformation` | `(index: u32, out: ptr) -> u32` | partial | returns ERROR_NO_MORE_ITEMS at end of catalogue or an explicit error code |
+| `kernel32.dll!GetTimeZoneInformationForYear` | `(year: u32, zone: ptr, out: ptr) -> bool32` | partial | 0 for an invalid year, rule or output |
+| `kernel32.dll!SystemTimeToTzSpecificLocalTime` | `(zone: ptr, input: ptr, out: ptr) -> bool32` | partial | 0 for invalid time, rule or guest buffer |
+| `kernel32.dll!SystemTimeToTzSpecificLocalTimeEx` | `(zone: ptr, input: ptr, out: ptr) -> bool32` | partial | 0 for invalid time, rule or guest buffer |
+| `kernel32.dll!TzSpecificLocalTimeToSystemTime` | `(zone: ptr, input: ptr, out: ptr) -> bool32` | partial | 0 for invalid time, rule or guest buffer |
+| `kernel32.dll!TzSpecificLocalTimeToSystemTimeEx` | `(zone: ptr, input: ptr, out: ptr) -> bool32` | partial | 0 for invalid time, rule or guest buffer |

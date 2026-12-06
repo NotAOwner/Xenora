@@ -3,6 +3,7 @@
 | Component | Version | License | Origin and notice |
 |---|---|---|---|
 | AMD RDNA 2 machine-readable ISA | 2026-02-20, schema 1.1.1 | MIT | Generated opcode masks derive from the AMD source identified in the [RDNA 2 research notes](docs/research/rdna2.md). [AMD license and copyright](crates/isa/LICENSE-AMD). |
+| Unicode Character Database | 15.0.0 (2022) and 3.2.0 (2002), Python 3.12 `unicodedata` and `stringprep` | Unicode-DFS-2016 and Unicode 3.2 UCD Terms of Use | [Unicode 15.0.0](https://www.unicode.org/versions/Unicode15.0.0/) and [3.2.0](https://www.unicode.org/versions/components-3.2.0.html) properties and mappings, plus [RFC 3454](https://www.rfc-editor.org/rfc/rfc3454) Nameprep data extracted through the Python standard library into compact Rust tables. [15.0.0 notice](licenses/Unicode-DFS-2016.txt) and [3.2.0 notice](licenses/Unicode-UCD-3.2.txt). |
 | bitflags | 2.13.2 | MIT selected | [Upstream revision](https://github.com/bitflags/bitflags/tree/80ce9b545acb0bd42150695fc351889cac1d8eb4), [MIT license and copyright](licenses/bitflags-LICENSE-MIT). |
 | block2 | 0.6.2 | MIT | Optional Metal I/O completion binding. [Upstream revision](https://github.com/madsmtm/objc2/tree/b4167b582b2f75f9a1be75495c41b765344fd03c), [upstream licensing notice](licenses/objc2-LICENSE.md). |
 | objc2 | 0.6.5 | MIT | [Upstream revision](https://github.com/madsmtm/objc2/tree/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df), [upstream licensing notice](licenses/objc2-LICENSE.md). |

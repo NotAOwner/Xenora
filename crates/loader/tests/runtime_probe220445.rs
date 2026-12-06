@@ -123,10 +123,14 @@ fn locale_name_and_geo_answers_are_bounded() {
     let mut guest = Guest::new(IMPORTS, &[]);
 
     let en_us = wide(&mut guest, "en-US");
-    assert_eq!(guest.call("LocaleNameToLCID", &[en_us]), EN_US_LCID);
+    assert_eq!(guest.call("LocaleNameToLCID", &[en_us, 0]), EN_US_LCID);
     let fr_fr = wide(&mut guest, "fr-FR");
-    assert_eq!(guest.call("LocaleNameToLCID", &[fr_fr]), 0);
-    assert_eq!(guest.call("LocaleNameToLCID", &[0]), EN_US_LCID);
+    // French is now a documented specific locale in the catalogue.
+    assert_eq!(guest.call("LocaleNameToLCID", &[fr_fr, 0]), 0x040c);
+    let bad = wide(&mut guest, "bad-locale");
+    assert_eq!(guest.call("LocaleNameToLCID", &[bad, 0]), 0);
+    assert_eq!(guest.call("GetLastError", &[]), ERROR_INVALID_PARAMETER);
+    assert_eq!(guest.call("LocaleNameToLCID", &[0, 0]), EN_US_LCID);
 
     // "US" plus a terminator is three UTF-16 code units. A shorter buffer is
     // refused without writing, and the exact capacity receives the name.

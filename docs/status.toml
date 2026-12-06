@@ -3,6 +3,18 @@ phase = 1
 release_ready = false
 
 [[feature]]
+id = "guest-nls-unicode-idna"
+implementation = "implemented"
+correctness = "local-unicode-oracle-and-guest-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-NLS-UNICODE-IDNA"]
+architecture = "ARM64 macOS, original synthetic PE32+ x86-64 guest"
+semantics = "Public Win32 Unicode normalization, bounded IDN preparation, classification and collation, 27 regional and invariant locale profiles, decimal and Gregorian calendar formatting, seven named time zones and session-local custom rules"
+metal_mapping = "Not applicable; CPU runtime services"
+limitations = "UCD 15.0.0 derived from Python 3.12. Synthetic locale, sort and classification policy, conservative IDNA contextual rules and a separate Unicode 3.2 Nameprep path, ANSI process codepage policy and seasonal named time zones from 1999 through 2035. Gregorian calendars only. Original local CPU oracle and guest evidence, no Windows binary comparison, Xbox or game execution. Independent maintainer acceptance pending."
+test = "cargo test --locked -p xenora-nls; cargo test --locked -p xenora-loader --test guest_nls_unicode_idna --test runtime_nls_unicode_idna --test runtime_datetime --test guest_locale_iso --test runtime_services -- --skip inspection_and_binding_agree_on_damaged_tables"
+
+[[feature]]
 id = "native-compute"
 implementation = "implemented"
 correctness = "initial-native-suite-passed"

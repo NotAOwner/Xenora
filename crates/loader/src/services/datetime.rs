@@ -1,32 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Bounded en-US Gregorian date and time formatting through the guest import
-//! table.
+//! Gregorian date and time formatting through the guest import table.
 //!
-//! `GetDateFormatEx` and `GetTimeFormatEx` format a caller-supplied
-//! `SYSTEMTIME` with either the locale's short and long date candidates or an
-//! explicit picture built from numeric fields, day and month names, quoted
-//! literals and escapes. A null `SYSTEMTIME` pointer means the current local
-//! date or time, which Xenora takes from the injected guest clock; the guest
-//! time zone is UTC, so local and system time are the same reading.
+//! The locale catalogue supplies short/long date and time pictures, regional
+//! day/month names and time markers. A null SYSTEMTIME pointer means the
+//! current local time from the injected clock and session-local time zone.
 //!
-//! Everything the formatter emits is documented public data: the picture codes
-//! and their rules come from *Day, Month, Year, and Era Format Pictures*, the
-//! flags, return value and error codes from the `GetDateFormatEx` and
-//! `GetTimeFormatEx` reference pages, the en-US short and long date candidates
-//! from the locale table in [`super::locale`], and the English day and month
-//! names are the en-US `LOCALE_SDAYNAME*`, `LOCALE_SABBREVDAYNAME*`,
-//! `LOCALE_SMONTHNAME*` and `LOCALE_SABBREVMONTHNAME*` values the picture page
-//! names (it illustrates them with "Wed, Aug 31 94", "Tuesday, October 18,
-//! 2016" and "November").
-//!
-//! Two things are deliberately refused instead of guessed:
-//!
-//! - Era pictures (`g`, `gg`) need a `CAL_SERASTRING` the locale model does not
-//!   carry, and the alternate calendar and right-to-left reading flags need
-//!   data Xenora does not model. They fail with `ERROR_INVALID_PARAMETER`.
-//! - The `DATE_YEARMONTH` and `DATE_MONTHDAY` candidates are locale data the
-//!   model does not record, so those selectors fail the same way rather than
-//!   emitting a plausible-looking layout.
+//! The public Win32 picture syntax is described in *Day, Month, Year, and Era
+//! Format Pictures*. This model supports Gregorian pictures; alternate
+//! calendars, era fields, right-to-left layout and the year/month and month/day
+//! candidate flags are refused with ERROR_INVALID_PARAMETER.
 //!
 //! A bad picture is not an error, as documented: an out-of-range repetition is
 //! clamped (`y` behaves as `yy`, `yyy` as `yyyy`, more than four `d` or `M`
@@ -40,6 +22,7 @@
 
 use crate::cpu::ExitReason;
 use crate::services::ServicesState;
+use xenora_nls::locale::Locale;
 
 const ERROR_INVALID_PARAMETER: u32 = 87;
 const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
@@ -77,59 +60,22 @@ const TIME_KNOWN_FLAGS: u32 = LOCALE_NOUSEROVERRIDE
 
 /// The earliest date the public `GetDateFormatEx` remarks support.
 const EARLIEST_YEAR: u16 = 1601;
-/// The en-US Gregorian picture uses four year digits, so years past 9999 are
+/// Gregorian pictures use four year digits, so years past 9999 are
 /// outside the modelled range.
 const LATEST_YEAR: u16 = 9999;
 
 const QUOTE: u16 = b'\'' as u16;
 const BACKSLASH: u16 = b'\\' as u16;
 
-/// The en-US `LOCALE_SDAYNAME*` values, Sunday first as
-/// `SYSTEMTIME.wDayOfWeek` numbers them.
-const DAY_NAMES: [&str; 7] = [
-    "Sunday",
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-];
-
-/// The en-US `LOCALE_SABBREVDAYNAME*` values, Sunday first.
-const DAY_ABBREVIATIONS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-
-/// The en-US `LOCALE_SMONTHNAME*` values, January first.
-const MONTH_NAMES: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-
-/// The en-US `LOCALE_SABBREVMONTHNAME*` values, January first.
-const MONTH_ABBREVIATIONS: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
-
 /// A little-endian `SYSTEMTIME`: year, month, day of week, day, hour, minute,
 /// second and millisecond.
 type SystemTime = [u16; 8];
 
-/// Why a picture cannot be rendered under this model. Only an era is
-/// unmodelled; every other malformed picture has a documented best-effort
-/// reading.
+/// A picture can ask for an unmodelled era or missing locale metadata.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PictureError {
     UnmodelledEra,
+    MissingLocaleName,
 }
 
 /// Why the flags of a call are refused.
@@ -162,8 +108,7 @@ fn read_time(memory: &crate::memory::GuestMemory, address: u64) -> Result<System
     Ok(fields)
 }
 
-/// Reads a NUL-terminated locale or format picture. A missing pointer means
-/// "use Xenora's en-US defaults" for callers that document it as optional.
+/// Reads a NUL-terminated optional picture; an empty result selects the locale default.
 fn read_wide(memory: &crate::memory::GuestMemory, address: u64) -> Result<Vec<u16>, ExitReason> {
     if address == 0 {
         return Ok(Vec::new());
@@ -186,22 +131,9 @@ fn read_wide(memory: &crate::memory::GuestMemory, address: u64) -> Result<Vec<u1
     ))
 }
 
-fn locale_is_supported(
-    memory: &crate::memory::GuestMemory,
-    address: u64,
-) -> Result<bool, ExitReason> {
-    let name = read_wide(memory, address)?;
-    if name.is_empty() {
-        return Ok(true);
-    }
-    let ascii: Vec<u8> = name.iter().map(|unit| *unit as u8).collect();
-    Ok(ascii.eq_ignore_ascii_case(b"en-us"))
-}
-
-/// The current local date and time from the injected guest clock. The guest
-/// time zone is UTC, so this is the same reading `GetLocalTime` answers.
+/// The current local time from the injected guest clock and session time zone.
 fn current_time(state: &ServicesState) -> Option<SystemTime> {
-    super::sysinfo::filetime_to_system_time(state.clock.now_filetime()).map(|time| time.fields())
+    super::nls_timezone::current_local_time(state)
 }
 
 fn is_leap_year(year: u16) -> bool {
@@ -246,8 +178,8 @@ fn time_is_valid(fields: SystemTime) -> bool {
     hour <= 23 && minute <= 59 && second <= 59 && millis <= 999
 }
 
-fn push_ascii(output: &mut Vec<u16>, text: &str) {
-    output.extend(text.bytes().map(u16::from));
+fn push_text(output: &mut Vec<u16>, text: &str) {
+    output.extend(text.encode_utf16());
 }
 
 fn push_number(output: &mut Vec<u16>, value: u16, width: usize) {
@@ -282,6 +214,7 @@ fn push_date_field(
     field: u8,
     count: usize,
     fields: SystemTime,
+    locale: &Locale,
 ) -> Result<(), PictureError> {
     let [year, month, _, day, ..] = fields;
     match field {
@@ -292,14 +225,22 @@ fn push_date_field(
         b'M' => match count {
             1 => push_number(output, month, 1),
             2 => push_number(output, month, 2),
-            3 => push_ascii(output, MONTH_ABBREVIATIONS[usize::from(month - 1)]),
-            _ => push_ascii(output, MONTH_NAMES[usize::from(month - 1)]),
+            _ => push_text(
+                output,
+                locale
+                    .month_name(usize::from(month - 1), count == 3)
+                    .ok_or(PictureError::MissingLocaleName)?,
+            ),
         },
         b'd' => match count {
             1 => push_number(output, day, 1),
             2 => push_number(output, day, 2),
-            3 => push_ascii(output, DAY_ABBREVIATIONS[weekday(fields)]),
-            _ => push_ascii(output, DAY_NAMES[weekday(fields)]),
+            _ => push_text(
+                output,
+                locale
+                    .day_name((weekday(fields) + 6) % 7, count == 3)
+                    .ok_or(PictureError::MissingLocaleName)?,
+            ),
         },
         _ => return Err(PictureError::UnmodelledEra),
     }
@@ -308,7 +249,13 @@ fn push_date_field(
 
 /// Appends one time picture. The public `GetTimeFormatEx` remarks clamp a
 /// repetition of more than two to two.
-fn push_time_field(output: &mut Vec<u16>, field: u8, count: usize, fields: SystemTime) {
+fn push_time_field(
+    output: &mut Vec<u16>,
+    field: u8,
+    count: usize,
+    fields: SystemTime,
+    locale: &Locale,
+) {
     let [_, _, _, _, hour, minute, second, _] = fields;
     let count = count.clamp(1, 2);
     match field {
@@ -323,8 +270,14 @@ fn push_time_field(output: &mut Vec<u16>, field: u8, count: usize, fields: Syste
         b'm' => push_number(output, minute, count),
         b's' => push_number(output, second, count),
         b't' => {
-            let marker = if hour < 12 { "AM" } else { "PM" };
-            push_ascii(output, if count == 1 { &marker[..1] } else { marker });
+            let marker = if hour < 12 { locale.am } else { locale.pm };
+            if count == 1 {
+                if let Some(first) = marker.chars().next() {
+                    output.extend(first.encode_utf16(&mut [0; 2]).iter().copied());
+                }
+            } else {
+                push_text(output, marker);
+            }
         }
         _ => {}
     }
@@ -338,6 +291,7 @@ fn render(
     picture: &[u16],
     kind: PictureKind,
     fields: SystemTime,
+    locale: &Locale,
 ) -> Result<Vec<u16>, PictureError> {
     let mut output = Vec::new();
     let mut index = 0;
@@ -382,8 +336,12 @@ fn render(
                 }
                 let count = index - start;
                 match kind {
-                    PictureKind::Date => push_date_field(&mut output, letter, count, fields)?,
-                    PictureKind::Time => push_time_field(&mut output, letter, count, fields),
+                    PictureKind::Date => {
+                        push_date_field(&mut output, letter, count, fields, locale)?
+                    }
+                    PictureKind::Time => {
+                        push_time_field(&mut output, letter, count, fields, locale)
+                    }
                 }
             }
             _ => {
@@ -398,7 +356,7 @@ fn render(
 /// The default date picture a flag set selects. Only the short and long
 /// candidates are modelled; the other two selectors and the alternate calendar
 /// are refused with `ERROR_INVALID_PARAMETER`.
-fn date_picture(flags: u32) -> Result<&'static str, FlagRefusal> {
+fn validate_date_flags(flags: u32) -> Result<(), FlagRefusal> {
     if flags & !DATE_KNOWN_FLAGS != 0 {
         return Err(FlagRefusal::Invalid);
     }
@@ -414,46 +372,40 @@ fn date_picture(flags: u32) -> Result<&'static str, FlagRefusal> {
     if flags & (DATE_USE_ALT_CALENDAR | DATE_RTLREADING | DATE_YEARMONTH | DATE_MONTHDAY) != 0 {
         return Err(FlagRefusal::Unsupported);
     }
-    // `DATE_LTRREADING` and `DATE_AUTOLAYOUT` add no marks for the modelled
-    // left-to-right locale, so they leave both candidates unchanged.
-    Ok(if flags & DATE_LONGDATE != 0 {
-        "dddd, MMMM d, yyyy"
-    } else {
-        "M/d/yyyy"
-    })
+    Ok(())
 }
 
-/// The default time picture a flag set selects, following the documented
-/// removal of the separators after the omitted members and around a suppressed
-/// marker.
-fn time_picture(flags: u32) -> Result<&'static str, FlagRefusal> {
-    if flags & !TIME_KNOWN_FLAGS != 0 {
-        return Err(FlagRefusal::Invalid);
-    }
+/// The locale profiles all use a colon-separated clock with an optional
+/// prefix or suffix marker. Retain the catalogue's hour picture and marker
+/// position while applying the omission and force-24-hour flags.
+fn time_picture(flags: u32, locale: &Locale) -> String {
     let force24 = flags & TIME_FORCE24HOURFORMAT != 0;
-    let marker = flags & TIME_NOTIMEMARKER == 0;
-    // The en-US 24-hour candidates use a two-digit hour, exactly as the
-    // documented `HH` picture does; the 12-hour candidates use `h`.
-    let picture = if flags & TIME_NOMINUTESORSECONDS != 0 {
-        match (force24, marker) {
-            (true, _) => "HH",
-            (false, true) => "h tt",
-            (false, false) => "h",
-        }
-    } else if flags & TIME_NOSECONDS != 0 {
-        match (force24, marker) {
-            (true, _) => "HH:mm",
-            (false, true) => "h:mm tt",
-            (false, false) => "h:mm",
-        }
+    let marker = !force24 && flags & TIME_NOTIMEMARKER == 0 && locale.time_format.contains("tt");
+    let mut picture = String::new();
+    let prefix = locale.time_format.starts_with("tt");
+    if marker && prefix {
+        picture.push_str("tt ");
+    }
+    let hour = if force24 || locale.time_format.contains("HH") {
+        "HH"
+    } else if locale.time_format.contains('H') {
+        "H"
+    } else if locale.time_format.contains("hh") {
+        "hh"
     } else {
-        match (force24, marker) {
-            (true, _) => "HH:mm:ss",
-            (false, true) => "h:mm:ss tt",
-            (false, false) => "h:mm:ss",
-        }
+        "h"
     };
-    Ok(picture)
+    picture.push_str(hour);
+    if flags & TIME_NOMINUTESORSECONDS == 0 {
+        picture.push_str(":mm");
+        if flags & TIME_NOSECONDS == 0 {
+            picture.push_str(":ss");
+        }
+    }
+    if marker && !prefix {
+        picture.push_str(" tt");
+    }
+    picture
 }
 
 /// Writes a formatted string and answers the documented count, which includes
@@ -477,16 +429,16 @@ fn write_result(
     if buffer == 0 || (capacity as usize) < required as usize {
         return state.fail(teb, ERROR_INSUFFICIENT_BUFFER, 0);
     }
-    for (index, unit) in text.into_iter().chain(std::iter::once(0)).enumerate() {
-        let at = buffer
-            .checked_add(index as u64 * 2)
-            .ok_or(ExitReason::MemoryFault(
-                crate::memory::MemoryError::Overflow,
-            ))?;
-        memory
-            .write_u16(at, unit)
-            .map_err(ExitReason::MemoryFault)?;
-    }
+    let bytes: Vec<u8> = text
+        .into_iter()
+        .chain(std::iter::once(0))
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    // A single guest-memory write resolves the entire range and its page
+    // budget before publishing bytes, preserving atomicity across regions.
+    memory
+        .write_bytes(buffer, &bytes)
+        .map_err(ExitReason::MemoryFault)?;
     Ok(required)
 }
 
@@ -518,13 +470,18 @@ pub(super) fn get_date_format_ex(
     // page says they "can be set if lpFormat is set to NULL". A custom picture
     // therefore owns the layout and the flags only select the default that is
     // not used; no failure is invented for that combination.
-    let selected = match date_picture(flags) {
-        Ok(picture) => picture,
-        Err(refusal) => return state.fail(teb, refusal_code(refusal), 0),
-    };
-    if !locale_is_supported(memory, locale)? {
-        return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
+    if let Err(refusal) = validate_date_flags(flags) {
+        return state.fail(teb, refusal_code(refusal), 0);
     }
+    let locale = match super::nls::locale_at(memory, locale) {
+        Ok(locale) => locale,
+        Err(code) => return state.fail(teb, code, 0),
+    };
+    let selected = if flags & DATE_LONGDATE != 0 {
+        locale.long_date
+    } else {
+        locale.short_date
+    };
     let fields = if time == 0 {
         let Some(fields) = current_time(state) else {
             return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
@@ -543,9 +500,9 @@ pub(super) fn get_date_format_ex(
     } else {
         &picture[..]
     };
-    let text = match render(picture, PictureKind::Date, fields) {
+    let text = match render(picture, PictureKind::Date, fields, locale) {
         Ok(text) => text,
-        Err(PictureError::UnmodelledEra) => return state.fail(teb, ERROR_INVALID_PARAMETER, 0),
+        Err(_) => return state.fail(teb, ERROR_INVALID_PARAMETER, 0),
     };
     write_result(state, teb, memory, buffer, capacity, text)
 }
@@ -570,13 +527,14 @@ pub(super) fn get_time_format_ex(
     }
     // As for the date form, `dwFlags` selects the locale default picture that
     // a custom picture replaces, so it never fails that combination.
-    let selected = match time_picture(flags) {
-        Ok(picture) => picture,
-        Err(refusal) => return state.fail(teb, refusal_code(refusal), 0),
-    };
-    if !locale_is_supported(memory, locale)? {
-        return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
+    if flags & !TIME_KNOWN_FLAGS != 0 {
+        return state.fail(teb, ERROR_INVALID_FLAGS, 0);
     }
+    let locale = match super::nls::locale_at(memory, locale) {
+        Ok(locale) => locale,
+        Err(code) => return state.fail(teb, code, 0),
+    };
+    let selected = time_picture(flags, locale);
     let fields = if time == 0 {
         let Some(fields) = current_time(state) else {
             return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
@@ -595,9 +553,9 @@ pub(super) fn get_time_format_ex(
     } else {
         &picture[..]
     };
-    let text = match render(picture, PictureKind::Time, fields) {
+    let text = match render(picture, PictureKind::Time, fields, locale) {
         Ok(text) => text,
-        Err(PictureError::UnmodelledEra) => return state.fail(teb, ERROR_INVALID_PARAMETER, 0),
+        Err(_) => return state.fail(teb, ERROR_INVALID_PARAMETER, 0),
     };
     write_result(state, teb, memory, buffer, capacity, text)
 }

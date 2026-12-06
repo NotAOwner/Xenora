@@ -383,30 +383,6 @@ pub(super) fn sleep_typed(state: &ServicesState, teb: u64, millis: u32) -> Resul
     Ok(0)
 }
 
-/// `LocaleNameToLCID`: the locale identifier of the wide-string name. Only the
-/// en-US locale is modeled, as the module documentation bounds the probe;
-/// a null name is the user default, which is that one locale.
-pub(super) fn locale_name_to_lcid_service(
-    memory: &mut crate::memory::GuestMemory,
-    name: u64,
-) -> Result<u32, ExitReason> {
-    if name == 0 {
-        return Ok(super::locale::EN_US);
-    }
-    let mut units = Vec::new();
-    for i in 0..64u64 {
-        let u = memory
-            .read_u16(name + i * 2)
-            .map_err(ExitReason::MemoryFault)?;
-        if u == 0 {
-            break;
-        }
-        units.push(u);
-    }
-    let text = String::from_utf16_lossy(&units);
-    Ok(super::locale::locale_name_to_lcid(&text))
-}
-
 /// `GetUserDefaultGeoName`: the two-letter geo name of the one modeled region,
 /// returning three on success or zero when the count is below three. A zero
 /// count does not perform the Windows size query; last error is not set.

@@ -2597,8 +2597,8 @@ separately, for diagnostics.
   and `dwMemoryLoad` reflect current guest allocations. There is no paging
   file, and the virtual totals cover the x64 user range.
 - `GetSystemTime`, `GetLocalTime` and `GetSystemTimePreciseAsFileTime` read
-  the injected clock. The guest time zone is UTC, so local time equals system
-  time. `FileTimeToSystemTime` and `SystemTimeToFileTime` convert using the
+  the injected clock. Local time uses the session time zone, initially UTC.
+  `FileTimeToSystemTime` and `SystemTimeToFileTime` convert using the
   proleptic Gregorian calendar. They reject FILETIME values with the top bit
   set and invalid dates (years outside 1601–30827), ignore the day of week on
   input, and return `ERROR_INVALID_PARAMETER` without writing output.
@@ -5288,3 +5288,13 @@ layouts and neutral NDR streams. The RPC layer admits integer-register
 Win64 procedures and bounded additional stack arguments. See the
 [guest RPC contract](runtime/rpcrt4-ndr.md) for scope, public sources,
 procedure envelope provenance, format limits and evidence.
+
+
+## National Language Support and Unicode (#2998)
+
+`xenora-nls` supplies bounded Unicode normalization, Punycode and domain
+preparation, character classification, comparison and deterministic sort keys,
+regional metadata and decimal/calendar formatting, and session-local time zone
+rules. The typed Win64 import registry exposes these through `normaliz.dll`
+and `kernel32.dll`, including explicit UTF-16 counts, size queries and error
+results. The profile is described in [NLS, Unicode, IDN and time zones](runtime/nls-unicode-idna.md).

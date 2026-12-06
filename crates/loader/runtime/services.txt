@@ -1571,7 +1571,7 @@ service kernel32.dll GetLocaleInfoW(lcid: u32, kind: u32, output: ptr, count: i3
     handler get_locale_info_w
     status partial
     alias api-ms-win-core-localization-l1-2-0.dll
-    fails 0 with ERROR_INVALID_PARAMETER for another locale, an unknown type or the number form, with ERROR_INSUFFICIENT_BUFFER for a small or null output; stops the guest for memory that faults
+    fails 0 for unknown locale or field, invalid flags or output size, or inaccessible guest memory
     ref winnls.h GetLocaleInfoW
     test the_locale_is_en_us_and_answers_its_strings
 
@@ -1579,7 +1579,7 @@ service kernel32.dll GetLocaleInfoA(lcid: u32, kind: u32, output: ptr, count: i3
     handler get_locale_info_a
     status partial
     alias api-ms-win-core-localization-l1-2-0.dll
-    fails 0 with ERROR_INVALID_PARAMETER for another locale, an unknown type or the number form, with ERROR_INSUFFICIENT_BUFFER for a small or null output; stops the guest for memory that faults
+    fails 0 for unknown locale or field, invalid flags or output size, or inaccessible guest memory
     ref winnls.h GetLocaleInfoA
     test the_locale_is_en_us_and_answers_its_strings
 
@@ -1587,14 +1587,16 @@ service kernel32.dll GetLocaleInfoEx(name: ptr, kind: u32, output: ptr, count: i
     handler get_locale_info_ex
     status partial
     alias api-ms-win-core-localization-l1-2-0.dll
-    fails 0 with ERROR_INVALID_PARAMETER for another locale, an unknown type or the number form, with ERROR_INSUFFICIENT_BUFFER for a small or null output; stops the guest for memory that faults
+    alias api-ms-win-core-localization-l1-2-1.dll
+    alias api-ms-win-core-localization-l1-2-2.dll
+    fails 0 for unknown locale or field, invalid flags or output size, or inaccessible guest memory
     ref winnls.h GetLocaleInfoEx
     test the_locale_is_en_us_and_answers_its_strings
+    test runtime_nls_unicode_idna::locale_identity_metadata_number_picture_and_enumeration
 
 
-# The byte-order string comparison, classification and case mapping of the one
-# locale, package 7 third part of #459. crates/loader/src/services/compare.rs
-# documents what is ordinal rather than linguistic, and which flags fail.
+# Legacy byte-order string comparison and Unicode-derived National Language Support.
+# See docs/runtime/nls-unicode-idna.md for the modeled repertoire.
 
 service kernel32.dll lstrlenA(text: ptr) -> i32
     handler lstrlen_a
@@ -1649,7 +1651,7 @@ service kernel32.dll CompareStringA(lcid: u32, flags: u32, left: ptr, left_count
     handler compare_string_a
     status partial
     alias api-ms-win-core-string-l1-1-0.dll
-    fails sets ERROR_INVALID_PARAMETER for another locale or unsupported flags
+    fails 0 for unknown locale, invalid flags or invalid source strings
     ref winnls.h CompareStringA
     test the_string_comparison_services_answer_in_byte_order
 
@@ -1657,7 +1659,7 @@ service kernel32.dll CompareStringW(lcid: u32, flags: u32, left: ptr, left_count
     handler compare_string_w
     status partial
     alias api-ms-win-core-string-l1-1-0.dll
-    fails sets ERROR_INVALID_PARAMETER for another locale or unsupported flags
+    fails 0 for unknown locale, invalid flags or invalid source strings
     ref winnls.h CompareStringW
     test the_string_comparison_services_answer_in_byte_order
 
@@ -1665,15 +1667,16 @@ service kernel32.dll GetStringTypeW(kind: u32, source: ptr, count: i32, output: 
     handler get_string_type_w
     status partial
     alias api-ms-win-core-string-l1-1-0.dll
-    fails sets ERROR_INVALID_PARAMETER for CT_CTYPE2 and CT_CTYPE3
+    fails 0 for an unknown classification kind, invalid UTF-16 or inaccessible output
     ref winnls.h GetStringTypeW
     test the_string_comparison_services_answer_in_byte_order
+    test runtime_nls_unicode_idna::unicode_comparison_classification_and_transformations
 
 service kernel32.dll LCMapStringW(lcid: u32, flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32
     handler lcmap_string_w
     status partial
     alias api-ms-win-core-localization-l1-2-0.dll
-    fails sets ERROR_INVALID_PARAMETER for unsupported flags or another locale, ERROR_INSUFFICIENT_BUFFER for a small output
+    fails 0 for unknown locale or invalid flags, malformed input or insufficient output
     ref winnls.h LCMapStringW
     test the_string_comparison_services_answer_in_byte_order
 
@@ -2824,6 +2827,7 @@ service kernel32.dll GetDateFormatEx(locale: ptr, flags: u32, time: ptr, picture
     test runtime_datetime::weekday_and_month_names_are_computed_from_the_date
     test runtime_datetime::date_flags_calendars_and_capacities_are_refused_explicitly
     test runtime_datetime::null_date_uses_the_injected_guest_clock
+    test runtime_nls_unicode_idna::locale_identity_metadata_number_picture_and_enumeration
 
 service kernel32.dll GetTimeFormatEx(locale: ptr, flags: u32, time: ptr, picture: ptr, buffer: ptr, capacity: u32) -> u32
     handler get_time_format_ex
@@ -3896,17 +3900,19 @@ service msvcp140.dll _Mtx_getconcrtcs(mtx: ptr) -> u64
     test guest_msvc_mutex::mutex_lifetime_layout_and_contention_follow_the_microsoft_contract
 
 
-# Locale and geo probes documented in winnls.h: only the en-US locale and the
-# US region are modeled, as the module documentation bounds the contract.
+# Locale identity and geography probes documented in winnls.h.
 
 service kernel32.dll LocaleNameToLCID(name: ptr, flags: u32) -> u32
     handler locale_name_to_lcid
     status partial
     alias api-ms-win-core-localization-l1-2-0.dll
-    fails returns zero for an unmodeled locale; last error is not set
-    note returns 0x0409 for en-US or a null name, and zero for an unknown or unsupported locale name
+    alias api-ms-win-core-localization-l1-2-1.dll
+    alias api-ms-win-core-localization-l1-2-2.dll
+    fails 0 with ERROR_INVALID_PARAMETER for an unknown locale or ERROR_INVALID_FLAGS for unsupported flags
+    note Maps the bounded locale catalogue and defaults
     ref winnls.h LocaleNameToLCID
     test runtime_probe220445::locale_name_and_geo_answers_are_bounded
+    test runtime_nls_unicode_idna::locale_identity_metadata_number_picture_and_enumeration
 
 service kernel32.dll GetUserDefaultGeoName(buffer: ptr, count: i32) -> i32
     handler get_user_default_geo_name
@@ -5497,12 +5503,13 @@ service kernel32.dll GetSystemTime(out: ptr) -> u64
     test runtime_sysinfo::calendar_time_comes_from_the_injected_clock
 
 service kernel32.dll GetLocalTime(out: ptr) -> u64
-    handler get_system_time
+    handler get_local_time
     status partial
-    fails never of its own: the guest time zone is UTC, so local time equals system time exactly as documented
+    fails invalid time or guest memory fault; uses the session timezone, UTC by default
     alias api-ms-win-core-sysinfo-l1-1-0.dll
     ref sysinfoapi.h GetLocalTime
     test runtime_sysinfo::calendar_time_comes_from_the_injected_clock
+    test runtime_nls_unicode_idna::timezone_structures_and_dst_boundaries
 
 service kernel32.dll GetSystemTimePreciseAsFileTime(out: ptr) -> u64
     handler get_system_time_precise_as_file_time
@@ -6098,8 +6105,7 @@ service msvcp140.dll ?getloc@?$basic_streambuf@DU?$char_traits@D@std@@@std@@QEBA
     fails never of its own: the getloc locale query is the whole documented contract
     ref iostream streambuf
     test msvc_streambuf_lifecycle::narrow_streambuf_lifetime_ranges_streams_and_locale
-# Locale and geo probes documented in winnls.h: only the en-US locale and the
-# US region are modeled, as the module documentation bounds the contract.
+# Locale identity and geography probes documented in winnls.h.
 
 service msvcp140.dll ?_Incref@facet@locale@std@@UEAAXXZ(facet: ptr) -> u64
     handler facet_incref
@@ -6496,8 +6502,7 @@ service kernel32.dll WaitForMultipleObjectsEx(count: u32, address: ptr, all: u32
     test runtime_x15::test_guest_waits_for_multiple_events_through_iat
 
 
-# Locale and geo probes documented in winnls.h: only the en-US locale and the
-# US region are modeled, as the module documentation bounds the contract.
+# Locale identity and geography probes documented in winnls.h.
 
 service kernel32.dll InitializeCriticalSection(section: ptr) -> void
     handler initialize_critical_section
@@ -6564,8 +6569,7 @@ service kernel32.dll SetCriticalSectionSpinCount(section: ptr, spin: u32) -> u32
     test runtime_synch::critical_sections_track_owner_and_recursion_in_the_guest_structure
 
 
-# Locale and geo probes documented in winnls.h: only the en-US locale and the
-# US region are modeled, as the module documentation bounds the contract.
+# Locale identity and geography probes documented in winnls.h.
 
 service kernel32.dll InitializeSRWLock(lock: ptr) -> void
     handler initialize_srw_lock
@@ -6624,8 +6628,7 @@ service kernel32.dll ReleaseSRWLockShared(lock: ptr) -> void
     test runtime_synch::srw_locks_allow_shared_readers_or_one_writer_and_condition_sleeps_time_out
 
 
-# Locale and geo probes documented in winnls.h: only the en-US locale and the
-# US region are modeled, as the module documentation bounds the contract.
+# Locale identity and geography probes documented in winnls.h.
 
 service msvcp140_2.dll __std_smf_hypot3(x: f64, y: f64, z: f64) -> f64
     handler std_smf_hypot3
@@ -6734,8 +6737,7 @@ service kernel32.dll WerRegisterFile(file: ptr, kind: u32, flags: u32) -> i32
     test runtime_errors::the_error_reporting_tail_answers_its_constant_zero
 
 
-# Locale and geo probes documented in winnls.h: only the en-US locale and the
-# US region are modeled, as the module documentation bounds the contract.
+# Locale identity and geography probes documented in winnls.h.
 
 service ucrtbase.dll _spawnve(mode: i32, path: ptr, argv: ptr, envp: ptr) -> ptr
     handler spawnve
@@ -6757,8 +6759,7 @@ service ucrtbase.dll _wspawnve(mode: i32, path: ptr, argv: ptr, envp: ptr) -> pt
     test guest_spawn_environment::compiled_spawn_copies_or_replaces_the_child_environment
 
 
-# Locale and geo probes documented in winnls.h: only the en-US locale and the
-# US region are modeled, as the module documentation bounds the contract.
+# Locale identity and geography probes documented in winnls.h.
 # The probe string and conversion services (`api-ms-win-crt-convert-l1-1-0.dll`
 # and `api-ms-win-crt-string-l1-1-0.dll`): parsing, secure copies and the
 # tokenizing pair, each with its documented errno answer.
@@ -15244,3 +15245,311 @@ service rpcrt4.dll RpcExceptionFilter(code: u32) -> i32
     fails returns the documented fatal or non-fatal disposition
     ref rpcdce.h RpcExceptionFilter
     test runtime_rpcrt4_ndr::context_wire_identity_and_exception_status
+
+
+# Unicode NLS, locale formatting and session timezone services.
+
+service normaliz.dll NormalizeString(form: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32
+    handler normalize_string
+    status partial
+    fails 0 or negative index for invalid UTF-16; negative required size for insufficient space
+    ref winnls.h NormalizeString
+    test runtime_nls_unicode_idna::normalization_and_idna_mirrors
+
+service kernel32.dll NormalizeString(form: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32
+    handler normalize_string
+    status partial
+    alias api-ms-win-core-normalization-l1-1-0.dll
+    fails 0 or negative index for invalid UTF-16; negative required size for insufficient space
+    ref winnls.h NormalizeString
+    test runtime_nls_unicode_idna::normalization_and_idna_mirrors
+    test guest_nls_unicode_idna::original_guest_exercises_nls_on_both_cpu_engines
+
+service normaliz.dll IsNormalizedString(form: u32, source: ptr, count: i32) -> bool32
+    handler is_normalized_string
+    status partial
+    fails 0 for non-normalized input or malformed UTF-16; last error distinguishes the cases
+    ref winnls.h IsNormalizedString
+    test runtime_nls_unicode_idna::normalization_and_idna_mirrors
+
+service kernel32.dll IsNormalizedString(form: u32, source: ptr, count: i32) -> bool32
+    handler is_normalized_string
+    status partial
+    alias api-ms-win-core-normalization-l1-1-0.dll
+    fails 0 for non-normalized input or malformed UTF-16; last error distinguishes the cases
+    ref winnls.h IsNormalizedString
+    test runtime_nls_unicode_idna::normalization_and_idna_mirrors
+    test guest_nls_unicode_idna::original_guest_exercises_nls_on_both_cpu_engines
+
+service normaliz.dll IdnToAscii(flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32
+    handler idn_to_ascii
+    status partial
+    fails 0 with ERROR_INVALID_NAME for an invalid domain or other input or output error
+    ref winnls.h IdnToAscii
+    test runtime_nls_unicode_idna::normalization_and_idna_mirrors
+
+service kernel32.dll IdnToAscii(flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32
+    handler idn_to_ascii
+    status partial
+    alias api-ms-win-core-localization-l1-2-0.dll
+    alias api-ms-win-core-localization-l1-2-1.dll
+    alias api-ms-win-core-localization-l1-2-2.dll
+    fails 0 with ERROR_INVALID_NAME for an invalid domain or other input or output error
+    ref winnls.h IdnToAscii
+    test runtime_nls_unicode_idna::normalization_and_idna_mirrors
+    test guest_nls_unicode_idna::original_guest_exercises_nls_on_both_cpu_engines
+
+service normaliz.dll IdnToUnicode(flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32
+    handler idn_to_unicode
+    status partial
+    fails 0 with ERROR_INVALID_NAME for an invalid domain or other input or output error
+    ref winnls.h IdnToUnicode
+    test runtime_nls_unicode_idna::normalization_and_idna_mirrors
+
+service kernel32.dll IdnToUnicode(flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32
+    handler idn_to_unicode
+    status partial
+    alias api-ms-win-core-localization-l1-2-0.dll
+    alias api-ms-win-core-localization-l1-2-1.dll
+    alias api-ms-win-core-localization-l1-2-2.dll
+    fails 0 with ERROR_INVALID_NAME for an invalid domain or other input or output error
+    ref winnls.h IdnToUnicode
+    test runtime_nls_unicode_idna::normalization_and_idna_mirrors
+    test guest_nls_unicode_idna::original_guest_exercises_nls_on_both_cpu_engines
+
+service normaliz.dll IdnToNameprepUnicode(flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32
+    handler idn_to_nameprep_unicode
+    status partial
+    fails 0 with ERROR_INVALID_NAME for an invalid domain or other input or output error
+    ref winnls.h IdnToNameprepUnicode
+    test runtime_nls_unicode_idna::normalization_and_idna_mirrors
+
+service kernel32.dll IdnToNameprepUnicode(flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32
+    handler idn_to_nameprep_unicode
+    status partial
+    alias api-ms-win-core-normalization-l1-1-0.dll
+    fails 0 with ERROR_INVALID_NAME for an invalid domain or other input or output error
+    ref winnls.h IdnToNameprepUnicode
+    test runtime_nls_unicode_idna::normalization_and_idna_mirrors
+    test guest_nls_unicode_idna::original_guest_exercises_nls_on_both_cpu_engines
+
+service kernel32.dll CompareStringEx(locale: ptr, flags: u32, left: ptr, left_count: i32, right: ptr, right_count: i32, version: ptr, reserved: ptr, sort_handle: u64) -> i32
+    handler compare_string_ex
+    status partial
+    alias api-ms-win-core-string-l1-1-0.dll
+    fails 0 for invalid parameters, flags, source data or insufficient output
+    ref winnls.h CompareStringEx
+    test runtime_nls_unicode_idna::unicode_comparison_classification_and_transformations
+
+service kernel32.dll CompareStringOrdinal(left: ptr, left_count: i32, right: ptr, right_count: i32, ignore_case: u32) -> i32
+    handler compare_string_ordinal
+    status partial
+    alias api-ms-win-core-string-l1-1-0.dll
+    fails 0 for invalid parameters, flags, source data or insufficient output
+    ref winnls.h CompareStringOrdinal
+    test runtime_nls_unicode_idna::unicode_comparison_classification_and_transformations
+
+service kernel32.dll LCMapStringEx(locale: ptr, flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32, version: ptr, reserved: ptr, sort_handle: u64) -> i32
+    handler lcmap_string_ex
+    status partial
+    alias api-ms-win-core-localization-l1-2-0.dll
+    alias api-ms-win-core-localization-l1-2-1.dll
+    alias api-ms-win-core-localization-l1-2-2.dll
+    fails 0 for invalid parameters, flags, source data or insufficient output
+    ref winnls.h LCMapStringEx
+    test runtime_nls_unicode_idna::unicode_comparison_classification_and_transformations
+
+service kernel32.dll FindNLSString(lcid: u32, flags: u32, source: ptr, source_count: i32, value: ptr, value_count: i32, found: ptr) -> i32
+    handler find_nls_string
+    status partial
+    fails -1 for no match or invalid input; last error distinguishes the cases
+    ref winnls.h FindNLSString
+    test runtime_nls_unicode_idna::unicode_comparison_classification_and_transformations
+
+service kernel32.dll FindNLSStringEx(locale: ptr, flags: u32, source: ptr, source_count: i32, value: ptr, value_count: i32, found: ptr, version: ptr, reserved: ptr, sort_handle: u64) -> i32
+    handler find_nls_string_ex
+    status partial
+    alias api-ms-win-core-localization-l1-2-0.dll
+    alias api-ms-win-core-localization-l1-2-1.dll
+    alias api-ms-win-core-localization-l1-2-2.dll
+    fails -1 for no match or invalid input; last error distinguishes the cases
+    ref winnls.h FindNLSStringEx
+    test runtime_nls_unicode_idna::unicode_comparison_classification_and_transformations
+
+service kernel32.dll FoldStringA(flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32
+    handler fold_string_a
+    status partial
+    fails 0 for invalid parameters, flags, source data or insufficient output
+    ref winnls.h FoldStringA
+    test runtime_nls_unicode_idna::unicode_comparison_classification_and_transformations
+
+service kernel32.dll FoldStringW(flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32
+    handler fold_string_w
+    status partial
+    fails 0 for invalid parameters, flags, source data or insufficient output
+    ref winnls.h FoldStringW
+    test runtime_nls_unicode_idna::unicode_comparison_classification_and_transformations
+
+service kernel32.dll LCIDToLocaleName(lcid: u32, output: ptr, count: i32, flags: u32) -> i32
+    handler lcid_to_locale_name
+    status partial
+    alias api-ms-win-core-localization-l1-2-2.dll
+    fails 0 for invalid parameters, flags, source data or insufficient output
+    ref winnls.h LCIDToLocaleName
+    test runtime_nls_unicode_idna::locale_identity_metadata_number_picture_and_enumeration
+
+service kernel32.dll IsValidLocaleName(name: ptr) -> bool32
+    handler is_valid_locale_name
+    status partial
+    alias api-ms-win-core-localization-l1-2-0.dll
+    alias api-ms-win-core-localization-l1-2-1.dll
+    alias api-ms-win-core-localization-l1-2-2.dll
+    fails 0 for an unknown locale name
+    ref winnls.h IsValidLocaleName
+    test runtime_nls_unicode_idna::locale_identity_metadata_number_picture_and_enumeration
+
+service kernel32.dll IsValidLocale(lcid: u32, flags: u32) -> bool32
+    handler is_valid_locale
+    status partial
+    fails 0 for an unknown locale ID or invalid flags
+    ref winnls.h IsValidLocale
+    test runtime_nls_unicode_idna::locale_identity_metadata_number_picture_and_enumeration
+
+service kernel32.dll ResolveLocaleName(name: ptr, output: ptr, count: i32) -> i32
+    handler resolve_locale_name
+    status partial
+    alias api-ms-win-core-localization-l1-2-0.dll
+    alias api-ms-win-core-localization-l1-2-1.dll
+    alias api-ms-win-core-localization-l1-2-2.dll
+    fails 0 for invalid parameters, flags, source data or insufficient output
+    ref winnls.h ResolveLocaleName
+    test runtime_nls_unicode_idna::locale_identity_metadata_number_picture_and_enumeration
+
+callback kernel32.dll EnumSystemLocalesEx(callback: ptr, flags: u32, param: u64, reserved: ptr) -> bool32
+    handler enum_system_locales_ex
+    status partial
+    alias api-ms-win-core-localization-l1-2-1.dll
+    alias api-ms-win-core-localization-l1-2-2.dll
+    fails 0 for invalid parameters, flags, source data or insufficient output
+    ref winnls.h EnumSystemLocalesEx
+    test runtime_nls_unicode_idna::locale_identity_metadata_number_picture_and_enumeration
+
+service kernel32.dll GetNumberFormatEx(locale: ptr, flags: u32, value: ptr, format: ptr, output: ptr, count: i32) -> i32
+    handler get_number_format_ex
+    status partial
+    alias api-ms-win-core-localization-l2-1-0.dll
+    fails 0 for invalid parameters, flags, source data or insufficient output
+    ref winnls.h GetNumberFormatEx
+    test runtime_nls_unicode_idna::locale_identity_metadata_number_picture_and_enumeration
+
+service kernel32.dll GetNumberFormatW(lcid: u32, flags: u32, value: ptr, format: ptr, output: ptr, count: i32) -> i32
+    handler get_number_format_w
+    status partial
+    fails 0 for invalid parameters, flags, source data or insufficient output
+    ref winnls.h GetNumberFormatW
+    test runtime_nls_unicode_idna::locale_identity_metadata_number_picture_and_enumeration
+
+service kernel32.dll GetCurrencyFormatEx(locale: ptr, flags: u32, value: ptr, format: ptr, output: ptr, count: i32) -> i32
+    handler get_currency_format_ex
+    status partial
+    alias api-ms-win-core-localization-l2-1-0.dll
+    fails 0 for invalid parameters, flags, source data or insufficient output
+    ref winnls.h GetCurrencyFormatEx
+    test runtime_nls_unicode_idna::locale_identity_metadata_number_picture_and_enumeration
+
+service kernel32.dll GetCurrencyFormatW(lcid: u32, flags: u32, value: ptr, format: ptr, output: ptr, count: i32) -> i32
+    handler get_currency_format_w
+    status partial
+    fails 0 for invalid parameters, flags, source data or insufficient output
+    ref winnls.h GetCurrencyFormatW
+    test runtime_nls_unicode_idna::locale_identity_metadata_number_picture_and_enumeration
+
+service kernel32.dll GetCalendarInfoEx(locale: ptr, calendar: u32, reserved: ptr, kind: u32, output: ptr, count: i32, value: ptr) -> i32
+    handler get_calendar_info_ex
+    status partial
+    alias api-ms-win-core-localization-l1-2-0.dll
+    alias api-ms-win-core-localization-l1-2-1.dll
+    alias api-ms-win-core-localization-l1-2-2.dll
+    fails 0 for invalid parameters, flags, source data or insufficient output
+    ref winnls.h GetCalendarInfoEx
+    test runtime_nls_unicode_idna::locale_identity_metadata_number_picture_and_enumeration
+
+service kernel32.dll GetTimeZoneInformation(out: ptr) -> u32
+    handler get_time_zone_information
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails TIME_ZONE_ID_INVALID for invalid time or output
+    ref timezoneapi.h GetTimeZoneInformation
+    test runtime_nls_unicode_idna::timezone_structures_and_dst_boundaries
+
+service kernel32.dll GetDynamicTimeZoneInformation(out: ptr) -> u32
+    handler get_dynamic_time_zone_information
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails TIME_ZONE_ID_INVALID for invalid time or output
+    ref timezoneapi.h GetDynamicTimeZoneInformation
+    test runtime_nls_unicode_idna::timezone_structures_and_dst_boundaries
+
+service kernel32.dll SetTimeZoneInformation(input: ptr) -> bool32
+    handler set_time_zone_information
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails 0 for invalid rule or input
+    ref timezoneapi.h SetTimeZoneInformation
+    test runtime_nls_unicode_idna::timezone_structures_and_dst_boundaries
+
+service kernel32.dll SetDynamicTimeZoneInformation(input: ptr) -> bool32
+    handler set_dynamic_time_zone_information
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails 0 for invalid rule or input
+    ref timezoneapi.h SetDynamicTimeZoneInformation
+    test runtime_nls_unicode_idna::timezone_structures_and_dst_boundaries
+
+service kernel32.dll EnumDynamicTimeZoneInformation(index: u32, out: ptr) -> u32
+    handler enum_dynamic_time_zone_information
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails returns ERROR_NO_MORE_ITEMS at end of catalogue or an explicit error code
+    ref timezoneapi.h EnumDynamicTimeZoneInformation
+    test runtime_nls_unicode_idna::timezone_structures_and_dst_boundaries
+
+service kernel32.dll GetTimeZoneInformationForYear(year: u32, zone: ptr, out: ptr) -> bool32
+    handler get_time_zone_information_for_year
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails 0 for an invalid year, rule or output
+    ref timezoneapi.h GetTimeZoneInformationForYear
+    test runtime_nls_unicode_idna::timezone_structures_and_dst_boundaries
+
+service kernel32.dll SystemTimeToTzSpecificLocalTime(zone: ptr, input: ptr, out: ptr) -> bool32
+    handler system_time_to_tz_specific_local_time
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails 0 for invalid time, rule or guest buffer
+    ref timezoneapi.h SystemTimeToTzSpecificLocalTime
+    test runtime_nls_unicode_idna::timezone_structures_and_dst_boundaries
+
+service kernel32.dll SystemTimeToTzSpecificLocalTimeEx(zone: ptr, input: ptr, out: ptr) -> bool32
+    handler system_time_to_tz_specific_local_time_ex
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails 0 for invalid time, rule or guest buffer
+    ref timezoneapi.h SystemTimeToTzSpecificLocalTimeEx
+    test runtime_nls_unicode_idna::timezone_structures_and_dst_boundaries
+
+service kernel32.dll TzSpecificLocalTimeToSystemTime(zone: ptr, input: ptr, out: ptr) -> bool32
+    handler tz_specific_local_time_to_system_time
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails 0 for invalid time, rule or guest buffer
+    ref timezoneapi.h TzSpecificLocalTimeToSystemTime
+    test runtime_nls_unicode_idna::timezone_structures_and_dst_boundaries
+
+service kernel32.dll TzSpecificLocalTimeToSystemTimeEx(zone: ptr, input: ptr, out: ptr) -> bool32
+    handler tz_specific_local_time_to_system_time_ex
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails 0 for invalid time, rule or guest buffer
+    ref timezoneapi.h TzSpecificLocalTimeToSystemTimeEx
+    test runtime_nls_unicode_idna::timezone_structures_and_dst_boundaries

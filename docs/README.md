@@ -106,6 +106,7 @@ retired prototype's fixture and coverage record is in
 - [Deterministic local user profiles](runtime/profiles.md) — Host-only local profile fixtures, session-local IDs, gamertag components, handle lifecycle, persistent guest-profile settings and explicit Xbox Live/network limits.
 - [Read-only package VFS](runtime/package-vfs.md) — Bounded multi-drive host package mounts, case-insensitive Windows-style path resolution, traversal refusal, concurrent read-only handles, an isolated writable user overlay with whiteout deletes, and the opt-in guest package drive `P:`.
 - [Guest CPU research](research/cpu-boundary.md) — Public specifications and unresolved console requirements.
+- [National Language Support, Unicode, IDN and time zones](runtime/nls-unicode-idna.md) — Generated Unicode data, normalization, deterministic collation, regional formatting and session-local time zone rules.
 - [Win64 process environment and native runtime ABI](runtime/peb-ntdll-abi.md) — Guest PEB/TEB records, linked loader lists, normalized process parameters, native queries and loader/string services.
 - [Runtime DLL process shutdown fixture](../fixtures/pe/runtime-process-detach/README.md) — Ordered termination notifications, shared and pinned dependencies, worker initiation and abrupt self-termination.
 - [Integrated PE loader fixture](../fixtures/pe/integrated-loader/README.md) — Original C++ executable and DLLs exercising delay imports, static TLS, worker notifications, resource views, repeated loads and process shutdown on both CPU engines.

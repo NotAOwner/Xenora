@@ -198,6 +198,8 @@ fn weekday_and_month_names_are_computed_from_the_date() {
 #[test]
 fn date_flags_calendars_and_capacities_are_refused_explicitly() {
     let mut guest = Guest::new(IMPORTS, &[]);
+    // The empty locale name now explicitly selects the invariant locale.
+    wide_at(&mut guest, LOCALE, "en-US");
     system_time(&mut guest, [2024, 2, 4, 29, 13, 5, 7, 250]);
 
     // DATE_LONGDATE selects the en-US long date candidate.
@@ -253,8 +255,12 @@ fn date_flags_calendars_and_capacities_are_refused_explicitly() {
     assert_eq!(guest.error(), ERROR_INSUFFICIENT_BUFFER);
     assert_eq!(date(&mut guest, 0, 0, 0, 0), 10);
 
-    // An unsupported locale and an out-of-range date fail explicitly.
+    // French now selects its own date picture. An unknown locale and an
+    // out-of-range date still fail explicitly.
     wide_at(&mut guest, LOCALE, "fr-FR");
+    assert_eq!(date(&mut guest, 0, 0, TEXT, 64), 11);
+    assert_eq!(string_at(&guest, TEXT), "29/02/2024");
+    wide_at(&mut guest, LOCALE, "bad-locale");
     assert_eq!(date(&mut guest, 0, 0, TEXT, 64), 0);
     assert_eq!(guest.error(), ERROR_INVALID_PARAMETER);
     wide_at(&mut guest, LOCALE, "en-US");

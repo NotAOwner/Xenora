@@ -20,6 +20,7 @@ enum {
 };
 static const u16 en_us[] = L"en-US";
 static const u16 fr_fr[] = L"fr-FR";
+static const u16 invalid_locale[] = L"bad-locale";
 
 static int query_wide(int named, u32 type, u16 *out, int length) {
     return named ? GetLocaleInfoEx(en_us, type, out, length)
@@ -64,10 +65,25 @@ void entry(void) {
     char narrow = 'Z';
     u16 wide = 0xb37d;
     CHECK(GetLocaleInfoA(FR_FR, ISO_LANGUAGE, &narrow, 1) == 0);
-    CHECK(GetLastError() == INVALID_PARAMETER && narrow == 'Z');
+    CHECK(GetLastError() == INSUFFICIENT_BUFFER && narrow == 'Z');
     CHECK(GetLocaleInfoW(FR_FR, ISO_COUNTRY, &wide, 1) == 0);
-    CHECK(GetLastError() == INVALID_PARAMETER && wide == 0xb37d);
+    CHECK(GetLastError() == INSUFFICIENT_BUFFER && wide == 0xb37d);
     CHECK(GetLocaleInfoEx(fr_fr, ISO_LANGUAGE3, &wide, 1) == 0);
+    CHECK(GetLastError() == INSUFFICIENT_BUFFER && wide == 0xb37d);
+    // French is supported now; preserve genuine unknown locale failures.
+    CHECK(GetLocaleInfoA(0xffff, ISO_LANGUAGE, &narrow, 1) == 0);
+    CHECK(GetLastError() == INVALID_PARAMETER && narrow == 'Z');
+    CHECK(GetLocaleInfoW(0xffff, ISO_COUNTRY, &wide, 1) == 0);
     CHECK(GetLastError() == INVALID_PARAMETER && wide == 0xb37d);
+    CHECK(GetLocaleInfoEx(invalid_locale, ISO_LANGUAGE3, &wide, 1) == 0);
+    CHECK(GetLastError() == INVALID_PARAMETER && wide == 0xb37d);
+    char fr[3];
+    u16 country[3], language3[4];
+    CHECK(GetLocaleInfoA(FR_FR, ISO_LANGUAGE, fr, 3) == 3);
+    CHECK(fr[0] == 'f' && fr[1] == 'r' && fr[2] == 0);
+    CHECK(GetLocaleInfoW(FR_FR, ISO_COUNTRY, country, 3) == 3);
+    CHECK(country[0] == 'F' && country[1] == 'R' && country[2] == 0);
+    CHECK(GetLocaleInfoEx(fr_fr, ISO_LANGUAGE3, language3, 4) == 4);
+    CHECK(language3[0] == 'f' && language3[1] == 'r' && language3[2] == 'a' && language3[3] == 0);
     ExitProcess(0);
 }

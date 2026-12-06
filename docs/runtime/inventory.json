@@ -3234,6 +3234,16 @@
       "api_set": true,
       "canonical_kind": "name",
       "canonical_library": "kernel32.dll",
+      "canonical_symbol": "FindNLSStringEx",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "FindNLSStringEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
       "canonical_symbol": "FormatMessageA",
       "kind": "name",
       "library": "api-ms-win-core-localization-l1-2-0.dll",
@@ -3269,6 +3279,16 @@
       "library": "api-ms-win-core-localization-l1-2-0.dll",
       "status": "partial",
       "symbol": "GetCPInfo"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "GetCalendarInfoEx",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "GetCalendarInfoEx"
     },
     {
       "api_set": true,
@@ -3354,11 +3374,51 @@
       "api_set": true,
       "canonical_kind": "name",
       "canonical_library": "kernel32.dll",
+      "canonical_symbol": "IdnToAscii",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "IdnToAscii"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "IdnToUnicode",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "IdnToUnicode"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
       "canonical_symbol": "IsValidCodePage",
       "kind": "name",
       "library": "api-ms-win-core-localization-l1-2-0.dll",
       "status": "partial",
       "symbol": "IsValidCodePage"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "IsValidLocaleName",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "IsValidLocaleName"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "LCMapStringEx",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "LCMapStringEx"
     },
     {
       "api_set": true,
@@ -3384,11 +3444,251 @@
       "api_set": true,
       "canonical_kind": "name",
       "canonical_library": "kernel32.dll",
+      "canonical_symbol": "ResolveLocaleName",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-0.dll",
+      "status": "partial",
+      "symbol": "ResolveLocaleName"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "EnumSystemLocalesEx",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-1.dll",
+      "status": "partial",
+      "symbol": "EnumSystemLocalesEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "FindNLSStringEx",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-1.dll",
+      "status": "partial",
+      "symbol": "FindNLSStringEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "GetCalendarInfoEx",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-1.dll",
+      "status": "partial",
+      "symbol": "GetCalendarInfoEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "GetLocaleInfoEx",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-1.dll",
+      "status": "partial",
+      "symbol": "GetLocaleInfoEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "IdnToAscii",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-1.dll",
+      "status": "partial",
+      "symbol": "IdnToAscii"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "IdnToUnicode",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-1.dll",
+      "status": "partial",
+      "symbol": "IdnToUnicode"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "IsValidLocaleName",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-1.dll",
+      "status": "partial",
+      "symbol": "IsValidLocaleName"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "LCMapStringEx",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-1.dll",
+      "status": "partial",
+      "symbol": "LCMapStringEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "LocaleNameToLCID",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-1.dll",
+      "status": "partial",
+      "symbol": "LocaleNameToLCID"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "ResolveLocaleName",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-1.dll",
+      "status": "partial",
+      "symbol": "ResolveLocaleName"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "EnumSystemLocalesEx",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-2.dll",
+      "status": "partial",
+      "symbol": "EnumSystemLocalesEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "FindNLSStringEx",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-2.dll",
+      "status": "partial",
+      "symbol": "FindNLSStringEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "GetCalendarInfoEx",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-2.dll",
+      "status": "partial",
+      "symbol": "GetCalendarInfoEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "GetLocaleInfoEx",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-2.dll",
+      "status": "partial",
+      "symbol": "GetLocaleInfoEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "IdnToAscii",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-2.dll",
+      "status": "partial",
+      "symbol": "IdnToAscii"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "IdnToUnicode",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-2.dll",
+      "status": "partial",
+      "symbol": "IdnToUnicode"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "IsValidLocaleName",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-2.dll",
+      "status": "partial",
+      "symbol": "IsValidLocaleName"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "LCIDToLocaleName",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-2.dll",
+      "status": "partial",
+      "symbol": "LCIDToLocaleName"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "LCMapStringEx",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-2.dll",
+      "status": "partial",
+      "symbol": "LCMapStringEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "LocaleNameToLCID",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-2.dll",
+      "status": "partial",
+      "symbol": "LocaleNameToLCID"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "ResolveLocaleName",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l1-2-2.dll",
+      "status": "partial",
+      "symbol": "ResolveLocaleName"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
       "canonical_symbol": "GetUserDefaultGeoName",
       "kind": "name",
       "library": "api-ms-win-core-localization-l1-2-3.dll",
       "status": "partial",
       "symbol": "GetUserDefaultGeoName"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "GetCurrencyFormatEx",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l2-1-0.dll",
+      "status": "partial",
+      "symbol": "GetCurrencyFormatEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "GetNumberFormatEx",
+      "kind": "name",
+      "library": "api-ms-win-core-localization-l2-1-0.dll",
+      "status": "partial",
+      "symbol": "GetNumberFormatEx"
     },
     {
       "api_set": true,
@@ -3599,6 +3899,36 @@
       "library": "api-ms-win-core-namedpipe-l1-1-0.dll",
       "status": "partial",
       "symbol": "WaitNamedPipeW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "IdnToNameprepUnicode",
+      "kind": "name",
+      "library": "api-ms-win-core-normalization-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "IdnToNameprepUnicode"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "IsNormalizedString",
+      "kind": "name",
+      "library": "api-ms-win-core-normalization-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "IsNormalizedString"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "NormalizeString",
+      "kind": "name",
+      "library": "api-ms-win-core-normalization-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "NormalizeString"
     },
     {
       "api_set": true,
@@ -5984,6 +6314,26 @@
       "api_set": true,
       "canonical_kind": "name",
       "canonical_library": "kernel32.dll",
+      "canonical_symbol": "CompareStringEx",
+      "kind": "name",
+      "library": "api-ms-win-core-string-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "CompareStringEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "CompareStringOrdinal",
+      "kind": "name",
+      "library": "api-ms-win-core-string-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "CompareStringOrdinal"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
       "canonical_symbol": "CompareStringW",
       "kind": "name",
       "library": "api-ms-win-core-string-l1-1-0.dll",
@@ -7514,6 +7864,16 @@
       "api_set": true,
       "canonical_kind": "name",
       "canonical_library": "kernel32.dll",
+      "canonical_symbol": "EnumDynamicTimeZoneInformation",
+      "kind": "name",
+      "library": "api-ms-win-core-timezone-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "EnumDynamicTimeZoneInformation"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
       "canonical_symbol": "FileTimeToSystemTime",
       "kind": "name",
       "library": "api-ms-win-core-timezone-l1-1-0.dll",
@@ -7524,11 +7884,101 @@
       "api_set": true,
       "canonical_kind": "name",
       "canonical_library": "kernel32.dll",
+      "canonical_symbol": "GetDynamicTimeZoneInformation",
+      "kind": "name",
+      "library": "api-ms-win-core-timezone-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetDynamicTimeZoneInformation"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "GetTimeZoneInformation",
+      "kind": "name",
+      "library": "api-ms-win-core-timezone-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetTimeZoneInformation"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "GetTimeZoneInformationForYear",
+      "kind": "name",
+      "library": "api-ms-win-core-timezone-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetTimeZoneInformationForYear"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "SetDynamicTimeZoneInformation",
+      "kind": "name",
+      "library": "api-ms-win-core-timezone-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "SetDynamicTimeZoneInformation"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "SetTimeZoneInformation",
+      "kind": "name",
+      "library": "api-ms-win-core-timezone-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "SetTimeZoneInformation"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
       "canonical_symbol": "SystemTimeToFileTime",
       "kind": "name",
       "library": "api-ms-win-core-timezone-l1-1-0.dll",
       "status": "partial",
       "symbol": "SystemTimeToFileTime"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "SystemTimeToTzSpecificLocalTime",
+      "kind": "name",
+      "library": "api-ms-win-core-timezone-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "SystemTimeToTzSpecificLocalTime"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "SystemTimeToTzSpecificLocalTimeEx",
+      "kind": "name",
+      "library": "api-ms-win-core-timezone-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "SystemTimeToTzSpecificLocalTimeEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "TzSpecificLocalTimeToSystemTime",
+      "kind": "name",
+      "library": "api-ms-win-core-timezone-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "TzSpecificLocalTimeToSystemTime"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "TzSpecificLocalTimeToSystemTimeEx",
+      "kind": "name",
+      "library": "api-ms-win-core-timezone-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "TzSpecificLocalTimeToSystemTimeEx"
     },
     {
       "api_set": true,
@@ -20021,6 +20471,26 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "CompareStringEx"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CompareStringOrdinal"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "CompareStringW"
     },
     {
@@ -20628,6 +21098,26 @@
       "family": "windows-system",
       "kind": "name",
       "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "EnumDynamicTimeZoneInformation"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "EnumSystemLocalesEx"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
@@ -20791,6 +21281,26 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "FindNLSString"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "FindNLSStringEx"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "FindNextFileA"
     },
     {
@@ -20911,6 +21421,26 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "FoldStringA"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "FoldStringW"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "FormatMessageA"
     },
     {
@@ -21002,6 +21532,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "GetCPInfo"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "GetCalendarInfoEx"
     },
     {
       "data_import": false,
@@ -21122,6 +21662,26 @@
       "status": "implemented",
       "status_explicit": true,
       "symbol": "GetConsoleWindow"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "GetCurrencyFormatEx"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "GetCurrencyFormatW"
     },
     {
       "data_import": false,
@@ -21272,6 +21832,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "GetDriveTypeW"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "GetDynamicTimeZoneInformation"
     },
     {
       "data_import": false,
@@ -21611,6 +22181,26 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "GetNumberFormatEx"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "GetNumberFormatW"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "GetNumberOfConsoleInputEvents"
     },
     {
@@ -21882,6 +22472,26 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "GetTimeFormatEx"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "GetTimeZoneInformation"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "GetTimeZoneInformationForYear"
     },
     {
       "data_import": false,
@@ -22181,6 +22791,36 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "IdnToAscii"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "IdnToNameprepUnicode"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "IdnToUnicode"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "InitOnceBeginInitialize"
     },
     {
@@ -22331,6 +22971,16 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "IsNormalizedString"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "IsProcessInJob"
     },
     {
@@ -22372,6 +23022,26 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "IsValidCodePage"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "IsValidLocale"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "IsValidLocaleName"
     },
     {
       "data_import": false,
@@ -22652,6 +23322,26 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "K32QueryWorkingSetEx"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "LCIDToLocaleName"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "LCMapStringEx"
     },
     {
       "data_import": false,
@@ -22952,6 +23642,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "MultiByteToWideChar"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "NormalizeString"
     },
     {
       "data_import": false,
@@ -23598,6 +24298,16 @@
       "family": "windows-system",
       "kind": "name",
       "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ResolveLocaleName"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
@@ -23792,6 +24502,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "SetCurrentDirectoryW"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "SetDynamicTimeZoneInformation"
     },
     {
       "data_import": false,
@@ -24101,6 +24821,16 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "SetTimeZoneInformation"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "SetUnhandledExceptionFilter"
     },
     {
@@ -24202,6 +24932,26 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "SystemTimeToFileTime"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "SystemTimeToTzSpecificLocalTime"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "SystemTimeToTzSpecificLocalTimeEx"
     },
     {
       "data_import": false,
@@ -24352,6 +25102,26 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "TrySubmitThreadpoolCallback"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "TzSpecificLocalTimeToSystemTime"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "TzSpecificLocalTimeToSystemTimeEx"
     },
     {
       "data_import": false,
@@ -29722,6 +30492,56 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "NCryptVerifySignature"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "normaliz.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "IdnToAscii"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "normaliz.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "IdnToNameprepUnicode"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "normaliz.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "IdnToUnicode"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "normaliz.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "IsNormalizedString"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "normaliz.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "NormalizeString"
     },
     {
       "data_import": false,
@@ -66095,21 +66915,21 @@
     }
   ],
   "summary": {
-    "aliases": 1507,
-    "api_set_aliases": 1214,
-    "canonical_services": 5083,
+    "aliases": 1552,
+    "api_set_aliases": 1259,
+    "canonical_services": 5120,
     "data_import_services": 24,
     "duplicate_registrations": 0,
     "implemented": 546,
     "implicit_status_services": 19,
-    "libraries": 109,
+    "libraries": 110,
     "manual_services": 3238,
     "ordinal_aliases": 36,
-    "partial": 4455,
+    "partial": 4492,
     "structural_consistency_findings": 6,
     "stub": 82,
-    "typed_registry_entries": 1845,
-    "typed_services": 1845,
+    "typed_registry_entries": 1882,
+    "typed_services": 1882,
     "wanted_imports": null,
     "wanted_missing": null
   },

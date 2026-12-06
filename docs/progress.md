@@ -15,6 +15,7 @@ reproducible tests, not by estimated game compatibility percentages.
 <!-- status:features:start -->
 | Feature | Target | Implementation | Correctness | Hardware | Evidence | Limits |
 | --- | --- | --- | --- | --- | --- | --- |
+| guest-nls-unicode-idna | ARM64 macOS, original synthetic PE32+ x86-64 guest | implemented | local-unicode-oracle-and-guest-witness-passed | not-applicable | A | UCD 15.0.0 derived from Python 3.12. Synthetic locale, sort and classification policy, conservative IDNA contextual rules and a separate Unicode 3.2 Nameprep path, ANSI process codepage policy and seasonal named time zones from 1999 through 2035. Gregorian calendars only. Original local CPU oracle and guest evidence, no Windows binary comparison, Xbox or game execution. Independent maintainer acceptance pending. |
 | native-compute | arm64 macOS | implemented | initial-native-suite-passed | verified on Apple M5 | A | Trusted MSL with bounded word buffers and an original native offscreen rendering test on Apple M5. |
 | synthetic-gfx1030 | gfx1030 Wave32 | three-fixture-demo-implemented | three-way-output-passed | verified on Apple M5 | A, B | Synthetic memory contract, statically resolved forward control flow, exact positive normal FP32 only. |
 | guest-compute-dispatch | gfx1030 Wave32, ARM64 macOS, synthetic PE32+ x86-64 guest | implemented | synthetic-guest-parity-passed | verified on Apple M1 Max | A | 32–256 threads in multiples of 32, 256 groups, 65,536 threads per dispatch, 256 KiB per buffer and one uniform CBV-driven countdown. Synthetic integer subset. Tested on one Apple M1 Max with Metal validation, maintainer acceptance pending. Game execution unsupported. Xbox ABI and other GPUs unverified. |
@@ -61,6 +62,17 @@ reproducible tests, not by estimated game compatibility percentages.
 | guest-psapi-toolhelp32 | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-registry-and-dual-engine-witness-passed | not-applicable | A | One guest process plus synthetic children, x64 structures only, 1024 captured threads, 256 modules and 256 heaps, a 4096-page working-set walk, and empty device-driver and page-file lists. Memory counters are derived from GuestMemory rather than host resident memory, page faults are zero, and the synthetic device paths and page size are Xenora policy. All evidence is local synthetic guest execution on Apple Silicon at scheduler quanta 1 and 64 and on the x86-64 interpreter; no Windows or Xbox comparison, commercial-title compatibility or game execution is claimed, and independent maintainer acceptance is pending. |
 | guest-rpcrt4-ndr | arm64 macOS, original PE32+ x86-64 guest | partial | local-dbt-and-interpreter-witness-passed | not-applicable | A | Only process-local ncalrpc invocation and bounded memory serialization. NDR64 is little-endian. Cross-parameter full-pointer aliases, cyclic native traversal, arbitrary recursive metadata, ambiguous repeated pointer layouts, expression padding/address arithmetic, unadmitted MIDL procedure forms and context rundown remain outside the profile. The DCE ES NDR64 procedure envelope is a Xenora extension. No remote transport, SSPI authentication, ORPC/DCOM, Windows runtime, Xbox hardware or game execution evidence. Independent runtime and maintainer acceptance pending. |
 <!-- status:features:end -->
+
+## Guest Unicode and National Language Support
+
+The dependency-free NLS crate supports Unicode normalization, bounded IDN
+preparation, deterministic comparison and sort keys, 27 locale profiles,
+Gregorian date and decimal formatting, and seven session time zones.
+The exhaustive Python scalar oracle and local PE witness exercised the model
+on the interpreter and ARM64 dynamic binary translator. The regional data,
+collation and character types are synthetic, and complete Windows IDNA or NLS
+binary equivalence remains unverified. See the [runtime profile](runtime/nls-unicode-idna.md)
+and `CLAIM-GUEST-NLS-UNICODE-IDNA` for the evidence boundaries.
 
 ## Public DXIL Shader Model 6 profile
 
