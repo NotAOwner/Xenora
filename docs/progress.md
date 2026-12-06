@@ -30,7 +30,8 @@ reproducible tests, not by estimated game compatibility percentages.
 | guest-cpp-path | arm64 macOS | implemented | guest-cpp-program-passed | not-applicable | A | The hosted program uses the Itanium C++ ABI guard services for thread-safe function-local statics. That program itself is built with -fno-exceptions and -fno-rtti; Microsoft FH4 exception witnesses are covered separately and remain bounded. One worker thread, one guest at a time under the deterministic cooperative scheduler, and a bounded command-line and file environment. |
 | guest-exception-memory | arm64 macOS | implemented | guest-veh-pageguard-passed | not-applicable | A | Synthetic bounded vectored-handler chains and guard pages on one local host. No debugger, Windows Error Reporting, Windows comparison, Xbox execution or commercial-title compatibility; PAGE_EXECUTE_WRITECOPY remains unsupported. Independent acceptance remains pending. |
 | guest-dbghelp | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | Current synthetic process and calling thread only; export tables, no PDB/DWARF or external symbol sources; flat AMD64 stack addresses, no custom unwind callbacks; up to 256 KiB captured stack and 1 MiB dump, only a writable synthetic C: file handle. Windows/Xbox comparison and commercial game execution unsupported; independent maintainer acceptance pending. |
-| guest-audio-path | arm64 macOS | implemented | native-guest-audio-suite-passed | verified on Apple M1 Max | A | Bounded Windows audio interfaces and codecs. Voice and send filters, a built-in volume meter and reverb, and WASAPI event-driven buffering, stream clock, render loopback and synthetic capture are covered by local CPU tests only, outside the native claims of this row, and were not compared with Windows or Xbox audio. No XAPOs implemented by a guest, host microphone capture, exclusive mode, XMA decoding, physical waveform measurement or Xbox execution. Independent acceptance remains pending. |
+| guest-audio-path | arm64 macOS | implemented | native-guest-audio-suite-passed | verified on Apple M1 Max | A | Bounded Windows audio interfaces and codecs. Voice and send filters, a built-in volume meter and reverb, and WASAPI event-driven buffering, stream clock, render loopback and synthetic capture are covered by local CPU tests only, outside the native claims of this row, and were not compared with Windows or Xbox audio. No XAPOs implemented by a guest, host microphone capture, exclusive mode, XMA1 decoding, physical waveform measurement or Xbox execution. XMA2 headless evidence is recorded separately. Independent acceptance remains pending. |
+| guest-xma2-audio | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-codec-oracle-and-dual-engine-witness-passed | not-applicable | A | Packet-aligned logical extents are limited to 64 MiB and 64 queued physical fragments, with grouped fragment callbacks, bounded decoder seeks and canonical mono/stereo/quad/5.1 source layouts. Unknown transform flags and nonzero codec trim in source voices are refused. Generic WMA Pro frame decoding requires container configuration. Synthetic public-format evidence only; no Windows/Xbox comparison, native device measurement or commercial game compatibility. Independent maintainer acceptance remains pending. |
 | guest-winhttp-async | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | Original witness uses cleartext loopback peers. Transfers run on the calling guest thread without worker threads, so a call returns after its I/O and a transfer in progress cannot be cancelled. No progress notifications, proxy, Windows or Xbox comparison or commercial game execution; independent maintainer acceptance pending. |
 | guest-winhttp-tls-winsock | arm64 macOS, original PE32+ x86-64 guest | partial | local-dbt-and-interpreter-witness-passed | not-applicable | A | Synthetic localhost WinHTTP peers and process-local Winsock sockets. No certificate-ignore flags, online revocation, external routes, general network-provider behavior, or independent TLS interoperability. Async WinHTTP transfers run on the calling guest thread. Windows and Xbox comparison, game execution and independent maintainer acceptance remain pending. |
 | host-streaming | arm64 macOS | implemented | native-gpu-batch-suite-passed | verified on Apple M1 Max | A | Host middleware. The separate guest-dstorage-com row covers the memory-destination COM adapter; this row does not claim an authentic Xbox ABI, GPU-private or texture destination, LZ4-frame/GDeflate GPU decoding, recall of dispatched GPU work or commercial-title evidence. Independent acceptance remains pending. |
@@ -57,6 +58,7 @@ reproducible tests, not by estimated game compatibility percentages.
 | guest-hid-setupapi-dinput8 | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-hid-oracle-and-dual-engine-witness-passed | not-applicable | A | Synthetic GameInput snapshots, boot keyboard runtime profile and standalone NKRO descriptor, bounded HID and DirectInput contracts, process-owned handles and immediate overlapped completion, service-driven force feedback on mirrored vibration-capable slots. No physical device discovery or Windows comparison, Xbox hardware or game execution. Independent runtime and maintainer acceptance pending. |
 | guest-propsys-property-store | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-registry-and-witness-passed | not-applicable | A | 4096 properties and 16 MiB of payload per store; VT_ARRAY, VT_BYREF, interface-valued types, VT_VARIANT vectors, VT_BLOB to IStream, empty-vector conversion to SAFEARRAY, non-default PropVariantChangeType flags, GUID and blob comparison, locale collation, PSGetNameFromPropertyKey, the property schema and PSCreatePropertyStoreFromPropertySetStorage stop the guest or are absent. The serialized buffer layout, DISP_E_* codes for refused conversions, rounding and text forms are Xenora policy without a Windows oracle. All evidence is local synthetic guest execution; independent acceptance is pending. |
 | guest-psapi-toolhelp32 | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-registry-and-dual-engine-witness-passed | not-applicable | A | One guest process plus synthetic children, x64 structures only, 1024 captured threads, 256 modules and 256 heaps, a 4096-page working-set walk, and empty device-driver and page-file lists. Memory counters are derived from GuestMemory rather than host resident memory, page faults are zero, and the synthetic device paths and page size are Xenora policy. All evidence is local synthetic guest execution on Apple Silicon at scheduler quanta 1 and 64 and on the x86-64 interpreter; no Windows or Xbox comparison, commercial-title compatibility or game execution is claimed, and independent maintainer acceptance is pending. |
+| guest-rpcrt4-ndr | arm64 macOS, original PE32+ x86-64 guest | partial | local-dbt-and-interpreter-witness-passed | not-applicable | A | Only process-local ncalrpc invocation and bounded memory serialization. NDR64 is little-endian. Cross-parameter full-pointer aliases, cyclic native traversal, arbitrary recursive metadata, ambiguous repeated pointer layouts, expression padding/address arithmetic, unadmitted MIDL procedure forms and context rundown remain outside the profile. The DCE ES NDR64 procedure envelope is a Xenora extension. No remote transport, SSPI authentication, ORPC/DCOM, Windows runtime, Xbox hardware or game execution evidence. Independent runtime and maintainer acceptance pending. |
 <!-- status:features:end -->
 
 ## Public DXIL Shader Model 6 profile
@@ -438,6 +440,19 @@ interpreter and under the ARM64 translator with a deterministic clock. Nothing
 was run on a native audio device for these features or compared with Windows or
 Xbox, and independent acceptance is pending (#2899).
 
+## Guest XMA2 compressed audio
+
+The [XMA2 source voice and WMA Pro frame decoder](runtime/xaudio2.md#xma2-source-format-and-packet-decoding)
+implement bounded packet traversal, spectral reconstruction, variable-length
+inverse transforms and multi-stream audio on Apple Silicon. The independent
+Python analytical PCM vectors exercise mono, stereo and 5.1 plus generic WMA
+Pro channel rotation. The original scheduled PE32+ witness checks stereo loops,
+fragmented 5.1 packet ownership, callback order and malformed-input errors on
+the interpreter and ARM64 dynamic binary translator at quanta 1 and 64
+(class A, `CLAIM-GUEST-XAUDIO2-XMA2-M2`). Evidence is synthetic and headless;
+Windows/Xbox output, hardware XMA decoding and commercial game execution
+remain unverified. Independent maintainer acceptance is pending (#2994).
+
 ## Guest DbgHelp diagnostics
 
 The bounded `dbghelp.dll` registry subset now supports current-process symbol
@@ -617,3 +632,15 @@ the x86-64 interpreter. See the [documented choices](interfaces.md#shell-path-se
 no Windows or Xbox comparison, host directory access, real package mount,
 `PathIsDirectoryEmpty` or commercial-title compatibility is claimed, and
 independent acceptance remains pending.
+
+## Guest DCE/RPC and NDR serialization
+
+The process-local RPC runtime and original NDR20/NDR64 codecs expose
+bounded UUID and binding services, type and local DCE ES procedure
+serialization, and guest invocation.
+The [guest RPC contract](runtime/rpcrt4-ndr.md) records the admitted profile,
+remaining format research and local evidence. The native Rust/oracle tests,
+registry tests and original PE32+ witness passed on Apple Silicon, with the
+guest exercised on both engines at scheduler quanta 1 and 64. Windows
+procedure encoding equivalence and independent runtime acceptance remain
+unverified.

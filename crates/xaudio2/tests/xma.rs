@@ -7,7 +7,7 @@
 //! encoder alone cannot make the tests pass.
 
 use xenora_xaudio2::xma::{
-    XMA_PACKET_BYTES, XMA_PACKET_PAYLOAD_BITS, Xma2Data, XmaError, XmaPacketHeader,
+    XMA_PACKET_BYTES, XMA_PACKET_PAYLOAD_BITS, Xma2Data, XmaError, XmaPacketHeader, XmaPacketReader,
 };
 
 /// Most-significant-bit-first bit writer used by the synthetic test encoder.
@@ -443,4 +443,82 @@ fn reserved_header_bits_are_rejected_in_extent() {
         Xma2Data::parse(&data, 1),
         Err(XmaError::InvalidPacket(_))
     ));
+}
+
+#[test]
+fn packet_local_padding_does_not_terminate_stream() {
+    // The first packet has only 12 unused zero bits; the second begins a
+    // new independent frame. No prefix may borrow bits from the second
+    // packet when the first packet's declared frame starts are exhausted.
+    let first = build_stream_bits(&[XMA_PACKET_PAYLOAD_BITS - 12], false);
+    let second = build_stream_bits(&[90, 101], true);
+    let mut data = vec![0; 2 * XMA_PACKET_BYTES];
+    emit_packet(&mut data, 0, &first, 0, 0);
+    emit_packet(&mut data, 1, &second, 0, 0);
+    let parsed = Xma2Data::parse(&data, 1).unwrap();
+    let frames = &parsed.streams()[0].frames;
+    assert_eq!(
+        frames
+            .iter()
+            .map(|f| usize::from(f.bit_len))
+            .collect::<Vec<_>>(),
+        [XMA_PACKET_PAYLOAD_BITS - 12, 90, 101]
+    );
+
+    let mut reader = XmaPacketReader::new(data.len(), 1).unwrap();
+    let mut reads = 0;
+    let mut read = |offset: usize, output: &mut [u8]| {
+        reads += 1;
+        output.copy_from_slice(&data[offset..offset + XMA_PACKET_BYTES]);
+        Ok(())
+    };
+    for frame in frames {
+        assert_eq!(
+            reader.next_frame(0, &mut read).unwrap().as_ref(),
+            Some(frame)
+        );
+    }
+    assert_eq!(reader.next_frame(0, &mut read).unwrap(), None);
+    assert_eq!(reads, 2);
+}
+
+#[test]
+fn length_prefix_can_span_two_packets_when_header_declares_a_start() {
+    // Six prefix bits remain in the first packet, with the remaining nine
+    // bits and frame body in the next packet.
+    let lens = [XMA_PACKET_PAYLOAD_BITS - 6, 80];
+    let data = encode_single_stream(&lens);
+    let parsed = Xma2Data::parse(&data, 1).unwrap();
+    for (index, frame) in parsed.streams()[0].frames.iter().enumerate() {
+        let source = build_stream_bits(&lens, true);
+        assert_eq!(usize::from(frame.bit_len), lens[index]);
+        for bit in 0..lens[index] {
+            let position = source.frame_starts[index] + bit;
+            assert_eq!(
+                (frame.bytes[bit / 8] >> (7 - bit % 8)) & 1,
+                (source.writer.bytes[position / 8] >> (7 - position % 8)) & 1
+            );
+        }
+    }
+}
+
+#[test]
+fn independent_packet_reader_clones_preserve_position() {
+    let data = encode_single_stream(&[100, 20_000, 70]);
+    let mut reader = XmaPacketReader::new(data.len(), 1).unwrap();
+    let read = |offset: usize, output: &mut [u8]| {
+        output.copy_from_slice(&data[offset..offset + XMA_PACKET_BYTES]);
+        Ok(())
+    };
+    assert_eq!(reader.next_frame(0, read).unwrap().unwrap().bit_len, 100);
+    let mut checkpoint = reader.clone();
+    assert_eq!(
+        reader.next_frame(0, read).unwrap(),
+        checkpoint.next_frame(0, read).unwrap()
+    );
+    assert_eq!(
+        reader.next_frame(0, read).unwrap(),
+        checkpoint.next_frame(0, read).unwrap()
+    );
+    assert_eq!(reader.next_frame(0, read).unwrap(), None);
 }

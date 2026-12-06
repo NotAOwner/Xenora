@@ -36,6 +36,7 @@ pub mod runtime;
 pub mod voice;
 pub mod x3daudio;
 pub mod xma;
+pub mod xma_decoder;
 
 pub use buffer::{BufferDesc, Event, VoiceState};
 pub use effects::{
@@ -44,7 +45,7 @@ pub use effects::{
 };
 pub use engine::EngineId;
 pub use filter::{FilterParameters, FilterType};
-pub use format::{SampleFormat, WaveFormat};
+pub use format::{SampleFormat, WaveFormat, Xma2Format};
 pub use hresult::Error;
 pub use routing::SendDescriptor;
 pub use runtime::{Diagnostics, Runtime};

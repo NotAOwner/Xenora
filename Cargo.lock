@@ -694,6 +694,7 @@ dependencies = [
  "xenora-profile",
  "xenora-ref",
  "xenora-render2d",
+ "xenora-rpc",
  "xenora-save",
  "xenora-shader",
  "xenora-streaming",
@@ -755,6 +756,10 @@ dependencies = [
 
 [[package]]
 name = "xenora-render2d"
+version = "0.1.0"
+
+[[package]]
+name = "xenora-rpc"
 version = "0.1.0"
 
 [[package]]

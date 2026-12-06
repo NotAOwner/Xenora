@@ -2640,11 +2640,13 @@ See [Guest WinRT system classes](runtime/winrt-system.md).
 ### Services that call guest code
 
 A service registered as a callback task can call guest functions before it
-returns. The dispatcher reserves 72 bytes of guest stack below the caller's
-return address. That space holds the callback's return address, its 32-byte
-home area and 16 bytes of scratch owned by the service, and it keeps RSP at 8
-modulo 16 on entry, as after a CALL. Each callback receives up to four
-integer register arguments and must preserve the Win64 nonvolatile
+returns. The dispatcher reserves a base 72 bytes of guest stack below the
+caller's return address. That space holds the callback's return address,
+its 32-byte home area and 16 bytes of service scratch. Tasks can request
+up to 32 additional integer argument slots, with the service scratch address
+preserved. Alignment remains RSP at 8 modulo 16 on entry, as after a CALL.
+The callback receives the four Win64 integer register arguments followed
+by any declared stack arguments. It must preserve the Win64 nonvolatile
 registers, or the guest stops with `ServiceAbiViolation`. The callback's RAX
 is passed to the task, which either calls guest code again or returns a value
 to the original caller with its RSP restored. Up to 32 callback frames may be
@@ -2772,7 +2774,12 @@ it from. None of this has been compared with Windows.
 `xaudio2_9.dll` exposes bounded XAudio2 engine and voice objects, deferred
 operation sets, source/submix routing, validated linear PCM, Microsoft
 RIFF ADPCM and IMA-ADPCM (`0x0011`, mono and stereo block decoding with
-strict validation and bounded corruption behaviour). Voices and sends have
+strict validation and bounded corruption behaviour). XMA2 (`0x0166`)
+source voices accept a bounded mono, stereo, quad and 5.1 profile, with
+incremental packet decoding, sample regions and loops, and grouped ownership
+of fragmented submissions. The standalone WMA Pro decoder consumes configured
+raw frames. See the [XMA2 playback contract](runtime/xaudio2.md#xma2-source-format-and-packet-decoding)
+for its supported profile and synthetic verification limits. Voices and sends have
 the documented state variable filters, and voice effect chains accept a
 built-in volume meter, a built-in reverb and the XAPOFX equalizer, echo and
 mastering limiter created through `xapofx1_5.dll!CreateFX`, all original
@@ -5250,3 +5257,15 @@ instead of returning a guessed value.
 See [Guest property store and PROPVARIANT helpers](runtime/propsys.md) for the
 interface table, the serialized layout, the conversion and comparison policy,
 the list of Xenora's own choices, the limits and the local evidence.
+
+## Guest DCE/RPC and NDR serialization
+
+The dependency-free `xenora-rpc` crate provides bounded UUID/string binding
+and NDR wire and type-metadata validation. The typed `rpcrt4.dll` guest
+services own process-local bindings, endpoints, type and procedure
+serialization handles, and context identities. Descriptor-driven local RPC calls use the existing
+guest callback and SEH mechanisms with independent client/server native
+layouts and neutral NDR streams. The RPC layer admits integer-register
+Win64 procedures and bounded additional stack arguments. See the
+[guest RPC contract](runtime/rpcrt4-ndr.md) for scope, public sources,
+procedure envelope provenance, format limits and evidence.
