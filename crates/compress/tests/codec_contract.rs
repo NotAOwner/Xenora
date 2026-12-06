@@ -2,6 +2,7 @@
 
 use xenora_compress::cab;
 use xenora_compress::crc32::crc32;
+use xenora_compress::lzms;
 use xenora_compress::mszip;
 use xenora_compress::xpress;
 use xenora_compress::xpress_huff;
@@ -58,6 +59,14 @@ fn truncation_and_corruption_never_panic() {
     }
     for len in 0..mszip_encoded.len().min(512) {
         let _ = mszip::decompress(&mszip_encoded[..len], input.len(), b"");
+    }
+    let mut lzms_input = Vec::new();
+    for _ in 0..100 {
+        lzms_input.extend_from_slice(b"abcabcabcxyzxyzxyz");
+    }
+    let lzms_encoded = lzms::compress(&lzms_input).unwrap();
+    for len in 0..lzms_encoded.len() {
+        let _ = lzms::decompress(&lzms_encoded[..len], lzms_input.len());
     }
     for index in [0, 1, 2, 3, 6, 7, 8, 23, 24] {
         for algorithm in [Algorithm::Xpress, Algorithm::Mszip] {
@@ -121,6 +130,18 @@ fn uncompressed_cabinet_extracts_two_files() {
     let last = corrupted.len() - 1;
     corrupted[last] ^= 1;
     assert!(cab::parse(&corrupted).is_err());
+}
+
+#[test]
+fn lzms_compressed_block_round_trips() {
+    let mut input = Vec::new();
+    for _ in 0..200 {
+        input.extend_from_slice(b"abcabcabcxyzxyzxyz");
+    }
+    let encoded = lzms::compress(&input).unwrap();
+    assert!(encoded.len() < input.len());
+    assert_ne!(encoded, input);
+    assert_eq!(lzms::decompress(&encoded, input.len()).unwrap(), input);
 }
 
 #[test]

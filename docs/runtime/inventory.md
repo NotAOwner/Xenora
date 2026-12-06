@@ -12,12 +12,12 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 3499 |
-| Typed registry services | 1420 |
+| Canonical services | 3515 |
+| Typed registry services | 1436 |
 | Manual code registrations | 2079 |
-| Canonical libraries | 90 |
+| Canonical libraries | 91 |
 | Implemented | 546 |
-| Partial | 2870 |
+| Partial | 2886 |
 | Stub | 83 |
 | Data-import services | 24 |
 | Aliases of every kind | 1362 |
@@ -39,6 +39,7 @@ independent acceptance or compatibility claims.
 | <code>api-ms-win-crt-private-l1-1-0.dll</code> | <code>c-runtime</code> | 2 | 0 | 2 | 0 | 2 | 0 | 0 | 0 |
 | <code>bcrypt.dll</code> | <code>other</code> | 16 | 16 | 0 | 0 | 5 | 11 | 0 | 0 |
 | <code>bink2scarlett.dll</code> | <code>other</code> | 27 | 0 | 27 | 0 | 0 | 27 | 0 | 0 |
+| <code>cabinet.dll</code> | <code>other</code> | 16 | 16 | 0 | 0 | 0 | 16 | 0 | 0 |
 | <code>chad.dll</code> | <code>other</code> | 5 | 0 | 5 | 0 | 0 | 5 | 0 | 0 |
 | <code>combase.dll</code> | <code>other</code> | 57 | 57 | 0 | 0 | 24 | 33 | 0 | 0 |
 | <code>crypt32.dll</code> | <code>other</code> | 22 | 22 | 0 | 0 | 0 | 22 | 0 | 0 |

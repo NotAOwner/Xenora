@@ -709,3 +709,13 @@ retrieved = "2026-12-05"
 architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
 test = "cargo test --locked -p xenora-loader --test runtime_safearray --test guest_oleaut32_safearray"
 uncertainty = "Local synthetic ABI evidence only. There is no Windows runtime or Xbox observation, and the documented rgIndices order is implemented from the reference pages, so agreement with a running oleaut32.dll is unverified."
+
+[[claim]]
+id = "CLAIM-GUEST-CABINET-COMPRESS"
+class = "A"
+claim = "An original freestanding PE32+ guest exercised cabinet.dll compressor and decompressor handles, prior size queries, MSZIP, XPRESS, XPRESS_HUFF and LZMS round trips, information-class validation, reset, corrupt-input and closed-handle errors, FDIIsCabinet, and extraction of a synthetic multi-file uncompressed cabinet through the synthetic VFS. The witness exited with status zero locally on the ARM64 DBT at scheduler quanta 1 and 64 and on the x86-64 interpreter. xenora-compress also passed its codec, oracle, cabinet CRC and truncation/corruption tests."
+sources = ["crates/loader/tests/guest_cabinet_compress.rs", "fixtures/pe/cabinet-compress/witness.c", "crates/compress/tests/codec_contract.rs", "docs/runtime/cabinet-compress.md"]
+retrieved = "2026-12-06"
+architecture = "Apple Silicon, macOS, native ARM64 host with an x86-64 PE32+ guest"
+test = "cargo test --locked -p xenora-compress; cargo test --locked -p xenora-loader --test guest_cabinet_compress"
+uncertainty = "Original synthetic vectors and one local host. Buffer-mode container layout is reverse-engineered compatibility evidence. LZMS is LGPL-2.1-or-later vendored pure Rust, not clean-room MS-XCA implementation. No compression-ratio, Windows or Xbox comparison, game execution or independent maintainer acceptance is claimed."

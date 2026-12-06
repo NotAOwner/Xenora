@@ -1,76 +1,171 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! LZ77+Huffman XPRESS (`[MS-XCA]` section 2.1).
 //!
-//! The encoder deliberately emits a valid literal-only canonical Huffman
-//! stream. The decoder implements literal and match symbols, long lengths,
-//! distance suffix bits and the EOF sentinel. The bit stream is MSB-first
-//! inside 16-bit little-endian coding units as documented by MS-XCA.
+//! The bounded encoder uses a complete uniform nine-bit canonical tree and a
+//! greedy LZ77 parser, including the documented long-length extensions. The
+//! decoder implements literal and match symbols, interleaved long-length bytes,
+//! distance suffix bits and block-local match bounds. The bit stream is
+//! MSB-first inside 16-bit little-endian coding units as documented by MS-XCA.
 
 use crate::{CompressError, Result};
 
 const BLOCK: usize = 65_536;
 
+/// MS-XCA final-phase writer. Huffman words are emitted through the two
+/// deferred positions while long-match extension bytes are written at the
+/// independent output cursor. Reproducing that layout is required: the extra
+/// bytes are interleaved between 16-bit Huffman coding units, not embedded in
+/// the bit stream itself.
 struct BitWriter {
-    units: Vec<u8>,
+    bytes: Vec<u8>,
     unit: u16,
     used: u32,
+    position1: usize,
+    position2: usize,
+    output_position: usize,
 }
 
 impl BitWriter {
     fn new() -> Self {
         Self {
-            units: Vec::new(),
+            bytes: Vec::new(),
             unit: 0,
             used: 0,
+            position1: 0,
+            position2: 2,
+            output_position: 4,
         }
+    }
+    fn write_at(&mut self, position: usize, byte: u8) {
+        if self.bytes.len() <= position {
+            self.bytes.resize(position + 1, 0);
+        }
+        self.bytes[position] = byte;
+    }
+    fn flush_unit(&mut self) {
+        let low = (self.unit & 0xff) as u8;
+        let high = (self.unit >> 8) as u8;
+        self.write_at(self.position1, low);
+        self.write_at(self.position1 + 1, high);
+        self.position1 = self.position2;
+        self.position2 = self.output_position;
+        self.output_position += 2;
+        self.unit = 0;
+        self.used = 0;
     }
     fn bits(&mut self, value: u32, count: u32) {
         for index in (0..count).rev() {
             self.unit = (self.unit << 1) | ((value >> index) & 1) as u16;
             self.used += 1;
             if self.used == 16 {
-                self.units.extend_from_slice(&self.unit.to_le_bytes());
-                self.unit = 0;
-                self.used = 0;
+                self.flush_unit();
             }
+        }
+    }
+    fn byte(&mut self, byte: u8) {
+        self.write_at(self.output_position, byte);
+        self.output_position += 1;
+    }
+    fn u16le(&mut self, value: u16) {
+        for byte in value.to_le_bytes() {
+            self.byte(byte);
+        }
+    }
+    fn u32le(&mut self, value: u32) {
+        for byte in value.to_le_bytes() {
+            self.byte(byte);
         }
     }
     fn finish(mut self) -> Vec<u8> {
         if self.used != 0 {
             self.unit <<= 16 - self.used;
-            self.units.extend_from_slice(&self.unit.to_le_bytes());
+            self.used = 16;
         }
-        self.units
+        // Flush the final coding unit at position1 and write the documented
+        // zero word at position2. The output cursor is the compressed size.
+        let low = (self.unit & 0xff) as u8;
+        let high = (self.unit >> 8) as u8;
+        self.write_at(self.position1, low);
+        self.write_at(self.position1 + 1, high);
+        self.write_at(self.position2, 0);
+        self.write_at(self.position2 + 1, 0);
+        self.bytes.resize(self.output_position, 0);
+        self.bytes
     }
 }
 
+/// MSB-first bit reader over 16-bit little-endian coding units. Refills happen
+/// in complete coding units; embedded long-length bytes are then read from the
+/// same byte cursor after the already-fetched units, matching the wire layout.
 struct BitReader<'a> {
     input: &'a [u8],
-    bit_pos: usize,
+    next: usize,
+    buffer: u32,
+    bits_left: u32,
 }
 
 impl<'a> BitReader<'a> {
     fn new(input: &'a [u8]) -> Self {
-        Self { input, bit_pos: 0 }
+        Self {
+            input,
+            next: 0,
+            buffer: 0,
+            bits_left: 0,
+        }
     }
-    fn bit(&mut self) -> Result<u32> {
-        let unit = self.bit_pos / 16;
-        let in_unit = self.bit_pos % 16;
-        // Each coding unit is a little-endian u16 whose most-significant bit
-        // is consumed first. Bits 15..8 therefore live in the second stored
-        // byte and bits 7..0 in the first stored byte.
-        let byte_pos = unit * 2 + usize::from(in_unit < 8);
-        let in_byte = in_unit % 8;
-        let byte = *self.input.get(byte_pos).ok_or(CompressError::Truncated)?;
-        self.bit_pos += 1;
-        Ok(u32::from(byte >> (7 - in_byte)) & 1)
+    fn ensure(&mut self, required: u32) -> Result<()> {
+        while self.bits_left < required {
+            let word = self
+                .input
+                .get(self.next..self.next + 2)
+                .ok_or(CompressError::Truncated)?;
+            let unit = u16::from_le_bytes([word[0], word[1]]);
+            self.buffer |= u32::from(unit) << (16 - self.bits_left);
+            self.next += 2;
+            self.bits_left += 16;
+        }
+        Ok(())
+    }
+    fn peek(&self, count: u32) -> u32 {
+        if count == 0 {
+            0
+        } else {
+            self.buffer >> (32 - count)
+        }
+    }
+    fn consume(&mut self, count: u32) {
+        self.buffer <<= count;
+        self.bits_left -= count;
     }
     fn bits(&mut self, count: u32) -> Result<u32> {
-        let mut value = 0u32;
-        for _ in 0..count {
-            value = (value << 1) | self.bit()?;
-        }
+        self.ensure(count)?;
+        let value = self.peek(count);
+        self.consume(count);
         Ok(value)
+    }
+    fn byte(&mut self) -> Result<u8> {
+        let byte = *self.input.get(self.next).ok_or(CompressError::Truncated)?;
+        self.next += 1;
+        Ok(byte)
+    }
+    fn u16le(&mut self) -> Result<u16> {
+        let bytes = self
+            .input
+            .get(self.next..self.next + 2)
+            .ok_or(CompressError::Truncated)?;
+        self.next += 2;
+        Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
+    }
+    fn u32le(&mut self) -> Result<u32> {
+        let bytes = self
+            .input
+            .get(self.next..self.next + 4)
+            .ok_or(CompressError::Truncated)?;
+        self.next += 4;
+        Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+    fn consumed(&self) -> usize {
+        self.next
     }
 }
 
@@ -108,9 +203,14 @@ impl Decoder {
         })
     }
     fn symbol(&self, bits: &mut BitReader<'_>) -> Result<u16> {
+        // Prefetching the maximum code length is not an optimization: it is
+        // what places the input cursor after complete coding units before any
+        // embedded long-length bytes are read.
+        bits.ensure(15)?;
         let mut code = 0u32;
         for length in 1..=15u32 {
-            code = (code << 1) | bits.bit()?;
+            code = (code << 1) | bits.peek(1);
+            bits.consume(1);
             for (symbol, &(candidate, candidate_length)) in self.codes.iter().enumerate() {
                 if candidate_length == length && candidate == code {
                     return Ok(symbol as u16);
@@ -147,10 +247,9 @@ fn match_symbol(distance: usize, length: usize) -> usize {
 }
 
 /// Greedy LZ77 tokenization bounded to the public Huffman format's 65535-byte
-/// window. Xenora currently splits matches at 17 bytes so the encoder never
-/// uses the long-length byte escape; this is less dense but unambiguously
-/// valid. The decoder handles the short form and reports the long escape it
-/// has not yet implemented as unsupported.
+/// window. Matches may use the documented byte, u16 and u32 long-length
+/// escapes; the final-phase writer interleaves those integers exactly where
+/// the format places them, outside the Huffman bitstream.
 fn tokenize(input: &[u8]) -> Vec<Token> {
     const HASH_BITS: usize = 15;
     const NONE: usize = usize::MAX;
@@ -173,7 +272,7 @@ fn tokenize(input: &[u8]) -> Vec<Token> {
             if candidate != NONE {
                 let distance = pos - candidate;
                 if distance <= 65_535 {
-                    let limit = (input.len() - pos).min(17);
+                    let limit = input.len() - pos;
                     let mut length = 0usize;
                     while length < limit && input[candidate + length] == input[pos + length] {
                         length += 1;
@@ -228,7 +327,11 @@ pub fn compress(input: &[u8]) -> Result<Vec<u8>> {
     // Very small inputs cannot recover the fixed 256-byte table cost. As in
     // the Compression API's block-mode behavior, an exact-size block is the
     // stored/unexpanded representation rather than a compressed bitstream.
-    if input.len() < 512 {
+    if input.len() < 512 || input.len() > BLOCK {
+        // Inputs larger than one public XPRESS Huffman block use the exact-size
+        // unexpanded representation in this bounded implementation. Concatenated
+        // compressed multi-block streams remain a documented compatibility gap;
+        // they are never silently misdecoded.
         return Ok(input.to_vec());
     }
     let mut out = Vec::new();
@@ -237,7 +340,7 @@ pub fn compress(input: &[u8]) -> Result<Vec<u8>> {
     let mut block_start = 0usize;
     while block_start < input.len() {
         let end = (block_start + BLOCK).min(input.len());
-        for pair in lengths.chunks_exact(2) {
+        for pair in lengths.as_chunks::<2>().0 {
             out.push(pair[0] | (pair[1] << 4));
         }
         let tokens = tokenize(&input[block_start..end]);
@@ -252,6 +355,21 @@ pub fn compress(input: &[u8]) -> Result<Vec<u8>> {
                     let symbol = match_symbol(distance, length);
                     let (code, count) = codes[symbol];
                     writer.bits(code, count);
+                    let length_minus_three = length - 3;
+                    if length_minus_three >= 15 {
+                        let residual = length_minus_three - 15;
+                        if residual < 255 {
+                            writer.byte(residual as u8);
+                        } else {
+                            writer.byte(255);
+                            if length_minus_three < 65_536 {
+                                writer.u16le(length_minus_three as u16);
+                            } else {
+                                writer.u16le(0);
+                                writer.u32le(length_minus_three as u32);
+                            }
+                        }
+                    }
                     let high = high_bit(distance);
                     let low = (distance - (1usize << high)) as u32;
                     writer.bits(low, high);
@@ -294,24 +412,30 @@ pub fn decompress(input: &[u8], expected: usize) -> Result<Vec<u8>> {
             let match_symbol = u32::from(symbol - 256);
             let length_class = match_symbol & 15;
             let distance_class = match_symbol >> 4;
+            // Distance suffix bits are part of the Huffman bitstream. The
+            // out-of-band length bytes physically follow the coding units that
+            // were fetched while reading those bits, so refill first and only
+            // then consume extension bytes from the byte cursor.
+            bits.ensure(16)?;
+            let low = bits.bits(distance_class)? as usize;
+            let distance = (1usize << distance_class) + low;
             let length_minus_three = if length_class < 15 {
                 length_class as usize
             } else {
-                let byte = bits.bits(8)? as usize;
+                let byte = usize::from(bits.byte()?);
                 if byte < 255 {
                     15 + byte
                 } else {
-                    // The long-length escape stores length-3 as a little-endian
-                    // integer byte-aligned in the coding stream. This bounded
-                    // decoder rejects it as corrupt rather than guessing a bit
-                    // alignment not needed by the literal-only encoder.
-                    return Err(CompressError::Unsupported);
+                    let short = usize::from(bits.u16le()?);
+                    if short != 0 {
+                        short
+                    } else {
+                        usize::try_from(bits.u32le()?).map_err(|_| CompressError::OutputTooLarge)?
+                    }
                 }
             };
-            let low = bits.bits(distance_class)? as usize;
-            let distance = (1usize << distance_class) + low;
             let length = length_minus_three + 3;
-            if distance > out.len() || length > target - (out.len() - start) {
+            if distance > out.len() - start || length > target - (out.len() - start) {
                 return Err(CompressError::Corrupt);
             }
             for _ in 0..length {
@@ -322,11 +446,10 @@ pub fn decompress(input: &[u8], expected: usize) -> Result<Vec<u8>> {
         if out.len() - start != target && !eof {
             return Err(CompressError::Corrupt);
         }
-        // Blocks are independent in the public container, but matches within a
-        // block can reference only this stream's accumulated plaintext. Advance
-        // by the exact table plus consumed coding units, rounded up to whole
-        // 16-bit units.
-        let consumed_bytes = bits.bit_pos.div_ceil(8).div_ceil(2) * 2;
+        // The byte cursor includes every complete coding unit fetched by the
+        // reader plus any interleaved long-length bytes consumed from the same
+        // physical stream. That cursor is exactly the start of the next block.
+        let consumed_bytes = bits.consumed();
         rest = stream
             .get(consumed_bytes..)
             .ok_or(CompressError::Truncated)?;
@@ -342,7 +465,7 @@ pub fn decompress(input: &[u8], expected: usize) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{compress, decompress};
+    use super::{BLOCK, compress, decompress};
 
     #[test]
     fn literal_round_trip() {
@@ -363,13 +486,27 @@ mod tests {
     }
 
     #[test]
-    fn multi_block_round_trip() {
-        let mut input = Vec::new();
-        for i in 0..70_000usize {
-            input.push((i * 19 + i / 17) as u8);
+    fn long_match_round_trip() {
+        let mut input = b"abcdefghijklmnop".to_vec();
+        let repeated = input.clone();
+        for _ in 0..500 {
+            input.extend_from_slice(&repeated);
         }
-        input.extend_from_slice(&input[..4096].to_vec());
         let encoded = compress(&input).unwrap();
+        assert!(
+            encoded.len() < input.len() / 4,
+            "{} vs {}",
+            encoded.len(),
+            input.len()
+        );
+        assert_eq!(decompress(&encoded, input.len()).unwrap(), input);
+    }
+
+    #[test]
+    fn multi_block_input_uses_explicit_unexpanded_representation() {
+        let input = vec![b'm'; BLOCK + 1];
+        let encoded = compress(&input).unwrap();
+        assert_eq!(encoded, input);
         assert_eq!(decompress(&encoded, input.len()).unwrap(), input);
     }
 }

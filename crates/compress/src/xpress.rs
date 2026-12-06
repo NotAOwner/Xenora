@@ -265,7 +265,8 @@ mod tests {
         for i in 0..8192usize {
             input.push((i * 37 + i / 13) as u8);
         }
-        input.extend_from_slice(&input[..2048].to_vec());
+        let repeated = input[..2048].to_vec();
+        input.extend_from_slice(&repeated);
         let encoded = compress(&input).unwrap();
         assert_eq!(decompress(&encoded, input.len()).unwrap(), input);
     }

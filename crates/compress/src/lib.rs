@@ -10,6 +10,8 @@
 pub mod cab;
 pub mod crc32;
 pub mod lzms;
+mod match_compare;
+mod memory;
 pub mod mszip;
 pub mod xpress;
 pub mod xpress_huff;
@@ -55,6 +57,12 @@ pub enum CompressError {
 }
 
 pub type Result<T> = std::result::Result<T, CompressError>;
+
+pub(crate) fn copy_lz_match(output: &mut [u8], position: usize, offset: usize, length: usize) {
+    for index in position..position + length {
+        output[index] = output[index - offset];
+    }
+}
 
 /// Compression API buffer-mode header. The first four bytes are the observed
 /// public container magic; byte six is a checksum of the remaining fixed

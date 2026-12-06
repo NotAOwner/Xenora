@@ -416,6 +416,7 @@ pub(crate) fn decompress(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn fdi_create(
     context: &mut ServiceContext<'_>,
     _alloc: u64,
@@ -551,6 +552,7 @@ pub(crate) fn fdi_is_cabinet(
     Ok(true)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn fdi_copy(
     context: &mut ServiceContext<'_>,
     fdi: u64,
