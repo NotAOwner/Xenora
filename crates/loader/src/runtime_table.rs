@@ -12467,9 +12467,9 @@ pub static SERVICES: [ServiceMetadata; 1578] = [
         result: "i32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "E_POINTER for null output, CO_E_NOTINITIALIZED before RoInitialize, REGDB_E_CLASSNOTREG outside the explicit Windows.Storage.Streams.Buffer registration, E_NOTIMPL because Buffer has no zero-argument constructor, or E_OUTOFMEMORY",
+        failure: "E_POINTER for null output, CO_E_NOTINITIALIZED before RoInitialize, REGDB_E_CLASSNOTREG for unregistered system classes, E_NOTIMPL for classes without a zero-argument constructor, or E_OUTOFMEMORY",
         reference: "roapi.h RoActivateInstance",
-        tests: &["runtime_winrt_activation::winrt_activation_registers_buffer_class_and_lifetime"],
+        tests: &["runtime_winrt_activation::winrt_activation_registers_buffer_class_and_lifetime", "guest_winrt_system::guest_winrt_system"],
     },
     ServiceMetadata {
         library: "combase.dll",
@@ -12478,9 +12478,9 @@ pub static SERVICES: [ServiceMetadata; 1578] = [
         result: "i32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "E_POINTER for null output, CO_E_NOTINITIALIZED before RoInitialize, REGDB_E_CLASSNOTREG outside the explicit Buffer registration, or E_NOINTERFACE outside the interfaces implemented by the agile factory object",
+        failure: "E_POINTER for null output, CO_E_NOTINITIALIZED before RoInitialize, REGDB_E_CLASSNOTREG for unregistered system classes, or E_NOINTERFACE for an unsupported factory interface",
         reference: "roapi.h RoGetActivationFactory",
-        tests: &["runtime_winrt_activation::buffer_factory_views_and_byte_access_share_object_lifetime"],
+        tests: &["runtime_winrt_activation::buffer_factory_views_and_byte_access_share_object_lifetime", "guest_winrt_system::guest_winrt_system"],
     },
     ServiceMetadata {
         library: "wintypes.dll",

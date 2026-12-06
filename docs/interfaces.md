@@ -2611,6 +2611,20 @@ protection. An original generated PE image imports both exports and round-trips
 a pointer through the translated service path. Local Apple Silicon verification
 only; no Windows comparison is claimed.
 
+### Guest Windows Runtime system classes
+
+The standard guest WinRT activation path admits explicitly registered
+Foundation, Storage, Streams, JSON and Gamepad classes. Their Win64
+interface views share a process-local reference count, weak reference
+generation and owned HSTRING/task-memory outputs. The original Buffer
+provider is retained. Generic interface IDs follow the documented WinRT
+parameterized-interface signatures. IAsyncInfo, collection views and
+iterators are separate queried interfaces. Async completion, observable
+map notifications and cooperative Gamepad events use the existing
+callback tasks. Storage uses only the existing synthetic drive and
+authorized package mount, with live path-component validation.
+See [Guest WinRT system classes](runtime/winrt-system.md).
+
 ### Services that call guest code
 
 A service registered as a callback task can call guest functions before it
