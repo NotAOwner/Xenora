@@ -4021,7 +4021,8 @@ case-insensitively through simple Unicode uppercase matching.
 `HARDWARE\DESCRIPTION\SYSTEM\CentralProcessor\<n>` key per reported
 processor, each with `Identifier`, `ProcessorNameString`, `Update Status` and
 `VendorIdentifier`. The processor keys are rebuilt when the profile's processor
-count changes. Reads and enumeration work through the usual access masks; every
+count changes. The root itself is addressable and enumerates `HARDWARE` and
+`SOFTWARE`. Reads and enumeration work through the usual access masks; every
 write path - value set, key create, value delete, key delete, key delete with
 the extended form and tree delete - returns `ERROR_ACCESS_DENIED`.
 
@@ -4057,15 +4058,20 @@ are the same in both widths because they describe the stored data.
 
 **`RegGetValueA/W`.** The flags restrict the accepted stored type through one
 `RRF_RT_*` bit per type; zero or `RRF_RT_ANY` accepts every modeled type. A
-stored type outside the filter returns `ERROR_UNSUPPORTED_TYPE`. A
-`REG_EXPAND_SZ` value is expanded through the guest environment unless
-`RRF_NOEXPAND` is set, and the returned type stays `REG_EXPAND_SZ`.
-`RRF_ZEROONFAILURE` zeroes the caller's data buffer, up to its declared
-capacity, whenever the call fails. A null data pointer with a size pointer is a
-size-only request; a null size pointer is invalid. The subkey argument resolves
-relative to the handle, and the machine hive is readable through this path.
-Unknown flag bits, both `RRF_SUBKEY_WOW64*` bits together and a missing size
-pointer return `ERROR_INVALID_PARAMETER`.
+stored type outside the filter returns `ERROR_UNSUPPORTED_TYPE`, with the
+required byte count and reported type written when their pointers are non-null.
+An expanded `REG_EXPAND_SZ` value is reported as `REG_SZ`, including under
+`RRF_RT_ANY`; `RRF_NOEXPAND` keeps `REG_EXPAND_SZ` and its stored spelling.
+`RRF_RT_REG_SZ` therefore accepts a stored `REG_EXPAND_SZ` value and expands it
+unless `RRF_NOEXPAND` is set; with `RRF_NOEXPAND` that value does not match the
+filter. An explicit `RRF_RT_REG_EXPAND_SZ` filter requires `RRF_NOEXPAND`
+(combining it with `RRF_RT_REG_SZ` uses the SZ behavior). `RRF_ZEROONFAILURE`
+zeroes at most the first 1 MiB of the caller's data buffer on an error status,
+after receiving a data buffer and a size pointer. A null data pointer with a
+size pointer is a size-only request; a null size pointer is invalid. The subkey
+argument resolves relative to the handle, and the machine hive is readable
+through this path. Unknown flag bits, both `RRF_SUBKEY_WOW64*` bits together
+and a missing size pointer return `ERROR_INVALID_PARAMETER`.
 
 **Deleting.** `RegDeleteValueA/W` removes one named value and returns
 `ERROR_FILE_NOT_FOUND` when it is absent; an empty name addresses the default
