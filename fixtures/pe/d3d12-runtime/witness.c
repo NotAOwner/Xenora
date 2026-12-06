@@ -371,7 +371,7 @@ int entry(void) {
     CALL(list2, 21, 1ULL, vp); // RSSetViewports
     float clear[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     CALL(list2, 48, rtv_cpu, clear, 0ULL, 0ULL); // ClearRenderTargetView
-    float transform[8] = {0.1f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    float transform[8] = {0.0f, 0.0f, 0.0f, 0.0f, 0.5f, 0.5f, 1.0f, 1.0f};
     CALL(list2, 36, 0ULL, 8ULL, transform, 0ULL); // SetGraphicsRoot32BitConstants
     u64 vbva = CALL(vb, 11, 0ULL);
     CHECK(vbva != 0);
@@ -415,6 +415,54 @@ int entry(void) {
     CHECK(center[0] == 0xff && center[1] == 0x00 && center[2] == 0xff && center[3] == 0xff);
     u8 *corner = pixels + 2 * 256 + 2 * 4;
     CHECK(corner[0] == 0x00 && corner[1] == 0x00 && corner[2] == 0x00 && corner[3] == 0xff);
+    // The scale-0.5 vertex transform is load-bearing: pixel (19,46) lies
+    // inside the untransformed triangle but outside the shrunk one, so it
+    // must keep the clear color — a pass-through vertex shader would cover
+    // it with magenta instead.
+    u8 *shrunk_out = pixels + 46 * 256 + 19 * 4;
+    CHECK(shrunk_out[0] == 0x00 && shrunk_out[1] == 0x00 && shrunk_out[2] == 0x00 && shrunk_out[3] == 0xff);
+    CALL(texreadback, 9, 0ULL, 0ULL);
+
+    // ---- Frame two: the same render target with different root constants
+    // (scale 1.0), verifying per-frame animation of the vertex transform.
+    // The barrier state continues from COPY_SOURCE. ----
+    Obj *alloc3 = 0, *list3 = 0;
+    OK(CALL(dev, 9, 0ULL, &iid_allocator, &alloc3));
+    OK(CALL(dev, 12, 0ULL, 0ULL, alloc3, 0ULL, &iid_list, &list3));
+    CHECK(alloc3 != 0 && list3 != 0);
+    struct Barrier back_rt = {0, 0, rt, 0, 0x200, 0x4, 0}; // COPY_SOURCE -> RENDER_TARGET
+    CALL(list3, 26, 1ULL, &back_rt);
+    CALL(list3, 25, (u64)gpso_obj);
+    CALL(list3, 30, (u64)groot);
+    CALL(list3, 46, 1ULL, rts_arr, 0ULL, 0ULL);
+    CALL(list3, 21, 1ULL, vp);
+    CALL(list3, 48, rtv_cpu, clear, 0ULL, 0ULL);
+    float transform2[8] = {0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    CALL(list3, 36, 0ULL, 8ULL, transform2, 0ULL);
+    CALL(list3, 44, 0ULL, 1ULL, &vbview);
+    CALL(list3, 20, 4ULL);
+    CALL(list3, 12, 3ULL, 1ULL, 0ULL, 0ULL);
+    struct Barrier to_copy2 = {0, 0, rt, 0, 0x4, 0x200, 0};
+    CALL(list3, 26, 1ULL, &to_copy2);
+    CALL(list3, 16, &dstloc, 0ULL, 0ULL, 0ULL, &srcloc, 0ULL);
+    OK(CALL(list3, 9, 0ULL));
+    Obj *lists3[1] = {list3};
+    OK(CALL(queue, 10, 1ULL, lists3));
+    OK(CALL(queue, 14, (u64)fence, 3ULL));
+    u64 event3 = CreateEventW(0, 0, 0, 0);
+    CHECK(event3 != 0);
+    OK(CALL(fence, 9, 3ULL, event3));
+    CHECK(WaitForSingleObject(event3, 5000) == 0);
+    CloseHandle(event3);
+    // At full scale the triangle covers pixel (19,46): the per-frame
+    // constant change must flip it from clear black to magenta.
+    u8 *pixels2 = 0;
+    OK(CALL(texreadback, 8, 0ULL, 0ULL, &pixels2));
+    CHECK(pixels2 != 0);
+    u8 *covered2 = pixels2 + 46 * 256 + 19 * 4;
+    CHECK(covered2[0] == 0xff && covered2[1] == 0x00 && covered2[2] == 0xff && covered2[3] == 0xff);
+    u8 *center2 = pixels2 + 32 * 256 + 32 * 4;
+    CHECK(center2[0] == 0xff && center2[1] == 0x00 && center2[2] == 0xff && center2[3] == 0xff);
     CALL(texreadback, 9, 0ULL, 0ULL);
 
     ExitProcess(66);

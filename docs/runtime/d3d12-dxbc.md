@@ -90,9 +90,13 @@ texture dimension, extent and format exactly.
   a root-constant vertex transform, clears, copies the render target
   through `CopyTextureRegion` at pitch 256 and verifies exact pixels —
   the covered center carries the magenta vertex color while the corner
-  keeps the opaque-black clear. The witness passes on the x86-64
-  interpreter and the ARM64 DBT at quanta 1 and 64 (two harness tests,
-  green).
+  keeps the opaque-black clear, and a pixel inside the untransformed
+  triangle but outside the scale-0.5 result keeps the clear color,
+  making the transform load-bearing. A second frame on the same render
+  target with scale-1.0 constants flips that pixel to magenta through
+  its own execute/fence/readback cycle, verifying per-frame constant
+  animation. The witness passes on the x86-64 interpreter and the ARM64
+  DBT at quanta 1 and 64 (two harness tests, green).
 - The witness caught real defects during development: three argument
   indexing bugs, the transition-barrier struct offsets and the
   root-descriptor aperture mapping, each fixed at the root.
