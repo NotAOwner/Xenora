@@ -7145,3 +7145,15 @@ semantics = "Frozen Toolhelp32 snapshots of the synthetic process, live threads,
 metal_mapping = "Not applicable; guest CPU runtime services"
 limitations = "One guest process plus synthetic children, x64 structures only, 1024 captured threads, 256 modules and 256 heaps, a 4096-page working-set walk, and empty device-driver and page-file lists. Memory counters are derived from GuestMemory rather than host resident memory, page faults are zero, and the synthetic device paths and page size are Xenora policy. All evidence is local synthetic guest execution on Apple Silicon at scheduler quanta 1 and 64 and on the x86-64 interpreter; no Windows or Xbox comparison, commercial-title compatibility or game execution is claimed, and independent maintainer acceptance is pending."
 test = "cargo test --locked -p xenora-loader --test runtime_psapi_toolhelp --test guest_psapi_toolhelp --test runtime_snapshot"
+
+[[feature]]
+id = "guest-rpcrt4-ndr"
+implementation = "partial"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-LOCAL-RPCRT4-NDR"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "Bounded dependency-free NDR20 and NDR64 codecs and format readers with FIFO referents, full-pointer aliases within an object, correlation expressions, type serialization, local DCE ES procedure serialization, UUID and binding services, process-local endpoint mapping, descriptor-driven guest callbacks, context handles and SEH"
+metal_mapping = "Not applicable; guest CPU runtime services"
+limitations = "Only process-local ncalrpc invocation and bounded memory serialization. NDR64 is little-endian. Cross-parameter full-pointer aliases, cyclic native traversal, arbitrary recursive metadata, ambiguous repeated pointer layouts, expression padding/address arithmetic, unadmitted MIDL procedure forms and context rundown remain outside the profile. The DCE ES NDR64 procedure envelope is a Xenora extension. No remote transport, SSPI authentication, ORPC/DCOM, Windows runtime, Xbox hardware or game execution evidence. Independent runtime and maintainer acceptance pending."
+test = "cargo test --locked -p xenora-rpc; cargo test --locked -p xenora-loader --test runtime_rpcrt4_ndr --test guest_rpcrt4_ndr; cargo test --locked -p xenora-loader --lib services::rpc::"

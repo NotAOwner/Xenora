@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1770] = [
+pub static SERVICES: [ServiceMetadata; 1843] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -19528,6 +19528,810 @@ pub static SERVICES: [ServiceMetadata; 1770] = [
         reference: "wincrypt.h CryptDecryptMessage",
         tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
     },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcBindingCopy",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcBindingCopy",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcBindingFree",
+        parameters: &[Parameter { name: "input", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcBindingFree",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcBindingFromStringBindingA",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcBindingFromStringBindingA",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcBindingFromStringBindingW",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcBindingFromStringBindingW",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcBindingInqObject",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcBindingInqObject",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcBindingReset",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcBindingReset",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcBindingSetObject",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "object", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcBindingSetObject",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcBindingToStringBindingA",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcBindingToStringBindingA",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcBindingToStringBindingW",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcBindingToStringBindingW",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcBindingVectorFree",
+        parameters: &[Parameter { name: "input", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcBindingVectorFree",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcEpRegisterA",
+        parameters: &[Parameter { name: "interface", kind: "ptr" }, Parameter { name: "bindings", kind: "ptr" }, Parameter { name: "objects", kind: "ptr" }, Parameter { name: "annotation", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcEpRegisterA",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcEpRegisterW",
+        parameters: &[Parameter { name: "interface", kind: "ptr" }, Parameter { name: "bindings", kind: "ptr" }, Parameter { name: "objects", kind: "ptr" }, Parameter { name: "annotation", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcEpRegisterW",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcEpResolveBinding",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "interface", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcEpResolveBinding",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcEpUnregister",
+        parameters: &[Parameter { name: "interface", kind: "ptr" }, Parameter { name: "bindings", kind: "ptr" }, Parameter { name: "objects", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcEpUnregister",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcMgmtStopServerListening",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcMgmtStopServerListening",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle", "runtime_rpcrt4_ndr::rpc_listen_scheduler_stop_and_retry"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcMgmtWaitServerListen",
+        parameters: &[],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcMgmtWaitServerListen",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle", "runtime_rpcrt4_ndr::rpc_listen_scheduler_stop_and_retry"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcServerInqBindings",
+        parameters: &[Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcServerInqBindings",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcServerListen",
+        parameters: &[Parameter { name: "minimum", kind: "u32" }, Parameter { name: "maximum", kind: "u32" }, Parameter { name: "dont_wait", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcServerListen",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle", "runtime_rpcrt4_ndr::rpc_listen_scheduler_stop_and_retry"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcServerRegisterIf",
+        parameters: &[Parameter { name: "interface", kind: "ptr" }, Parameter { name: "manager_type", kind: "ptr" }, Parameter { name: "manager_epv", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcServerRegisterIf",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcServerRegisterIf2",
+        parameters: &[Parameter { name: "interface", kind: "ptr" }, Parameter { name: "manager_type", kind: "ptr" }, Parameter { name: "manager_epv", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "max_calls", kind: "u32" }, Parameter { name: "max_rpc_size", kind: "u32" }, Parameter { name: "callback", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcServerRegisterIf2",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcServerRegisterIf3",
+        parameters: &[Parameter { name: "interface", kind: "ptr" }, Parameter { name: "manager_type", kind: "ptr" }, Parameter { name: "manager_epv", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "max_calls", kind: "u32" }, Parameter { name: "max_rpc_size", kind: "u32" }, Parameter { name: "callback", kind: "ptr" }, Parameter { name: "security_descriptor", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcServerRegisterIf3",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcServerRegisterIfEx",
+        parameters: &[Parameter { name: "interface", kind: "ptr" }, Parameter { name: "manager_type", kind: "ptr" }, Parameter { name: "manager_epv", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "max_calls", kind: "u32" }, Parameter { name: "callback", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcServerRegisterIfEx",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcServerUnregisterIf",
+        parameters: &[Parameter { name: "interface", kind: "ptr" }, Parameter { name: "manager_type", kind: "ptr" }, Parameter { name: "wait", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcServerUnregisterIf",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcServerUnregisterIfEx",
+        parameters: &[Parameter { name: "interface", kind: "ptr" }, Parameter { name: "manager_type", kind: "ptr" }, Parameter { name: "rundown", kind: "i32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcServerUnregisterIfEx",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcServerUseProtseqEpA",
+        parameters: &[Parameter { name: "protocol", kind: "ptr" }, Parameter { name: "max_calls", kind: "u32" }, Parameter { name: "endpoint", kind: "ptr" }, Parameter { name: "security_descriptor", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcServerUseProtseqEpA",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcServerUseProtseqEpW",
+        parameters: &[Parameter { name: "protocol", kind: "ptr" }, Parameter { name: "max_calls", kind: "u32" }, Parameter { name: "endpoint", kind: "ptr" }, Parameter { name: "security_descriptor", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcServerUseProtseqEpW",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcStringBindingComposeA",
+        parameters: &[Parameter { name: "object", kind: "ptr" }, Parameter { name: "protocol", kind: "ptr" }, Parameter { name: "address", kind: "ptr" }, Parameter { name: "endpoint", kind: "ptr" }, Parameter { name: "options", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcStringBindingComposeA",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcStringBindingComposeW",
+        parameters: &[Parameter { name: "object", kind: "ptr" }, Parameter { name: "protocol", kind: "ptr" }, Parameter { name: "address", kind: "ptr" }, Parameter { name: "endpoint", kind: "ptr" }, Parameter { name: "options", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcStringBindingComposeW",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcStringBindingParseA",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "object", kind: "ptr" }, Parameter { name: "protocol", kind: "ptr" }, Parameter { name: "address", kind: "ptr" }, Parameter { name: "endpoint", kind: "ptr" }, Parameter { name: "options", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcStringBindingParseA",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcStringBindingParseW",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "object", kind: "ptr" }, Parameter { name: "protocol", kind: "ptr" }, Parameter { name: "address", kind: "ptr" }, Parameter { name: "endpoint", kind: "ptr" }, Parameter { name: "options", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcStringBindingParseW",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcStringFreeA",
+        parameters: &[Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcStringFreeA",
+        tests: &["runtime_rpcrt4_ndr::uuid_and_string_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcStringFreeW",
+        parameters: &[Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcStringFreeW",
+        tests: &["runtime_rpcrt4_ndr::uuid_fields_and_string_ownership"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "UuidCompare",
+        parameters: &[Parameter { name: "left", kind: "ptr" }, Parameter { name: "right", kind: "ptr" }, Parameter { name: "status", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h UuidCompare",
+        tests: &["runtime_rpcrt4_ndr::uuid_fields_and_string_ownership"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "UuidCreateNil",
+        parameters: &[Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h UuidCreateNil",
+        tests: &["runtime_rpcrt4_ndr::uuid_fields_and_string_ownership"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "UuidCreateSequential",
+        parameters: &[Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h UuidCreateSequential",
+        tests: &["runtime_rpcrt4_ndr::uuid_and_string_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "UuidEqual",
+        parameters: &[Parameter { name: "left", kind: "ptr" }, Parameter { name: "right", kind: "ptr" }, Parameter { name: "status", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h UuidEqual",
+        tests: &["runtime_rpcrt4_ndr::uuid_and_string_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "UuidFromStringA",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h UuidFromStringA",
+        tests: &["runtime_rpcrt4_ndr::uuid_fields_and_string_ownership"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "UuidFromStringW",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h UuidFromStringW",
+        tests: &["runtime_rpcrt4_ndr::uuid_and_string_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "UuidHash",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "status", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        // Win64 USHORT result is zero-extended in the service register.
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h UuidHash",
+        tests: &["runtime_rpcrt4_ndr::uuid_and_string_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "UuidIsNil",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "status", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h UuidIsNil",
+        tests: &["runtime_rpcrt4_ndr::uuid_fields_and_string_ownership"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "UuidToStringA",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h UuidToStringA",
+        tests: &["runtime_rpcrt4_ndr::uuid_and_string_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "UuidToStringW",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h UuidToStringW",
+        tests: &["runtime_rpcrt4_ndr::uuid_fields_and_string_ownership"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "MesEncodeIncrementalHandleCreate",
+        parameters: &[Parameter { name: "user", kind: "ptr" }, Parameter { name: "allocate", kind: "ptr" }, Parameter { name: "write", kind: "ptr" }, Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for invalid handles, style, operation or storage",
+        reference: "midles.h MesEncodeIncrementalHandleCreate",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "MesDecodeIncrementalHandleCreate",
+        parameters: &[Parameter { name: "user", kind: "ptr" }, Parameter { name: "read", kind: "ptr" }, Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for invalid handles, style, operation or storage",
+        reference: "midles.h MesDecodeIncrementalHandleCreate",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "MesIncrementalHandleReset",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "user", kind: "ptr" }, Parameter { name: "allocate", kind: "ptr" }, Parameter { name: "write", kind: "ptr" }, Parameter { name: "read", kind: "ptr" }, Parameter { name: "operation", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for invalid handles, style, operation or storage",
+        reference: "midles.h MesIncrementalHandleReset",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "MesEncodeFixedBufferHandleCreate",
+        parameters: &[Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }, Parameter { name: "encoded", kind: "ptr" }, Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for invalid handles, style, operation or storage",
+        reference: "midles.h MesEncodeFixedBufferHandleCreate",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "MesDecodeBufferHandleCreate",
+        parameters: &[Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }, Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for invalid handles, style, operation or storage",
+        reference: "midles.h MesDecodeBufferHandleCreate",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "MesEncodeDynBufferHandleCreate",
+        parameters: &[Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "encoded", kind: "ptr" }, Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for invalid handles, style, operation or storage",
+        reference: "midles.h MesEncodeDynBufferHandleCreate",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "MesBufferHandleReset",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "style", kind: "u32" }, Parameter { name: "operation", kind: "u32" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }, Parameter { name: "encoded", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for invalid handles, style, operation or storage",
+        reference: "midles.h MesBufferHandleReset",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "MesHandleFree",
+        parameters: &[Parameter { name: "handle", kind: "handle" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for invalid handles, style, operation or storage",
+        reference: "midles.h MesHandleFree",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "MesInqProcEncodingId",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "interface", kind: "ptr" }, Parameter { name: "procnum", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for invalid handles, unknown procedure identities or invalid buffers",
+        reference: "midles.h MesInqProcEncodingId",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrMesSimpleTypeAlignSize",
+        parameters: &[Parameter { name: "handle", kind: "handle" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "RPC status, or guest SEH for invalid type descriptors and buffers",
+        reference: "midles.h NdrMesSimpleTypeAlignSize",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrMesTypeAlignSize2",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "pickling", kind: "ptr" }, Parameter { name: "stub", kind: "ptr" }, Parameter { name: "format", kind: "ptr" }, Parameter { name: "object", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "RPC status, or guest SEH for invalid type descriptors and buffers",
+        reference: "midles.h NdrMesTypeAlignSize2",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrMesTypeAlignSize3",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "pickling", kind: "ptr" }, Parameter { name: "proxy", kind: "ptr" }, Parameter { name: "offsets", kind: "ptr" }, Parameter { name: "index", kind: "u32" }, Parameter { name: "object", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "RPC status, or guest SEH for invalid type descriptors and buffers",
+        reference: "midles.h NdrMesTypeAlignSize3",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrMesSimpleTypeEncode",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "stub", kind: "ptr" }, Parameter { name: "object", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile",
+        reference: "midles.h NdrMesSimpleTypeEncode",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrMesSimpleTypeDecode",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "object", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile",
+        reference: "midles.h NdrMesSimpleTypeDecode",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrMesTypeEncode2",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "pickling", kind: "ptr" }, Parameter { name: "stub", kind: "ptr" }, Parameter { name: "format", kind: "ptr" }, Parameter { name: "object", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile",
+        reference: "midles.h NdrMesTypeEncode2",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrMesTypeDecode2",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "pickling", kind: "ptr" }, Parameter { name: "stub", kind: "ptr" }, Parameter { name: "format", kind: "ptr" }, Parameter { name: "object", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile",
+        reference: "midles.h NdrMesTypeDecode2",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrMesTypeEncode3",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "pickling", kind: "ptr" }, Parameter { name: "proxy", kind: "ptr" }, Parameter { name: "offsets", kind: "ptr" }, Parameter { name: "index", kind: "u32" }, Parameter { name: "object", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile",
+        reference: "midles.h NdrMesTypeEncode3",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrMesTypeDecode3",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "pickling", kind: "ptr" }, Parameter { name: "proxy", kind: "ptr" }, Parameter { name: "offsets", kind: "ptr" }, Parameter { name: "index", kind: "u32" }, Parameter { name: "object", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile",
+        reference: "midles.h NdrMesTypeDecode3",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrMesProcEncodeDecode2",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "stub", kind: "ptr" }, Parameter { name: "format", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for invalid DCE ES procedure metadata, encoding identity, handle or buffer",
+        reference: "midles.h NdrMesProcEncodeDecode2",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrMesProcEncodeDecode3",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "proxy", kind: "ptr" }, Parameter { name: "procnum", kind: "u32" }, Parameter { name: "ret", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for invalid DCE ES procedure metadata, encoding identity, handle or buffer",
+        reference: "midles.h NdrMesProcEncodeDecode3",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrClientCall2",
+        parameters: &[Parameter { name: "stub", kind: "ptr" }, Parameter { name: "format", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for malformed metadata, binding, syntax, server or bounded NDR data",
+        reference: "rpcndr.h NdrClientCall2",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrClientCall3",
+        parameters: &[Parameter { name: "proxy", kind: "ptr" }, Parameter { name: "procnum", kind: "u32" }, Parameter { name: "ret", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for malformed metadata, binding, syntax, server or bounded NDR data",
+        reference: "rpcndr.h NdrClientCall3",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrServerCall2",
+        parameters: &[Parameter { name: "message", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for malformed RPC_MESSAGE, binding, syntax or bounded NDR data",
+        reference: "rpcndr.h NdrServerCall2",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrServerCallNdr64",
+        parameters: &[Parameter { name: "message", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for malformed RPC_MESSAGE, binding, syntax or bounded NDR data",
+        reference: "rpcndr.h NdrServerCallNdr64",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NDRCContextBinding",
+        parameters: &[Parameter { name: "context", kind: "ptr" }],
+        result: "handle",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for stale or malformed process-local context identities",
+        reference: "rpcndr.h NDRCContextBinding",
+        tests: &["runtime_rpcrt4_ndr::context_wire_identity_and_exception_status"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NDRCContextMarshall",
+        parameters: &[Parameter { name: "context", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for stale or malformed process-local context identities",
+        reference: "rpcndr.h NDRCContextMarshall",
+        tests: &["runtime_rpcrt4_ndr::context_wire_identity_and_exception_status"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NDRCContextUnmarshall",
+        parameters: &[Parameter { name: "context", kind: "ptr" }, Parameter { name: "binding", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "drep", kind: "u32" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for stale or malformed process-local context identities",
+        reference: "rpcndr.h NDRCContextUnmarshall",
+        tests: &["runtime_rpcrt4_ndr::context_wire_identity_and_exception_status"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcSsDestroyClientContext",
+        parameters: &[Parameter { name: "context", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for stale or malformed process-local context identities",
+        reference: "rpcndr.h RpcSsDestroyClientContext",
+        tests: &["runtime_rpcrt4_ndr::context_wire_identity_and_exception_status"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "I_RpcMapWin32Status",
+        parameters: &[Parameter { name: "code", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "maps the admitted public status values; unknown values map to STATUS_UNSUCCESSFUL",
+        reference: "rpcdcep.h I_RpcMapWin32Status",
+        tests: &["runtime_rpcrt4_ndr::context_wire_identity_and_exception_status"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcRaiseException",
+        parameters: &[Parameter { name: "code", kind: "u32" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "raises the requested noncontinuable guest SEH exception",
+        reference: "rpcdce.h RpcRaiseException",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcExceptionFilter",
+        parameters: &[Parameter { name: "code", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "returns the documented fatal or non-fatal disposition",
+        reference: "rpcdce.h RpcExceptionFilter",
+        tests: &["runtime_rpcrt4_ndr::context_wire_identity_and_exception_status"],
+    },
 ];
 
 /// Register every generated service and its API-set aliases.
@@ -36376,6 +37180,684 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a5 = call.u64(5)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: bool = handlers::crypt_decrypt_message(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcBindingCopy", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_binding_copy(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcBindingFree", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_binding_free(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcBindingFromStringBindingA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_binding_from_string_binding_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcBindingFromStringBindingW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_binding_from_string_binding_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcBindingInqObject", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_binding_inq_object(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcBindingReset", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_binding_reset(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcBindingSetObject", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_binding_set_object(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcBindingToStringBindingA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_binding_to_string_binding_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcBindingToStringBindingW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_binding_to_string_binding_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcBindingVectorFree", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_binding_vector_free(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcEpRegisterA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_ep_register_a(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcEpRegisterW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_ep_register_w(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcEpResolveBinding", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_ep_resolve_binding(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcEpUnregister", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_ep_unregister(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcMgmtStopServerListening", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_mgmt_stop_server_listening(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcMgmtWaitServerListen", ServiceStatus::Partial, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_mgmt_wait_server_listen(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcServerInqBindings", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_server_inq_bindings(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcServerListen", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_server_listen(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcServerRegisterIf", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_server_register_if(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcServerRegisterIf2", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_server_register_if2(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcServerRegisterIf3", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_server_register_if3(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcServerRegisterIfEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_server_register_if_ex(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcServerUnregisterIf", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_server_unregister_if(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcServerUnregisterIfEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_server_unregister_if_ex(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcServerUseProtseqEpA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_server_use_protseq_ep_a(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcServerUseProtseqEpW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_server_use_protseq_ep_w(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcStringBindingComposeA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_string_binding_compose_a(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcStringBindingComposeW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_string_binding_compose_w(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcStringBindingParseA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_string_binding_parse_a(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcStringBindingParseW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_string_binding_parse_w(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcStringFreeA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_string_free_a(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcStringFreeW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_string_free_w(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "UuidCompare", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::uuid_compare(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "UuidCreateNil", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::uuid_create_nil(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "UuidCreateSequential", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::uuid_create_sequential(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "UuidEqual", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::uuid_equal(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "UuidFromStringA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::uuid_from_string_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "UuidFromStringW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::uuid_from_string_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "UuidHash", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::uuid_hash(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "UuidIsNil", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::uuid_is_nil(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "UuidToStringA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::uuid_to_string_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "UuidToStringW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::uuid_to_string_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "MesEncodeIncrementalHandleCreate", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mes_encode_incremental_handle_create(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "MesDecodeIncrementalHandleCreate", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mes_decode_incremental_handle_create(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "MesIncrementalHandleReset", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mes_incremental_handle_reset(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "MesEncodeFixedBufferHandleCreate", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mes_encode_fixed_buffer_handle_create(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "MesDecodeBufferHandleCreate", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mes_decode_buffer_handle_create(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "MesEncodeDynBufferHandleCreate", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mes_encode_dyn_buffer_handle_create(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "MesBufferHandleReset", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mes_buffer_handle_reset(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "MesHandleFree", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mes_handle_free(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "MesInqProcEncodingId", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::mes_inq_proc_encoding_id(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "NdrMesSimpleTypeAlignSize", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::ndr_mes_simple_type_align_size(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "NdrMesTypeAlignSize2", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::ndr_mes_type_align_size2(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "NdrMesTypeAlignSize3", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::ndr_mes_type_align_size3(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "NdrMesSimpleTypeEncode", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::ndr_mes_simple_type_encode(&s, memory, teb, scratch, a0, a1, a2, a3)
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "NdrMesSimpleTypeDecode", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::ndr_mes_simple_type_decode(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "NdrMesTypeEncode2", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::ndr_mes_type_encode2(&s, memory, teb, scratch, a0, a1, a2, a3, a4)
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "NdrMesTypeDecode2", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::ndr_mes_type_decode2(&s, memory, teb, scratch, a0, a1, a2, a3, a4)
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "NdrMesTypeEncode3", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a5 = args.get(5, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::ndr_mes_type_encode3(&s, memory, teb, scratch, a0, a1, a2, a3, a4, a5)
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "NdrMesTypeDecode3", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a5 = args.get(5, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::ndr_mes_type_decode3(&s, memory, teb, scratch, a0, a1, a2, a3, a4, a5)
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "NdrMesProcEncodeDecode2", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        handlers::ndr_mes_proc_encode_decode2(&s, memory, teb, scratch, args)
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "NdrMesProcEncodeDecode3", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        handlers::ndr_mes_proc_encode_decode3(&s, memory, teb, scratch, args)
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "NdrClientCall2", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        handlers::ndr_client_call2(&s, memory, teb, scratch, args)
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "NdrClientCall3", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        handlers::ndr_client_call3(&s, memory, teb, scratch, args)
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "NdrServerCall2", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::ndr_server_call2(&s, memory, teb, scratch, a0)
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "NdrServerCallNdr64", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::ndr_server_call_ndr64(&s, memory, teb, scratch, a0)
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "NDRCContextBinding", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::ndrc_context_binding(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "NDRCContextMarshall", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::ndrc_context_marshall(&mut context, a0, a1)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "NDRCContextUnmarshall", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::ndrc_context_unmarshall(&mut context, a0, a1, a2, a3)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcSsDestroyClientContext", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::rpc_ss_destroy_client_context(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "I_RpcMapWin32Status", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::i_rpc_map_win32_status(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcRaiseException", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::rpc_raise_exception(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcExceptionFilter", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::rpc_exception_filter(&mut context, a0)?;
         Ok(result.place(cpu))
     });
     for service in &SERVICES {
