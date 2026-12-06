@@ -108,6 +108,7 @@ mod msvc_xnotify;
 mod msvc_xtime;
 mod msvc_yarn;
 mod named_pipes;
+mod ncrypt;
 mod network;
 pub(crate) mod ntdll_abi;
 mod oleauto;
@@ -161,6 +162,7 @@ pub use files::overlay_mount::{
     MAX_PACKAGE_CACHED_BYTES, MAX_PACKAGE_CACHED_FILES, PACKAGE_DRIVE, PackageDriveConfig,
     PackageDriveError,
 };
+pub use ncrypt::NcryptProfile;
 pub use startup_info::{ProcessStartupInfo, StartupInfoError};
 pub use winmm::JoystickState;
 pub use xinput::{XInputBatteryChargeState, XInputBatteryState, XInputControllerState};
@@ -757,6 +759,8 @@ pub struct ServicesState {
     /// token values come from a machine-wide atomic so a handle from one
     /// process can never equal a handle in another's table.
     pub(crate) cng: Mutex<advapi::CngState>,
+    pub(crate) ncrypt: Mutex<ncrypt::NcryptState>,
+    pub(crate) ncrypt_profile: NcryptProfile,
     pub(crate) crt_strtok_position: Mutex<u64>,
     /// The scan position of `wcstok` called with a null context, which is the
     /// path the UCRT header's `_wcstok` inline takes. The secure export and
@@ -989,6 +993,18 @@ impl ConsoleState {
 }
 
 impl ServicesState {
+    /// Attach explicit protected profile storage before starting the guest.
+    /// Fresh processes have separate live handles even when sharing a profile.
+    pub fn with_ncrypt_profile(mut self, profile: NcryptProfile) -> Self {
+        self.ncrypt_profile = profile;
+        self
+    }
+
+    /// Return the owned synthetic key-storage profile for another startup.
+    pub fn ncrypt_profile(&self) -> NcryptProfile {
+        self.ncrypt_profile.clone()
+    }
+
     pub fn new(clock: Arc<dyn Clock>) -> Self {
         let objects_clock = Arc::clone(&clock);
         Self {
@@ -1026,6 +1042,8 @@ impl ServicesState {
             wintrust: Mutex::default(),
             cabinet: Mutex::default(),
             cng: Mutex::default(),
+            ncrypt: Mutex::default(),
+            ncrypt_profile: NcryptProfile::default(),
             crt_rand_legacy: crt_legacy::RandState::default(),
             crt_rand_ucrt: crt_legacy::RandState::default(),
             crt_umask: Mutex::new(0),
@@ -1383,6 +1401,7 @@ impl ServicesState {
             // binary, which is exactly the nested `sh` case.
             spawn_image: Mutex::new(self.spawn_image.lock().expect("spawn image").clone()),
             shares_object_table: true,
+            ncrypt_profile: self.ncrypt_profile.clone(),
             ..ServicesState::new(Arc::clone(&self.clock))
         })
     }
@@ -2413,6 +2432,11 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
 /// Implementations behind the generated adapters. A failure the guest can
 /// observe sets its last error; `Err` stops the guest.
 pub(crate) mod handlers {
+    pub(crate) use super::advapi::asymmetric::{
+        bcrypt_derive_key, bcrypt_destroy_secret, bcrypt_export_key, bcrypt_finalize_key_pair,
+        bcrypt_generate_key_pair, bcrypt_import_key_pair, bcrypt_secret_agreement,
+        bcrypt_sign_hash, bcrypt_verify_signature,
+    };
     pub(crate) use super::cabinet::{
         close_compressor, close_decompressor, compress, create_compressor, create_decompressor,
         decompress, fdi_copy, fdi_create, fdi_destroy, fdi_is_cabinet,
@@ -2424,6 +2448,12 @@ pub(crate) mod handlers {
         cert_get_name_string_w, cert_verify_certificate_chain_policy,
         crypt_verify_detached_message_signature, crypt_verify_message_signature,
         xenora_attach_tls_private_key,
+    };
+    pub(crate) use super::crypt32::{
+        crypt_acquire_certificate_private_key, crypt_decrypt_message, crypt_encrypt_message,
+        crypt_export_public_key_info_from_bcrypt_key_handle, crypt_find_certificate_key_prov_info,
+        crypt_import_public_key_info_ex2, crypt_sign_message, pfx_export_cert_store,
+        pfx_export_cert_store_ex, pfx_import_cert_store, pfx_is_pfx_blob, pfx_verify_password,
     };
     pub(crate) use super::d3dcompiler::{
         d3d_compile, d3d_compile2, d3d_create_blob, d3d_disassemble, d3d_get_blob_part,
@@ -2443,6 +2473,14 @@ pub(crate) mod handlers {
     pub(crate) use super::mfreadwrite::{
         mf_create_aligned_memory_buffer, mf_create_file, mf_create_memory_buffer, mf_create_sample,
         mf_create_source_reader_from_byte_stream, mf_create_source_reader_from_url,
+    };
+    pub(crate) use super::ncrypt::{
+        ncrypt_create_persisted_key, ncrypt_decrypt, ncrypt_delete_key, ncrypt_derive_key,
+        ncrypt_encrypt, ncrypt_enum_algorithms, ncrypt_enum_keys, ncrypt_enum_storage_providers,
+        ncrypt_export_key, ncrypt_finalize_key, ncrypt_free_buffer, ncrypt_free_object,
+        ncrypt_get_property, ncrypt_import_key, ncrypt_is_alg_supported, ncrypt_is_key_handle,
+        ncrypt_open_key, ncrypt_open_storage_provider, ncrypt_secret_agreement,
+        ncrypt_set_property, ncrypt_sign_hash, ncrypt_translate_handle, ncrypt_verify_signature,
     };
     pub(crate) use super::ntdll_abi::rtl::{
         ldr_add_ref_dll, ldr_get_dll_handle, ldr_get_procedure_address, rtl_compare_unicode_string,

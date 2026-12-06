@@ -14601,6 +14601,16 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "BCryptDeriveKey"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "bcrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "BCryptDeriveKeyPBKDF2"
     },
     {
@@ -14629,6 +14639,16 @@
       "kind": "name",
       "library": "bcrypt.dll",
       "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "BCryptDestroySecret"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "bcrypt.dll",
+      "source": "typed",
       "status": "implemented",
       "status_explicit": true,
       "symbol": "BCryptDuplicateHash"
@@ -14649,6 +14669,26 @@
       "kind": "name",
       "library": "bcrypt.dll",
       "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "BCryptExportKey"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "bcrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "BCryptFinalizeKeyPair"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "bcrypt.dll",
+      "source": "typed",
       "status": "implemented",
       "status_explicit": true,
       "symbol": "BCryptFinishHash"
@@ -14662,6 +14702,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "BCryptGenRandom"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "bcrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "BCryptGenerateKeyPair"
     },
     {
       "data_import": false,
@@ -14711,6 +14761,16 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "BCryptImportKeyPair"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "bcrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "BCryptOpenAlgorithmProvider"
     },
     {
@@ -14721,7 +14781,37 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "BCryptSecretAgreement"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "bcrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "BCryptSetProperty"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "bcrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "BCryptSignHash"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "bcrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "BCryptVerifySignature"
     },
     {
       "data_import": false,
@@ -15911,6 +16001,16 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "CryptAcquireCertificatePrivateKey"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "CryptBinaryToStringA"
     },
     {
@@ -15931,6 +16031,56 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "CryptDecryptMessage"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CryptEncryptMessage"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CryptExportPublicKeyInfoFromBCryptKeyHandle"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CryptFindCertificateKeyProvInfo"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CryptImportPublicKeyInfoEx2"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "CryptProtectData"
     },
     {
@@ -15942,6 +16092,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "CryptProtectMemory"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CryptSignMessage"
     },
     {
       "data_import": false,
@@ -16002,6 +16162,56 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "CryptVerifyMessageSignature"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "PFXExportCertStore"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "PFXExportCertStoreEx"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "PFXImportCertStore"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "PFXIsPFXBlob"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "crypt32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "PFXVerifyPassword"
     },
     {
       "data_import": false,
@@ -27352,6 +27562,236 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "waitpid"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "ncrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "NCryptCreatePersistedKey"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "ncrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "NCryptDecrypt"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "ncrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "NCryptDeleteKey"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "ncrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "NCryptDeriveKey"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "ncrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "NCryptEncrypt"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "ncrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "NCryptEnumAlgorithms"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "ncrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "NCryptEnumKeys"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "ncrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "NCryptEnumStorageProviders"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "ncrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "NCryptExportKey"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "ncrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "NCryptFinalizeKey"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "ncrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "NCryptFreeBuffer"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "ncrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "NCryptFreeObject"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "ncrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "NCryptGetProperty"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "ncrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "NCryptImportKey"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "ncrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "NCryptIsAlgSupported"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "ncrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "NCryptIsKeyHandle"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "ncrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "NCryptOpenKey"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "ncrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "NCryptOpenStorageProvider"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "ncrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "NCryptSecretAgreement"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "ncrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "NCryptSetProperty"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "ncrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "NCryptSignHash"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "ncrypt.dll",
+      "source": "typed",
+      "status": "stub",
+      "status_explicit": true,
+      "symbol": "NCryptTranslateHandle"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "ncrypt.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "NCryptVerifySignature"
     },
     {
       "data_import": false,
@@ -55327,19 +55767,19 @@
   "summary": {
     "aliases": 1363,
     "api_set_aliases": 1096,
-    "canonical_services": 4150,
+    "canonical_services": 4194,
     "data_import_services": 24,
     "duplicate_registrations": 0,
     "implemented": 546,
     "implicit_status_services": 19,
-    "libraries": 102,
+    "libraries": 103,
     "manual_services": 2517,
     "ordinal_aliases": 36,
-    "partial": 3521,
+    "partial": 3564,
     "structural_consistency_findings": 6,
-    "stub": 83,
-    "typed_registry_entries": 1633,
-    "typed_services": 1633,
+    "stub": 84,
+    "typed_registry_entries": 1677,
+    "typed_services": 1677,
     "wanted_imports": null,
     "wanted_missing": null
   },
