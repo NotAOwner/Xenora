@@ -6,15 +6,15 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1966 |
+| Services with a declared ABI | 1969 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1951 |
-| Unique handler implementations | 1844 |
+| Generated adapters | 1954 |
+| Unique handler implementations | 1847 |
 | Implemented | 377 |
-| Partial | 1582 |
+| Partial | 1585 |
 | Stub | 7 |
-| Conformance-tested through guest dispatch | 1966 |
-| API-set aliases (not services) | 1279 |
+| Conformance-tested through guest dispatch | 1969 |
+| API-set aliases (not services) | 1281 |
 | Independently accepted | 0 |
 
 | Service | Signature | Status | Failure |
@@ -1849,6 +1849,8 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!GetDynamicTimeZoneInformationEffectiveYears` | `(info: ptr, first: ptr, last: ptr) -> u32` | partial | ERROR_INVALID_PARAMETER for a null pointer or malformed structure; stops the guest for memory that faults |
 | `kernel32.dll!SystemTimeToTzSpecificLocalTime` | `(info: ptr, universal: ptr, local: ptr) -> bool32` | partial | FALSE with ERROR_INVALID_PARAMETER for a null or out-of-range time or structure; stops the guest for memory that faults |
 | `kernel32.dll!TzSpecificLocalTimeToSystemTime` | `(info: ptr, local: ptr, universal: ptr) -> bool32` | partial | FALSE with ERROR_INVALID_PARAMETER for a null time, an out-of-range structure, or a local time in the spring-forward gap; stops the guest for memory that faults |
+| `kernel32.dll!SystemTimeToTzSpecificLocalTimeEx` | `(info: ptr, universal: ptr, local: ptr) -> bool32` | partial | FALSE with ERROR_INVALID_PARAMETER for a null or out-of-range time or structure; stops the guest for memory that faults |
+| `kernel32.dll!TzSpecificLocalTimeToSystemTimeEx` | `(info: ptr, local: ptr, universal: ptr) -> bool32` | partial | FALSE with ERROR_INVALID_PARAMETER for a null time, an out-of-range structure, or a local time in the spring-forward gap; stops the guest for memory that faults |
 | `kernel32.dll!GetDateFormatA` | `(locale: u32, flags: u32, time: ptr, picture: ptr, buffer: ptr, capacity: i32) -> i32` | partial | 0 with ERROR_INVALID_FLAGS or ERROR_INVALID_PARAMETER for an unknown locale, flag combination, date or picture, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults |
 | `kernel32.dll!GetDateFormatW` | `(locale: u32, flags: u32, time: ptr, picture: ptr, buffer: ptr, capacity: i32) -> i32` | partial | 0 with ERROR_INVALID_FLAGS or ERROR_INVALID_PARAMETER for an unknown locale, flag combination, date or picture, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults |
 | `kernel32.dll!GetTimeFormatA` | `(locale: u32, flags: u32, time: ptr, picture: ptr, buffer: ptr, capacity: i32) -> i32` | partial | 0 with ERROR_INVALID_FLAGS or ERROR_INVALID_PARAMETER for an unknown locale, flag combination, time or picture, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults |
@@ -1912,6 +1914,7 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `normaliz.dll!IsNormalizedString` | `(form: i32, source: ptr, length: i32) -> bool32` | partial | FALSE with ERROR_INVALID_PARAMETER for an unknown form or a null source, and ERROR_NO_UNICODE_TRANSLATION for an unpaired surrogate; stops the guest for memory that faults |
 | `normaliz.dll!IdnToAscii` | `(flags: u32, source: ptr, length: i32, destination: ptr, destination_length: i32) -> i32` | partial | 0 with ERROR_INVALID_NAME for malformed input, control characters or an STD3 violation, ERROR_INVALID_FLAGS for IDN_EMAIL_ADDRESS, IDN_RAW_PUNYCODE or unknown bits, ERROR_INVALID_PARAMETER for a bad length, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults |
 | `normaliz.dll!IdnToUnicode` | `(flags: u32, source: ptr, length: i32, destination: ptr, destination_length: i32) -> i32` | partial | 0 with ERROR_INVALID_NAME for malformed input, control characters or an STD3 violation, ERROR_INVALID_FLAGS for IDN_EMAIL_ADDRESS, IDN_RAW_PUNYCODE or unknown bits, ERROR_INVALID_PARAMETER for a bad length, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults |
+| `normaliz.dll!IdnToNameprepUnicode` | `(flags: u32, source: ptr, length: i32, destination: ptr, destination_length: i32) -> i32` | partial | 0 with ERROR_INVALID_NAME for malformed input, control characters or an STD3 violation, ERROR_INVALID_FLAGS for unknown bits, ERROR_NO_UNICODE_TRANSLATION for unpaired surrogates, ERROR_INVALID_PARAMETER for a bad length, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults |
 | `rpcrt4.dll!RpcBindingCopy` | `(handle: ptr, output: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
 | `rpcrt4.dll!RpcBindingFree` | `(input: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
 | `rpcrt4.dll!RpcBindingFromStringBindingA` | `(input: ptr, output: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |

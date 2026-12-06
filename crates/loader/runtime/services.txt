@@ -15155,6 +15155,22 @@ service kernel32.dll TzSpecificLocalTimeToSystemTime(info: ptr, local: ptr, univ
     ref timezoneapi.h TzSpecificLocalTimeToSystemTime
     test runtime_nls_timezone::timezone_transitions_and_session_zone
 
+service kernel32.dll SystemTimeToTzSpecificLocalTimeEx(info: ptr, universal: ptr, local: ptr) -> bool32
+    handler system_time_to_tz_specific_local_time_ex
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER for a null or out-of-range time or structure; stops the guest for memory that faults
+    ref timezoneapi.h SystemTimeToTzSpecificLocalTimeEx
+    test runtime_nls_timezone::timezone_transitions_and_session_zone
+
+service kernel32.dll TzSpecificLocalTimeToSystemTimeEx(info: ptr, local: ptr, universal: ptr) -> bool32
+    handler tz_specific_local_time_to_system_time_ex
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER for a null time, an out-of-range structure, or a local time in the spring-forward gap; stops the guest for memory that faults
+    ref timezoneapi.h TzSpecificLocalTimeToSystemTimeEx
+    test runtime_nls_timezone::timezone_transitions_and_session_zone
+
 service kernel32.dll GetDateFormatA(locale: u32, flags: u32, time: ptr, picture: ptr, buffer: ptr, capacity: i32) -> i32
     handler get_date_format_a
     status partial
@@ -15594,6 +15610,13 @@ service normaliz.dll IdnToUnicode(flags: u32, source: ptr, length: i32, destinat
     status partial
     fails 0 with ERROR_INVALID_NAME for malformed input, control characters or an STD3 violation, ERROR_INVALID_FLAGS for IDN_EMAIL_ADDRESS, IDN_RAW_PUNYCODE or unknown bits, ERROR_INVALID_PARAMETER for a bad length, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
     ref winnormalize.h IdnToUnicode
+    test runtime_nls_timezone::normalization_and_idn
+
+service normaliz.dll IdnToNameprepUnicode(flags: u32, source: ptr, length: i32, destination: ptr, destination_length: i32) -> i32
+    handler idn_to_nameprep_unicode
+    status partial
+    fails 0 with ERROR_INVALID_NAME for malformed input, control characters or an STD3 violation, ERROR_INVALID_FLAGS for unknown bits, ERROR_NO_UNICODE_TRANSLATION for unpaired surrogates, ERROR_INVALID_PARAMETER for a bad length, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnormalize.h IdnToNameprepUnicode
     test runtime_nls_timezone::normalization_and_idn
 # Process-local DCE/RPC and NDR serialization.
 

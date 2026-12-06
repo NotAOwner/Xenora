@@ -29,6 +29,8 @@ const IMPORTS: &[(&str, &str)] = &[
     (TIMEZONE, "GetTimeZoneInformationForYear"),
     (TIMEZONE, "SystemTimeToTzSpecificLocalTime"),
     (TIMEZONE, "TzSpecificLocalTimeToSystemTime"),
+    (TIMEZONE, "SystemTimeToTzSpecificLocalTimeEx"),
+    (TIMEZONE, "TzSpecificLocalTimeToSystemTimeEx"),
     (KERNEL32, "FileTimeToLocalFileTime"),
     (KERNEL32, "LocalFileTimeToFileTime"),
     (KERNEL32, "GetDateFormatA"),
@@ -82,6 +84,7 @@ const IMPORTS: &[(&str, &str)] = &[
     (NORMALIZ, "IsNormalizedString"),
     (NORMALIZ, "IdnToAscii"),
     (NORMALIZ, "IdnToUnicode"),
+    (NORMALIZ, "IdnToNameprepUnicode"),
 ];
 
 const TIME: u64 = SCRATCH + 0x100;
@@ -276,6 +279,16 @@ fn timezone_transitions_and_session_zone() {
         assert_eq!(read_system_time(&guest, ST2)[4], expected_hour);
         assert_eq!(
             guest.call("TzSpecificLocalTimeToSystemTime", &[TZ, ST2, ST]),
+            1
+        );
+        assert_eq!(read_system_time(&guest, ST), fields);
+        assert_eq!(
+            guest.call("SystemTimeToTzSpecificLocalTimeEx", &[0, ST, ST2]),
+            1
+        );
+        assert_eq!(read_system_time(&guest, ST2)[4], expected_hour);
+        assert_eq!(
+            guest.call("TzSpecificLocalTimeToSystemTimeEx", &[0, ST2, ST]),
             1
         );
         assert_eq!(read_system_time(&guest, ST), fields);
@@ -1213,6 +1226,13 @@ fn normalization_and_idn() {
         15
     );
     assert_eq!(string_at(&guest, TEXT), "bücher.example");
+
+    wide_at(&mut guest, TEXT, "BÜCHER.EXAMPLE");
+    assert_eq!(
+        guest.call("IdnToNameprepUnicode", &[0, TEXT, u64::MAX, TEXT2, 64]),
+        15
+    );
+    assert_eq!(string_at(&guest, TEXT2), "bücher.example");
 
     // A short non-ASCII label must not panic while checking for `xn--`.
     wide_at(&mut guest, TEXT, "aéé");

@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1966] = [
+pub static SERVICES: [ServiceMetadata; 1969] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -20190,6 +20190,28 @@ pub static SERVICES: [ServiceMetadata; 1966] = [
     },
     ServiceMetadata {
         library: "kernel32.dll",
+        symbol: "SystemTimeToTzSpecificLocalTimeEx",
+        parameters: &[Parameter { name: "info", kind: "ptr" }, Parameter { name: "universal", kind: "ptr" }, Parameter { name: "local", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-timezone-l1-1-0.dll"],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null or out-of-range time or structure; stops the guest for memory that faults",
+        reference: "timezoneapi.h SystemTimeToTzSpecificLocalTimeEx",
+        tests: &["runtime_nls_timezone::timezone_transitions_and_session_zone"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "TzSpecificLocalTimeToSystemTimeEx",
+        parameters: &[Parameter { name: "info", kind: "ptr" }, Parameter { name: "local", kind: "ptr" }, Parameter { name: "universal", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-timezone-l1-1-0.dll"],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null time, an out-of-range structure, or a local time in the spring-forward gap; stops the guest for memory that faults",
+        reference: "timezoneapi.h TzSpecificLocalTimeToSystemTimeEx",
+        tests: &["runtime_nls_timezone::timezone_transitions_and_session_zone"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
         symbol: "GetDateFormatA",
         parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "time", kind: "ptr" }, Parameter { name: "picture", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }],
         result: "i32",
@@ -20879,6 +20901,17 @@ pub static SERVICES: [ServiceMetadata; 1966] = [
         aliases: &[],
         failure: "0 with ERROR_INVALID_NAME for malformed input, control characters or an STD3 violation, ERROR_INVALID_FLAGS for IDN_EMAIL_ADDRESS, IDN_RAW_PUNYCODE or unknown bits, ERROR_INVALID_PARAMETER for a bad length, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
         reference: "winnormalize.h IdnToUnicode",
+        tests: &["runtime_nls_timezone::normalization_and_idn"],
+    },
+    ServiceMetadata {
+        library: "normaliz.dll",
+        symbol: "IdnToNameprepUnicode",
+        parameters: &[Parameter { name: "flags", kind: "u32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "length", kind: "i32" }, Parameter { name: "destination", kind: "ptr" }, Parameter { name: "destination_length", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_NAME for malformed input, control characters or an STD3 violation, ERROR_INVALID_FLAGS for unknown bits, ERROR_NO_UNICODE_TRANSLATION for unpaired surrogates, ERROR_INVALID_PARAMETER for a bad length, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnormalize.h IdnToNameprepUnicode",
         tests: &["runtime_nls_timezone::normalization_and_idn"],
     },
     ServiceMetadata {
@@ -39066,6 +39099,26 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         Ok(result.place(cpu))
     });
     let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SystemTimeToTzSpecificLocalTimeEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::system_time_to_tz_specific_local_time_ex(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "TzSpecificLocalTimeToSystemTimeEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::tz_specific_local_time_to_system_time_ex(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
     registry.register_with_status("kernel32.dll", "GetDateFormatA", ServiceStatus::Partial, move |args, cpu, memory| {
         let call = Call::new(args, cpu, memory);
         let a0 = call.u32(0)?;
@@ -39718,6 +39771,18 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a4 = call.i32(4)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: i32 = handlers::idn_to_unicode(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("normaliz.dll", "IdnToNameprepUnicode", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.i32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::idn_to_nameprep_unicode(&mut context, a0, a1, a2, a3, a4)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();

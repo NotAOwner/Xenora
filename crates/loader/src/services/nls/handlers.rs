@@ -411,6 +411,25 @@ pub(crate) fn system_time_to_tz_specific_local_time(
     universal: u64,
     local: u64,
 ) -> Outcome<bool> {
+    system_time_to_tz_specific_local_time_impl(context, info, universal, local, false)
+}
+
+pub(crate) fn system_time_to_tz_specific_local_time_ex(
+    context: &mut ServiceContext<'_>,
+    info: u64,
+    universal: u64,
+    local: u64,
+) -> Outcome<bool> {
+    system_time_to_tz_specific_local_time_impl(context, info, universal, local, true)
+}
+
+fn system_time_to_tz_specific_local_time_impl(
+    context: &mut ServiceContext<'_>,
+    info: u64,
+    universal: u64,
+    local: u64,
+    dynamic: bool,
+) -> Outcome<bool> {
     if universal == 0 || local == 0 {
         return context
             .state
@@ -425,7 +444,7 @@ pub(crate) fn system_time_to_tz_specific_local_time(
             .time_zone
             .clone()
     } else {
-        timezone::read_zone(context.memory, info, false)?
+        timezone::read_zone(context.memory, info, dynamic)?
     };
     if !timezone::validate_zone(&zone) {
         return context
@@ -454,6 +473,25 @@ pub(crate) fn tz_specific_local_time_to_system_time(
     local: u64,
     universal: u64,
 ) -> Outcome<bool> {
+    tz_specific_local_time_to_system_time_impl(context, info, local, universal, false)
+}
+
+pub(crate) fn tz_specific_local_time_to_system_time_ex(
+    context: &mut ServiceContext<'_>,
+    info: u64,
+    local: u64,
+    universal: u64,
+) -> Outcome<bool> {
+    tz_specific_local_time_to_system_time_impl(context, info, local, universal, true)
+}
+
+fn tz_specific_local_time_to_system_time_impl(
+    context: &mut ServiceContext<'_>,
+    info: u64,
+    local: u64,
+    universal: u64,
+    dynamic: bool,
+) -> Outcome<bool> {
     if local == 0 || universal == 0 {
         return context
             .state
@@ -468,7 +506,7 @@ pub(crate) fn tz_specific_local_time_to_system_time(
             .time_zone
             .clone()
     } else {
-        timezone::read_zone(context.memory, info, false)?
+        timezone::read_zone(context.memory, info, dynamic)?
     };
     if !timezone::validate_zone(&zone) {
         return context
@@ -2362,6 +2400,13 @@ pub(crate) fn is_normalized_string(
     }
 }
 
+#[derive(Clone, Copy)]
+enum IdnMode {
+    Ascii,
+    Unicode,
+    Nameprep,
+}
+
 fn idn_common(
     context: &mut ServiceContext<'_>,
     flags: u32,
@@ -2369,14 +2414,12 @@ fn idn_common(
     length: i32,
     destination: u64,
     destination_length: i32,
-    to_ascii: bool,
+    mode: IdnMode,
 ) -> Outcome<i32> {
-    // IDN_ALLOW_UNASSIGNED is accepted for callers that set it, but this
-    // bounded converter has no Unicode assignment table, so it does not
-    // implement the Windows default rejection of unassigned code points.
-    // IDN_USE_STD3_ASCII_RULES is applied. The other two documented modes
-    // change parsing in ways this implementation does not provide, so
-    // refusing them is better than ignoring them.
+    // IDN_ALLOW_UNASSIGNED is accepted for callers that set it, but the bounded
+    // Ascii/Unicode converter has no assignment table. IDN_USE_STD3_ASCII_RULES
+    // is applied. The other two documented modes change parsing in ways this
+    // implementation does not provide, so refusing them is better than ignoring them.
     const SUPPORTED_IDN_FLAGS: u32 = 0x0000_0001 | 0x0000_0002;
     if flags & !SUPPORTED_IDN_FLAGS != 0 {
         return context.state.fail(context.teb, ERROR_INVALID_FLAGS, 0);
@@ -2400,16 +2443,34 @@ fn idn_common(
     {
         return context.state.fail(context.teb, ERROR_INVALID_NAME, 0);
     }
-    let (text, narrow) = if to_ascii {
-        match normaliz::idn_to_ascii(body, flags) {
+    let (text, narrow) = match mode {
+        IdnMode::Ascii => match normaliz::idn_to_ascii(body, flags) {
             Ok(text) => (text.encode_utf16().collect::<Vec<_>>(), true),
             Err(error) => return context.state.fail(context.teb, error, 0),
-        }
-    } else {
-        match normaliz::idn_to_unicode(body, flags) {
+        },
+        IdnMode::Unicode => match normaliz::idn_to_unicode(body, flags) {
             Ok(text) => (text, false),
             Err(error) => return context.state.fail(context.teb, error, 0),
-        }
+        },
+        IdnMode::Nameprep => match String::from_utf16(body) {
+            Ok(text) => match xenora_nls::idna::to_nameprep_unicode(&text, flags) {
+                Ok(out) => (out.encode_utf16().collect::<Vec<_>>(), false),
+                Err(err) => {
+                    let code = match err {
+                        xenora_nls::NlsError::InvalidName => ERROR_INVALID_NAME,
+                        xenora_nls::NlsError::InvalidFlags => ERROR_INVALID_FLAGS,
+                        xenora_nls::NlsError::InvalidUnicode => ERROR_NO_UNICODE_TRANSLATION,
+                        _ => ERROR_INVALID_PARAMETER,
+                    };
+                    return context.state.fail(context.teb, code, 0);
+                }
+            },
+            Err(_) => {
+                return context
+                    .state
+                    .fail(context.teb, ERROR_NO_UNICODE_TRANSLATION, 0);
+            }
+        },
     };
     let count = if narrow {
         let bytes: Vec<u8> = String::from_utf16_lossy(&text).into_bytes();
@@ -2451,7 +2512,7 @@ pub(crate) fn idn_to_ascii(
         length,
         destination,
         destination_length,
-        true,
+        IdnMode::Ascii,
     )
 }
 
@@ -2470,7 +2531,26 @@ pub(crate) fn idn_to_unicode(
         length,
         destination,
         destination_length,
-        false,
+        IdnMode::Unicode,
+    )
+}
+
+pub(crate) fn idn_to_nameprep_unicode(
+    context: &mut ServiceContext<'_>,
+    flags: u32,
+    source: u64,
+    length: i32,
+    destination: u64,
+    destination_length: i32,
+) -> Outcome<i32> {
+    idn_common(
+        context,
+        flags,
+        source,
+        length,
+        destination,
+        destination_length,
+        IdnMode::Nameprep,
     )
 }
 

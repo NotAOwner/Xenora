@@ -112,6 +112,12 @@ pub fn get_api_sets_for_canonical(canonical: &str) -> &'static [&'static str] {
             "api-ms-win-core-string-obsolete-l1-1-0.dll",
             "api-ms-win-core-localization-l1-2-0.dll",
             "api-ms-win-core-localization-l1-2-3.dll",
+            // Public Win32 API-set contracts for NLS and Unicode normalization.
+            // https://learn.microsoft.com/en-us/uwp/win32-and-com/win32-apis
+            "api-ms-win-core-localization-l1-2-1.dll",
+            "api-ms-win-core-localization-l1-2-2.dll",
+            "api-ms-win-core-localization-l2-1-0.dll",
+            "api-ms-win-core-normalization-l1-1-0.dll",
             "api-ms-win-core-console-l1-1-0.dll",
             "api-ms-win-core-console-l1-2-0.dll",
             "api-ms-win-core-console-l2-1-0.dll",
