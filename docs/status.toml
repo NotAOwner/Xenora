@@ -7083,3 +7083,15 @@ semantics = "Bounded propsys.dll PROPERTYKEY text, an in-memory property store w
 metal_mapping = "Not applicable; guest CPU runtime services"
 limitations = "4096 properties and 16 MiB of payload per store; VT_ARRAY, VT_BYREF, interface-valued types, VT_VARIANT vectors, VT_BLOB to IStream, empty-vector conversion to SAFEARRAY, non-default PropVariantChangeType flags, GUID and blob comparison, locale collation, PSGetNameFromPropertyKey, the property schema and PSCreatePropertyStoreFromPropertySetStorage stop the guest or are absent. The serialized buffer layout, DISP_E_* codes for refused conversions, rounding and text forms are Xenora policy without a Windows oracle. All evidence is local synthetic guest execution; independent acceptance is pending."
 test = "cargo test --locked -p xenora-loader --test runtime_propsys --test guest_propsys"
+
+[[feature]]
+id = "guest-psapi-toolhelp32"
+implementation = "implemented"
+correctness = "local-registry-and-dual-engine-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-PSAPI-TOOLHELP32"]
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Frozen Toolhelp32 snapshots of the synthetic process, live threads, loaded images and public heaps with the exact x64 structure sizes; live heap block walks and bounded process memory reads; the psapi.dll process, module, mapped-name, memory-counter, performance, working-set and device-driver surface with kernel32 K32 mirrors and the PSAPI API sets"
+metal_mapping = "Not applicable; guest CPU runtime services"
+limitations = "One guest process plus synthetic children, x64 structures only, 1024 captured threads, 256 modules and 256 heaps, a 4096-page working-set walk, and empty device-driver and page-file lists. Memory counters are derived from GuestMemory rather than host resident memory, page faults are zero, and the synthetic device paths and page size are Xenora policy. All evidence is local synthetic guest execution on Apple Silicon at scheduler quanta 1 and 64 and on the x86-64 interpreter; no Windows or Xbox comparison, commercial-title compatibility or game execution is claimed, and independent maintainer acceptance is pending."
+test = "cargo test --locked -p xenora-loader --test runtime_psapi_toolhelp --test guest_psapi_toolhelp --test runtime_snapshot"

@@ -4564,11 +4564,561 @@
       "api_set": true,
       "canonical_kind": "name",
       "canonical_library": "psapi.dll",
+      "canonical_symbol": "EnumPageFilesA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-ansi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "EnumPageFilesA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetDeviceDriverBaseNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-ansi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetDeviceDriverBaseNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetDeviceDriverFileNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-ansi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetDeviceDriverFileNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetMappedFileNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-ansi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetMappedFileNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetModuleBaseNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-ansi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetModuleBaseNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetModuleFileNameExA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-ansi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetModuleFileNameExA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetProcessImageFileNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-ansi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetProcessImageFileNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32EnumPageFilesA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-ansi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32EnumPageFilesA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetDeviceDriverBaseNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-ansi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetDeviceDriverBaseNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetDeviceDriverFileNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-ansi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetDeviceDriverFileNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetMappedFileNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-ansi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetMappedFileNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetModuleBaseNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-ansi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetModuleBaseNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetModuleFileNameExA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-ansi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetModuleFileNameExA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetProcessImageFileNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-ansi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetProcessImageFileNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "EmptyWorkingSet",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "EmptyWorkingSet"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "EnumDeviceDrivers",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "EnumDeviceDrivers"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "EnumPageFilesA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "EnumPageFilesA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "EnumPageFilesW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "EnumPageFilesW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "EnumProcessModules",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "EnumProcessModules"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "EnumProcessModulesEx",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "EnumProcessModulesEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "EnumProcesses",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "EnumProcesses"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetDeviceDriverBaseNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetDeviceDriverBaseNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetDeviceDriverBaseNameW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetDeviceDriverBaseNameW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetDeviceDriverFileNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetDeviceDriverFileNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetDeviceDriverFileNameW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetDeviceDriverFileNameW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetMappedFileNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetMappedFileNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetMappedFileNameW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetMappedFileNameW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetModuleBaseNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetModuleBaseNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetModuleBaseNameW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetModuleBaseNameW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetModuleFileNameExA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetModuleFileNameExA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetModuleFileNameExW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetModuleFileNameExW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
       "canonical_symbol": "GetModuleInformation",
       "kind": "name",
       "library": "api-ms-win-core-psapi-l1-1-0.dll",
       "status": "partial",
       "symbol": "GetModuleInformation"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetPerformanceInfo",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetPerformanceInfo"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetProcessImageFileNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetProcessImageFileNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetProcessImageFileNameW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetProcessImageFileNameW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetProcessMemoryInfo",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetProcessMemoryInfo"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetWsChanges",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetWsChanges"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetWsChangesEx",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetWsChangesEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "InitializeProcessForWsWatch",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "InitializeProcessForWsWatch"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32EmptyWorkingSet",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32EmptyWorkingSet"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32EnumDeviceDrivers",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32EnumDeviceDrivers"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32EnumPageFilesA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32EnumPageFilesA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32EnumPageFilesW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32EnumPageFilesW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32EnumProcessModules",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32EnumProcessModules"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32EnumProcessModulesEx",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32EnumProcessModulesEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32EnumProcesses",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32EnumProcesses"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetDeviceDriverBaseNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetDeviceDriverBaseNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetDeviceDriverBaseNameW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetDeviceDriverBaseNameW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetDeviceDriverFileNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetDeviceDriverFileNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetDeviceDriverFileNameW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetDeviceDriverFileNameW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetMappedFileNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetMappedFileNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetMappedFileNameW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetMappedFileNameW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetModuleBaseNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetModuleBaseNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetModuleBaseNameW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetModuleBaseNameW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetModuleFileNameExA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetModuleFileNameExA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetModuleFileNameExW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetModuleFileNameExW"
     },
     {
       "api_set": true,
@@ -4579,6 +5129,286 @@
       "library": "api-ms-win-core-psapi-l1-1-0.dll",
       "status": "partial",
       "symbol": "K32GetModuleInformation"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetPerformanceInfo",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetPerformanceInfo"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetProcessImageFileNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetProcessImageFileNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetProcessImageFileNameW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetProcessImageFileNameW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetProcessMemoryInfo",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetProcessMemoryInfo"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetWsChanges",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetWsChanges"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetWsChangesEx",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetWsChangesEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32InitializeProcessForWsWatch",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32InitializeProcessForWsWatch"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32QueryWorkingSet",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32QueryWorkingSet"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32QueryWorkingSetEx",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32QueryWorkingSetEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "QueryWorkingSet",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "QueryWorkingSet"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "QueryWorkingSetEx",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "QueryWorkingSetEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "EmptyWorkingSet",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "EmptyWorkingSet"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "EnumDeviceDrivers",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "EnumDeviceDrivers"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "EnumPageFilesA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "EnumPageFilesA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "EnumPageFilesW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "EnumPageFilesW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "EnumProcessModules",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "EnumProcessModules"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "EnumProcessModulesEx",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "EnumProcessModulesEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "EnumProcesses",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "EnumProcesses"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetDeviceDriverBaseNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetDeviceDriverBaseNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetDeviceDriverBaseNameW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetDeviceDriverBaseNameW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetDeviceDriverFileNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetDeviceDriverFileNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetDeviceDriverFileNameW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetDeviceDriverFileNameW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetMappedFileNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetMappedFileNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetMappedFileNameW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetMappedFileNameW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetModuleBaseNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetModuleBaseNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetModuleBaseNameW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetModuleBaseNameW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetModuleFileNameExA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetModuleFileNameExA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetModuleFileNameExW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetModuleFileNameExW"
     },
     {
       "api_set": true,
@@ -4593,12 +5423,362 @@
     {
       "api_set": true,
       "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetPerformanceInfo",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetPerformanceInfo"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetProcessImageFileNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetProcessImageFileNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetProcessImageFileNameW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetProcessImageFileNameW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetProcessMemoryInfo",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetProcessMemoryInfo"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetWsChanges",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetWsChanges"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "GetWsChangesEx",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "GetWsChangesEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "InitializeProcessForWsWatch",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "InitializeProcessForWsWatch"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32EmptyWorkingSet",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32EmptyWorkingSet"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32EnumDeviceDrivers",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32EnumDeviceDrivers"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32EnumPageFilesA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32EnumPageFilesA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32EnumPageFilesW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32EnumPageFilesW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32EnumProcessModules",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32EnumProcessModules"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32EnumProcessModulesEx",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32EnumProcessModulesEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32EnumProcesses",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32EnumProcesses"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetDeviceDriverBaseNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetDeviceDriverBaseNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetDeviceDriverBaseNameW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetDeviceDriverBaseNameW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetDeviceDriverFileNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetDeviceDriverFileNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetDeviceDriverFileNameW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetDeviceDriverFileNameW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetMappedFileNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetMappedFileNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetMappedFileNameW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetMappedFileNameW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetModuleBaseNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetModuleBaseNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetModuleBaseNameW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetModuleBaseNameW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetModuleFileNameExA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetModuleFileNameExA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetModuleFileNameExW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetModuleFileNameExW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
       "canonical_library": "kernel32.dll",
       "canonical_symbol": "K32GetModuleInformation",
       "kind": "name",
       "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
       "status": "partial",
       "symbol": "K32GetModuleInformation"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetPerformanceInfo",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetPerformanceInfo"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetProcessImageFileNameA",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetProcessImageFileNameA"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetProcessImageFileNameW",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetProcessImageFileNameW"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetProcessMemoryInfo",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetProcessMemoryInfo"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetWsChanges",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetWsChanges"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetWsChangesEx",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32GetWsChangesEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32InitializeProcessForWsWatch",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32InitializeProcessForWsWatch"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32QueryWorkingSet",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32QueryWorkingSet"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32QueryWorkingSetEx",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "K32QueryWorkingSetEx"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "QueryWorkingSet",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "QueryWorkingSet"
+    },
+    {
+      "api_set": true,
+      "canonical_kind": "name",
+      "canonical_library": "psapi.dll",
+      "canonical_symbol": "QueryWorkingSetEx",
+      "kind": "name",
+      "library": "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
+      "status": "partial",
+      "symbol": "QueryWorkingSetEx"
     },
     {
       "api_set": true,
@@ -11104,11 +12284,271 @@
       "api_set": false,
       "canonical_kind": "name",
       "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32EmptyWorkingSet",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32EmptyWorkingSet"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32EnumDeviceDrivers",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32EnumDeviceDrivers"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32EnumPageFilesA",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32EnumPageFilesA"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32EnumPageFilesW",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32EnumPageFilesW"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32EnumProcessModules",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32EnumProcessModules"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32EnumProcessModulesEx",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32EnumProcessModulesEx"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32EnumProcesses",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32EnumProcesses"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetDeviceDriverBaseNameA",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32GetDeviceDriverBaseNameA"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetDeviceDriverBaseNameW",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32GetDeviceDriverBaseNameW"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetDeviceDriverFileNameA",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32GetDeviceDriverFileNameA"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetDeviceDriverFileNameW",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32GetDeviceDriverFileNameW"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetMappedFileNameA",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32GetMappedFileNameA"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetMappedFileNameW",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32GetMappedFileNameW"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetModuleBaseNameA",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32GetModuleBaseNameA"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetModuleBaseNameW",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32GetModuleBaseNameW"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetModuleFileNameExA",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32GetModuleFileNameExA"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetModuleFileNameExW",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32GetModuleFileNameExW"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
       "canonical_symbol": "K32GetModuleInformation",
       "kind": "name",
       "library": "kernelbase.dll",
       "status": "partial",
       "symbol": "K32GetModuleInformation"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetPerformanceInfo",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32GetPerformanceInfo"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetProcessImageFileNameA",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32GetProcessImageFileNameA"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetProcessImageFileNameW",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32GetProcessImageFileNameW"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetProcessMemoryInfo",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32GetProcessMemoryInfo"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetWsChanges",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32GetWsChanges"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32GetWsChangesEx",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32GetWsChangesEx"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32InitializeProcessForWsWatch",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32InitializeProcessForWsWatch"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32QueryWorkingSet",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32QueryWorkingSet"
+    },
+    {
+      "api_set": false,
+      "canonical_kind": "name",
+      "canonical_library": "kernel32.dll",
+      "canonical_symbol": "K32QueryWorkingSetEx",
+      "kind": "name",
+      "library": "kernelbase.dll",
+      "status": "partial",
+      "symbol": "K32QueryWorkingSetEx"
     },
     {
       "api_set": false,
@@ -20491,6 +21931,46 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "Heap32First"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Heap32ListFirst"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Heap32ListNext"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Heap32Next"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "HeapAlloc"
     },
     {
@@ -20791,7 +22271,267 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "K32EmptyWorkingSet"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32EnumDeviceDrivers"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32EnumPageFilesA"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32EnumPageFilesW"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32EnumProcessModules"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32EnumProcessModulesEx"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32EnumProcesses"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32GetDeviceDriverBaseNameA"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32GetDeviceDriverBaseNameW"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32GetDeviceDriverFileNameA"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32GetDeviceDriverFileNameW"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32GetMappedFileNameA"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32GetMappedFileNameW"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32GetModuleBaseNameA"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32GetModuleBaseNameW"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32GetModuleFileNameExA"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32GetModuleFileNameExW"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "K32GetModuleInformation"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32GetPerformanceInfo"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32GetProcessImageFileNameA"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32GetProcessImageFileNameW"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32GetProcessMemoryInfo"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32GetWsChanges"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32GetWsChangesEx"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32InitializeProcessForWsWatch"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32QueryWorkingSet"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "K32QueryWorkingSetEx"
     },
     {
       "data_import": false,
@@ -21002,6 +22742,46 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "MapViewOfFileEx"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Module32First"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Module32FirstW"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Module32Next"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Module32NextW"
     },
     {
       "data_import": false,
@@ -22341,6 +24121,26 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "Thread32First"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Thread32Next"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "TlsAlloc"
     },
     {
@@ -22382,6 +24182,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "TlsSetValue"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Toolhelp32ReadProcessMemory"
     },
     {
       "data_import": false,
@@ -28901,7 +30711,267 @@
       "source": "typed",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "EmptyWorkingSet"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "EnumDeviceDrivers"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "EnumPageFilesA"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "EnumPageFilesW"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "EnumProcessModules"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "EnumProcessModulesEx"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "EnumProcesses"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "GetDeviceDriverBaseNameA"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "GetDeviceDriverBaseNameW"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "GetDeviceDriverFileNameA"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "GetDeviceDriverFileNameW"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "GetMappedFileNameA"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "GetMappedFileNameW"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "GetModuleBaseNameA"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "GetModuleBaseNameW"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "GetModuleFileNameExA"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "GetModuleFileNameExW"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "GetModuleInformation"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "GetPerformanceInfo"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "GetProcessImageFileNameA"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "GetProcessImageFileNameW"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "GetProcessMemoryInfo"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "GetWsChanges"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "GetWsChangesEx"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "InitializeProcessForWsWatch"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "QueryWorkingSet"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "psapi.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "QueryWorkingSetEx"
     },
     {
       "data_import": false,
@@ -55765,9 +57835,9 @@
     }
   ],
   "summary": {
-    "aliases": 1363,
-    "api_set_aliases": 1096,
-    "canonical_services": 4194,
+    "aliases": 1507,
+    "api_set_aliases": 1214,
+    "canonical_services": 4257,
     "data_import_services": 24,
     "duplicate_registrations": 0,
     "implemented": 546,
@@ -55775,11 +57845,11 @@
     "libraries": 103,
     "manual_services": 2517,
     "ordinal_aliases": 36,
-    "partial": 3564,
+    "partial": 3627,
     "structural_consistency_findings": 6,
     "stub": 84,
-    "typed_registry_entries": 1677,
-    "typed_services": 1677,
+    "typed_registry_entries": 1740,
+    "typed_services": 1740,
     "wanted_imports": null,
     "wanted_missing": null
   },

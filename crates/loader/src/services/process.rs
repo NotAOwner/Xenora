@@ -305,7 +305,8 @@ fn create_process(
         return state.fail(teb, ERROR_NOT_ENOUGH_MEMORY, 0);
     }
     let process_handle = objects.next_handle().expect("reserved process handle");
-    let process = objects.insert_child_process(process_handle, STILL_ACTIVE, false);
+    let process =
+        objects.insert_child_process(process_handle, STILL_ACTIVE, false, trailing.to_owned());
     let process_id = process.id;
     if let Err(error) = state.job_process.inherit_job(&process.job) {
         process.complete(process.job.requested_exit().unwrap_or(3));
@@ -362,94 +363,6 @@ fn create_process(
 }
 
 // ---- typed process-query services, one per catalog handler ----
-
-/// TH32SNAPPROCESS: the process enumeration flag of the snapshot creation.
-const SNAPPROCESS: u64 = 2;
-
-/// CreateToolhelp32Snapshot opens the process enumeration exactly as
-/// documented: the machine's processes are its one process, so a snapshot
-/// of another process's space does not exist.
-pub(super) fn create_toolhelp32_snapshot_typed(
-    state: &ServicesState,
-    teb: u64,
-    flags: u64,
-    pid: u64,
-) -> Result<u64, ExitReason> {
-    if flags != SNAPPROCESS {
-        return state.fail(teb, ERROR_NOT_SUPPORTED, 0);
-    }
-    if pid != 0 && pid != u64::from(state.process_id) {
-        return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
-    }
-    let mut objects = state.objects.lock().expect("guest object state");
-    let Some(handle) = objects.next_handle() else {
-        return state.fail(teb, ERROR_NOT_ENOUGH_MEMORY, 0);
-    };
-    objects.insert_handle(handle, super::GuestObject::Snapshot);
-    Ok(handle)
-}
-
-/// The Process32 enumeration answers the machine's one process exactly as
-/// documented: the first call packs the entry, the next ends the list.
-/// PROCESSENTRY32 layout: dwSize, cntUsage, th32ProcessID,
-/// th32DefaultHeapID, th32ModuleID, cntThreads, th32ParentProcessID,
-/// pcPriClassBase, dwFlags, then the exe file name.
-pub(super) fn process32_typed(
-    state: &ServicesState,
-    memory: &mut crate::memory::GuestMemory,
-    teb: u64,
-    handle: u64,
-    entry: u64,
-    first: bool,
-    wide: bool,
-) -> Result<u64, ExitReason> {
-    {
-        let objects = state.objects.lock().expect("guest object state");
-        if !matches!(
-            objects.handles.get(&handle),
-            Some(super::GuestObject::Snapshot)
-        ) {
-            return state.fail(teb, ERROR_INVALID_HANDLE, 0);
-        }
-    }
-    if !first {
-        return state.fail(teb, 259, 0); // ERROR_NO_MORE_FILES
-    }
-    if entry == 0 || memory.check_write(entry, 8).is_err() {
-        return state.fail(teb, ERROR_NOACCESS, 0);
-    }
-    let size = memory.read_u32(entry).map_err(ExitReason::MemoryFault)?;
-    let entry_size = if wide { 0x248u32 } else { 0x128u32 };
-    if size < entry_size {
-        return state.fail(teb, 111, 0); // ERROR_BUFFER_OVERFLOW
-    }
-    let zero = vec![0u8; entry_size as usize];
-    if memory.write_bytes(entry, &zero).is_err() {
-        return state.fail(teb, ERROR_NOACCESS, 0);
-    }
-    memory
-        .write_u32(entry, entry_size)
-        .map_err(ExitReason::MemoryFault)?;
-    memory
-        .write_u32(entry + 8, state.process_id)
-        .map_err(ExitReason::MemoryFault)?;
-    memory
-        .write_u32(entry + 0x18, 1)
-        .map_err(ExitReason::MemoryFault)?; // cntThreads
-    let name: Vec<u8> = if wide {
-        "xenora-guest.exe"
-            .encode_utf16()
-            .chain([0])
-            .flat_map(u16::to_le_bytes)
-            .collect()
-    } else {
-        b"xenora-guest.exe\0".to_vec()
-    };
-    memory
-        .write_bytes(entry + 0x28, &name)
-        .map_err(ExitReason::MemoryFault)?;
-    Ok(1)
-}
 
 /// Cross-process machinery does not exist on a machine with one process: a
 /// remote thread in another process has no target, directory watching has
