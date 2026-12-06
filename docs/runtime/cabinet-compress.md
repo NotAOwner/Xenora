@@ -19,6 +19,11 @@ Compression API and a small FDI reader. The implementation is split between
   round-tripped, including the deferred-word layout that determines where
   interleaved length bytes land. The uniform tree is valid but not dense;
   frequency-optimized Huffman compression remains future work.
+- Zstandard: an original clean-room RFC 8878 decoder in `zstd/` covers
+  standard/skippable/concatenated frames, canonical Huffman literals, FSE
+  sequences, repeat offsets, xxHash-64 content checksums and raw/formatted
+  dictionaries. It is decode-only and bounded; no host Zstandard library is
+  linked. Its DirectStorage use is documented in `dstorage-zstd.md`.
 - LZMS: complete pure-Rust adaptive range/Huffman/LZ/delta decoding and valid
   compression are vendored from ms-compress 0.2.1 at upstream commit
   `96ab465bfbb7eba0f82b2cb279e486079c8cc46d`, preserving LGPL-2.1-or-later
@@ -50,7 +55,7 @@ notification or file-I/O callbacks.
 ## Evidence and limits
 
 `cargo test --locked -p xenora-compress` covers codec round trips, independent
-zlib oracle bytes, including a three-block sliding-dictionary chain, Microsoft XPRESS examples, truncation/corruption robustness,
+zlib and Zstandard oracle bytes, including a three-block sliding-dictionary chain, Microsoft XPRESS examples, truncation/corruption robustness,
 MS-CAB checksum validation and a two-file cabinet. The original PE32+ witness in
 `fixtures/pe/cabinet-compress/` passes locally under the ARM64 DBT at quanta 1
 and 64 and under the x86-64 interpreter. It exercises MSZIP, XPRESS,

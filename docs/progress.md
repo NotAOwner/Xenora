@@ -35,7 +35,7 @@ reproducible tests, not by estimated game compatibility percentages.
 | guest-winhttp-async | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | Original witness uses cleartext loopback peers. Transfers run on the calling guest thread without worker threads, so a call returns after its I/O and a transfer in progress cannot be cancelled. No progress notifications, proxy, Windows or Xbox comparison or commercial game execution; independent maintainer acceptance pending. |
 | guest-winhttp-tls-winsock | arm64 macOS, original PE32+ x86-64 guest | partial | local-dbt-and-interpreter-witness-passed | not-applicable | A | Synthetic localhost WinHTTP peers and process-local Winsock sockets. No certificate-ignore flags, online revocation, external routes, general network-provider behavior, or independent TLS interoperability. Async WinHTTP transfers run on the calling guest thread. Windows and Xbox comparison, game execution and independent maintainer acceptance remain pending. |
 | host-streaming | arm64 macOS | implemented | native-gpu-batch-suite-passed | verified on Apple M1 Max | A | Host middleware. The separate guest-dstorage-com row covers the memory-destination COM adapter; this row does not claim an authentic Xbox ABI, GPU-private or texture destination, LZ4-frame/GDeflate GPU decoding, recall of dispatched GPU work or commercial-title evidence. Independent acceptance remains pending. |
-| guest-dstorage-com | arm64 macOS | implemented | local-dbt-interpreter-and-metal-witness-passed | not-applicable |  | Public Windows DirectStorage layouts and identifiers only; memory and xenora_graphics.dll buffer/texture-region/multiple-subresources destinations through opaque graphics handles; source types memory and synthetic-VFS file; uncompressed, public GDeflate, zlib and raw LZ4 block plus LZ4 frame through Xenora custom-format slots; no TILES destination, Zstandard, GPU-private destinations, authentic Xbox IDStorage*X ABI, asynchronous worker scheduling, real title assets or commercial-title compatibility. xcrdapi.dll!DStorageGetFactory is an explicit E_NOTIMPL stub. Independent acceptance remains pending. |
+| guest-dstorage-com | arm64 macOS | implemented | local-dbt-interpreter-and-metal-witness-passed | not-applicable | A | Public Windows DirectStorage layouts and identifiers only; memory, xenora_graphics.dll and live COM ID3D12Resource buffer/texture-region/multiple-subresources destinations; source types memory and synthetic-VFS file; uncompressed, public GDeflate, RFC 8878 Zstandard, zlib and raw LZ4 block plus LZ4 frame through Xenora custom-format slots; no TILES destination, GPU Zstandard decode, GPU-private destinations, authentic Xbox IDStorage*X ABI, asynchronous worker scheduling, real title assets or commercial-title compatibility. xcrdapi.dll!DStorageGetFactory is an explicit E_NOTIMPL stub. Independent acceptance remains pending. |
 | host-media-av | arm64 macOS | implemented | native-hardware-av-sync-passed | verified on Apple M1 Max | A | Original synthetic fixtures; one H.264 video track with optional mono/stereo AAC or PCM at 8–384 kHz, bounded file/index/reorder/audio buffers, per-channel H.264 tolerance of 16, no AAC bit-exactness, network input, real-time guarantee, protected content, Windows or Xbox behavior. Local Apple M1 Max tests passed, with independent acceptance pending. |
 | guest-media-foundation-av | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-interpreter-and-metal-witness-passed | verified on Apple M1 Max | A | Public Windows interfaces and guest VFS C:/mounted P: only, 64 MiB input, 128 MiB aggregate byte-stream/decoded cache, one video and optional mono/stereo audio track. No scaling, resampling, guest IStream, asynchronous source reading, network, protected content, physical device timing, Windows/Xbox or game compatibility. Local CPU/Metal witness evidence on one Apple M1 Max; independent acceptance pending. |
 | guest-process-ipc | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable |  | Bounded synthetic session with up to 64 concurrent scheduled processes and 1,024 lifetime child launches, one job per member, and no arbitrary executable launch, cross-session global namespace, remote pipes or Windows commit-charge accounting. Original PE32+ witness passed locally at quanta 1 and 64 under both CPU engines. Independent acceptance pending. Xbox and game execution unsupported. |
@@ -364,17 +364,21 @@ acceptance is pending.
 ## Guest DirectStorage COM
 
 The bounded `xenora-streaming` host model now has a guest COM adapter for the
-public Windows memory-destination subset. An original freestanding PE32+
-witness creates the factory without the Xbox console stub, opens a
-memory-source queue and a file-source queue, transfers uncompressed, zlib and
-raw LZ4 payloads from memory and from synthetic-drive files into guest buffers,
-completes status entries, signals real guest events, cancels tagged requests,
-retrieves error records, exercises a full queue and a released-object call, and
-checks that an absolute traversal path cannot leave the guest drive. The same
-image runs on both the ARM64 DBT and the x86-64 interpreter. This is synthetic
-local evidence: no authentic Xbox `IDStorage*X` ABI, GPU/texture destination,
-GDeflate/Zstandard decoding, application-defined decompression queue,
-asynchronous worker scheduling or commercial-title compatibility is claimed.
+public Windows subset. Original freestanding PE32+ witnesses exercise memory
+and file sources, uncompressed/zlib/LZ4/GDeflate/Zstandard payloads, status
+entries, real guest events, cancellation and error records. DirectStorage
+buffer and texture destinations can target either legacy opaque
+`xenora_graphics.dll` resources or live COM `ID3D12Resource` objects; signal
+markers can advance either legacy graphics fences or live COM `ID3D12Fence`
+objects. The Zstandard witness streams a multi-block RFC 8878 frame into a
+buffer, fills mip zero through a texture region and the remaining mips through
+multiple subresources, verifies all bytes, consumes the buffer in a DXBC
+compute dispatch and exercises checksum, alignment, bounds and released-object
+failures. The same images run on both the ARM64 DBT and the x86-64
+interpreter. This is synthetic local evidence: no authentic Xbox `IDStorage*X`
+ABI, `TILES` destination, GPU Zstandard decompression, GPU-private backing,
+application-defined decompression queue, asynchronous worker scheduling or
+commercial-title compatibility is claimed.
 
 ## Metal ray tracing foundation
 
