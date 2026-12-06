@@ -41,7 +41,8 @@ reproducible tests, not by estimated game compatibility percentages.
 | guest-threadpool-callbacks | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable |  | Cooperative single-threaded callback execution only. Pool priorities and thread limits are bounded metadata, callbacks do not run in parallel or preempt guest code, wait objects poll at scheduler boundaries, and no Windows scheduling, timer-console behavior, Xbox execution or commercial-title compatibility is claimed. Independent acceptance remains pending. |
 | guest-tls-x509-sspi | ARM64 macOS, synthetic PE32+ x86-64 guest | implemented | local-core-dbt-and-interpreter-witness-passed | not-applicable | A | Bounded DER, X.509, PKCS#7, PE and SSPI profiles. Original synthetic credentials and peers. Variable-time asymmetric arithmetic, no host trust or external sockets, network revocation, general-purpose TLS library, Windows or Xbox comparison, protected content or game execution. Independent acceptance pending. |
 | guest-shell-paths | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | MAX_PATH semantics only for the shlwapi subset; the PathCch flags other than PATHCCH_ALLOW_LONG_PATHS, PATHCCH_DO_NOT_NORMALIZE_SEGMENTS, PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH and PATHCCH_ENSURE_TRAILING_SLASH are accepted and ignored; known folders are a fixed public table for the synthetic profile and no host directory is created. Case folding is ASCII-only, PathIsDirectoryEmpty is deliberately absent, and no Windows or Xbox comparison, real package mount or commercial-title compatibility is claimed. Independent acceptance remains pending. |
-| dxbc-sm5-and-guest-reflection | ARM64 macOS, SM5.0 DXBC and original PE32+ x86-64 guest | implemented | local-cpu-metal-and-guest-witness-passed | verified on Apple M1 Max | A | Original synthetic profile and one Apple M1 Max GPU. Bounded one-dimensional compute and one-triangle raster, limited resources and operators, CPU preflight of concrete inputs, partial legacy metadata and public COM operations. Compiler-specific test parts and HLSL compilation unsupported. No independent Windows, Xbox or game execution evidence. Maintainer acceptance pending. |
+| dxbc-sm5-and-guest-reflection | ARM64 macOS, SM5.0 DXBC and original PE32+ x86-64 guest | implemented | local-cpu-metal-and-guest-witness-passed | verified on Apple M1 Max | A | Original synthetic profile and one Apple M1 Max GPU. Bounded one-dimensional compute and one-triangle raster, limited resources and operators, CPU preflight of concrete inputs, partial legacy metadata and public COM operations. Compiler-specific test parts remain unsupported. HLSL compilation is a separate partial feature; no independent Windows, Xbox or game execution evidence. Maintainer acceptance pending. |
+| hlsl-sm5-compiler | ARM64 macOS, textual HLSL SM5 subset and original PE32+ x86-64 guest | partial | local-cpu-metal-and-guest-witness-passed | verified on Apple M1 Max | A | Strict bounded language and D3D11 execution profile, not full HLSL or fxc compatibility. No GS/HS/DS/FX/legacy targets, complete overload resolution, user functions, local arrays, generalized texture/UAV operations, effects or arbitrary pipelines. Witness evidence covers one original synthetic compute dispatch and textured triangle on one Apple M1 Max. Windows, Xbox and game execution unverified; independent maintainer acceptance pending. |
 | guest-peb-ntdll-abi | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | Windows 10 22H2 selected public-symbol offsets, bounded closed-world guest modules and local VM operations, synthetic clock/process/system state, UTF-8 ANSI codepage and partial native status mapping. Original multi-image and child witnesses passed at scheduler quanta 1 and 64 on both CPU engines. No Windows comparison, Xbox execution or commercial-title compatibility; independent runtime rerun and maintainer acceptance pending. |
 | guest-d3d11-dxbc | ARM64 macOS, SM5.0 DXBC and original PE32+ x86-64 guest | implemented | local-cpu-metal-guest-witness-passed | verified on Apple M1 Max | A | Original synthetic feature-level 11.0 profile with one-dimensional lane-owned UAV dispatch, bounded slots and formats, one render target, viewport/scissor and limited raster/depth/blend/sampling state. D24S8 uses depth32/stencil8 conversion; precision-sensitive results may be refused. Windows, Xbox and game execution unverified, independent maintainer acceptance pending. |
 | dxil-sm6 | ARM64 macOS, original SM6.0–6.3 DXIL shaders | partial | local-cpu-metal-witness-passed | verified on Apple M1 Max | A | Ten synthetic CPU and Metal known-answer workloads and one 1,024-triple Fma differential test on one Apple M1 Max with validation enabled. Concrete CPU preflight, uniform entry-block collectives, limited scalar types, resources and raster geometry. General double-precision arithmetic beyond Fma and bit packing, arbitrary LLVM or SM6 shaders, DXC acceptance, guest graphics integration, Windows, Xbox and game execution remain unsupported or unverified. Independent runtime rerun and maintainer acceptance pending. |
@@ -198,6 +199,24 @@ non-indexed draws, and bounded color/depth and sampling state. Logical DXGI
 back-buffer zero rotates across successful presentations. See the
 [guest Direct3D 11 contract](runtime/d3d11-dxbc.md) for the exact admitted
 profile, evidence and unsupported operations.
+
+## Bounded live HLSL compilation
+
+The new `xenora-hlsl` crate compiles a bounded clean-room textual HLSL subset
+into retail-checksummed Shader Model 5 DXBC for `vs_5_0`, `ps_5_0` and
+`cs_5_0`. The guest `d3dcompiler_47.dll` compile and preprocess services now
+read macro tables, resolve files only inside the synthetic drive and invoke a
+real guest `ID3DInclude` object's `Open`/`Close` callbacks under bounded
+fixed-point recompilation. The original PE32+ witness reflects and
+disassembles the fresh bytecode, then creates D3D11 shaders from it and
+verifies one compute dispatch and every pixel of a textured offscreen
+triangle. It passed locally on the x86-64 interpreter and ARM64 DBT at quanta
+1 and 64, and on Apple M1 Max native Metal with API and shader validation
+using the CPU reference as the oracle. This is not full HLSL or `fxc.exe`
+compatibility: the language, resource and pipeline subsets remain narrow and
+unsupported forms fail explicitly. See the
+[bounded HLSL compiler contract](runtime/hlsl-compiler.md). Independent
+acceptance, Windows/Xbox behavior and game execution remain unestablished.
 
 ## Reproduce
 

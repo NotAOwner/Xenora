@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1633 |
+| Services with a declared ABI | 1635 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1618 |
-| Unique handler implementations | 1538 |
+| Generated adapters | 1620 |
+| Unique handler implementations | 1540 |
 | Implemented | 377 |
-| Partial | 1248 |
-| Stub | 8 |
-| Conformance-tested through guest dispatch | 1633 |
+| Partial | 1252 |
+| Stub | 6 |
+| Conformance-tested through guest dispatch | 1635 |
 | API-set aliases (not services) | 1126 |
 | Independently accepted | 0 |
 
@@ -1414,8 +1414,10 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `d3dcompiler_47.dll!D3DGetBlobPart` | `(src: ptr, size: u64, part: u32, flags: u32, out: ptr) -> u32` | partial | E_INVALIDARG for unavailable or unsupported public parts, E_POINTER for invalid pointers |
 | `d3dcompiler_47.dll!D3DStripShader` | `(src: ptr, size: u64, flags: u32, out: ptr) -> u32` | partial | E_INVALIDARG for malformed bytecode or unknown flags, E_NOTIMPL for test-blob classification of unknown parts, E_POINTER for invalid pointers |
 | `d3dcompiler_47.dll!D3DDisassemble` | `(src: ptr, size: u64, flags: u32, comments: ptr, out: ptr) -> u32` | partial | HRESULT for malformed bytecode, unsupported flags or invalid pointers |
-| `d3dcompiler_47.dll!D3DCompile` | `(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, code: ptr, errors: ptr) -> u32` | stub | E_NOTIMPL with an optional error blob for unsupported HLSL compilation |
-| `d3dcompiler_47.dll!D3DCompile2` | `(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, secondary_flags: u32, secondary: ptr, secondary_size: u64, code: ptr, errors: ptr) -> u32` | stub | E_NOTIMPL with an optional error blob for unsupported HLSL compilation |
+| `d3dcompiler_47.dll!D3DCompile` | `(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, code: ptr, errors: ptr) -> u32` | partial | E_INVALIDARG or E_POINTER for invalid inputs, E_NOTIMPL for unsupported targets, E_FAIL with an optional diagnostic blob for HLSL errors or bounded guest ID3DInclude failures |
+| `d3dcompiler_47.dll!D3DCompile2` | `(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, secondary_flags: u32, secondary: ptr, secondary_size: u64, code: ptr, errors: ptr) -> u32` | partial | E_INVALIDARG or E_POINTER for invalid inputs, E_NOTIMPL for unsupported targets, E_FAIL with an optional diagnostic blob for HLSL errors or bounded guest ID3DInclude failures |
+| `d3dcompiler_47.dll!D3DCompileFromFile` | `(file_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, code: ptr, errors: ptr) -> u32` | partial | E_INVALIDARG for a missing file or invalid argument, E_NOTIMPL for unsupported targets, E_FAIL with an optional diagnostic blob for HLSL errors or bounded guest ID3DInclude failures |
+| `d3dcompiler_47.dll!D3DPreprocess` | `(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, code: ptr, errors: ptr) -> u32` | partial | E_INVALIDARG or E_POINTER for invalid inputs, E_FAIL with an optional diagnostic blob for preprocessing errors or bounded guest ID3DInclude failures |
 | `winmm.dll!timeGetTime` | `() -> u32` | implemented | never: the injected clock always answers |
 | `winmm.dll!timeGetSystemTime` | `(time: ptr, size: u32) -> u32` | implemented | TIMERR_STRUCT (129) when size is smaller than sizeof(MMTIME) (deliberately stricter than Windows and Wine, which return 0 for any size); guest fault on a time it cannot write |
 | `winmm.dll!timeGetDevCaps` | `(caps: ptr, size: u32) -> u32` | partial | TIMERR_NOCANDO (97) for a null caps or a size smaller than sizeof(TIMECAPS); guest fault on a caps it cannot write |

@@ -12,13 +12,13 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 4150 |
-| Typed registry services | 1633 |
+| Canonical services | 4152 |
+| Typed registry services | 1635 |
 | Manual code registrations | 2517 |
 | Canonical libraries | 102 |
 | Implemented | 546 |
-| Partial | 3521 |
-| Stub | 83 |
+| Partial | 3525 |
+| Stub | 81 |
 | Data-import services | 24 |
 | Aliases of every kind | 1363 |
 | API-set aliases | 1096 |
@@ -47,7 +47,7 @@ independent acceptance or compatibility claims.
 | <code>d3d11.dll</code> | <code>other</code> | 2 | 2 | 0 | 0 | 0 | 2 | 0 | 0 |
 | <code>d3d12.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>d3d12_xs.dll</code> | <code>other</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
-| <code>d3dcompiler_47.dll</code> | <code>other</code> | 7 | 7 | 0 | 0 | 0 | 5 | 2 | 0 |
+| <code>d3dcompiler_47.dll</code> | <code>other</code> | 9 | 9 | 0 | 0 | 0 | 9 | 0 | 0 |
 | <code>dbghelp.dll</code> | <code>other</code> | 33 | 0 | 33 | 0 | 0 | 33 | 0 | 0 |
 | <code>dinput8.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>dstorage.dll</code> | <code>other</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |

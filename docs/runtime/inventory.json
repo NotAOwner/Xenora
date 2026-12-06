@@ -16069,7 +16069,7 @@
       "kind": "name",
       "library": "d3dcompiler_47.dll",
       "source": "typed",
-      "status": "stub",
+      "status": "partial",
       "status_explicit": true,
       "symbol": "D3DCompile"
     },
@@ -16079,9 +16079,19 @@
       "kind": "name",
       "library": "d3dcompiler_47.dll",
       "source": "typed",
-      "status": "stub",
+      "status": "partial",
       "status_explicit": true,
       "symbol": "D3DCompile2"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "d3dcompiler_47.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "D3DCompileFromFile"
     },
     {
       "data_import": false,
@@ -16112,6 +16122,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "D3DGetBlobPart"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "d3dcompiler_47.dll",
+      "source": "typed",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "D3DPreprocess"
     },
     {
       "data_import": false,
@@ -55327,7 +55347,7 @@
   "summary": {
     "aliases": 1363,
     "api_set_aliases": 1096,
-    "canonical_services": 4150,
+    "canonical_services": 4152,
     "data_import_services": 24,
     "duplicate_registrations": 0,
     "implemented": 546,
@@ -55335,11 +55355,11 @@
     "libraries": 102,
     "manual_services": 2517,
     "ordinal_aliases": 36,
-    "partial": 3521,
+    "partial": 3525,
     "structural_consistency_findings": 6,
-    "stub": 83,
-    "typed_registry_entries": 1633,
-    "typed_services": 1633,
+    "stub": 81,
+    "typed_registry_entries": 1635,
+    "typed_services": 1635,
     "wanted_imports": null,
     "wanted_missing": null
   },

@@ -631,6 +631,13 @@ name = "xenora-hid"
 version = "0.1.0"
 
 [[package]]
+name = "xenora-hlsl"
+version = "0.1.0"
+dependencies = [
+ "xenora-dxbc",
+]
+
+[[package]]
 name = "xenora-imaging"
 version = "0.1.0"
 dependencies = [
@@ -670,6 +677,7 @@ dependencies = [
  "xenora-frame",
  "xenora-gameinput",
  "xenora-hid",
+ "xenora-hlsl",
  "xenora-imaging",
  "xenora-import-gen",
  "xenora-media",

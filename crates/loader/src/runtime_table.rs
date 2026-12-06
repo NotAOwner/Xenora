@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1633] = [
+pub static SERVICES: [ServiceMetadata; 1635] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -15389,22 +15389,44 @@ pub static SERVICES: [ServiceMetadata; 1633] = [
         symbol: "D3DCompile",
         parameters: &[Parameter { name: "src", kind: "ptr" }, Parameter { name: "size", kind: "u64" }, Parameter { name: "source_name", kind: "ptr" }, Parameter { name: "defines", kind: "ptr" }, Parameter { name: "include", kind: "ptr" }, Parameter { name: "entry", kind: "ptr" }, Parameter { name: "target", kind: "ptr" }, Parameter { name: "flags1", kind: "u32" }, Parameter { name: "flags2", kind: "u32" }, Parameter { name: "code", kind: "ptr" }, Parameter { name: "errors", kind: "ptr" }],
         result: "u32",
-        status: ServiceStatus::Stub,
+        status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "E_NOTIMPL with an optional error blob for unsupported HLSL compilation",
+        failure: "E_INVALIDARG or E_POINTER for invalid inputs, E_NOTIMPL for unsupported targets, E_FAIL with an optional diagnostic blob for HLSL errors or bounded guest ID3DInclude failures",
         reference: "d3dcompiler.h D3DCompile",
-        tests: &["guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines"],
+        tests: &["guest_d3dcompiler_hlsl::original_hlsl_guest_on_both_engines"],
     },
     ServiceMetadata {
         library: "d3dcompiler_47.dll",
         symbol: "D3DCompile2",
         parameters: &[Parameter { name: "src", kind: "ptr" }, Parameter { name: "size", kind: "u64" }, Parameter { name: "source_name", kind: "ptr" }, Parameter { name: "defines", kind: "ptr" }, Parameter { name: "include", kind: "ptr" }, Parameter { name: "entry", kind: "ptr" }, Parameter { name: "target", kind: "ptr" }, Parameter { name: "flags1", kind: "u32" }, Parameter { name: "flags2", kind: "u32" }, Parameter { name: "secondary_flags", kind: "u32" }, Parameter { name: "secondary", kind: "ptr" }, Parameter { name: "secondary_size", kind: "u64" }, Parameter { name: "code", kind: "ptr" }, Parameter { name: "errors", kind: "ptr" }],
         result: "u32",
-        status: ServiceStatus::Stub,
+        status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "E_NOTIMPL with an optional error blob for unsupported HLSL compilation",
+        failure: "E_INVALIDARG or E_POINTER for invalid inputs, E_NOTIMPL for unsupported targets, E_FAIL with an optional diagnostic blob for HLSL errors or bounded guest ID3DInclude failures",
         reference: "d3dcompiler.h D3DCompile2",
-        tests: &["guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines"],
+        tests: &["guest_d3dcompiler_hlsl::original_hlsl_guest_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "d3dcompiler_47.dll",
+        symbol: "D3DCompileFromFile",
+        parameters: &[Parameter { name: "file_name", kind: "ptr" }, Parameter { name: "defines", kind: "ptr" }, Parameter { name: "include", kind: "ptr" }, Parameter { name: "entry", kind: "ptr" }, Parameter { name: "target", kind: "ptr" }, Parameter { name: "flags1", kind: "u32" }, Parameter { name: "flags2", kind: "u32" }, Parameter { name: "code", kind: "ptr" }, Parameter { name: "errors", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for a missing file or invalid argument, E_NOTIMPL for unsupported targets, E_FAIL with an optional diagnostic blob for HLSL errors or bounded guest ID3DInclude failures",
+        reference: "d3dcompiler.h D3DCompileFromFile",
+        tests: &["guest_d3dcompiler_hlsl::original_hlsl_guest_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "d3dcompiler_47.dll",
+        symbol: "D3DPreprocess",
+        parameters: &[Parameter { name: "src", kind: "ptr" }, Parameter { name: "size", kind: "u64" }, Parameter { name: "source_name", kind: "ptr" }, Parameter { name: "defines", kind: "ptr" }, Parameter { name: "include", kind: "ptr" }, Parameter { name: "code", kind: "ptr" }, Parameter { name: "errors", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG or E_POINTER for invalid inputs, E_FAIL with an optional diagnostic blob for preprocessing errors or bounded guest ID3DInclude failures",
+        reference: "d3dcompiler.h D3DPreprocess",
+        tests: &["guest_d3dcompiler_hlsl::original_hlsl_guest_on_both_engines"],
     },
     ServiceMetadata {
         library: "winmm.dll",
@@ -30901,43 +30923,61 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         Ok(result.place(cpu))
     });
     let s = state.clone();
-    registry.register_with_status("d3dcompiler_47.dll", "D3DCompile", ServiceStatus::Stub, move |args, cpu, memory| {
-        let call = Call::new(args, cpu, memory);
-        let a0 = call.u64(0)?;
-        let a1 = call.u64(1)?;
-        let a2 = call.u64(2)?;
-        let a3 = call.u64(3)?;
-        let a4 = call.u64(4)?;
-        let a5 = call.u64(5)?;
-        let a6 = call.u64(6)?;
-        let a7 = call.u32(7)?;
-        let a8 = call.u32(8)?;
-        let a9 = call.u64(9)?;
-        let a10 = call.u64(10)?;
-        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
-        let result: u32 = handlers::d3d_compile(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)?;
-        Ok(result.place(cpu))
+    registry.register_callback_task("d3dcompiler_47.dll", "D3DCompile", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a5 = args.get(5, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a6 = args.get(6, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a7 = args.get(7, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a8 = args.get(8, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a9 = args.get(9, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a10 = args.get(10, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::d3d_compile(&s, memory, teb, scratch, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)
     });
     let s = state.clone();
-    registry.register_with_status("d3dcompiler_47.dll", "D3DCompile2", ServiceStatus::Stub, move |args, cpu, memory| {
-        let call = Call::new(args, cpu, memory);
-        let a0 = call.u64(0)?;
-        let a1 = call.u64(1)?;
-        let a2 = call.u64(2)?;
-        let a3 = call.u64(3)?;
-        let a4 = call.u64(4)?;
-        let a5 = call.u64(5)?;
-        let a6 = call.u64(6)?;
-        let a7 = call.u32(7)?;
-        let a8 = call.u32(8)?;
-        let a9 = call.u32(9)?;
-        let a10 = call.u64(10)?;
-        let a11 = call.u64(11)?;
-        let a12 = call.u64(12)?;
-        let a13 = call.u64(13)?;
-        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
-        let result: u32 = handlers::d3d_compile2(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13)?;
-        Ok(result.place(cpu))
+    registry.register_callback_task("d3dcompiler_47.dll", "D3DCompile2", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a5 = args.get(5, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a6 = args.get(6, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a7 = args.get(7, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a8 = args.get(8, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a9 = args.get(9, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a10 = args.get(10, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a11 = args.get(11, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a12 = args.get(12, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a13 = args.get(13, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::d3d_compile2(&s, memory, teb, scratch, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13)
+    });
+    let s = state.clone();
+    registry.register_callback_task("d3dcompiler_47.dll", "D3DCompileFromFile", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a5 = args.get(5, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a6 = args.get(6, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a7 = args.get(7, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a8 = args.get(8, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::d3d_compile_from_file(&s, memory, teb, scratch, a0, a1, a2, a3, a4, a5, a6, a7, a8)
+    });
+    let s = state.clone();
+    registry.register_callback_task("d3dcompiler_47.dll", "D3DPreprocess", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a5 = args.get(5, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a6 = args.get(6, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::d3d_preprocess(&s, memory, teb, scratch, a0, a1, a2, a3, a4, a5, a6)
     });
     let s = state.clone();
     registry.register_callback_task("winmm.dll", "timeGetTime", ServiceStatus::Implemented, move |_args, teb, memory, scratch| {

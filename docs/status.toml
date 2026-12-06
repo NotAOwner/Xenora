@@ -339,8 +339,21 @@ claims = ["CLAIM-DXBC-SM5-LOCAL"]
 architecture = "ARM64 macOS, SM5.0 DXBC and original PE32+ x86-64 guest"
 semantics = "Checked DXBC container and SM4/SM5 token decoding, bounded CPU and MSL execution, public D3DCompiler blob and shader-reflection services"
 metal_mapping = "Native trusted MSL compute using one-dimensional group memory and atomics, and one-triangle sampled raster with vertex constants, interpolation and discard"
-limitations = "Original synthetic profile and one Apple M1 Max GPU. Bounded one-dimensional compute and one-triangle raster, limited resources and operators, CPU preflight of concrete inputs, partial legacy metadata and public COM operations. Compiler-specific test parts and HLSL compilation unsupported. No independent Windows, Xbox or game execution evidence. Maintainer acceptance pending."
+limitations = "Original synthetic profile and one Apple M1 Max GPU. Bounded one-dimensional compute and one-triangle raster, limited resources and operators, CPU preflight of concrete inputs, partial legacy metadata and public COM operations. Compiler-specific test parts remain unsupported. HLSL compilation is a separate partial feature; no independent Windows, Xbox or game execution evidence. Maintainer acceptance pending."
 test = "cargo test --locked -p xenora-dxbc; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-dxbc --features gpu-tests -- --test-threads=1; cargo test --locked -p xenora-loader --test guest_d3dcompiler_dxbc"
+
+[[feature]]
+id = "hlsl-sm5-compiler"
+implementation = "partial"
+correctness = "local-cpu-metal-and-guest-witness-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-HLSL-SM5-COMPILER-LOCAL"]
+architecture = "ARM64 macOS, textual HLSL SM5 subset and original PE32+ x86-64 guest"
+semantics = "Clean-room HLSL preprocessing, parsing, bounded semantic lowering and retail-checksummed DXBC emission for vs_5_0, ps_5_0 and cs_5_0; D3DCompile/D3DCompile2/D3DCompileFromFile/D3DPreprocess with macros, synthetic-drive includes and guest ID3DInclude Open/Close callbacks"
+metal_mapping = "Freshly compiled bounded DXBC is translated to trusted MSL only inside the existing D3D11 CPU-preflight/native-readback parity path"
+limitations = "Strict bounded language and D3D11 execution profile, not full HLSL or fxc compatibility. No GS/HS/DS/FX/legacy targets, complete overload resolution, user functions, local arrays, generalized texture/UAV operations, effects or arbitrary pipelines. Witness evidence covers one original synthetic compute dispatch and textured triangle on one Apple M1 Max. Windows, Xbox and game execution unverified; independent maintainer acceptance pending."
+test = "cargo test --locked -p xenora-hlsl; cargo test --locked -p xenora-loader --test guest_d3dcompiler_hlsl --test guest_d3dcompiler_dxbc; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d3dcompiler_hlsl -- --test-threads=1"
 
 [[feature]]
 id = "guest-peb-ntdll-abi"

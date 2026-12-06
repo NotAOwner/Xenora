@@ -121,7 +121,7 @@ reference-counted objects with original Win64 virtual method tables.
 | `D3DDisassemble` | Produces the NUL-terminated deterministic SM4/SM5 text blob with optional comments and flags zero. |
 | `D3DGetBlobPart` | Selects the public input/output/patch/all-signature and root-signature blob parts as rebuilt, checksummed DXBC containers. The admitted debug, PDB, private and debug-name parts return their recorded data. |
 | `D3DStripShader` | Rebuilds DXBC and recalculates the retail checksum after removing requested reflection, debug, private or root-signature parts. |
-| `D3DCompile`, `D3DCompile2` | Return E_NOTIMPL, clear the code result and optionally allocate an explicit error-message blob. |
+| `D3DCompile`, `D3DCompile2`, `D3DCompileFromFile`, `D3DPreprocess` | Compile or preprocess the bounded clean-room HLSL subset documented in [the HLSL compiler contract](hlsl-compiler.md), including bounded VFS and guest `ID3DInclude` resolution. Unsupported targets still return E_NOTIMPL with an explicit error-message blob when requested. |
 
 Child reflector objects and strings belong to their root reflector. An
 out-of-range child lookup returns an invalid child sentinel whose GetDesc
@@ -153,14 +153,15 @@ chunk to exercise stripping. The latter is an original debug-part marker
 and carries no compiler-produced symbol records. The freestanding PE32+
 x86-64 witness embeds these same three files, queries both interface
 versions, exercises blob creation, extraction, stripping, disassembly,
-compilation refusals and invalid inputs, and releases the owned objects.
+live bounded HLSL compilation and invalid inputs, and releases the owned objects.
 
 ```sh
 python3 fixtures/dxbc/generate.py --check
 fixtures/pe/d3dcompiler-dxbc/build.sh --check
 cargo test --locked -p xenora-dxbc
 MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-dxbc --features gpu-tests -- --test-threads=1
-cargo test --locked -p xenora-loader --test guest_d3dcompiler_dxbc --test runtime_services
+cargo test --locked -p xenora-loader --test guest_d3dcompiler_dxbc --test guest_d3dcompiler_hlsl --test runtime_services
+MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d3dcompiler_hlsl -- --test-threads=1
 ```
 
 The native compute and raster tests compare real Metal readback both to

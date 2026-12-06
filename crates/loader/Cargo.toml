@@ -35,6 +35,7 @@ xenora-save = { path = "../save" }
 xenora-streaming = { path = "../streaming" }
 xenora-imaging = { path = "../imaging" }
 xenora-dxbc = { path = "../dxbc" }
+xenora-hlsl = { path = "../hlsl" }
 xenora-tls = { path = "../tls" }
 xenora-compress = { path = "../compress" }
 sha1 = "0.10.6"

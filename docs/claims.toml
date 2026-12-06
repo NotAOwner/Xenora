@@ -687,6 +687,16 @@ test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-
 uncertainty = "Original synthetic shaders and one local GPU. Limited bindings, shader operators and reflection records. Independent static source review is distinct from an independent native runtime rerun. No Microsoft compiler equivalence, Windows, Xbox, game execution or production renderer compatibility evidence. Maintainer acceptance pending."
 
 [[claim]]
+id = "CLAIM-HLSL-SM5-COMPILER-LOCAL"
+class = "A"
+claim = "An original freestanding PE32+ guest compiled textual HLSL at run time through D3DCompile, D3DCompile2, D3DCompileFromFile and D3DPreprocess. It exercised macro definitions, standard synthetic-drive includes and a guest-authored ID3DInclude whose Open and Close callbacks were both observed; reflected matrix and constant-buffer offsets plus SV_Position in the generated DXBC; disassembled a generated blob; created D3D11 compute, vertex and pixel shaders directly from the fresh bytecode; verified eight computed UAV words and every pixel of an 8-by-8 textured triangle; and checked syntax diagnostics, bounded circular includes, gs_5_0 refusal and invalid pointers. The witness passed on the x86-64 interpreter and ARM64 DBT at scheduler quanta 1 and 64, and the D3D11 executions also passed on native Apple M1 Max Metal with API and shader validation after CPU-reference comparison."
+sources = ["crates/hlsl/src/lib.rs", "crates/hlsl/tests/raster_execution.rs", "crates/loader/src/services/d3dcompiler.rs", "crates/loader/tests/guest_d3dcompiler_hlsl.rs", "fixtures/pe/d3dcompiler-hlsl/witness.c", "docs/runtime/hlsl-compiler.md"]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, native ARM64 macOS and original PE32+ x86-64 guest"
+test = "cargo test --locked -p xenora-hlsl; cargo test --locked -p xenora-loader --test guest_d3dcompiler_hlsl --test guest_d3dcompiler_dxbc; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d3dcompiler_hlsl -- --test-threads=1"
+uncertainty = "Class A applies only to these original synthetic shaders and services on one local GPU. The compiler is a bounded subset, not full HLSL or fxc equivalence; unsupported forms are explicit errors. Static independent review is distinct from an independent runtime rerun. Microsoft compiler behavior, Windows, Xbox hardware, commercial games and maintainer acceptance remain unverified."
+
+[[claim]]
 id = "CLAIM-GUEST-PEB-NTDLL-ABI"
 class = "A"
 claim = "Original PE32+ EXE/DLL witnesses exercised guest PEB/TEB pointers and client IDs, normalized process parameters, three circular loader lists across static and dynamic DLL lifetime, native process/system/thread and virtual-memory queries, counted strings, refcounted loader operations, worker TLS and DllMain notices, and isolated child-process metadata. The checked assertions passed locally on the ARM64 DBT and x86-64 interpreter at scheduler quanta 1 and 64 with preferred and rebased package placement."
