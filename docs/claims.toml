@@ -731,6 +731,16 @@ test = "cargo test --locked -p xenora-loader --test runtime_safearray --test gue
 uncertainty = "Local synthetic ABI evidence only. There is no Windows runtime or Xbox observation, and the documented rgIndices order is implemented from the reference pages, so agreement with a running oleaut32.dll is unverified."
 
 [[claim]]
+id = "CLAIM-DXIL-SM6-LOCAL"
+class = "A"
+claim = "Ten original synthetic Shader Model 6 workloads passed exact CPU reference, analytic known-answer and native Metal readback comparisons on one Apple M1 Max with Metal API and shader validation. The workloads cover group-shared and wave32 operations, parallel PHI transfer, legacy and masked structured buffers, scalar conversion and arithmetic, vertex/pixel raster with discard, sampled raster, RGBA8 image stores and binary64 Fma (32 known-answer triples). An additional native Fma test passed 1,024 deterministic triples against the CPU reference."
+sources = ["crates/dxil/tests/native_metal.rs", "crates/dxil/tests/cpu.rs", "crates/dxil/tests/common/mod.rs", "crates/dxil/src/fma.metal", "fixtures/dxil/generate.py", "docs/shaders/dxil-sm6.md"]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, native ARM64 macOS"
+test = "cargo test --locked -p xenora-dxil; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-dxil --features gpu-tests -- --test-threads=1"
+uncertainty = "One local GPU and original synthetic workloads within a bounded executable profile. Concrete CPU preflight is required. Binary64 Fma uses integer software arithmetic on Metal and does not establish a native FP64 capability. General binary64 arithmetic and full LLVM or SM6 compatibility are outside the profile. DXC validation, Windows or Xbox comparison, guest graphics integration, game execution and independent runtime acceptance remain unestablished."
+
+[[claim]]
 id = "CLAIM-GUEST-CABINET-COMPRESS"
 class = "A"
 claim = "An original freestanding PE32+ guest exercised cabinet.dll compressor and decompressor handles, prior size queries, MSZIP, XPRESS, XPRESS_HUFF and LZMS round trips, information-class validation, reset, corrupt-input and closed-handle errors, FDIIsCabinet, and extraction of a synthetic multi-file MSZIP cabinet through the synthetic VFS. The witness exited with status zero locally on the ARM64 DBT at scheduler quanta 1 and 64 and on the x86-64 interpreter. xenora-compress also passed its codec, oracle, cabinet CRC and truncation/corruption tests."
