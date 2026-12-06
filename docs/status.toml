@@ -7185,6 +7185,18 @@ limitations = "One guest process plus synthetic children, x64 structures only, 1
 test = "cargo test --locked -p xenora-loader --test runtime_psapi_toolhelp --test guest_psapi_toolhelp --test runtime_snapshot"
 
 [[feature]]
+id = "guest-security-sddl"
+implementation = "partial"
+correctness = "local-core-and-guest-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-SECURITY-DTYP-LOCAL", "CLAIM-GUEST-SECURITY-WIN64-SYNTHETIC"]
+architecture = "arm64 macOS, synthetic Win64 guest ABI"
+semantics = "Bounded MS-DTYP security descriptors and SDDL, guest token handles, impersonation and explicit access evaluation, and descriptor metadata for synthetic guest objects"
+metal_mapping = "Not applicable; guest CPU runtime services"
+limitations = "One synthetic machine with descriptor metadata for regular VFS files, registry keys and supported waitable objects. HKLM remains immutable. Full open-time ACL enforcement, host ACLs and accounts, complete typed access evaluation and inheritance, LUA_TOKEN, TokenAccessInformation, conditional and resource ACEs, and network authentication remain unsupported. The guest has local SID context only. Maintainer acceptance remains pending."
+test = "cargo test --locked -p xenora-security; cargo test --locked -p xenora-loader --test guest_advapi_security_sddl --test runtime_advapi_security"
+
+[[feature]]
 id = "guest-nls-timezone"
 implementation = "implemented"
 correctness = "local-dbt-and-interpreter-witness-passed"

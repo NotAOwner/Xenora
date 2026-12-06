@@ -710,6 +710,7 @@ dependencies = [
  "xenora-render2d",
  "xenora-rpc",
  "xenora-save",
+ "xenora-security",
  "xenora-shader",
  "xenora-streaming",
  "xenora-texture",
@@ -782,6 +783,10 @@ version = "0.1.0"
 
 [[package]]
 name = "xenora-save"
+version = "0.1.0"
+
+[[package]]
+name = "xenora-security"
 version = "0.1.0"
 
 [[package]]

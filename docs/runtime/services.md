@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1969 |
+| Services with a declared ABI | 2041 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1954 |
-| Unique handler implementations | 1847 |
-| Implemented | 377 |
-| Partial | 1585 |
+| Generated adapters | 2026 |
+| Unique handler implementations | 1919 |
+| Implemented | 376 |
+| Partial | 1658 |
 | Stub | 7 |
-| Conformance-tested through guest dispatch | 1969 |
+| Conformance-tested through guest dispatch | 2041 |
 | API-set aliases (not services) | 1281 |
 | Independently accepted | 0 |
 
@@ -538,7 +538,7 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `xinputuap.dll!XInputGetAudioDeviceIds` | `(user_index: u32, render_buffer: ptr, render_count: ptr, capture_buffer: ptr, capture_count: ptr) -> u32` | partial | 1167 when the slot has no controller, 160 for bad buffer plans; no headset endpoint exists |
 | `xinput1_3.dll!XInputGetDSoundAudioDeviceGuids` | `(user_index: u32, render_guid: out<16>, capture_guid: out<16>) -> u32` | partial | 1167 when the slot has no controller, 160 for bad outputs; GUID_NULL is the no-headset result |
 | `xinput9_1_0.dll!XInputGetDSoundAudioDeviceGuids` | `(user_index: u32, render_guid: out<16>, capture_guid: out<16>) -> u32` | partial | 1167 when the slot has no controller, 160 for bad outputs; GUID_NULL is the no-headset result |
-| `advapi32.dll!GetSecurityInfo` | `(handle: ptr, object_type: u64, requested: u64, owner_out: ptr, group_out: ptr, dacl_out: ptr, sacl_out: ptr, descriptor_out: ptr) -> u64` | partial | with the error code itself rather than zero: ERROR_INVALID_PARAMETER for a null handle, unknown information bits or a missing output, ERROR_NOT_SUPPORTED for the ACL and full-descriptor shapes, and ERROR_NOT_ENOUGH_MEMORY when the process heap cannot hold the SID copy, exactly as documented |
+| `advapi32.dll!GetSecurityInfo` | `(handle: ptr, object_type: u64, requested: u64, owner_out: ptr, group_out: ptr, dacl_out: ptr, sacl_out: ptr, descriptor_out: ptr) -> u64` | partial | with a status code for invalid or unsupported guest objects, request bits, output spans or allocation |
 | `kernel32.dll!GetFullPathNameW` | `(input: ptr, size: u64, buffer: ptr, file_part: ptr) -> u64` | partial | 0 with INVALID_NAME for an invalid path and ERROR_NOACCESS for an unwritable output; unreadable guest memory can fault; a too-small buffer returns the required length including the terminator without writing; file_part is unused in this bounded service |
 | `kernel32.dll!GetFullPathNameA` | `(input: ptr, size: u64, buffer: ptr, file_part: ptr) -> u64` | partial | 0 with INVALID_NAME for an invalid path and ERROR_NOACCESS for an unwritable output; unreadable guest memory can fault; a too-small buffer returns the required length including the terminator without writing; file_part is unused in this bounded service |
 | `kernel32.dll!GetFileInformationByHandle` | `(handle: ptr, out: ptr) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for a handle that is not an open file, FILE_NOT_FOUND for a file no longer on the synthetic drive, and ERROR_NOACCESS for an unwritable output; file identity indexes remain zero in the bounded model |
@@ -576,13 +576,13 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!GetCommandLineW` | `() -> ptr` | partial | never |
 | `ucrtbase.dll!_get_narrow_winmain_command_line` | `() -> ptr` | partial | never; the argument tail of the narrow command line, as the CRT winmain startup consumes it |
 | `ucrtbase.dll!_get_wide_winmain_command_line` | `() -> ptr` | partial | never; the argument tail of the wide command line |
-| `advapi32.dll!OpenProcessToken` | `(process: ptr, access: u64, output: ptr) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for anything but the current-process pseudo-handle, because there is exactly one process |
-| `advapi32.dll!DuplicateToken` | `(token: ptr, access: u64, output: ptr) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for a token other than the machine's one exactly as documented |
-| `advapi32.dll!GetTokenInformation` | `(token: ptr, class: u64, output: ptr, length: u64, return_length: ptr) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for a foreign token, ERROR_INVALID_PARAMETER for a class other than TokenUser and ERROR_INSUFFICIENT_BUFFER when the capacity is too small, the required size written first exactly as documented |
+| `advapi32.dll!OpenProcessToken` | `(process: ptr, access: u64, output: ptr) -> u64` | partial | 0 for invalid or foreign process handle, unsupported rights, guest memory or bounded handle exhaustion |
+| `advapi32.dll!DuplicateToken` | `(token: ptr, level: u64, output: ptr) -> u64` | partial | 0 for invalid or foreign token handle, missing duplication rights, invalid impersonation level or bounded handle exhaustion |
+| `advapi32.dll!GetTokenInformation` | `(token: ptr, class: u64, output: ptr, length: u64, return_length: ptr) -> u64` | partial | 0 for invalid token handle, missing query rights, unsupported information class or insufficient caller buffer; size probes report the required byte count |
 | `advapi32.dll!EqualSid` | `(left: ptr, right: ptr) -> u64` | partial | never of its own: a malformed SID on either side answers 0 rather than failing |
-| `advapi32.dll!AccessCheck` | `(descriptor: ptr, token: ptr, desired: u64, mapping: ptr, privilege_set: ptr, privilege_length: ptr, granted_out: ptr, status_out: ptr) -> u64` | partial | 0 with ERROR_INVALID_PARAMETER for a null structural pointer, ERROR_INVALID_HANDLE for a token other than the machine's one and ERROR_INSUFFICIENT_BUFFER for a short privilege set with the required size written first, exactly as documented |
-| `advapi32.dll!CheckTokenMembership` | `(token: ptr, sid: ptr, output: ptr) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for a token other than null or the machine's one and ERROR_INVALID_PARAMETER for a null SID or output, exactly as documented |
-| `advapi32.dll!SetTokenInformation` | `(token: ptr, class: u64, info: ptr, length: u64) -> u64` | implemented | 0 with ERROR_INVALID_HANDLE for a foreign token and ERROR_NOT_SUPPORTED always: reprogramming the machine's one fixed identity is honestly refused rather than silently accepted |
+| `advapi32.dll!AccessCheck` | `(descriptor: ptr, token: ptr, desired: u64, mapping: ptr, privilege_set: ptr, privilege_length: ptr, granted_out: ptr, status_out: ptr) -> u64` | partial | 0 for invalid token, rights, descriptor, mapping, privilege buffer or unsupported policy |
+| `advapi32.dll!CheckTokenMembership` | `(token: ptr, sid: ptr, output: ptr) -> u64` | partial | 0 for invalid token, malformed SID, missing query rights or invalid output |
+| `advapi32.dll!SetTokenInformation` | `(token: ptr, class: u64, info: ptr, length: u64) -> u64` | partial | 0 for invalid token, rights, information class or unsupported guest token update |
 | `kernel32.dll!OpenProcess` | `(access: u64, inherit: u64, pid: u64) -> u64` | partial | 0 with ERROR_NOT_ENOUGH_MEMORY when no handle remains and ERROR_INVALID_PARAMETER for a process id that is neither the one process nor a spawned child, exactly as documented |
 | `kernel32.dll!ReadProcessMemory` | `(handle: ptr, source: ptr, dest: ptr, count: u64, read_out: ptr) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for a handle that is not the one process and ERROR_NOACCESS for a null destination, with unreadable source bytes stopping the copy in a memory fault, exactly as documented |
 | `kernel32.dll!IsWow64Process` | `(handle: ptr, output: ptr) -> u64` | partial | 0 with ERROR_NOACCESS for a null or unwritable output, exactly as documented; the answer is zero because the machine is x64 throughout |
@@ -840,7 +840,7 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!LocalFileTimeToFileTime` | `(input: ptr, output: ptr) -> u64` | partial | 0 with ERROR_INVALID_PARAMETER for an unreadable input pointer and ERROR_NOACCESS for an unwritable output, exactly as documented |
 | `kernel32.dll!GetFileType` | `(handle: ptr) -> u64` | partial | with ERROR_INVALID_HANDLE for a handle the machine does not know, exactly as documented |
 | `advapi32.dll!SaferCreateLevel` | `(scope: u64, level: u64, flags: u64, output: ptr, reserved: u64) -> u64` | partial | 0 with ERROR_INVALID_PARAMETER for a scope outside user and machine, a level outside the five documented trust steps, unknown flags, a nonzero reserved parameter or a null output, and with ERROR_NOT_SUPPORTED beyond the process table, exactly as documented |
-| `advapi32.dll!SaferComputeTokenFromLevel` | `(level: ptr, token: ptr, output: ptr, flags: u64, reserved: u64) -> u64` | partial | 0 with ERROR_INVALID_PARAMETER for a null output and ERROR_INVALID_HANDLE for a foreign level handle or an input token other than the machine's one, exactly as documented |
+| `advapi32.dll!SaferComputeTokenFromLevel` | `(level: ptr, token: ptr, output: ptr, flags: u64, reserved: u64) -> u64` | partial | 0 for stale or foreign level/token handles, missing duplication rights, unsupported flags, invalid output or bounded token-table exhaustion; level-specific filtering is not implemented |
 | `advapi32.dll!SaferCloseLevel` | `(level: ptr) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for a handle this process never opened or already closed, exactly as documented |
 | `xgameruntime.dll!XTaskQueueCreate` | `(work_mode: u32, completion_mode: u32, output: ptr) -> u32` | partial | HRESULT 0x80070032 for unsupported dispatch modes and 0x80070057 for modes outside the documented range |
 | `xgameruntime.dll!XTaskQueueDuplicateHandle` | `(handle: ptr, output: ptr) -> u32` | partial | HRESULT 0x80070006 for a handle no live queue owns; the duplicate shares the object and its modes |
@@ -1840,6 +1840,78 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `crypt32.dll!CryptExportPublicKeyInfoFromBCryptKeyHandle` | `(handle: handle, encoding: u32, requested_oid: ptr, flags: u32, aux: ptr, out: ptr, out_len: ptr) -> bool32` | partial | FALSE for unknown handle, incompatible requested OID, flags or short output |
 | `crypt32.dll!CryptEncryptMessage` | `(para: ptr, count: u32, recipients: ptr, data: ptr, len: u32, out: ptr, out_len: ptr) -> bool32` | partial | FALSE for invalid recipient, unsupported flags or encryption algorithm, or short output |
 | `crypt32.dll!CryptDecryptMessage` | `(para: ptr, data: ptr, len: u32, out: ptr, out_len: ptr, cert_out: ptr) -> bool32` | partial | FALSE for malformed data, incorrect content padding, unavailable private key, unsupported algorithms or short output |
+| `advapi32.dll!IsValidSid` | `(sid: ptr) -> u64` | partial | 0 for malformed or nonmatching guest data |
+| `advapi32.dll!GetLengthSid` | `(sid: ptr) -> u64` | partial | 0 for an invalid guest structure |
+| `advapi32.dll!GetSidLengthRequired` | `(count: u64) -> u64` | partial | never; computes the required bytes for the BYTE count |
+| `advapi32.dll!GetSidSubAuthority` | `(sid: ptr, index: u64) -> ptr` | partial | null for a malformed SID or an out-of-range subauthority index |
+| `advapi32.dll!GetSidSubAuthorityCount` | `(sid: ptr) -> ptr` | partial | null for a malformed SID or an out-of-range subauthority index |
+| `advapi32.dll!GetSidIdentifierAuthority` | `(sid: ptr) -> ptr` | partial | null for a malformed SID or an out-of-range subauthority index |
+| `advapi32.dll!EqualPrefixSid` | `(left: ptr, right: ptr) -> u64` | partial | 0 for malformed or nonmatching guest data |
+| `advapi32.dll!CopySid` | `(length: u64, destination: ptr, source: ptr) -> u64` | partial | 0 for invalid SID inputs, insufficient capacity or guest allocation failure; an invalid mapped memory span may fault |
+| `advapi32.dll!ConvertStringSidToSidA` | `(input: ptr, output: ptr) -> u64` | partial | 0 for malformed or unsupported guest input, invalid revision, information bits or local allocation failure; invalid output memory may fault |
+| `advapi32.dll!ConvertStringSidToSidW` | `(input: ptr, output: ptr) -> u64` | partial | 0 for malformed or unsupported guest input, invalid revision, information bits or local allocation failure; invalid output memory may fault |
+| `advapi32.dll!ConvertSidToStringSidA` | `(input: ptr, output: ptr) -> u64` | partial | 0 for malformed or unsupported guest input, invalid revision, information bits or local allocation failure; invalid output memory may fault |
+| `advapi32.dll!ConvertSidToStringSidW` | `(input: ptr, output: ptr) -> u64` | partial | 0 for malformed or unsupported guest input, invalid revision, information bits or local allocation failure; invalid output memory may fault |
+| `advapi32.dll!InitializeSid` | `(output: ptr, authority: ptr, count: u64) -> u64` | partial | 0 for invalid SID inputs, insufficient capacity or guest allocation failure; an invalid mapped memory span may fault |
+| `advapi32.dll!AllocateAndInitializeSid` | `(authority: ptr, count: u64, sub0: u64, sub1: u64, sub2: u64, sub3: u64, sub4: u64, sub5: u64, sub6: u64, sub7: u64, output: ptr) -> u64` | partial | 0 for invalid SID inputs, insufficient capacity or guest allocation failure; an invalid mapped memory span may fault |
+| `advapi32.dll!FreeSid` | `(sid: ptr) -> ptr` | partial | returns null on release, otherwise the unchanged address |
+| `advapi32.dll!InitializeAcl` | `(address: ptr, length: u64, revision: u64) -> u64` | partial | 0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault |
+| `advapi32.dll!IsValidAcl` | `(address: ptr) -> u64` | partial | 0 for malformed or nonmatching guest data |
+| `advapi32.dll!GetAclInformation` | `(address: ptr, output: ptr, size: u64, class: u64) -> u64` | partial | 0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault |
+| `advapi32.dll!SetAclInformation` | `(address: ptr, input: ptr, size: u64, class: u64) -> u64` | partial | 0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault |
+| `advapi32.dll!GetAce` | `(address: ptr, index: u64, output: ptr) -> u64` | partial | 0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault |
+| `advapi32.dll!DeleteAce` | `(address: ptr, index: u64) -> u64` | partial | 0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault |
+| `advapi32.dll!AddAccessAllowedAce` | `(address: ptr, revision: u64, mask: u64, sid: ptr) -> u64` | partial | 0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault |
+| `advapi32.dll!AddAccessAllowedAceEx` | `(address: ptr, revision: u64, flags: u64, mask: u64, sid: ptr) -> u64` | partial | 0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault |
+| `advapi32.dll!AddAccessDeniedAce` | `(address: ptr, revision: u64, mask: u64, sid: ptr) -> u64` | partial | 0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault |
+| `advapi32.dll!AddAccessDeniedAceEx` | `(address: ptr, revision: u64, flags: u64, mask: u64, sid: ptr) -> u64` | partial | 0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault |
+| `advapi32.dll!AddMandatoryAce` | `(address: ptr, revision: u64, flags: u64, mask: u64, sid: ptr) -> u64` | partial | 0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault |
+| `advapi32.dll!InitializeSecurityDescriptor` | `(address: ptr, revision: u64) -> u64` | partial | 0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault |
+| `advapi32.dll!IsValidSecurityDescriptor` | `(address: ptr) -> u64` | partial | 0 for malformed or nonmatching guest data |
+| `advapi32.dll!GetSecurityDescriptorLength` | `(address: ptr) -> u64` | partial | 0 for an invalid guest structure |
+| `advapi32.dll!GetSecurityDescriptorControl` | `(address: ptr, control: ptr, revision: ptr) -> u64` | partial | 0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault |
+| `advapi32.dll!SetSecurityDescriptorControl` | `(address: ptr, interest: u64, set: u64) -> u64` | partial | 0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault |
+| `advapi32.dll!GetSecurityDescriptorOwner` | `(address: ptr, pointer: ptr, defaulted: ptr) -> u64` | partial | 0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault |
+| `advapi32.dll!SetSecurityDescriptorOwner` | `(address: ptr, pointer: ptr, defaulted: u64) -> u64` | partial | 0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault |
+| `advapi32.dll!GetSecurityDescriptorGroup` | `(address: ptr, pointer: ptr, defaulted: ptr) -> u64` | partial | 0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault |
+| `advapi32.dll!SetSecurityDescriptorGroup` | `(address: ptr, pointer: ptr, defaulted: u64) -> u64` | partial | 0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault |
+| `advapi32.dll!GetSecurityDescriptorSacl` | `(address: ptr, present: ptr, pointer: ptr, defaulted: ptr) -> u64` | partial | 0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault |
+| `advapi32.dll!SetSecurityDescriptorSacl` | `(address: ptr, present: u64, pointer: ptr, defaulted: u64) -> u64` | partial | 0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault |
+| `advapi32.dll!GetSecurityDescriptorDacl` | `(address: ptr, present: ptr, pointer: ptr, defaulted: ptr) -> u64` | partial | 0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault |
+| `advapi32.dll!SetSecurityDescriptorDacl` | `(address: ptr, present: u64, pointer: ptr, defaulted: u64) -> u64` | partial | 0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault |
+| `advapi32.dll!MakeSelfRelativeSD` | `(address: ptr, output: ptr, size: ptr) -> u64` | partial | 0 with required capacities on ERROR_INSUFFICIENT_BUFFER; invalid descriptors or guest memory are rejected |
+| `advapi32.dll!MakeAbsoluteSD` | `(address: ptr, output: ptr, output_size: ptr, dacl: ptr, dacl_size: ptr, sacl: ptr, sacl_size: ptr, owner: ptr, owner_size: ptr, group: ptr, group_size: ptr) -> u64` | partial | 0 with required capacities on ERROR_INSUFFICIENT_BUFFER; invalid descriptors or guest memory are rejected |
+| `advapi32.dll!ConvertStringSecurityDescriptorToSecurityDescriptorA` | `(input: ptr, revision: u64, output: ptr, size: ptr) -> u64` | partial | 0 for malformed or unsupported guest input, invalid revision, information bits or local allocation failure; invalid output memory may fault |
+| `advapi32.dll!ConvertSecurityDescriptorToStringSecurityDescriptorA` | `(input: ptr, revision: u64, information: u64, output: ptr, length: ptr) -> u64` | partial | 0 for malformed or unsupported guest input, invalid revision, information bits or local allocation failure; invalid output memory may fault |
+| `advapi32.dll!ConvertStringSecurityDescriptorToSecurityDescriptorW` | `(input: ptr, revision: u64, output: ptr, size: ptr) -> u64` | partial | 0 for malformed or unsupported guest input, invalid revision, information bits or local allocation failure; invalid output memory may fault |
+| `advapi32.dll!ConvertSecurityDescriptorToStringSecurityDescriptorW` | `(input: ptr, revision: u64, information: u64, output: ptr, length: ptr) -> u64` | partial | 0 for malformed or unsupported guest input, invalid revision, information bits or local allocation failure; invalid output memory may fault |
+| `advapi32.dll!CreateWellKnownSid` | `(kind: u64, domain: ptr, output: ptr, size: ptr) -> u64` | partial | 0 for invalid SID inputs, insufficient capacity or guest allocation failure; an invalid mapped memory span may fault |
+| `advapi32.dll!IsWellKnownSid` | `(address: ptr, kind: u64) -> u64` | partial | 0 for malformed or nonmatching guest data |
+| `advapi32.dll!OpenThreadToken` | `(thread: ptr, access: u64, open_as_self: u64, output: ptr) -> u64` | partial | 0 for absent impersonation, invalid or foreign thread, unsupported access, anonymous token or invalid output |
+| `advapi32.dll!DuplicateTokenEx` | `(handle: ptr, access: u64, attributes: ptr, impersonation: u64, kind: u64, output: ptr) -> u64` | partial | 0 for invalid or foreign handles, insufficient rights, unsupported token options, malformed input or invalid output |
+| `advapi32.dll!CreateRestrictedToken` | `(handle: ptr, flags: u64, disable_count: u64, disable: ptr, delete_count: u64, delete: ptr, restricted_count: u64, restricted: ptr, output: ptr) -> u64` | partial | 0 for invalid or foreign handles, insufficient rights, unsupported token options, malformed input or invalid output |
+| `advapi32.dll!IsTokenRestricted` | `(handle: ptr) -> u64` | partial | 0 for a token without restricting SIDs or a failed token lookup |
+| `advapi32.dll!SetThreadToken` | `(thread_pointer: ptr, handle: ptr) -> u64` | partial | 0 for invalid token/thread, missing rights or unsupported impersonation level |
+| `advapi32.dll!RevertToSelf` | `() -> u64` | partial | 0 for invalid token/thread, missing rights or unsupported impersonation level |
+| `advapi32.dll!ImpersonateSelf` | `(impersonation: u64) -> u64` | partial | 0 for invalid token/thread, missing rights or unsupported impersonation level |
+| `advapi32.dll!ImpersonateLoggedOnUser` | `(handle: ptr) -> u64` | partial | 0 for invalid token/thread, missing rights or unsupported impersonation level |
+| `advapi32.dll!AdjustTokenPrivileges` | `(handle: ptr, disable_all: u64, input: ptr, length: u64, previous: ptr, ret: ptr) -> u64` | partial | 0 for invalid token, missing rights, malformed request or short previous-state buffer; reports ERROR_NOT_ALL_ASSIGNED with a nonzero result for missing privileges |
+| `advapi32.dll!AdjustTokenGroups` | `(handle: ptr, reset: u64, input: ptr, length: u64, previous: ptr, ret: ptr) -> u64` | partial | 0 for invalid token, missing rights, malformed request, forbidden group transition or short previous-state buffer |
+| `advapi32.dll!PrivilegeCheck` | `(handle: ptr, required: ptr, output: ptr) -> u64` | partial | 0 for invalid token, impersonation level, privilege set, missing query rights or invalid output |
+| `advapi32.dll!GetNamedSecurityInfoA` | `(name: ptr, object_type: u64, requested: u64, owner: ptr, group: ptr, dacl: ptr, sacl: ptr, descriptor: ptr) -> u64` | partial | returns the Win32 status code for invalid or unsupported target, request bits, output memory or allocation; HKLM updates are denied |
+| `advapi32.dll!GetNamedSecurityInfoW` | `(name: ptr, object_type: u64, requested: u64, owner: ptr, group: ptr, dacl: ptr, sacl: ptr, descriptor: ptr) -> u64` | partial | returns the Win32 status code for invalid or unsupported target, request bits, output memory or allocation; HKLM updates are denied |
+| `advapi32.dll!SetSecurityInfo` | `(handle: ptr, object_type: u64, requested: u64, owner: ptr, group: ptr, dacl: ptr, sacl: ptr) -> u64` | partial | returns the Win32 status code for invalid or unsupported target, request bits, output memory or allocation; HKLM updates are denied |
+| `advapi32.dll!SetNamedSecurityInfoA` | `(name: ptr, object_type: u64, requested: u64, owner: ptr, group: ptr, dacl: ptr, sacl: ptr) -> u64` | partial | returns the Win32 status code for invalid or unsupported target, request bits, output memory or allocation; HKLM updates are denied |
+| `advapi32.dll!SetNamedSecurityInfoW` | `(name: ptr, object_type: u64, requested: u64, owner: ptr, group: ptr, dacl: ptr, sacl: ptr) -> u64` | partial | returns the Win32 status code for invalid or unsupported target, request bits, output memory or allocation; HKLM updates are denied |
+| `advapi32.dll!LookupPrivilegeValueA` | `(system: ptr, name: ptr, output: ptr) -> u64` | partial | 0 for unmapped local name or identifier, invalid guest pointers, or insufficient capacity; name lookups never consult the host or network |
+| `advapi32.dll!LookupPrivilegeValueW` | `(system: ptr, name: ptr, output: ptr) -> u64` | partial | 0 for unmapped local name or identifier, invalid guest pointers, or insufficient capacity; name lookups never consult the host or network |
+| `advapi32.dll!LookupPrivilegeNameA` | `(system: ptr, luid: ptr, output: ptr, length: ptr) -> u64` | partial | 0 for unmapped local name or identifier, invalid guest pointers, or insufficient capacity; name lookups never consult the host or network |
+| `advapi32.dll!LookupPrivilegeNameW` | `(system: ptr, luid: ptr, output: ptr, length: ptr) -> u64` | partial | 0 for unmapped local name or identifier, invalid guest pointers, or insufficient capacity; name lookups never consult the host or network |
+| `advapi32.dll!LookupAccountSidA` | `(system: ptr, sid: ptr, output: ptr, length: ptr, domain: ptr, domain_len: ptr, kind: ptr) -> u64` | partial | 0 for unmapped local name or identifier, invalid guest pointers, or insufficient capacity; name lookups never consult the host or network |
+| `advapi32.dll!LookupAccountSidW` | `(system: ptr, sid: ptr, output: ptr, length: ptr, domain: ptr, domain_len: ptr, kind: ptr) -> u64` | partial | 0 for unmapped local name or identifier, invalid guest pointers, or insufficient capacity; name lookups never consult the host or network |
+| `advapi32.dll!LookupAccountNameA` | `(system: ptr, name: ptr, output: ptr, length: ptr, domain: ptr, domain_len: ptr, kind: ptr) -> u64` | partial | 0 for unmapped local name or identifier, invalid guest pointers, or insufficient capacity; name lookups never consult the host or network |
+| `advapi32.dll!LookupAccountNameW` | `(system: ptr, name: ptr, output: ptr, length: ptr, domain: ptr, domain_len: ptr, kind: ptr) -> u64` | partial | 0 for unmapped local name or identifier, invalid guest pointers, or insufficient capacity; name lookups never consult the host or network |
+| `advapi32.dll!MapGenericMask` | `(mask: ptr, mapping: ptr) -> void` | partial | invalid guest mask or mapping memory faults; writes the mapped mask in place |
 | `kernel32.dll!GetTimeZoneInformation` | `(time: ptr) -> u32` | partial | 0 with ERROR_INVALID_PARAMETER for a null output; stops the guest for memory that faults |
 | `kernel32.dll!SetTimeZoneInformation` | `(info: ptr) -> bool32` | partial | FALSE with ERROR_INVALID_PARAMETER for a null, malformed or out-of-range structure; stops the guest for memory that faults |
 | `kernel32.dll!GetDynamicTimeZoneInformation` | `(time: ptr) -> u32` | partial | 0 with ERROR_INVALID_PARAMETER for a null output; stops the guest for memory that faults |

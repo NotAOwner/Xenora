@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1969] = [
+pub static SERVICES: [ServiceMetadata; 2041] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -5731,9 +5731,9 @@ pub static SERVICES: [ServiceMetadata; 1969] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "with the error code itself rather than zero: ERROR_INVALID_PARAMETER for a null handle, unknown information bits or a missing output, ERROR_NOT_SUPPORTED for the ACL and full-descriptor shapes, and ERROR_NOT_ENOUGH_MEMORY when the process heap cannot hold the SID copy, exactly as documented",
-        reference: "securitybaseapi.h GetSecurityInfo",
-        tests: &["advapi_security_info::the_query_answers_the_one_identity_and_refuses_acls"],
+        failure: "with a status code for invalid or unsupported guest objects, request bits, output spans or allocation",
+        reference: "aclapi.h GetSecurityInfo",
+        tests: &["advapi_security_info::object_security_round_trips_through_named_and_handle_queries"],
     },
     ServiceMetadata {
         library: "kernel32.dll",
@@ -6149,20 +6149,20 @@ pub static SERVICES: [ServiceMetadata; 1969] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "0 with ERROR_INVALID_HANDLE for anything but the current-process pseudo-handle, because there is exactly one process",
+        failure: "0 for invalid or foreign process handle, unsupported rights, guest memory or bounded handle exhaustion",
         reference: "processthreadsapi.h OpenProcessToken",
         tests: &["guest_token_user_layout::token_user_reports_a_complete_amd64_header_and_sid"],
     },
     ServiceMetadata {
         library: "advapi32.dll",
         symbol: "DuplicateToken",
-        parameters: &[Parameter { name: "token", kind: "ptr" }, Parameter { name: "access", kind: "u64" }, Parameter { name: "output", kind: "ptr" }],
+        parameters: &[Parameter { name: "token", kind: "ptr" }, Parameter { name: "level", kind: "u64" }, Parameter { name: "output", kind: "ptr" }],
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "0 with ERROR_INVALID_HANDLE for a token other than the machine's one exactly as documented",
+        failure: "0 for invalid or foreign token handle, missing duplication rights, invalid impersonation level or bounded handle exhaustion",
         reference: "securitybaseapi.h DuplicateToken",
-        tests: &["advapi_token_family::duplicate_and_membership_answer_the_one_identity"],
+        tests: &["advapi_token_family::duplicate_and_membership_use_distinct_live_handles"],
     },
     ServiceMetadata {
         library: "advapi32.dll",
@@ -6171,7 +6171,7 @@ pub static SERVICES: [ServiceMetadata; 1969] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "0 with ERROR_INVALID_HANDLE for a foreign token, ERROR_INVALID_PARAMETER for a class other than TokenUser and ERROR_INSUFFICIENT_BUFFER when the capacity is too small, the required size written first exactly as documented",
+        failure: "0 for invalid token handle, missing query rights, unsupported information class or insufficient caller buffer; size probes report the required byte count",
         reference: "securitybaseapi.h GetTokenInformation",
         tests: &["guest_token_user_layout::token_user_reports_a_complete_amd64_header_and_sid"],
     },
@@ -6193,7 +6193,7 @@ pub static SERVICES: [ServiceMetadata; 1969] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "0 with ERROR_INVALID_PARAMETER for a null structural pointer, ERROR_INVALID_HANDLE for a token other than the machine's one and ERROR_INSUFFICIENT_BUFFER for a short privilege set with the required size written first, exactly as documented",
+        failure: "0 for invalid token, rights, descriptor, mapping, privilege buffer or unsupported policy",
         reference: "securitybaseapi.h AccessCheck",
         tests: &["advapi_token_family::access_check_grants_through_the_generic_mapping"],
     },
@@ -6204,20 +6204,20 @@ pub static SERVICES: [ServiceMetadata; 1969] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "0 with ERROR_INVALID_HANDLE for a token other than null or the machine's one and ERROR_INVALID_PARAMETER for a null SID or output, exactly as documented",
+        failure: "0 for invalid token, malformed SID, missing query rights or invalid output",
         reference: "securitybaseapi.h CheckTokenMembership",
-        tests: &["advapi_token_family::duplicate_and_membership_answer_the_one_identity"],
+        tests: &["advapi_token_family::duplicate_and_membership_use_distinct_live_handles"],
     },
     ServiceMetadata {
         library: "advapi32.dll",
         symbol: "SetTokenInformation",
         parameters: &[Parameter { name: "token", kind: "ptr" }, Parameter { name: "class", kind: "u64" }, Parameter { name: "info", kind: "ptr" }, Parameter { name: "length", kind: "u64" }],
         result: "u64",
-        status: ServiceStatus::Implemented,
+        status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "0 with ERROR_INVALID_HANDLE for a foreign token and ERROR_NOT_SUPPORTED always: reprogramming the machine's one fixed identity is honestly refused rather than silently accepted",
+        failure: "0 for invalid token, rights, information class or unsupported guest token update",
         reference: "securitybaseapi.h SetTokenInformation",
-        tests: &["advapi_token_family::set_token_information_is_honestly_unsupported"],
+        tests: &["advapi_token_family::set_token_information_enforces_handle_rights_and_mutates_default_dacl"],
     },
     ServiceMetadata {
         library: "kernel32.dll",
@@ -9045,7 +9045,7 @@ pub static SERVICES: [ServiceMetadata; 1969] = [
         aliases: &[],
         failure: "0 with ERROR_INVALID_PARAMETER for a scope outside user and machine, a level outside the five documented trust steps, unknown flags, a nonzero reserved parameter or a null output, and with ERROR_NOT_SUPPORTED beyond the process table, exactly as documented",
         reference: "winsafer.h SaferCreateLevel",
-        tests: &["advapi_safer_levels::the_level_lifecycle_validates_and_computes_the_one_token"],
+        tests: &["advapi_safer_levels::the_level_lifecycle_validates_and_computes_a_live_token"],
     },
     ServiceMetadata {
         library: "advapi32.dll",
@@ -9054,9 +9054,9 @@ pub static SERVICES: [ServiceMetadata; 1969] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "0 with ERROR_INVALID_PARAMETER for a null output and ERROR_INVALID_HANDLE for a foreign level handle or an input token other than the machine's one, exactly as documented",
+        failure: "0 for stale or foreign level/token handles, missing duplication rights, unsupported flags, invalid output or bounded token-table exhaustion; level-specific filtering is not implemented",
         reference: "winsafer.h SaferComputeTokenFromLevel",
-        tests: &["advapi_safer_levels::the_level_lifecycle_validates_and_computes_the_one_token"],
+        tests: &["advapi_safer_levels::the_level_lifecycle_validates_and_computes_a_live_token"],
     },
     ServiceMetadata {
         library: "advapi32.dll",
@@ -9067,7 +9067,7 @@ pub static SERVICES: [ServiceMetadata; 1969] = [
         aliases: &[],
         failure: "0 with ERROR_INVALID_HANDLE for a handle this process never opened or already closed, exactly as documented",
         reference: "winsafer.h SaferCloseLevel",
-        tests: &["advapi_safer_levels::the_level_lifecycle_validates_and_computes_the_one_token"],
+        tests: &["advapi_safer_levels::the_level_lifecycle_validates_and_computes_a_live_token"],
     },
     ServiceMetadata {
         library: "xgameruntime.dll",
@@ -20090,6 +20090,798 @@ pub static SERVICES: [ServiceMetadata; 1969] = [
         tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
     },
     ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "IsValidSid",
+        parameters: &[Parameter { name: "sid", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for malformed or nonmatching guest data",
+        reference: "securitybaseapi.h IsValidSid",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "GetLengthSid",
+        parameters: &[Parameter { name: "sid", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid guest structure",
+        reference: "securitybaseapi.h GetLengthSid",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "GetSidLengthRequired",
+        parameters: &[Parameter { name: "count", kind: "u64" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "never; computes the required bytes for the BYTE count",
+        reference: "securitybaseapi.h GetSidLengthRequired",
+        tests: &["runtime_advapi_security::guest_security_contract"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "GetSidSubAuthority",
+        parameters: &[Parameter { name: "sid", kind: "ptr" }, Parameter { name: "index", kind: "u64" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "null for a malformed SID or an out-of-range subauthority index",
+        reference: "securitybaseapi.h GetSidSubAuthority",
+        tests: &["runtime_advapi_security::guest_security_contract"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "GetSidSubAuthorityCount",
+        parameters: &[Parameter { name: "sid", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "null for a malformed SID or an out-of-range subauthority index",
+        reference: "securitybaseapi.h GetSidSubAuthorityCount",
+        tests: &["runtime_advapi_security::guest_security_contract"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "GetSidIdentifierAuthority",
+        parameters: &[Parameter { name: "sid", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "null for a malformed SID or an out-of-range subauthority index",
+        reference: "securitybaseapi.h GetSidIdentifierAuthority",
+        tests: &["runtime_advapi_security::guest_security_contract"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "EqualPrefixSid",
+        parameters: &[Parameter { name: "left", kind: "ptr" }, Parameter { name: "right", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for malformed or nonmatching guest data",
+        reference: "securitybaseapi.h EqualPrefixSid",
+        tests: &["runtime_advapi_security::guest_security_contract"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "CopySid",
+        parameters: &[Parameter { name: "length", kind: "u64" }, Parameter { name: "destination", kind: "ptr" }, Parameter { name: "source", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid SID inputs, insufficient capacity or guest allocation failure; an invalid mapped memory span may fault",
+        reference: "securitybaseapi.h CopySid",
+        tests: &["runtime_advapi_security::guest_security_contract"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "ConvertStringSidToSidA",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for malformed or unsupported guest input, invalid revision, information bits or local allocation failure; invalid output memory may fault",
+        reference: "sddl.h ConvertStringSidToSidA",
+        tests: &["runtime_advapi_security::guest_security_contract"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "ConvertStringSidToSidW",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for malformed or unsupported guest input, invalid revision, information bits or local allocation failure; invalid output memory may fault",
+        reference: "sddl.h ConvertStringSidToSidW",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "ConvertSidToStringSidA",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for malformed or unsupported guest input, invalid revision, information bits or local allocation failure; invalid output memory may fault",
+        reference: "sddl.h ConvertSidToStringSidA",
+        tests: &["runtime_advapi_security::guest_security_contract"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "ConvertSidToStringSidW",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for malformed or unsupported guest input, invalid revision, information bits or local allocation failure; invalid output memory may fault",
+        reference: "sddl.h ConvertSidToStringSidW",
+        tests: &["runtime_advapi_security::manual_sid_and_acl_construction"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "InitializeSid",
+        parameters: &[Parameter { name: "output", kind: "ptr" }, Parameter { name: "authority", kind: "ptr" }, Parameter { name: "count", kind: "u64" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid SID inputs, insufficient capacity or guest allocation failure; an invalid mapped memory span may fault",
+        reference: "securitybaseapi.h InitializeSid",
+        tests: &["runtime_advapi_security::manual_sid_and_acl_construction"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "AllocateAndInitializeSid",
+        parameters: &[Parameter { name: "authority", kind: "ptr" }, Parameter { name: "count", kind: "u64" }, Parameter { name: "sub0", kind: "u64" }, Parameter { name: "sub1", kind: "u64" }, Parameter { name: "sub2", kind: "u64" }, Parameter { name: "sub3", kind: "u64" }, Parameter { name: "sub4", kind: "u64" }, Parameter { name: "sub5", kind: "u64" }, Parameter { name: "sub6", kind: "u64" }, Parameter { name: "sub7", kind: "u64" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid SID inputs, insufficient capacity or guest allocation failure; an invalid mapped memory span may fault",
+        reference: "securitybaseapi.h AllocateAndInitializeSid",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "FreeSid",
+        parameters: &[Parameter { name: "sid", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "returns null on release, otherwise the unchanged address",
+        reference: "securitybaseapi.h FreeSid",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "InitializeAcl",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "length", kind: "u64" }, Parameter { name: "revision", kind: "u64" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault",
+        reference: "securitybaseapi.h InitializeAcl",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "IsValidAcl",
+        parameters: &[Parameter { name: "address", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for malformed or nonmatching guest data",
+        reference: "securitybaseapi.h IsValidAcl",
+        tests: &["runtime_advapi_security::guest_security_contract"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "GetAclInformation",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "size", kind: "u64" }, Parameter { name: "class", kind: "u64" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault",
+        reference: "securitybaseapi.h GetAclInformation",
+        tests: &["runtime_advapi_security::guest_security_contract"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "SetAclInformation",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "size", kind: "u64" }, Parameter { name: "class", kind: "u64" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault",
+        reference: "securitybaseapi.h SetAclInformation",
+        tests: &["runtime_advapi_security::descriptor_component_control_and_acl_revision"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "GetAce",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "index", kind: "u64" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault",
+        reference: "securitybaseapi.h GetAce",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "DeleteAce",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "index", kind: "u64" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault",
+        reference: "securitybaseapi.h DeleteAce",
+        tests: &["runtime_advapi_security::guest_security_contract"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "AddAccessAllowedAce",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "revision", kind: "u64" }, Parameter { name: "mask", kind: "u64" }, Parameter { name: "sid", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault",
+        reference: "securitybaseapi.h AddAccessAllowedAce",
+        tests: &["runtime_advapi_security::manual_sid_and_acl_construction"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "AddAccessAllowedAceEx",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "revision", kind: "u64" }, Parameter { name: "flags", kind: "u64" }, Parameter { name: "mask", kind: "u64" }, Parameter { name: "sid", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault",
+        reference: "securitybaseapi.h AddAccessAllowedAceEx",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "AddAccessDeniedAce",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "revision", kind: "u64" }, Parameter { name: "mask", kind: "u64" }, Parameter { name: "sid", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault",
+        reference: "securitybaseapi.h AddAccessDeniedAce",
+        tests: &["runtime_advapi_security::guest_security_contract"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "AddAccessDeniedAceEx",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "revision", kind: "u64" }, Parameter { name: "flags", kind: "u64" }, Parameter { name: "mask", kind: "u64" }, Parameter { name: "sid", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault",
+        reference: "securitybaseapi.h AddAccessDeniedAceEx",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "AddMandatoryAce",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "revision", kind: "u64" }, Parameter { name: "flags", kind: "u64" }, Parameter { name: "mask", kind: "u64" }, Parameter { name: "sid", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault",
+        reference: "securitybaseapi.h AddMandatoryAce",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "InitializeSecurityDescriptor",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "revision", kind: "u64" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault",
+        reference: "securitybaseapi.h InitializeSecurityDescriptor",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "IsValidSecurityDescriptor",
+        parameters: &[Parameter { name: "address", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for malformed or nonmatching guest data",
+        reference: "securitybaseapi.h IsValidSecurityDescriptor",
+        tests: &["runtime_advapi_security::guest_security_contract"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "GetSecurityDescriptorLength",
+        parameters: &[Parameter { name: "address", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid guest structure",
+        reference: "securitybaseapi.h GetSecurityDescriptorLength",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "GetSecurityDescriptorControl",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "control", kind: "ptr" }, Parameter { name: "revision", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault",
+        reference: "securitybaseapi.h GetSecurityDescriptorControl",
+        tests: &["runtime_advapi_security::descriptor_component_control_and_acl_revision"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "SetSecurityDescriptorControl",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "interest", kind: "u64" }, Parameter { name: "set", kind: "u64" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault",
+        reference: "securitybaseapi.h SetSecurityDescriptorControl",
+        tests: &["runtime_advapi_security::descriptor_component_control_and_acl_revision"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "GetSecurityDescriptorOwner",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "pointer", kind: "ptr" }, Parameter { name: "defaulted", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault",
+        reference: "securitybaseapi.h GetSecurityDescriptorOwner",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "SetSecurityDescriptorOwner",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "pointer", kind: "ptr" }, Parameter { name: "defaulted", kind: "u64" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault",
+        reference: "securitybaseapi.h SetSecurityDescriptorOwner",
+        tests: &["runtime_advapi_security::descriptor_component_control_and_acl_revision"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "GetSecurityDescriptorGroup",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "pointer", kind: "ptr" }, Parameter { name: "defaulted", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault",
+        reference: "securitybaseapi.h GetSecurityDescriptorGroup",
+        tests: &["runtime_advapi_security::descriptor_component_control_and_acl_revision"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "SetSecurityDescriptorGroup",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "pointer", kind: "ptr" }, Parameter { name: "defaulted", kind: "u64" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault",
+        reference: "securitybaseapi.h SetSecurityDescriptorGroup",
+        tests: &["runtime_advapi_security::descriptor_component_control_and_acl_revision"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "GetSecurityDescriptorSacl",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "present", kind: "ptr" }, Parameter { name: "pointer", kind: "ptr" }, Parameter { name: "defaulted", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault",
+        reference: "securitybaseapi.h GetSecurityDescriptorSacl",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "SetSecurityDescriptorSacl",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "present", kind: "u64" }, Parameter { name: "pointer", kind: "ptr" }, Parameter { name: "defaulted", kind: "u64" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault",
+        reference: "securitybaseapi.h SetSecurityDescriptorSacl",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "GetSecurityDescriptorDacl",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "present", kind: "ptr" }, Parameter { name: "pointer", kind: "ptr" }, Parameter { name: "defaulted", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault",
+        reference: "securitybaseapi.h GetSecurityDescriptorDacl",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "SetSecurityDescriptorDacl",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "present", kind: "u64" }, Parameter { name: "pointer", kind: "ptr" }, Parameter { name: "defaulted", kind: "u64" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault",
+        reference: "securitybaseapi.h SetSecurityDescriptorDacl",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "MakeSelfRelativeSD",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "size", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with required capacities on ERROR_INSUFFICIENT_BUFFER; invalid descriptors or guest memory are rejected",
+        reference: "securitybaseapi.h MakeSelfRelativeSD",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "MakeAbsoluteSD",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "output_size", kind: "ptr" }, Parameter { name: "dacl", kind: "ptr" }, Parameter { name: "dacl_size", kind: "ptr" }, Parameter { name: "sacl", kind: "ptr" }, Parameter { name: "sacl_size", kind: "ptr" }, Parameter { name: "owner", kind: "ptr" }, Parameter { name: "owner_size", kind: "ptr" }, Parameter { name: "group", kind: "ptr" }, Parameter { name: "group_size", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with required capacities on ERROR_INSUFFICIENT_BUFFER; invalid descriptors or guest memory are rejected",
+        reference: "securitybaseapi.h MakeAbsoluteSD",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "ConvertStringSecurityDescriptorToSecurityDescriptorA",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "revision", kind: "u64" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "size", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for malformed or unsupported guest input, invalid revision, information bits or local allocation failure; invalid output memory may fault",
+        reference: "sddl.h ConvertStringSecurityDescriptorToSecurityDescriptorA",
+        tests: &["runtime_advapi_security::guest_security_contract"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "ConvertSecurityDescriptorToStringSecurityDescriptorA",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "revision", kind: "u64" }, Parameter { name: "information", kind: "u64" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for malformed or unsupported guest input, invalid revision, information bits or local allocation failure; invalid output memory may fault",
+        reference: "sddl.h ConvertSecurityDescriptorToStringSecurityDescriptorA",
+        tests: &["runtime_advapi_security::guest_security_contract"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "ConvertStringSecurityDescriptorToSecurityDescriptorW",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "revision", kind: "u64" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "size", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for malformed or unsupported guest input, invalid revision, information bits or local allocation failure; invalid output memory may fault",
+        reference: "sddl.h ConvertStringSecurityDescriptorToSecurityDescriptorW",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "ConvertSecurityDescriptorToStringSecurityDescriptorW",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "revision", kind: "u64" }, Parameter { name: "information", kind: "u64" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for malformed or unsupported guest input, invalid revision, information bits or local allocation failure; invalid output memory may fault",
+        reference: "sddl.h ConvertSecurityDescriptorToStringSecurityDescriptorW",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "CreateWellKnownSid",
+        parameters: &[Parameter { name: "kind", kind: "u64" }, Parameter { name: "domain", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "size", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid SID inputs, insufficient capacity or guest allocation failure; an invalid mapped memory span may fault",
+        reference: "securitybaseapi.h CreateWellKnownSid",
+        tests: &["runtime_advapi_security::well_known_sid_and_local_lookup_encodings"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "IsWellKnownSid",
+        parameters: &[Parameter { name: "address", kind: "ptr" }, Parameter { name: "kind", kind: "u64" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for malformed or nonmatching guest data",
+        reference: "securitybaseapi.h IsWellKnownSid",
+        tests: &["runtime_advapi_security::guest_security_contract"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "OpenThreadToken",
+        parameters: &[Parameter { name: "thread", kind: "ptr" }, Parameter { name: "access", kind: "u64" }, Parameter { name: "open_as_self", kind: "u64" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for absent impersonation, invalid or foreign thread, unsupported access, anonymous token or invalid output",
+        reference: "securitybaseapi.h OpenThreadToken",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "DuplicateTokenEx",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "access", kind: "u64" }, Parameter { name: "attributes", kind: "ptr" }, Parameter { name: "impersonation", kind: "u64" }, Parameter { name: "kind", kind: "u64" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid or foreign handles, insufficient rights, unsupported token options, malformed input or invalid output",
+        reference: "securitybaseapi.h DuplicateTokenEx",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "CreateRestrictedToken",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "flags", kind: "u64" }, Parameter { name: "disable_count", kind: "u64" }, Parameter { name: "disable", kind: "ptr" }, Parameter { name: "delete_count", kind: "u64" }, Parameter { name: "delete", kind: "ptr" }, Parameter { name: "restricted_count", kind: "u64" }, Parameter { name: "restricted", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid or foreign handles, insufficient rights, unsupported token options, malformed input or invalid output",
+        reference: "securitybaseapi.h CreateRestrictedToken",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "IsTokenRestricted",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for a token without restricting SIDs or a failed token lookup",
+        reference: "securitybaseapi.h IsTokenRestricted",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "SetThreadToken",
+        parameters: &[Parameter { name: "thread_pointer", kind: "ptr" }, Parameter { name: "handle", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid token/thread, missing rights or unsupported impersonation level",
+        reference: "securitybaseapi.h SetThreadToken",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RevertToSelf",
+        parameters: &[],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid token/thread, missing rights or unsupported impersonation level",
+        reference: "securitybaseapi.h RevertToSelf",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "ImpersonateSelf",
+        parameters: &[Parameter { name: "impersonation", kind: "u64" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid token/thread, missing rights or unsupported impersonation level",
+        reference: "securitybaseapi.h ImpersonateSelf",
+        tests: &["runtime_advapi_security::token_duplicate_group_reset_privilege_check_and_statistics"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "ImpersonateLoggedOnUser",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid token/thread, missing rights or unsupported impersonation level",
+        reference: "securitybaseapi.h ImpersonateLoggedOnUser",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "AdjustTokenPrivileges",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "disable_all", kind: "u64" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "length", kind: "u64" }, Parameter { name: "previous", kind: "ptr" }, Parameter { name: "ret", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid token, missing rights, malformed request or short previous-state buffer; reports ERROR_NOT_ALL_ASSIGNED with a nonzero result for missing privileges",
+        reference: "securitybaseapi.h AdjustTokenPrivileges",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "AdjustTokenGroups",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "reset", kind: "u64" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "length", kind: "u64" }, Parameter { name: "previous", kind: "ptr" }, Parameter { name: "ret", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid token, missing rights, malformed request, forbidden group transition or short previous-state buffer",
+        reference: "securitybaseapi.h AdjustTokenGroups",
+        tests: &["runtime_advapi_security::token_duplicate_group_reset_privilege_check_and_statistics"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "PrivilegeCheck",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "required", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid token, impersonation level, privilege set, missing query rights or invalid output",
+        reference: "securitybaseapi.h PrivilegeCheck",
+        tests: &["runtime_advapi_security::token_duplicate_group_reset_privilege_check_and_statistics"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "GetNamedSecurityInfoA",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "object_type", kind: "u64" }, Parameter { name: "requested", kind: "u64" }, Parameter { name: "owner", kind: "ptr" }, Parameter { name: "group", kind: "ptr" }, Parameter { name: "dacl", kind: "ptr" }, Parameter { name: "sacl", kind: "ptr" }, Parameter { name: "descriptor", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "returns the Win32 status code for invalid or unsupported target, request bits, output memory or allocation; HKLM updates are denied",
+        reference: "aclapi.h GetNamedSecurityInfoA",
+        tests: &["advapi_security_info::object_security_round_trips_through_named_and_handle_queries"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "GetNamedSecurityInfoW",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "object_type", kind: "u64" }, Parameter { name: "requested", kind: "u64" }, Parameter { name: "owner", kind: "ptr" }, Parameter { name: "group", kind: "ptr" }, Parameter { name: "dacl", kind: "ptr" }, Parameter { name: "sacl", kind: "ptr" }, Parameter { name: "descriptor", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "returns the Win32 status code for invalid or unsupported target, request bits, output memory or allocation; HKLM updates are denied",
+        reference: "aclapi.h GetNamedSecurityInfoW",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "SetSecurityInfo",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "object_type", kind: "u64" }, Parameter { name: "requested", kind: "u64" }, Parameter { name: "owner", kind: "ptr" }, Parameter { name: "group", kind: "ptr" }, Parameter { name: "dacl", kind: "ptr" }, Parameter { name: "sacl", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "returns the Win32 status code for invalid or unsupported target, request bits, output memory or allocation; HKLM updates are denied",
+        reference: "aclapi.h SetSecurityInfo",
+        tests: &["advapi_security_info::object_security_round_trips_through_named_and_handle_queries"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "SetNamedSecurityInfoA",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "object_type", kind: "u64" }, Parameter { name: "requested", kind: "u64" }, Parameter { name: "owner", kind: "ptr" }, Parameter { name: "group", kind: "ptr" }, Parameter { name: "dacl", kind: "ptr" }, Parameter { name: "sacl", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "returns the Win32 status code for invalid or unsupported target, request bits, output memory or allocation; HKLM updates are denied",
+        reference: "aclapi.h SetNamedSecurityInfoA",
+        tests: &["advapi_security_info::object_security_round_trips_through_named_and_handle_queries"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "SetNamedSecurityInfoW",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "object_type", kind: "u64" }, Parameter { name: "requested", kind: "u64" }, Parameter { name: "owner", kind: "ptr" }, Parameter { name: "group", kind: "ptr" }, Parameter { name: "dacl", kind: "ptr" }, Parameter { name: "sacl", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "returns the Win32 status code for invalid or unsupported target, request bits, output memory or allocation; HKLM updates are denied",
+        reference: "aclapi.h SetNamedSecurityInfoW",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "LookupPrivilegeValueA",
+        parameters: &[Parameter { name: "system", kind: "ptr" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for unmapped local name or identifier, invalid guest pointers, or insufficient capacity; name lookups never consult the host or network",
+        reference: "winbase.h LookupPrivilegeValueA",
+        tests: &["runtime_advapi_security::guest_security_contract"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "LookupPrivilegeValueW",
+        parameters: &[Parameter { name: "system", kind: "ptr" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for unmapped local name or identifier, invalid guest pointers, or insufficient capacity; name lookups never consult the host or network",
+        reference: "winbase.h LookupPrivilegeValueW",
+        tests: &["guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "LookupPrivilegeNameA",
+        parameters: &[Parameter { name: "system", kind: "ptr" }, Parameter { name: "luid", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for unmapped local name or identifier, invalid guest pointers, or insufficient capacity; name lookups never consult the host or network",
+        reference: "winbase.h LookupPrivilegeNameA",
+        tests: &["runtime_advapi_security::guest_security_contract"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "LookupPrivilegeNameW",
+        parameters: &[Parameter { name: "system", kind: "ptr" }, Parameter { name: "luid", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for unmapped local name or identifier, invalid guest pointers, or insufficient capacity; name lookups never consult the host or network",
+        reference: "winbase.h LookupPrivilegeNameW",
+        tests: &["runtime_advapi_security::token_duplicate_group_reset_privilege_check_and_statistics"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "LookupAccountSidA",
+        parameters: &[Parameter { name: "system", kind: "ptr" }, Parameter { name: "sid", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "ptr" }, Parameter { name: "domain", kind: "ptr" }, Parameter { name: "domain_len", kind: "ptr" }, Parameter { name: "kind", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for unmapped local name or identifier, invalid guest pointers, or insufficient capacity; name lookups never consult the host or network",
+        reference: "winbase.h LookupAccountSidA",
+        tests: &["runtime_advapi_security::well_known_sid_and_local_lookup_encodings"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "LookupAccountSidW",
+        parameters: &[Parameter { name: "system", kind: "ptr" }, Parameter { name: "sid", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "ptr" }, Parameter { name: "domain", kind: "ptr" }, Parameter { name: "domain_len", kind: "ptr" }, Parameter { name: "kind", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for unmapped local name or identifier, invalid guest pointers, or insufficient capacity; name lookups never consult the host or network",
+        reference: "winbase.h LookupAccountSidW",
+        tests: &["runtime_advapi_security::well_known_sid_and_local_lookup_encodings"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "LookupAccountNameA",
+        parameters: &[Parameter { name: "system", kind: "ptr" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "ptr" }, Parameter { name: "domain", kind: "ptr" }, Parameter { name: "domain_len", kind: "ptr" }, Parameter { name: "kind", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for unmapped local name or identifier, invalid guest pointers, or insufficient capacity; name lookups never consult the host or network",
+        reference: "winbase.h LookupAccountNameA",
+        tests: &["runtime_advapi_security::well_known_sid_and_local_lookup_encodings"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "LookupAccountNameW",
+        parameters: &[Parameter { name: "system", kind: "ptr" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "ptr" }, Parameter { name: "domain", kind: "ptr" }, Parameter { name: "domain_len", kind: "ptr" }, Parameter { name: "kind", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for unmapped local name or identifier, invalid guest pointers, or insufficient capacity; name lookups never consult the host or network",
+        reference: "winbase.h LookupAccountNameW",
+        tests: &["runtime_advapi_security::well_known_sid_and_local_lookup_encodings"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "MapGenericMask",
+        parameters: &[Parameter { name: "mask", kind: "ptr" }, Parameter { name: "mapping", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "invalid guest mask or mapping memory faults; writes the mapped mask in place",
+        reference: "securitybaseapi.h MapGenericMask",
+        tests: &["runtime_advapi_security::guest_security_contract"],
+    },
+    ServiceMetadata {
         library: "kernel32.dll",
         symbol: "GetTimeZoneInformation",
         parameters: &[Parameter { name: "time", kind: "ptr" }],
@@ -26638,7 +27430,7 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         Ok(result.place(cpu))
     });
     let s = state.clone();
-    registry.register_with_status("advapi32.dll", "SetTokenInformation", ServiceStatus::Implemented, move |args, cpu, memory| {
+    registry.register_with_status("advapi32.dll", "SetTokenInformation", ServiceStatus::Partial, move |args, cpu, memory| {
         let call = Call::new(args, cpu, memory);
         let a0 = call.u64(0)?;
         let a1 = call.u64(1)?;
@@ -39016,6 +39808,781 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: bool = handlers::crypt_decrypt_message(&mut context, a0, a1, a2, a3, a4, a5)?;
         Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "IsValidSid", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::is_valid_sid(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "GetLengthSid", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::get_length_sid(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "GetSidLengthRequired", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::get_sid_length_required(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "GetSidSubAuthority", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::get_sid_sub_authority(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "GetSidSubAuthorityCount", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::get_sid_sub_authority_count(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "GetSidIdentifierAuthority", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::get_sid_identifier_authority(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "EqualPrefixSid", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::equal_prefix_sid(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "CopySid", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::copy_sid(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "ConvertStringSidToSidA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::convert_string_sid_to_sid_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "ConvertStringSidToSidW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::convert_string_sid_to_sid_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "ConvertSidToStringSidA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::convert_sid_to_string_sid_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "ConvertSidToStringSidW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::convert_sid_to_string_sid_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "InitializeSid", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::initialize_sid(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "AllocateAndInitializeSid", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let a9 = call.u64(9)?;
+        let a10 = call.u64(10)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::allocate_and_initialize_sid(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "FreeSid", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::free_sid(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "InitializeAcl", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::initialize_acl(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "IsValidAcl", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::is_valid_acl(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "GetAclInformation", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::get_acl_information(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "SetAclInformation", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::set_acl_information(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "GetAce", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::get_ace(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "DeleteAce", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::delete_ace(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "AddAccessAllowedAce", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::add_access_allowed_ace(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "AddAccessAllowedAceEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::add_access_allowed_ace_ex(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "AddAccessDeniedAce", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::add_access_denied_ace(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "AddAccessDeniedAceEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::add_access_denied_ace_ex(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "AddMandatoryAce", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::add_mandatory_ace(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "InitializeSecurityDescriptor", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::initialize_security_descriptor(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "IsValidSecurityDescriptor", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::is_valid_security_descriptor(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "GetSecurityDescriptorLength", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::get_security_descriptor_length(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "GetSecurityDescriptorControl", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::get_security_descriptor_control(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "SetSecurityDescriptorControl", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::set_security_descriptor_control(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "GetSecurityDescriptorOwner", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::get_security_descriptor_owner(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "SetSecurityDescriptorOwner", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::set_security_descriptor_owner(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "GetSecurityDescriptorGroup", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::get_security_descriptor_group(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "SetSecurityDescriptorGroup", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::set_security_descriptor_group(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "GetSecurityDescriptorSacl", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::get_security_descriptor_sacl(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "SetSecurityDescriptorSacl", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::set_security_descriptor_sacl(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "GetSecurityDescriptorDacl", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::get_security_descriptor_dacl(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "SetSecurityDescriptorDacl", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::set_security_descriptor_dacl(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "MakeSelfRelativeSD", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::make_self_relative_sd(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "MakeAbsoluteSD", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let a9 = call.u64(9)?;
+        let a10 = call.u64(10)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::make_absolute_sd(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "ConvertStringSecurityDescriptorToSecurityDescriptorA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::convert_string_security_descriptor_to_security_descriptor_a(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "ConvertSecurityDescriptorToStringSecurityDescriptorA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::convert_security_descriptor_to_string_security_descriptor_a(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "ConvertStringSecurityDescriptorToSecurityDescriptorW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::convert_string_security_descriptor_to_security_descriptor_w(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "ConvertSecurityDescriptorToStringSecurityDescriptorW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::convert_security_descriptor_to_string_security_descriptor_w(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "CreateWellKnownSid", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::create_well_known_sid(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "IsWellKnownSid", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::is_well_known_sid(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "OpenThreadToken", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::open_thread_token(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "DuplicateTokenEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::duplicate_token_ex(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "CreateRestrictedToken", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::create_restricted_token(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "IsTokenRestricted", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::is_token_restricted(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "SetThreadToken", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::set_thread_token(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RevertToSelf", ServiceStatus::Partial, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::revert_to_self(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "ImpersonateSelf", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::impersonate_self(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "ImpersonateLoggedOnUser", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::impersonate_logged_on_user(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "AdjustTokenPrivileges", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::adjust_token_privileges(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "AdjustTokenGroups", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::adjust_token_groups(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "PrivilegeCheck", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::privilege_check(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "GetNamedSecurityInfoA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::get_named_security_info_a(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "GetNamedSecurityInfoW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::get_named_security_info_w(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "SetSecurityInfo", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::set_security_info(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "SetNamedSecurityInfoA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::set_named_security_info_a(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "SetNamedSecurityInfoW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::set_named_security_info_w(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "LookupPrivilegeValueA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::lookup_privilege_value_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "LookupPrivilegeValueW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::lookup_privilege_value_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "LookupPrivilegeNameA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::lookup_privilege_name_a(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "LookupPrivilegeNameW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::lookup_privilege_name_w(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "LookupAccountSidA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::lookup_account_sid_a(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "LookupAccountSidW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::lookup_account_sid_w(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "LookupAccountNameA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::lookup_account_name_a(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "LookupAccountNameW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::lookup_account_name_w(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "MapGenericMask", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::map_generic_mask(&mut context, a0, a1)?;
+        Ok(0)
     });
     let s = state.clone();
     registry.register_with_status("kernel32.dll", "GetTimeZoneInformation", ServiceStatus::Partial, move |args, cpu, memory| {

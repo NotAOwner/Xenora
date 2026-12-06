@@ -4470,19 +4470,14 @@ service xinput9_1_0.dll XInputGetDSoundAudioDeviceGuids(user_index: u32, render_
     test xinput_services::dsound_audio_device_guids_are_null_without_a_headset
 
 
-# The security-descriptor query of advapi32. The machine carries one
-# identity, so the owner and group of every object are honestly the
-# machine's user, heap-allocated for the caller exactly as documented.
-# Access control lists are a different matter: nothing in the machine models
-# them, so the DACL, SACL and full-descriptor shapes get the honest refusal
-# rather than an invented empty list.
+# Security metadata in the bounded synthetic object namespace.
 
 service advapi32.dll GetSecurityInfo(handle: ptr, object_type: u64, requested: u64, owner_out: ptr, group_out: ptr, dacl_out: ptr, sacl_out: ptr, descriptor_out: ptr) -> u64
     handler get_security_info
     status partial
-    fails with the error code itself rather than zero: ERROR_INVALID_PARAMETER for a null handle, unknown information bits or a missing output, ERROR_NOT_SUPPORTED for the ACL and full-descriptor shapes, and ERROR_NOT_ENOUGH_MEMORY when the process heap cannot hold the SID copy, exactly as documented
-    ref securitybaseapi.h GetSecurityInfo
-    test advapi_security_info::the_query_answers_the_one_identity_and_refuses_acls
+    fails with a status code for invalid or unsupported guest objects, request bits, output spans or allocation
+    ref aclapi.h GetSecurityInfo
+    test advapi_security_info::object_security_round_trips_through_named_and_handle_queries
 
 # The full-path resolution of kernel32. A relative input resolves against
 # the working directory of the synthetic drive and answers the c:\ form in
@@ -4845,21 +4840,21 @@ service ucrtbase.dll _get_wide_winmain_command_line() -> ptr
 service advapi32.dll OpenProcessToken(process: ptr, access: u64, output: ptr) -> u64
     handler open_process_token
     status partial
-    fails 0 with ERROR_INVALID_HANDLE for anything but the current-process pseudo-handle, because there is exactly one process
+    fails 0 for invalid or foreign process handle, unsupported rights, guest memory or bounded handle exhaustion
     ref processthreadsapi.h OpenProcessToken
     test guest_token_user_layout::token_user_reports_a_complete_amd64_header_and_sid
 
-service advapi32.dll DuplicateToken(token: ptr, access: u64, output: ptr) -> u64
+service advapi32.dll DuplicateToken(token: ptr, level: u64, output: ptr) -> u64
     handler duplicate_token
     status partial
-    fails 0 with ERROR_INVALID_HANDLE for a token other than the machine's one exactly as documented
+    fails 0 for invalid or foreign token handle, missing duplication rights, invalid impersonation level or bounded handle exhaustion
     ref securitybaseapi.h DuplicateToken
-    test advapi_token_family::duplicate_and_membership_answer_the_one_identity
+    test advapi_token_family::duplicate_and_membership_use_distinct_live_handles
 
 service advapi32.dll GetTokenInformation(token: ptr, class: u64, output: ptr, length: u64, return_length: ptr) -> u64
     handler get_token_information
     status partial
-    fails 0 with ERROR_INVALID_HANDLE for a foreign token, ERROR_INVALID_PARAMETER for a class other than TokenUser and ERROR_INSUFFICIENT_BUFFER when the capacity is too small, the required size written first exactly as documented
+    fails 0 for invalid token handle, missing query rights, unsupported information class or insufficient caller buffer; size probes report the required byte count
     ref securitybaseapi.h GetTokenInformation
     test guest_token_user_layout::token_user_reports_a_complete_amd64_header_and_sid
 
@@ -4873,23 +4868,23 @@ service advapi32.dll EqualSid(left: ptr, right: ptr) -> u64
 service advapi32.dll AccessCheck(descriptor: ptr, token: ptr, desired: u64, mapping: ptr, privilege_set: ptr, privilege_length: ptr, granted_out: ptr, status_out: ptr) -> u64
     handler access_check
     status partial
-    fails 0 with ERROR_INVALID_PARAMETER for a null structural pointer, ERROR_INVALID_HANDLE for a token other than the machine's one and ERROR_INSUFFICIENT_BUFFER for a short privilege set with the required size written first, exactly as documented
+    fails 0 for invalid token, rights, descriptor, mapping, privilege buffer or unsupported policy
     ref securitybaseapi.h AccessCheck
     test advapi_token_family::access_check_grants_through_the_generic_mapping
 
 service advapi32.dll CheckTokenMembership(token: ptr, sid: ptr, output: ptr) -> u64
     handler check_token_membership
     status partial
-    fails 0 with ERROR_INVALID_HANDLE for a token other than null or the machine's one and ERROR_INVALID_PARAMETER for a null SID or output, exactly as documented
+    fails 0 for invalid token, malformed SID, missing query rights or invalid output
     ref securitybaseapi.h CheckTokenMembership
-    test advapi_token_family::duplicate_and_membership_answer_the_one_identity
+    test advapi_token_family::duplicate_and_membership_use_distinct_live_handles
 
 service advapi32.dll SetTokenInformation(token: ptr, class: u64, info: ptr, length: u64) -> u64
     handler set_token_information
-    status implemented
-    fails 0 with ERROR_INVALID_HANDLE for a foreign token and ERROR_NOT_SUPPORTED always: reprogramming the machine's one fixed identity is honestly refused rather than silently accepted
+    status partial
+    fails 0 for invalid token, rights, information class or unsupported guest token update
     ref securitybaseapi.h SetTokenInformation
-    test advapi_token_family::set_token_information_is_honestly_unsupported
+    test advapi_token_family::set_token_information_enforces_handle_rights_and_mutates_default_dacl
 
 service kernel32.dll OpenProcess(access: u64, inherit: u64, pid: u64) -> u64
     handler open_process
@@ -6889,21 +6884,21 @@ service advapi32.dll SaferCreateLevel(scope: u64, level: u64, flags: u64, output
     status partial
     fails 0 with ERROR_INVALID_PARAMETER for a scope outside user and machine, a level outside the five documented trust steps, unknown flags, a nonzero reserved parameter or a null output, and with ERROR_NOT_SUPPORTED beyond the process table, exactly as documented
     ref winsafer.h SaferCreateLevel
-    test advapi_safer_levels::the_level_lifecycle_validates_and_computes_the_one_token
+    test advapi_safer_levels::the_level_lifecycle_validates_and_computes_a_live_token
 
 service advapi32.dll SaferComputeTokenFromLevel(level: ptr, token: ptr, output: ptr, flags: u64, reserved: u64) -> u64
     handler safer_compute_token_from_level
     status partial
-    fails 0 with ERROR_INVALID_PARAMETER for a null output and ERROR_INVALID_HANDLE for a foreign level handle or an input token other than the machine's one, exactly as documented
+    fails 0 for stale or foreign level/token handles, missing duplication rights, unsupported flags, invalid output or bounded token-table exhaustion; level-specific filtering is not implemented
     ref winsafer.h SaferComputeTokenFromLevel
-    test advapi_safer_levels::the_level_lifecycle_validates_and_computes_the_one_token
+    test advapi_safer_levels::the_level_lifecycle_validates_and_computes_a_live_token
 
 service advapi32.dll SaferCloseLevel(level: ptr) -> u64
     handler safer_close_level
     status partial
     fails 0 with ERROR_INVALID_HANDLE for a handle this process never opened or already closed, exactly as documented
     ref winsafer.h SaferCloseLevel
-    test advapi_safer_levels::the_level_lifecycle_validates_and_computes_the_one_token
+    test advapi_safer_levels::the_level_lifecycle_validates_and_computes_a_live_token
 
 service xgameruntime.dll XTaskQueueCreate(work_mode: u32, completion_mode: u32, output: ptr) -> u32
     handler xtask_queue_create
@@ -15076,6 +15071,509 @@ service crypt32.dll CryptDecryptMessage(para: ptr, data: ptr, len: u32, out: ptr
     ref wincrypt.h CryptDecryptMessage
     test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
 
+service advapi32.dll IsValidSid(sid: ptr) -> u64
+    handler is_valid_sid
+    status partial
+    fails 0 for malformed or nonmatching guest data
+    ref securitybaseapi.h IsValidSid
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll GetLengthSid(sid: ptr) -> u64
+    handler get_length_sid
+    status partial
+    fails 0 for an invalid guest structure
+    ref securitybaseapi.h GetLengthSid
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll GetSidLengthRequired(count: u64) -> u64
+    handler get_sid_length_required
+    status partial
+    fails never; computes the required bytes for the BYTE count
+    ref securitybaseapi.h GetSidLengthRequired
+    test runtime_advapi_security::guest_security_contract
+
+service advapi32.dll GetSidSubAuthority(sid: ptr, index: u64) -> ptr
+    handler get_sid_sub_authority
+    status partial
+    fails null for a malformed SID or an out-of-range subauthority index
+    ref securitybaseapi.h GetSidSubAuthority
+    test runtime_advapi_security::guest_security_contract
+
+service advapi32.dll GetSidSubAuthorityCount(sid: ptr) -> ptr
+    handler get_sid_sub_authority_count
+    status partial
+    fails null for a malformed SID or an out-of-range subauthority index
+    ref securitybaseapi.h GetSidSubAuthorityCount
+    test runtime_advapi_security::guest_security_contract
+
+service advapi32.dll GetSidIdentifierAuthority(sid: ptr) -> ptr
+    handler get_sid_identifier_authority
+    status partial
+    fails null for a malformed SID or an out-of-range subauthority index
+    ref securitybaseapi.h GetSidIdentifierAuthority
+    test runtime_advapi_security::guest_security_contract
+
+service advapi32.dll EqualPrefixSid(left: ptr, right: ptr) -> u64
+    handler equal_prefix_sid
+    status partial
+    fails 0 for malformed or nonmatching guest data
+    ref securitybaseapi.h EqualPrefixSid
+    test runtime_advapi_security::guest_security_contract
+
+service advapi32.dll CopySid(length: u64, destination: ptr, source: ptr) -> u64
+    handler copy_sid
+    status partial
+    fails 0 for invalid SID inputs, insufficient capacity or guest allocation failure; an invalid mapped memory span may fault
+    ref securitybaseapi.h CopySid
+    test runtime_advapi_security::guest_security_contract
+
+service advapi32.dll ConvertStringSidToSidA(input: ptr, output: ptr) -> u64
+    handler convert_string_sid_to_sid_a
+    status partial
+    fails 0 for malformed or unsupported guest input, invalid revision, information bits or local allocation failure; invalid output memory may fault
+    ref sddl.h ConvertStringSidToSidA
+    test runtime_advapi_security::guest_security_contract
+
+service advapi32.dll ConvertStringSidToSidW(input: ptr, output: ptr) -> u64
+    handler convert_string_sid_to_sid_w
+    status partial
+    fails 0 for malformed or unsupported guest input, invalid revision, information bits or local allocation failure; invalid output memory may fault
+    ref sddl.h ConvertStringSidToSidW
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll ConvertSidToStringSidA(input: ptr, output: ptr) -> u64
+    handler convert_sid_to_string_sid_a
+    status partial
+    fails 0 for malformed or unsupported guest input, invalid revision, information bits or local allocation failure; invalid output memory may fault
+    ref sddl.h ConvertSidToStringSidA
+    test runtime_advapi_security::guest_security_contract
+
+service advapi32.dll ConvertSidToStringSidW(input: ptr, output: ptr) -> u64
+    handler convert_sid_to_string_sid_w
+    status partial
+    fails 0 for malformed or unsupported guest input, invalid revision, information bits or local allocation failure; invalid output memory may fault
+    ref sddl.h ConvertSidToStringSidW
+    test runtime_advapi_security::manual_sid_and_acl_construction
+
+service advapi32.dll InitializeSid(output: ptr, authority: ptr, count: u64) -> u64
+    handler initialize_sid
+    status partial
+    fails 0 for invalid SID inputs, insufficient capacity or guest allocation failure; an invalid mapped memory span may fault
+    ref securitybaseapi.h InitializeSid
+    test runtime_advapi_security::manual_sid_and_acl_construction
+
+service advapi32.dll AllocateAndInitializeSid(authority: ptr, count: u64, sub0: u64, sub1: u64, sub2: u64, sub3: u64, sub4: u64, sub5: u64, sub6: u64, sub7: u64, output: ptr) -> u64
+    handler allocate_and_initialize_sid
+    status partial
+    fails 0 for invalid SID inputs, insufficient capacity or guest allocation failure; an invalid mapped memory span may fault
+    ref securitybaseapi.h AllocateAndInitializeSid
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll FreeSid(sid: ptr) -> ptr
+    handler free_sid
+    status partial
+    fails returns null on release, otherwise the unchanged address
+    ref securitybaseapi.h FreeSid
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll InitializeAcl(address: ptr, length: u64, revision: u64) -> u64
+    handler initialize_acl
+    status partial
+    fails 0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault
+    ref securitybaseapi.h InitializeAcl
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll IsValidAcl(address: ptr) -> u64
+    handler is_valid_acl
+    status partial
+    fails 0 for malformed or nonmatching guest data
+    ref securitybaseapi.h IsValidAcl
+    test runtime_advapi_security::guest_security_contract
+
+service advapi32.dll GetAclInformation(address: ptr, output: ptr, size: u64, class: u64) -> u64
+    handler get_acl_information
+    status partial
+    fails 0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault
+    ref securitybaseapi.h GetAclInformation
+    test runtime_advapi_security::guest_security_contract
+
+service advapi32.dll SetAclInformation(address: ptr, input: ptr, size: u64, class: u64) -> u64
+    handler set_acl_information
+    status partial
+    fails 0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault
+    ref securitybaseapi.h SetAclInformation
+    test runtime_advapi_security::descriptor_component_control_and_acl_revision
+
+service advapi32.dll GetAce(address: ptr, index: u64, output: ptr) -> u64
+    handler get_ace
+    status partial
+    fails 0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault
+    ref securitybaseapi.h GetAce
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll DeleteAce(address: ptr, index: u64) -> u64
+    handler delete_ace
+    status partial
+    fails 0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault
+    ref securitybaseapi.h DeleteAce
+    test runtime_advapi_security::guest_security_contract
+
+service advapi32.dll AddAccessAllowedAce(address: ptr, revision: u64, mask: u64, sid: ptr) -> u64
+    handler add_access_allowed_ace
+    status partial
+    fails 0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault
+    ref securitybaseapi.h AddAccessAllowedAce
+    test runtime_advapi_security::manual_sid_and_acl_construction
+
+service advapi32.dll AddAccessAllowedAceEx(address: ptr, revision: u64, flags: u64, mask: u64, sid: ptr) -> u64
+    handler add_access_allowed_ace_ex
+    status partial
+    fails 0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault
+    ref securitybaseapi.h AddAccessAllowedAceEx
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll AddAccessDeniedAce(address: ptr, revision: u64, mask: u64, sid: ptr) -> u64
+    handler add_access_denied_ace
+    status partial
+    fails 0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault
+    ref securitybaseapi.h AddAccessDeniedAce
+    test runtime_advapi_security::guest_security_contract
+
+service advapi32.dll AddAccessDeniedAceEx(address: ptr, revision: u64, flags: u64, mask: u64, sid: ptr) -> u64
+    handler add_access_denied_ace_ex
+    status partial
+    fails 0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault
+    ref securitybaseapi.h AddAccessDeniedAceEx
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll AddMandatoryAce(address: ptr, revision: u64, flags: u64, mask: u64, sid: ptr) -> u64
+    handler add_mandatory_ace
+    status partial
+    fails 0 for invalid ACL, ACE, index, revision, information class or insufficient ACL capacity; invalid output memory may fault
+    ref securitybaseapi.h AddMandatoryAce
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll InitializeSecurityDescriptor(address: ptr, revision: u64) -> u64
+    handler initialize_security_descriptor
+    status partial
+    fails 0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault
+    ref securitybaseapi.h InitializeSecurityDescriptor
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll IsValidSecurityDescriptor(address: ptr) -> u64
+    handler is_valid_security_descriptor
+    status partial
+    fails 0 for malformed or nonmatching guest data
+    ref securitybaseapi.h IsValidSecurityDescriptor
+    test runtime_advapi_security::guest_security_contract
+
+service advapi32.dll GetSecurityDescriptorLength(address: ptr) -> u64
+    handler get_security_descriptor_length
+    status partial
+    fails 0 for an invalid guest structure
+    ref securitybaseapi.h GetSecurityDescriptorLength
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll GetSecurityDescriptorControl(address: ptr, control: ptr, revision: ptr) -> u64
+    handler get_security_descriptor_control
+    status partial
+    fails 0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault
+    ref securitybaseapi.h GetSecurityDescriptorControl
+    test runtime_advapi_security::descriptor_component_control_and_acl_revision
+
+service advapi32.dll SetSecurityDescriptorControl(address: ptr, interest: u64, set: u64) -> u64
+    handler set_security_descriptor_control
+    status partial
+    fails 0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault
+    ref securitybaseapi.h SetSecurityDescriptorControl
+    test runtime_advapi_security::descriptor_component_control_and_acl_revision
+
+service advapi32.dll GetSecurityDescriptorOwner(address: ptr, pointer: ptr, defaulted: ptr) -> u64
+    handler get_security_descriptor_owner
+    status partial
+    fails 0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault
+    ref securitybaseapi.h GetSecurityDescriptorOwner
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll SetSecurityDescriptorOwner(address: ptr, pointer: ptr, defaulted: u64) -> u64
+    handler set_security_descriptor_owner
+    status partial
+    fails 0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault
+    ref securitybaseapi.h SetSecurityDescriptorOwner
+    test runtime_advapi_security::descriptor_component_control_and_acl_revision
+
+service advapi32.dll GetSecurityDescriptorGroup(address: ptr, pointer: ptr, defaulted: ptr) -> u64
+    handler get_security_descriptor_group
+    status partial
+    fails 0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault
+    ref securitybaseapi.h GetSecurityDescriptorGroup
+    test runtime_advapi_security::descriptor_component_control_and_acl_revision
+
+service advapi32.dll SetSecurityDescriptorGroup(address: ptr, pointer: ptr, defaulted: u64) -> u64
+    handler set_security_descriptor_group
+    status partial
+    fails 0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault
+    ref securitybaseapi.h SetSecurityDescriptorGroup
+    test runtime_advapi_security::descriptor_component_control_and_acl_revision
+
+service advapi32.dll GetSecurityDescriptorSacl(address: ptr, present: ptr, pointer: ptr, defaulted: ptr) -> u64
+    handler get_security_descriptor_sacl
+    status partial
+    fails 0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault
+    ref securitybaseapi.h GetSecurityDescriptorSacl
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll SetSecurityDescriptorSacl(address: ptr, present: u64, pointer: ptr, defaulted: u64) -> u64
+    handler set_security_descriptor_sacl
+    status partial
+    fails 0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault
+    ref securitybaseapi.h SetSecurityDescriptorSacl
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll GetSecurityDescriptorDacl(address: ptr, present: ptr, pointer: ptr, defaulted: ptr) -> u64
+    handler get_security_descriptor_dacl
+    status partial
+    fails 0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault
+    ref securitybaseapi.h GetSecurityDescriptorDacl
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll SetSecurityDescriptorDacl(address: ptr, present: u64, pointer: ptr, defaulted: u64) -> u64
+    handler set_security_descriptor_dacl
+    status partial
+    fails 0 for invalid guest descriptor, unsupported control bits, revision or component; invalid output memory may fault
+    ref securitybaseapi.h SetSecurityDescriptorDacl
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll MakeSelfRelativeSD(address: ptr, output: ptr, size: ptr) -> u64
+    handler make_self_relative_sd
+    status partial
+    fails 0 with required capacities on ERROR_INSUFFICIENT_BUFFER; invalid descriptors or guest memory are rejected
+    ref securitybaseapi.h MakeSelfRelativeSD
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll MakeAbsoluteSD(address: ptr, output: ptr, output_size: ptr, dacl: ptr, dacl_size: ptr, sacl: ptr, sacl_size: ptr, owner: ptr, owner_size: ptr, group: ptr, group_size: ptr) -> u64
+    handler make_absolute_sd
+    status partial
+    fails 0 with required capacities on ERROR_INSUFFICIENT_BUFFER; invalid descriptors or guest memory are rejected
+    ref securitybaseapi.h MakeAbsoluteSD
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll ConvertStringSecurityDescriptorToSecurityDescriptorA(input: ptr, revision: u64, output: ptr, size: ptr) -> u64
+    handler convert_string_security_descriptor_to_security_descriptor_a
+    status partial
+    fails 0 for malformed or unsupported guest input, invalid revision, information bits or local allocation failure; invalid output memory may fault
+    ref sddl.h ConvertStringSecurityDescriptorToSecurityDescriptorA
+    test runtime_advapi_security::guest_security_contract
+
+service advapi32.dll ConvertSecurityDescriptorToStringSecurityDescriptorA(input: ptr, revision: u64, information: u64, output: ptr, length: ptr) -> u64
+    handler convert_security_descriptor_to_string_security_descriptor_a
+    status partial
+    fails 0 for malformed or unsupported guest input, invalid revision, information bits or local allocation failure; invalid output memory may fault
+    ref sddl.h ConvertSecurityDescriptorToStringSecurityDescriptorA
+    test runtime_advapi_security::guest_security_contract
+
+service advapi32.dll ConvertStringSecurityDescriptorToSecurityDescriptorW(input: ptr, revision: u64, output: ptr, size: ptr) -> u64
+    handler convert_string_security_descriptor_to_security_descriptor_w
+    status partial
+    fails 0 for malformed or unsupported guest input, invalid revision, information bits or local allocation failure; invalid output memory may fault
+    ref sddl.h ConvertStringSecurityDescriptorToSecurityDescriptorW
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll ConvertSecurityDescriptorToStringSecurityDescriptorW(input: ptr, revision: u64, information: u64, output: ptr, length: ptr) -> u64
+    handler convert_security_descriptor_to_string_security_descriptor_w
+    status partial
+    fails 0 for malformed or unsupported guest input, invalid revision, information bits or local allocation failure; invalid output memory may fault
+    ref sddl.h ConvertSecurityDescriptorToStringSecurityDescriptorW
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll CreateWellKnownSid(kind: u64, domain: ptr, output: ptr, size: ptr) -> u64
+    handler create_well_known_sid
+    status partial
+    fails 0 for invalid SID inputs, insufficient capacity or guest allocation failure; an invalid mapped memory span may fault
+    ref securitybaseapi.h CreateWellKnownSid
+    test runtime_advapi_security::well_known_sid_and_local_lookup_encodings
+
+service advapi32.dll IsWellKnownSid(address: ptr, kind: u64) -> u64
+    handler is_well_known_sid
+    status partial
+    fails 0 for malformed or nonmatching guest data
+    ref securitybaseapi.h IsWellKnownSid
+    test runtime_advapi_security::guest_security_contract
+
+service advapi32.dll OpenThreadToken(thread: ptr, access: u64, open_as_self: u64, output: ptr) -> u64
+    handler open_thread_token
+    status partial
+    fails 0 for absent impersonation, invalid or foreign thread, unsupported access, anonymous token or invalid output
+    ref securitybaseapi.h OpenThreadToken
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll DuplicateTokenEx(handle: ptr, access: u64, attributes: ptr, impersonation: u64, kind: u64, output: ptr) -> u64
+    handler duplicate_token_ex
+    status partial
+    fails 0 for invalid or foreign handles, insufficient rights, unsupported token options, malformed input or invalid output
+    ref securitybaseapi.h DuplicateTokenEx
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll CreateRestrictedToken(handle: ptr, flags: u64, disable_count: u64, disable: ptr, delete_count: u64, delete: ptr, restricted_count: u64, restricted: ptr, output: ptr) -> u64
+    handler create_restricted_token
+    status partial
+    fails 0 for invalid or foreign handles, insufficient rights, unsupported token options, malformed input or invalid output
+    ref securitybaseapi.h CreateRestrictedToken
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll IsTokenRestricted(handle: ptr) -> u64
+    handler is_token_restricted
+    status partial
+    fails 0 for a token without restricting SIDs or a failed token lookup
+    ref securitybaseapi.h IsTokenRestricted
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll SetThreadToken(thread_pointer: ptr, handle: ptr) -> u64
+    handler set_thread_token
+    status partial
+    fails 0 for invalid token/thread, missing rights or unsupported impersonation level
+    ref securitybaseapi.h SetThreadToken
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll RevertToSelf() -> u64
+    handler revert_to_self
+    status partial
+    fails 0 for invalid token/thread, missing rights or unsupported impersonation level
+    ref securitybaseapi.h RevertToSelf
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll ImpersonateSelf(impersonation: u64) -> u64
+    handler impersonate_self
+    status partial
+    fails 0 for invalid token/thread, missing rights or unsupported impersonation level
+    ref securitybaseapi.h ImpersonateSelf
+    test runtime_advapi_security::token_duplicate_group_reset_privilege_check_and_statistics
+
+service advapi32.dll ImpersonateLoggedOnUser(handle: ptr) -> u64
+    handler impersonate_logged_on_user
+    status partial
+    fails 0 for invalid token/thread, missing rights or unsupported impersonation level
+    ref securitybaseapi.h ImpersonateLoggedOnUser
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll AdjustTokenPrivileges(handle: ptr, disable_all: u64, input: ptr, length: u64, previous: ptr, ret: ptr) -> u64
+    handler adjust_token_privileges
+    status partial
+    fails 0 for invalid token, missing rights, malformed request or short previous-state buffer; reports ERROR_NOT_ALL_ASSIGNED with a nonzero result for missing privileges
+    ref securitybaseapi.h AdjustTokenPrivileges
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll AdjustTokenGroups(handle: ptr, reset: u64, input: ptr, length: u64, previous: ptr, ret: ptr) -> u64
+    handler adjust_token_groups
+    status partial
+    fails 0 for invalid token, missing rights, malformed request, forbidden group transition or short previous-state buffer
+    ref securitybaseapi.h AdjustTokenGroups
+    test runtime_advapi_security::token_duplicate_group_reset_privilege_check_and_statistics
+
+service advapi32.dll PrivilegeCheck(handle: ptr, required: ptr, output: ptr) -> u64
+    handler privilege_check
+    status partial
+    fails 0 for invalid token, impersonation level, privilege set, missing query rights or invalid output
+    ref securitybaseapi.h PrivilegeCheck
+    test runtime_advapi_security::token_duplicate_group_reset_privilege_check_and_statistics
+
+service advapi32.dll GetNamedSecurityInfoA(name: ptr, object_type: u64, requested: u64, owner: ptr, group: ptr, dacl: ptr, sacl: ptr, descriptor: ptr) -> u64
+    handler get_named_security_info_a
+    status partial
+    fails returns the Win32 status code for invalid or unsupported target, request bits, output memory or allocation; HKLM updates are denied
+    ref aclapi.h GetNamedSecurityInfoA
+    test advapi_security_info::object_security_round_trips_through_named_and_handle_queries
+
+service advapi32.dll GetNamedSecurityInfoW(name: ptr, object_type: u64, requested: u64, owner: ptr, group: ptr, dacl: ptr, sacl: ptr, descriptor: ptr) -> u64
+    handler get_named_security_info_w
+    status partial
+    fails returns the Win32 status code for invalid or unsupported target, request bits, output memory or allocation; HKLM updates are denied
+    ref aclapi.h GetNamedSecurityInfoW
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll SetSecurityInfo(handle: ptr, object_type: u64, requested: u64, owner: ptr, group: ptr, dacl: ptr, sacl: ptr) -> u64
+    handler set_security_info
+    status partial
+    fails returns the Win32 status code for invalid or unsupported target, request bits, output memory or allocation; HKLM updates are denied
+    ref aclapi.h SetSecurityInfo
+    test advapi_security_info::object_security_round_trips_through_named_and_handle_queries
+
+service advapi32.dll SetNamedSecurityInfoA(name: ptr, object_type: u64, requested: u64, owner: ptr, group: ptr, dacl: ptr, sacl: ptr) -> u64
+    handler set_named_security_info_a
+    status partial
+    fails returns the Win32 status code for invalid or unsupported target, request bits, output memory or allocation; HKLM updates are denied
+    ref aclapi.h SetNamedSecurityInfoA
+    test advapi_security_info::object_security_round_trips_through_named_and_handle_queries
+
+service advapi32.dll SetNamedSecurityInfoW(name: ptr, object_type: u64, requested: u64, owner: ptr, group: ptr, dacl: ptr, sacl: ptr) -> u64
+    handler set_named_security_info_w
+    status partial
+    fails returns the Win32 status code for invalid or unsupported target, request bits, output memory or allocation; HKLM updates are denied
+    ref aclapi.h SetNamedSecurityInfoW
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll LookupPrivilegeValueA(system: ptr, name: ptr, output: ptr) -> u64
+    handler lookup_privilege_value_a
+    status partial
+    fails 0 for unmapped local name or identifier, invalid guest pointers, or insufficient capacity; name lookups never consult the host or network
+    ref winbase.h LookupPrivilegeValueA
+    test runtime_advapi_security::guest_security_contract
+
+service advapi32.dll LookupPrivilegeValueW(system: ptr, name: ptr, output: ptr) -> u64
+    handler lookup_privilege_value_w
+    status partial
+    fails 0 for unmapped local name or identifier, invalid guest pointers, or insufficient capacity; name lookups never consult the host or network
+    ref winbase.h LookupPrivilegeValueW
+    test guest_advapi_security_sddl::guest_advapi_security_sddl_runs_on_both_engines
+
+service advapi32.dll LookupPrivilegeNameA(system: ptr, luid: ptr, output: ptr, length: ptr) -> u64
+    handler lookup_privilege_name_a
+    status partial
+    fails 0 for unmapped local name or identifier, invalid guest pointers, or insufficient capacity; name lookups never consult the host or network
+    ref winbase.h LookupPrivilegeNameA
+    test runtime_advapi_security::guest_security_contract
+
+service advapi32.dll LookupPrivilegeNameW(system: ptr, luid: ptr, output: ptr, length: ptr) -> u64
+    handler lookup_privilege_name_w
+    status partial
+    fails 0 for unmapped local name or identifier, invalid guest pointers, or insufficient capacity; name lookups never consult the host or network
+    ref winbase.h LookupPrivilegeNameW
+    test runtime_advapi_security::token_duplicate_group_reset_privilege_check_and_statistics
+
+service advapi32.dll LookupAccountSidA(system: ptr, sid: ptr, output: ptr, length: ptr, domain: ptr, domain_len: ptr, kind: ptr) -> u64
+    handler lookup_account_sid_a
+    status partial
+    fails 0 for unmapped local name or identifier, invalid guest pointers, or insufficient capacity; name lookups never consult the host or network
+    ref winbase.h LookupAccountSidA
+    test runtime_advapi_security::well_known_sid_and_local_lookup_encodings
+
+service advapi32.dll LookupAccountSidW(system: ptr, sid: ptr, output: ptr, length: ptr, domain: ptr, domain_len: ptr, kind: ptr) -> u64
+    handler lookup_account_sid_w
+    status partial
+    fails 0 for unmapped local name or identifier, invalid guest pointers, or insufficient capacity; name lookups never consult the host or network
+    ref winbase.h LookupAccountSidW
+    test runtime_advapi_security::well_known_sid_and_local_lookup_encodings
+
+service advapi32.dll LookupAccountNameA(system: ptr, name: ptr, output: ptr, length: ptr, domain: ptr, domain_len: ptr, kind: ptr) -> u64
+    handler lookup_account_name_a
+    status partial
+    fails 0 for unmapped local name or identifier, invalid guest pointers, or insufficient capacity; name lookups never consult the host or network
+    ref winbase.h LookupAccountNameA
+    test runtime_advapi_security::well_known_sid_and_local_lookup_encodings
+
+service advapi32.dll LookupAccountNameW(system: ptr, name: ptr, output: ptr, length: ptr, domain: ptr, domain_len: ptr, kind: ptr) -> u64
+    handler lookup_account_name_w
+    status partial
+    fails 0 for unmapped local name or identifier, invalid guest pointers, or insufficient capacity; name lookups never consult the host or network
+    ref winbase.h LookupAccountNameW
+    test runtime_advapi_security::well_known_sid_and_local_lookup_encodings
+
+service advapi32.dll MapGenericMask(mask: ptr, mapping: ptr) -> void
+    handler map_generic_mask
+    status partial
+    fails invalid guest mask or mapping memory faults; writes the mapped mask in place
+    ref securitybaseapi.h MapGenericMask
+    test runtime_advapi_security::guest_security_contract
 
 # The timezone and NLS surface documented in timezoneapi.h, datetimeapi.h,
 # winnls.h, stringapiset.h and winnormalize.h. The catalogue is representative:
