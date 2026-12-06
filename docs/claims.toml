@@ -667,6 +667,16 @@ test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-
 uncertainty = "One synthetic guest and one Apple GPU. The command queue and surface aliases use Xenora's graphics ABI; adapter identity, output and timing are synthetic. BGRA8 descriptors retain canonical logical RGBA8 resource bytes. The adapter uses CPU-visible transfer and headless texture readback. A scoped presentation-adapter leak check reported zero leaks; the whole guest native test reported 74 outstanding allocations in the pre-existing GameInput registration path and no DXGI or Metal roots. Independent static review covered claims and semantics, but independent runtime reruns and maintainer acceptance are pending. Physical display timing, other devices, Windows and Xbox compatibility, and commercial games remain unverified."
 
 [[claim]]
+id = "CLAIM-DXGI-PARTIAL-PRESENT-LOCAL"
+class = "A"
+claim = "Original DXGI unit tests validated bounded Present1 rectangle parsing, signed scroll offsets, and deterministic composition in a flip-sequential chain. A separate native Metal test presented the composed 4-by-2 image and matched its readback to independently specified pixels with Metal API and GPU validation enabled on Apple M1 Max. Dirty pixels take precedence over scrolled pixels."
+sources = ["crates/loader/src/graphics/dxgi.rs", "crates/loader/src/services/dxgi/swapchain.rs", "docs/runtime/dxgi-swapchain.md"]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, native ARM64 macOS"
+test = "cargo test --locked -p xenora-loader --lib partial_present; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --lib partial_present -- --test-threads=1"
+uncertainty = "Local synthetic headless composition and native texture readback on one Apple GPU. Dirty regions and scrolling are bounded to the admitted flip-sequential mode with a preceding full frame. Physical compositor timing, Windows and Xbox hardware comparison, game execution and independent maintainer acceptance remain unverified."
+
+[[claim]]
 id = "CLAIM-GUEST-WIC-SOFTWARE"
 class = "A"
 claim = "An original PE32+ guest decoded PNG, baseline JPEG, BMP and DDS via filename and memory streams through the registered WIC COM subset, validated decoded pixels, and presented four 8-by-8 frames with alternating RGBA8 and BGRA8 descriptors through Xenora's existing software graphics draw and DXGI presentation path. Pixel comparisons passed locally on both the x86-64 interpreter and ARM64 DBT at scheduler quanta 1 and 64."
@@ -727,6 +737,16 @@ test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-
 uncertainty = "Original synthetic shaders and one local GPU. Limited bindings, shader operators and reflection records. Independent static source review is distinct from an independent native runtime rerun. No Microsoft compiler equivalence, Windows, Xbox, game execution or production renderer compatibility evidence. Maintainer acceptance pending."
 
 [[claim]]
+id = "CLAIM-DXBC-SM5-EXTENDED-LOCAL"
+class = "A"
+claim = "Original SM5 known-answer tests exercise independent graphics and compute slots, 3D dispatch, structured strides, independent group shared registers and atomics, order-preserving counters, four packed render targets, depth/stencil and bias, native vertex descriptors, per-instance inputs, eight varyings, perspective coarse and fine derivatives, sampler bias/clamps and address modes, cube edge and corner sampling, comparison sampling, and a 2048-by-2048 render attachment. Local CPU reference and Apple M1 Max Metal tests compare the admitted words, packed pixels and depth values against analytic expectations with API and shader validation enabled."
+sources = ["crates/dxbc/tests/sm5_extended.rs", "crates/dxbc/tests/tgsm_registers.rs", "crates/dxbc/tests/structured_strides.rs", "crates/dxbc/tests/hidden_counters.rs", "crates/dxbc/tests/graphics_slots.rs", "crates/dxbc/tests/native_bound.rs", "crates/dxbc/tests/derivative_quads.rs", "crates/dxbc/tests/cube_edges.rs", "crates/dxbc/tests/wireframe.rs", "crates/metal/tests/dxbc_vertex_layout.rs", "docs/runtime/dxbc-sm5.md"]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, native ARM64 macOS 27.2.1"
+test = "cargo test --locked -p xenora-dxbc; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-dxbc --features gpu-tests -- --test-threads=1; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-metal --features gpu-tests --test dxbc_vertex_layout -- --test-threads=1"
+uncertainty = "Bounded original shaders and one local GPU. Temporary-value and divergent derivatives, unordered append accesses, cross-lane returning counter races, arbitrary border colors, generalized blending, geometry/tessellation, multisampling, Windows and Xbox hardware equivalence and commercial game execution remain outside the verified profile. Independent static review does not establish independent runtime acceptance."
+
+[[claim]]
 id = "CLAIM-GUEST-PEB-NTDLL-ABI"
 class = "A"
 claim = "Original PE32+ EXE/DLL witnesses exercised guest PEB/TEB pointers and client IDs, normalized process parameters, three circular loader lists across static and dynamic DLL lifetime, native process/system/thread and virtual-memory queries, counted strings, refcounted loader operations, worker TLS and DllMain notices, and isolated child-process metadata. The checked assertions passed locally on the ARM64 DBT and x86-64 interpreter at scheduler quanta 1 and 64 with preferred and rebased package placement."
@@ -765,6 +785,16 @@ retrieved = "2026-12-06"
 architecture = "Apple M1 Max, macOS 27.2.1, native ARM64 host and original PE32+ x86-64 guest"
 test = "cargo test --locked -p xenora-loader --test guest_d3d11_dxbc --test dxgi_swapchain_present; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d3d11_dxbc --test dxgi_swapchain_present -- --test-threads=1; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-dxbc --features gpu-tests -- --test-threads=1"
 uncertainty = "Original synthetic shaders and one local GPU. The device reports a bounded 11.0 profile, with limited shader operators, stages, binding slots, formats, viewport and topology. D24S8 native conversion uses depth32/stencil8 and does not establish all precision-threshold behavior. Static independent ABI and semantic review is distinct from an independent runtime rerun. Windows, Xbox hardware, game execution and maintainer acceptance remain unverified."
+
+[[claim]]
+id = "CLAIM-D3D11-GAME-PIPELINE-LOCAL"
+class = "A"
+claim = "An original unprotected four-pass PE32+ guest created a D3D11 device and DXGI 128-by-128 windowed swapchain, submitted a single-invocation order-preserving UAV allocation shader and used CopyStructureCount to construct indirect arguments for three-dimensional compute with shared memory, barriers, integer atomics and multiple UAVs, copied the computed instance stream into a vertex buffer, rendered a depth-biased D32 shadow map, and replayed a deferred indexed-instanced draw to two color targets with BC1 mips, affine derivatives, shadow comparison, packed D24S8 stencil and HDR. It then sampled both outputs and presented a frame. The guest checked analytic UAV and attachment values, query results and exact synthetic-clock timestamps; the host checked all 16,384 final pixels. Both guest engines at scheduler quanta 1 and 64 passed locally, including native Apple M1 Max Metal with API and shader validation enabled. Three original negative PE images rejected retired command-list identity, foreign-device replay and mismatched attachment extents."
+sources = ["fixtures/pe/d3d11-game-pipeline/witness.c", "fixtures/pe/d3d11-game-pipeline/generate.py", "crates/loader/tests/guest_d3d11_game_pipeline.rs", "crates/dxbc/tests/graphics_slots.rs", "crates/metal/tests/dxbc_vertex_layout.rs", "docs/runtime/d3d11-dxbc.md"]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, macOS 27.2.1, native ARM64 host and original PE32+ x86-64 guest"
+test = "cargo test --locked -p xenora-loader --test guest_d3d11_game_pipeline; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d3d11_game_pipeline -- --test-threads=1"
+uncertainty = "Local evidence covers the admitted synthetic profile on one GPU. Order-preserving counter allocation and consumption are bounded to a single invocation; unordered append views and concurrent allocation are unsupported. Timestamps and pipeline counters describe the synthetic guest clock and logical reference stages, respectively. Native rendering is preflighted against the CPU and precision-sensitive disagreements are refused. No Windows or Xbox hardware comparison, commercial game execution, physical presentation timing, other Apple GPU verification or independent maintainer acceptance."
 
 [[claim]]
 id = "CLAIM-OLEAUTO-SAFEARRAY-LOCAL"

@@ -7,6 +7,7 @@ mod context;
 mod device;
 mod device_calls;
 mod execute;
+mod queries;
 mod resources;
 
 use super::ServicesState;
@@ -29,18 +30,32 @@ const E_NOTIMPL: u64 = 0x8000_4001;
 const E_NOINTERFACE: u64 = 0x8000_4002;
 const E_OUTOFMEMORY: u64 = 0x8007_000e;
 const E_FAIL: u64 = 0x8000_4005;
+const DXGI_ERROR_INVALID_CALL: u64 = 0x887a_0001;
 const DXGI_ERROR_NOT_FOUND: u64 = 0x887a_0002;
 const DXGI_ERROR_MORE_DATA: u64 = 0x887a_0003;
 const MAX_OBJECTS: usize = 4096;
 const MAX_RESOURCE_TOTAL: usize = 128 * 1024 * 1024;
 const MAX_PRIVATE_BYTES: usize = 4096;
 
+pub use xenora_dxbc::color_format::ColorFormat;
+pub use xenora_dxbc::dimensional_texture::{
+    DimensionalTexture, FormattedTexture, FormattedTextureLevel, TextureDimension, TextureLevel,
+};
 pub use xenora_dxbc::interp::{
-    AddressMode, AlphaBlend, Compare, CullMode, DepthFormat, Filter, RasterInputs, RasterResult,
-    RasterState,
+    AddressMode, AlphaBlend, BlendState, BorderColor, Compare, CullMode, DepthFormat,
+    DepthSampleTexture, Filter, FormattedColor, GraphicsSampler, GraphicsSampling, GraphicsTexture,
+    MrtRasterResult, RasterInputs, RasterResult, RasterState, RasterStatistics, StencilFace,
+    StencilOp, StencilState, Texture,
 };
 
 pub enum Execution<'a> {
+    GenerateMips {
+        format: ColorFormat,
+        width: usize,
+        height: usize,
+        base: &'a [u8],
+        levels: usize,
+    },
     Compute {
         source: &'a str,
         constants: &'a [u32],
@@ -49,16 +64,79 @@ pub enum Execution<'a> {
         group_width: usize,
         groups: usize,
     },
+    Compute3d {
+        source: &'a str,
+        constants: &'a [u32],
+        structured: &'a [u32],
+        initial_uav: &'a [u32],
+        group: [usize; 3],
+        groups: [usize; 3],
+    },
+    ComputeSlots {
+        source: &'a str,
+        constants: &'a [&'a [u32]; 8],
+        structured: &'a [&'a [u32]; 8],
+        initial_uavs: &'a [&'a [u32]; 8],
+        group: [usize; 3],
+        groups: [usize; 3],
+    },
+    DrawFormatted {
+        source: &'a str,
+        instance_count: usize,
+        wireframe: bool,
+        inputs: &'a RasterInputs<'a>,
+        state: &'a RasterState,
+        colors: &'a [FormattedColor<'a>],
+        stencil: Option<StencilState>,
+        sampling: &'a GraphicsSampling<'a>,
+        writes_depth: bool,
+        depth_bias: Option<(f32, f32, f32)>,
+        system_ids: Option<&'a [[u32; 2]]>,
+    },
+    DrawSlots {
+        source: &'a str,
+        instance_count: usize,
+        wireframe: bool,
+        inputs: &'a RasterInputs<'a>,
+        state: &'a RasterState,
+        additional_colors: &'a [&'a [u8]],
+        additional_blends: &'a [BlendState],
+        stencil: Option<StencilState>,
+        sampling: &'a GraphicsSampling<'a>,
+        writes_depth: bool,
+        depth_bias: Option<(f32, f32, f32)>,
+        system_ids: Option<&'a [[u32; 2]]>,
+    },
+    DrawMrt {
+        source: &'a str,
+        instance_count: usize,
+        wireframe: bool,
+        inputs: &'a RasterInputs<'a>,
+        state: &'a RasterState,
+        additional_colors: &'a [&'a [u8]],
+        additional_blends: &'a [BlendState],
+        stencil: Option<StencilState>,
+        mip_levels: &'a [Texture],
+        mip_filter: Filter,
+        shadow: Option<(DepthSampleTexture<'a>, Compare)>,
+        writes_depth: bool,
+        depth_bias: Option<(f32, f32, f32)>,
+        system_ids: Option<&'a [[u32; 2]]>,
+    },
     Draw {
         source: &'a str,
+        instance_count: usize,
         inputs: &'a RasterInputs<'a>,
         state: &'a RasterState,
     },
 }
 
 pub enum ExecutionResult {
+    MipChain(Vec<Vec<u8>>),
     Compute(Vec<u32>),
+    ComputeSlots([Vec<u32>; 8]),
     Draw(RasterResult),
+    DrawMrt(MrtRasterResult),
 }
 
 /// Number of shader/input bindings cleared because their resources were
@@ -92,11 +170,14 @@ struct Device {
 struct View {
     resource: u64,
     desc: ViewDesc,
+    counter: Option<u32>,
 }
 
 enum Kind {
     Device(Device),
     Context(Box<Bindings>),
+    CommandList(Vec<context::RecordedCommand>),
+    Query(queries::Query),
     Resource(Resource),
     View(View),
     Shader(ShaderObject),
@@ -165,6 +246,10 @@ pub(crate) struct D3d11 {
     backend: Option<Backend>,
     cleanup: Cleanup,
     binding_conflicts: u64,
+    deferred: BTreeMap<u64, Vec<context::RecordedCommand>>,
+    recorded_count: usize,
+    recorded_upload_bytes: usize,
+    active_queries: BTreeMap<u64, Vec<u64>>,
 }
 
 impl D3d11 {
@@ -338,6 +423,8 @@ impl D3d11 {
                     ..
                 }) = self.objects.get_mut(&context).and_then(Option::take)
             {
+                queries::retire_context(self, context)?;
+                self.retire_context_maps(context);
                 // Keep the device reference alive while dropping the dormant
                 // context's children, avoiding a context/device-child cycle.
                 for child in bindings.retained() {
@@ -350,6 +437,7 @@ impl D3d11 {
 
     fn release(&mut self, address: u64) -> Result<u32, u64> {
         let address = self.canonical(address);
+        let deferred = self.deferred.contains_key(&address);
         let obj = self.live_mut(address).ok_or(E_INVALIDARG)?;
         obj.refs -= 1;
         if obj.refs != 0 {
@@ -358,7 +446,7 @@ impl D3d11 {
         // While the device still has a direct public reference, its immediate
         // context retains its identity, pipeline state and private data at
         // external refcount zero. It stops retaining the parent until revived.
-        let dormant_parent = if matches!(&obj.kind, Kind::Context(_)) {
+        let dormant_parent = if matches!(&obj.kind, Kind::Context(_)) && !deferred {
             obj.device
         } else {
             None
@@ -382,7 +470,27 @@ impl D3d11 {
                     .devices
                     .push((device.graphics_device, device.queue));
             }
+            Kind::CommandList(commands) => {
+                self.recorded_count -= commands.len();
+                for command in commands {
+                    self.recorded_upload_bytes -= command.payload_bytes();
+                    for child in command.retained() {
+                        self.release(child)?;
+                    }
+                }
+            }
             Kind::Context(bindings) => {
+                queries::retire_context(self, address)?;
+                self.retire_context_maps(address);
+                if let Some(commands) = self.deferred.remove(&address) {
+                    self.recorded_count -= commands.len();
+                    for command in commands {
+                        self.recorded_upload_bytes -= command.payload_bytes();
+                        for child in command.retained() {
+                            self.release(child)?;
+                        }
+                    }
+                }
                 // With no direct device/context owner, retire the pipeline
                 // to avoid a dormant context/device-child ownership cycle.
                 for child in bindings.retained() {
@@ -391,10 +499,10 @@ impl D3d11 {
             }
             Kind::Resource(resource) => {
                 self.resource_bytes -= resource.bytes.len();
-                if let Some(mapped) = resource.mapped
-                    && let Some(heap) = self.heap
-                {
-                    self.cleanup.maps.push((heap, mapped.address));
+                if let Some(heap) = self.heap {
+                    self.cleanup
+                        .maps
+                        .extend(resource.mapped.values().map(|map| (heap, map.address)));
                 }
             }
             Kind::View(view) => {
@@ -410,6 +518,28 @@ impl D3d11 {
             self.release(parent)?;
         }
         Ok(0)
+    }
+
+    fn has_context_maps(&self, context: u64) -> bool {
+        self.objects.values().flatten().any(|object| {
+            matches!(&object.kind, Kind::Resource(resource) if resource.mapped.values().any(|map| map.context == context))
+        })
+    }
+
+    fn retire_context_maps(&mut self, context: u64) {
+        for object in self.objects.values_mut().flatten() {
+            if let Kind::Resource(resource) = &mut object.kind {
+                resource.mapped.retain(|_, map| {
+                    if map.context != context {
+                        return true;
+                    }
+                    if let Some(heap) = self.heap {
+                        self.cleanup.maps.push((heap, map.address));
+                    }
+                    false
+                });
+            }
+        }
     }
 
     fn context(&self, address: u64) -> Result<&Bindings, u64> {
@@ -534,10 +664,17 @@ impl D3d11 {
             _ if interface == Interface::Context => {
                 context::call(self, state, method, address, args, memory)
             }
+            "GetContextFlags" if interface == Interface::CommandList => Ok(0),
+            "GetDataSize" => match &object.kind {
+                Kind::Query(query) => Ok(query.data_size() as u64),
+                _ => Err(E_INVALIDARG),
+            },
             "GetType" => {
                 let dimension = match object.interface {
                     Interface::Buffer => 1,
+                    Interface::Texture1d => 2,
                     Interface::Texture2d => 3,
+                    Interface::Texture3d => 4,
                     _ => return Err(E_NOTIMPL),
                 };
                 if args.rdx == 0 {
@@ -548,8 +685,16 @@ impl D3d11 {
                     .map_err(|_| E_POINTER)?;
                 Ok(S_OK)
             }
+            "GetDesc1" if interface == Interface::Blend => {
+                let Kind::State(desc) = &object.kind else {
+                    return Err(E_INVALIDARG);
+                };
+                desc.write_blend1(memory, args.rdx)?;
+                Ok(S_OK)
+            }
             "GetDesc" => {
                 match &object.kind {
+                    Kind::Query(query) => query.write_desc(memory, args.rdx)?,
                     Kind::Resource(resource) => resource.desc.write(memory, args.rdx)?,
                     Kind::State(desc) => desc.write(memory, args.rdx)?,
                     Kind::View(view) => device_calls::write_view_desc(
@@ -706,6 +851,7 @@ fn register_method(
                                 | "Release"
                         ) =>
                 {
+                    eprintln!("D3D11 {interface:?}::{method} failed with HRESULT {error:#x}");
                     Err(ExitReason::ProcessExit(error as u32))
                 }
                 Err(error) => Ok(error),
@@ -726,6 +872,7 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
             let table = interface
                 .methods()
                 .iter()
+                .chain(interface.extension_methods())
                 .map(|method| register_method(registry, state, interface, method))
                 .collect();
             (interface, table)
@@ -736,6 +883,20 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
 
 // The chain's last reference releases its retained D3D11 device, after DXGI
 // has dropped its own lock and destroyed the graphics back buffers.
+pub(super) fn retain_swapchain_device(
+    state: &ServicesState,
+    ptr: u64,
+) -> Result<(u64, GraphicsHandle, u64), u64> {
+    let mut d = state.d3d11.lock().expect("D3D11 state");
+    let canonical = d.canonical(ptr);
+    let Some(Kind::Device(device)) = d.live(canonical).map(|object| &object.kind) else {
+        return Err(E_INVALIDARG);
+    };
+    let result = (canonical, device.queue, device.adapter);
+    d.add_ref(canonical)?;
+    Ok(result)
+}
+
 pub(super) fn release_swapchain_device(state: &ServicesState, device: u64) {
     let cleanup = {
         let mut d = state.d3d11.lock().expect("D3D11 state");
@@ -891,6 +1052,10 @@ fn create_device_outputs(
         if feature_output == 0 {
             return Err(E_INVALIDARG);
         }
+        if creation.adapter != 0 {
+            let adapter = super::dxgi::retain_d3d11_adapter(state, creation.adapter)?;
+            super::dxgi::release_d3d11_adapter(state, adapter);
+        }
         memory
             .write_u32(feature_output, creation.feature_level)
             .map_err(|_| E_POINTER)?;
@@ -908,7 +1073,11 @@ fn create_device_outputs(
         };
         (device, queue)
     };
-    let adapter = match super::dxgi::create_d3d11_adapter(state, memory) {
+    let adapter = match if creation.adapter == 0 {
+        super::dxgi::create_d3d11_adapter(state, memory)
+    } else {
+        super::dxgi::retain_d3d11_adapter(state, creation.adapter)
+    } {
         Ok(adapter) => adapter,
         Err(error) => {
             let mut g = state.graphics.lock().expect("graphics state");

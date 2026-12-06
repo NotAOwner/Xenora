@@ -4,19 +4,32 @@
 //! 15.4–15.6 and 17.9–17.11:
 //! https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm
 
+use crate::{
+    color_format::ColorFormat,
+    dimensional_texture::{DimensionalTexture, FormattedTexture},
+};
+
 use super::{
-    DxbcError, Invocation, MAX_TOTAL_STEPS, Shader, ShaderStage, Shared, Texture, Word4,
-    run_until_stop, validate,
+    DxbcError, Invocation, MAX_TOTAL_STEPS, SamplerBinding, Shader, ShaderStage, Shared, Texture,
+    TextureBinding, TextureBindings, Word4, run_until_stop_bound, validate_graphics_bound,
 };
 
 const MAX_VERTICES: usize = 1023;
-const MAX_DIMENSION: usize = 512;
+const MAX_DIMENSION: usize = 2048;
 const SUBPIXEL: f64 = 256.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DepthFormat {
     D32Float,
     D24UnormS8,
+}
+
+/// A read-only D32Float texture for comparison sampling at mip zero.
+#[derive(Clone, Copy, Debug)]
+pub struct DepthSampleTexture<'a> {
+    pub width: usize,
+    pub height: usize,
+    pub words: &'a [u32],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -54,6 +67,50 @@ impl Compare {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StencilOp {
+    Keep,
+    Zero,
+    Replace,
+    IncrementSaturate,
+    DecrementSaturate,
+    Invert,
+    Increment,
+    Decrement,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StencilFace {
+    pub compare: Compare,
+    pub fail: StencilOp,
+    pub depth_fail: StencilOp,
+    pub pass: StencilOp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StencilState {
+    pub reference: u8,
+    pub read_mask: u8,
+    pub write_mask: u8,
+    pub front: StencilFace,
+    pub back: StencilFace,
+}
+
+impl StencilOp {
+    fn apply(self, stored: u8, reference: u8) -> u8 {
+        match self {
+            Self::Keep => stored,
+            Self::Zero => 0,
+            Self::Replace => reference,
+            Self::IncrementSaturate => stored.saturating_add(1),
+            Self::DecrementSaturate => stored.saturating_sub(1),
+            Self::Invert => !stored,
+            Self::Increment => stored.wrapping_add(1),
+            Self::Decrement => stored.wrapping_sub(1),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CullMode {
     None,
     Front,
@@ -70,6 +127,37 @@ pub enum Filter {
 pub enum AddressMode {
     Clamp,
     Wrap,
+    Mirror,
+    MirrorOnce,
+    Border(BorderColor),
+}
+
+/// Border colors that have an exact native Metal representation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BorderColor {
+    TransparentBlack,
+    OpaqueBlack,
+    OpaqueWhite,
+}
+
+impl BorderColor {
+    pub(super) fn components(self) -> [f64; 4] {
+        match self {
+            Self::TransparentBlack => [0.0; 4],
+            Self::OpaqueBlack => [0.0, 0.0, 0.0, 1.0],
+            Self::OpaqueWhite => [1.0; 4],
+        }
+    }
+}
+
+pub(crate) fn border_color(address: &[AddressMode]) -> [f64; 4] {
+    address
+        .iter()
+        .find_map(|mode| match mode {
+            AddressMode::Border(color) => Some(color.components()),
+            _ => None,
+        })
+        .unwrap_or([0.0; 4])
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +179,105 @@ pub struct BlendState {
     pub enabled: bool,
     pub write_mask: u8,
     pub alpha: AlphaBlend,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RasterBias {
+    pub constant: i32,
+    pub slope_scaled: f32,
+    pub clamp: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum RasterSampling<'a> {
+    Legacy,
+    Mips {
+        levels: &'a [Texture],
+        mip_filter: Filter,
+    },
+    Shadow {
+        texture: DepthSampleTexture<'a>,
+        compare: Compare,
+    },
+}
+
+/// Independently bound sampled texture. Color mip levels exclude the base.
+#[derive(Clone, Copy, Debug)]
+pub enum GraphicsTexture<'a> {
+    Rgba8 {
+        base: &'a Texture,
+        mip_levels: &'a [Texture],
+    },
+    Depth32(DepthSampleTexture<'a>),
+    Dimensional(&'a DimensionalTexture),
+    Formatted(&'a FormattedTexture),
+}
+
+/// Sampler LOD controls, applied before clamping to the available mip chain.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SamplerLod {
+    pub bias: f32,
+    pub minimum: f32,
+    pub maximum: f32,
+}
+
+impl Default for SamplerLod {
+    fn default() -> Self {
+        Self {
+            bias: 0.0,
+            minimum: 0.0,
+            maximum: f32::MAX,
+        }
+    }
+}
+
+impl SamplerLod {
+    pub(crate) fn validate(self) -> Result<(), DxbcError> {
+        if !(-16.0..=15.99).contains(&self.bias)
+            || !self.minimum.is_finite()
+            || !self.maximum.is_finite()
+            || self.minimum > self.maximum
+        {
+            return Err(DxbcError::new(0, "invalid sampler LOD controls"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn apply(self, level: f32) -> Result<f32, DxbcError> {
+        self.validate()?;
+        if !level.is_finite() {
+            return Err(DxbcError::new(0, "nonfinite LOD"));
+        }
+        Ok((level + self.bias).clamp(self.minimum, self.maximum))
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct GraphicsSampler {
+    pub state: SamplerState,
+    pub mip_filter: Filter,
+    pub compare: Option<Compare>,
+    pub address_w: AddressMode,
+    pub lod: SamplerLod,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GraphicsSampling<'a> {
+    pub extra_vertex_registers: &'a [[[f32; 4]; 6]],
+    pub textures: [Option<GraphicsTexture<'a>>; super::COMPUTE_SLOTS],
+    pub samplers: [Option<GraphicsSampler>; super::COMPUTE_SLOTS],
+    /// Declared stage-local constant-buffer apertures. Vertex slot zero
+    /// may alternatively be supplied by RasterInputs.vertex_cbv.
+    pub vertex_constants: [&'a [u32]; super::COMPUTE_SLOTS],
+    pub pixel_constants: [&'a [u32]; super::COMPUTE_SLOTS],
+}
+
+/// Initial packed bytes and independent blend/write state of one color target.
+#[derive(Clone, Copy, Debug)]
+pub struct FormattedColor<'a> {
+    pub format: ColorFormat,
+    pub bytes: &'a [u8],
+    pub blend: BlendState,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -126,18 +313,50 @@ pub struct RasterResult {
     pub depth: Option<Vec<u32>>,
 }
 
-fn coordinate(uv: f64, size: usize, mode: AddressMode) -> f64 {
+/// Logical work performed by the CPU reference pipeline. These are not native
+/// hardware pipeline statistics (in particular, helper-lane interpolation
+/// does not invoke the reference pixel shader).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RasterStatistics {
+    pub vertex_invocations: u64,
+    pub clipper_invocations: u64,
+    pub clipper_primitives: u64,
+    pub pixel_invocations: u64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct MrtRasterResult {
+    pub colors: Vec<Vec<u8>>,
+    pub depth: Option<Vec<u32>>,
+    /// Native Metal constant in floating-depth ULP units. For emulated
+    /// D24 the translated constant must be uniform across all primitives.
+    pub effective_depth_bias_bits: Option<u32>,
+    pub reference_statistics: Option<RasterStatistics>,
+    /// Number of covered fragments passing depth and shader discard.
+    pub visible_fragments: usize,
+}
+
+pub(crate) fn coordinate(uv: f64, size: usize, mode: AddressMode) -> f64 {
     let normalized = match mode {
         AddressMode::Clamp => uv.clamp(0.0, 1.0),
         AddressMode::Wrap => uv.rem_euclid(1.0),
+        AddressMode::Mirror => {
+            let period = uv.rem_euclid(2.0);
+            period.min(2.0 - period)
+        }
+        AddressMode::MirrorOnce => uv.abs().min(1.0),
+        AddressMode::Border(_) => uv.clamp(-1.0, 2.0),
     };
     normalized * size as f64
 }
 
-fn texel(index: i64, size: usize, mode: AddressMode) -> usize {
+pub(crate) fn texel(index: i64, size: usize, mode: AddressMode) -> Option<usize> {
     match mode {
-        AddressMode::Clamp => index.clamp(0, size as i64 - 1) as usize,
-        AddressMode::Wrap => index.rem_euclid(size as i64) as usize,
+        AddressMode::Clamp | AddressMode::Mirror | AddressMode::MirrorOnce => {
+            Some(index.clamp(0, size as i64 - 1) as usize)
+        }
+        AddressMode::Wrap => Some(index.rem_euclid(size as i64) as usize),
+        AddressMode::Border(_) => usize::try_from(index).ok().filter(|&index| index < size),
     }
 }
 
@@ -155,10 +374,14 @@ pub(super) fn sample_bound(
     }
     let x = coordinate(u, texture.width, state.address_u);
     let y = coordinate(v, texture.height, state.address_v);
-    let fetch = |x, y, c| {
+    let border = border_color(&[state.address_u, state.address_v]);
+    let fetch = |x, y, c: usize| {
         let x = texel(x, texture.width, state.address_u);
         let y = texel(y, texture.height, state.address_v);
-        f64::from(texture.rgba8[(y * texture.width + x) * 4 + c]) / 255.0
+        match x.zip(y) {
+            Some((x, y)) => f64::from(texture.rgba8[(y * texture.width + x) * 4 + c]) / 255.0,
+            None => border[c],
+        }
     };
     let sampled = match state.filter {
         Filter::Point => std::array::from_fn(|c| fetch(x.floor() as i64, y.floor() as i64, c)),
@@ -181,16 +404,104 @@ pub(super) fn sample_bound(
     Ok(sampled.map(|v| (v as f32).to_bits()))
 }
 
+/// Gather the four bilinear footprint taps at mip zero, independent of
+/// sampler min/mag filtering. D3D SM5 order is lower-left, lower-right,
+/// upper-right, upper-left.
+pub(super) fn gather_color(
+    width: usize,
+    height: usize,
+    bytes: &[u8],
+    format: ColorFormat,
+    uv: Word4,
+    component: usize,
+    state: SamplerState,
+) -> Result<Word4, DxbcError> {
+    let u = f64::from(f32::from_bits(uv[0]));
+    let v = f64::from(f32::from_bits(uv[1]));
+    if !u.is_finite() || !v.is_finite() {
+        return Err(DxbcError::new(0, "nonfinite gather coordinate"));
+    }
+    let x = (coordinate(u, width, state.address_u) - 0.5).floor() as i64;
+    let y = (coordinate(v, height, state.address_v) - 0.5).floor() as i64;
+    let mut values = [0; 4];
+    let bpp = format.bytes_per_pixel();
+    for (value, (x, y)) in values
+        .iter_mut()
+        .zip([(x, y + 1), (x + 1, y + 1), (x + 1, y), (x, y)])
+    {
+        let x = texel(x, width, state.address_u);
+        let y = texel(y, height, state.address_v);
+        *value = match x.zip(y) {
+            Some((x, y)) => {
+                let offset = (y * width + x) * bpp;
+                format.decode(&bytes[offset..offset + bpp])?[component]
+            }
+            None => border_color(&[state.address_u, state.address_v])[component] as f32,
+        }
+        .to_bits();
+    }
+    Ok(values)
+}
+
+pub(super) fn sample_depth_compare(
+    texture: DepthSampleTexture<'_>,
+    uv: Word4,
+    reference: f32,
+    state: SamplerState,
+    compare: Compare,
+) -> Result<f32, DxbcError> {
+    let u = f64::from(f32::from_bits(uv[0]));
+    let v = f64::from(f32::from_bits(uv[1]));
+    if !u.is_finite() || !v.is_finite() || !reference.is_finite() {
+        return Err(DxbcError::new(
+            0,
+            "nonfinite comparison texture coordinate or reference",
+        ));
+    }
+    let x = coordinate(u, texture.width, state.address_u);
+    let y = coordinate(v, texture.height, state.address_v);
+    let fetch = |x, y| {
+        let x = texel(x, texture.width, state.address_u);
+        let y = texel(y, texture.height, state.address_v);
+        let stored = match x.zip(y) {
+            Some((x, y)) => f32::from_bits(texture.words[y * texture.width + x]),
+            None => border_color(&[state.address_u, state.address_v])[0] as f32,
+        };
+        if compare.passes(reference, stored) {
+            1.0
+        } else {
+            0.0
+        }
+    };
+    let value = match state.filter {
+        Filter::Point => fetch(x.floor() as i64, y.floor() as i64),
+        Filter::Linear => {
+            // PCF interpolates the comparison outcomes, rather than
+            // comparing after interpolation of stored depth values.
+            let x = x - 0.5;
+            let y = y - 0.5;
+            let x0 = x.floor() as i64;
+            let y0 = y.floor() as i64;
+            let fx = x - x0 as f64;
+            let fy = y - y0 as f64;
+            let top = fetch(x0, y0) * (1.0 - fx) + fetch(x0 + 1, y0) * fx;
+            let bottom = fetch(x0, y0 + 1) * (1.0 - fx) + fetch(x0 + 1, y0 + 1) * fx;
+            top * (1.0 - fy) + bottom * fy
+        }
+    };
+    Ok(value as f32)
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Vertex {
     position: [f64; 4],
-    varying: [f64; 4],
+    varying: [[f64; 4]; 8],
 }
 
 // Clip to the D3D homogeneous volume for finite positive-w input vertices.
 // This bounded profile explicitly rejects a nonpositive input w; there are no
 // user clip distances, depth-clamp state, or generalized shader semantics.
-fn clip_triangle(triangle: [Vertex; 3], perspective: bool) -> Vec<Vertex> {
+fn clip_triangle(triangle: [Vertex; 3], interpolation: [u8; 8]) -> Vec<Vertex> {
     let mut polygon = triangle.to_vec();
     for plane in 0..6 {
         let distance = |v: Vertex| {
@@ -211,13 +522,19 @@ fn clip_triangle(triangle: [Vertex; 3], perspective: bool) -> Vec<Vertex> {
                     interpolate(previous.position[i], current.position[i], t)
                 });
                 // The line parameter after perspective division is t * wb/w.
-                let attribute_t = if perspective {
-                    t
-                } else {
-                    t * current.position[3] / position[3]
-                };
-                let varying = std::array::from_fn(|i| {
-                    interpolate(previous.varying[i], current.varying[i], attribute_t)
+                let varying = std::array::from_fn(|register| {
+                    let attribute_t = if interpolation[register] == 2 {
+                        t
+                    } else {
+                        t * current.position[3] / position[3]
+                    };
+                    std::array::from_fn(|c| {
+                        interpolate(
+                            previous.varying[register][c],
+                            current.varying[register][c],
+                            attribute_t,
+                        )
+                    })
                 });
                 output.push(Vertex { position, varying });
             }
@@ -237,7 +554,7 @@ struct ScreenVertex {
     xy: [f64; 2],
     depth: f64,
     reciprocal_w: f64,
-    varying: [f64; 4],
+    varying: [[f64; 4]; 8],
 }
 
 impl ScreenVertex {
@@ -263,6 +580,65 @@ fn edge(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> f64 {
 
 fn inclusive(a: [f64; 2], b: [f64; 2]) -> bool {
     b[1] < a[1] || (b[1] == a[1] && b[0] > a[0])
+}
+
+// Aliased line coverage follows D3D11.3 §3.4.3 and the corresponding
+// Microsoft Learn rasterization rules. In framebuffer coordinates the diamond
+// includes its lower edges (and the right corner only for y-major lines).
+// A directed segment covers a pixel when it leaves that diamond.
+fn diamond_exit(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> bool {
+    let [ox, oy] = [a[0] - p[0], a[1] - p[1]];
+    let [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+    let y_major = dy.abs() > dx.abs();
+    let [end_x, end_y] = [b[0] - p[0], b[1] - p[1]];
+    let [end_u, end_v] = [end_x + end_y, end_x - end_y];
+    let end_inside = (-0.5 < end_u && end_u <= 0.5 && (-0.5..0.5).contains(&end_v))
+        || (y_major && end_x == 0.5 && end_y == 0.0);
+    if end_inside {
+        return false;
+    }
+
+    // The additional right corner for y-major lines is an isolated included
+    // point. Products are exact for the snapped 8-bit fractional coordinates.
+    if y_major && (0.5 - ox) * dy == -oy * dx && (0.0..1.0).contains(&(-oy / dy)) {
+        return true;
+    }
+
+    let mut enter = (0.0, true);
+    let mut exit = (1.0, true);
+    for (origin, delta, low_closed, high_closed) in [
+        (ox + oy, dx + dy, false, true),
+        (ox - oy, dx - dy, true, false),
+    ] {
+        if delta == 0.0 {
+            if origin < -0.5
+                || origin > 0.5
+                || (origin == -0.5 && !low_closed)
+                || (origin == 0.5 && !high_closed)
+            {
+                return false;
+            }
+            continue;
+        }
+        let lower = ((-0.5 - origin) / delta, low_closed);
+        let upper = ((0.5 - origin) / delta, high_closed);
+        let (lower, upper) = if delta > 0.0 {
+            (lower, upper)
+        } else {
+            (upper, lower)
+        };
+        if lower.0 > enter.0 {
+            enter = lower;
+        } else if lower.0 == enter.0 {
+            enter.1 &= lower.1;
+        }
+        if upper.0 < exit.0 {
+            exit = upper;
+        } else if upper.0 == exit.0 {
+            exit.1 &= upper.1;
+        }
+    }
+    enter.0 < exit.0 || (enter.0 == exit.0 && enter.1 && exit.1)
 }
 
 fn quantize_depth(format: DepthFormat, depth: f64, previous: u32) -> u32 {
@@ -298,6 +674,42 @@ fn color_write(src: [f32; 4], dst: &mut [u8], state: BlendState) {
     }
 }
 
+fn formatted_color_write(
+    src: [f32; 4],
+    dst: &mut [u8],
+    attachment: FormattedColor<'_>,
+) -> Result<(), DxbcError> {
+    if attachment.format == ColorFormat::Rgba8 {
+        color_write(src, dst, attachment.blend);
+        return Ok(());
+    }
+    let state = attachment.blend;
+    if src.iter().any(|value| !value.is_finite()) {
+        return Err(DxbcError::new(0, "nonfinite formatted color unsupported"));
+    }
+    let src = if attachment.format == ColorFormat::R8Unorm {
+        src.map(|v| v.clamp(0.0, 1.0))
+    } else {
+        src
+    };
+    if state.enabled && !(0.0..=1.0).contains(&src[3]) {
+        return Err(DxbcError::new(0, "blend factor outside normalized range"));
+    }
+    let values = if state.enabled {
+        let prior = attachment.format.decode(dst)?;
+        std::array::from_fn(|channel| {
+            if channel != 3 || state.alpha == AlphaBlend::SrcAlphaInvSrcAlpha {
+                src[channel] * src[3] + prior[channel] * (1.0 - src[3])
+            } else {
+                src[channel]
+            }
+        })
+    } else {
+        src
+    };
+    attachment.format.encode(values, dst, state.write_mask)
+}
+
 fn validate_inputs(inputs: &RasterInputs<'_>, state: &RasterState) -> Result<(), DxbcError> {
     let [width, height] = inputs.extent;
     let [x, y, w, h, min, max] = state.viewport;
@@ -305,18 +717,12 @@ fn validate_inputs(inputs: &RasterInputs<'_>, state: &RasterState) -> Result<(),
         || height == 0
         || width > MAX_DIMENSION
         || height > MAX_DIMENSION
-        || inputs.color.len() != width * height * 4
+        || (!inputs.color.is_empty() && inputs.color.len() != width * height * 4)
         || inputs.vertices.len() != inputs.auxiliary.len()
         || !(3..=MAX_VERTICES).contains(&inputs.vertices.len())
         || !inputs.vertices.len().is_multiple_of(3)
         || inputs.vertex_cbv.len() > 4 * 4096
         || !inputs.vertex_cbv.len().is_multiple_of(4)
-        || inputs
-            .vertices
-            .iter()
-            .chain(inputs.auxiliary)
-            .flatten()
-            .any(|v| !v.is_finite())
         || state.viewport.iter().any(|v| !v.is_finite())
         || x.abs() > 32767.0
         || y.abs() > 32767.0
@@ -350,13 +756,29 @@ fn validate_inputs(inputs: &RasterInputs<'_>, state: &RasterState) -> Result<(),
     Ok(())
 }
 
+/// Reports whether the validated vertex shader reads vertex/instance IDs.
+pub fn vertex_uses_system_ids(shader: &Shader) -> Result<bool, DxbcError> {
+    if shader.stage != ShaderStage::Vertex {
+        return Err(DxbcError::new(0, "expected vertex stage"));
+    }
+    Ok(validate_graphics_bound(shader)?.has_vertex_systems())
+}
+
+/// Reports whether the validated pixel shader declares the depth system output.
+pub fn pixel_writes_depth(shader: &Shader) -> Result<bool, DxbcError> {
+    if shader.stage != ShaderStage::Pixel {
+        return Err(DxbcError::new(0, "expected pixel stage"));
+    }
+    Ok(validate_graphics_bound(shader)?.depth_output)
+}
+
 /// Validate a separately created graphics shader against the bound execution
 /// profile; concrete bindings and runtime initialization are checked at draw.
 pub fn validate_graphics_stage(shader: &Shader) -> Result<(), DxbcError> {
     if !matches!(shader.stage, ShaderStage::Vertex | ShaderStage::Pixel) {
         return Err(DxbcError::new(0, "expected graphics stage"));
     }
-    validate(shader).map(|_| ())
+    validate_graphics_bound(shader).map(|_| ())
 }
 
 /// Execute a bounded single-sample triangle list over caller-owned attachment
@@ -369,16 +791,620 @@ pub fn render_bound(
     inputs: &RasterInputs<'_>,
     state: &RasterState,
 ) -> Result<RasterResult, DxbcError> {
+    if inputs.color.is_empty() {
+        return Err(DxbcError::new(
+            0,
+            "legacy raster requires a color attachment",
+        ));
+    }
+    let mut result = render_bound_mrt(vertex, pixel, inputs, state, &[], &[])?;
+    Ok(RasterResult {
+        color: result.colors.remove(0),
+        depth: result.depth,
+    })
+}
+
+/// Execute the same raster pipeline with one to four contiguous RGBA8 output
+/// attachments. The first attachment and blend are provided in the legacy
+/// inputs/state; subsequent attachments have their own blend state.
+pub fn render_bound_mrt(
+    vertex: &Shader,
+    pixel: &Shader,
+    inputs: &RasterInputs<'_>,
+    state: &RasterState,
+    additional_colors: &[&[u8]],
+    additional_blends: &[BlendState],
+) -> Result<MrtRasterResult, DxbcError> {
+    render_bound_mrt_stencil(
+        vertex,
+        pixel,
+        inputs,
+        state,
+        additional_colors,
+        additional_blends,
+        None,
+    )
+}
+
+/// Execute the multi-target pass with optional per-face stencil comparison
+/// and updates. Stencil is stored in the high byte of D24UnormS8 words.
+pub fn render_bound_mrt_stencil(
+    vertex: &Shader,
+    pixel: &Shader,
+    inputs: &RasterInputs<'_>,
+    state: &RasterState,
+    additional_colors: &[&[u8]],
+    additional_blends: &[BlendState],
+    stencil: Option<StencilState>,
+) -> Result<MrtRasterResult, DxbcError> {
+    render_bound_mrt_impl(
+        vertex,
+        pixel,
+        inputs,
+        state,
+        additional_colors,
+        additional_blends,
+        stencil,
+        &[],
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        false,
+    )
+}
+
+/// Execute with an explicitly bound RGBA8 mip chain. The base level is
+/// inputs.texture and subsequent levels are in descending resolution order.
+/// Mip filtering is independent of the intra-level sampler. Multi-mip
+/// implicit LOD remains unsupported.
+#[allow(clippy::too_many_arguments)]
+pub fn render_bound_mrt_sampled(
+    vertex: &Shader,
+    pixel: &Shader,
+    inputs: &RasterInputs<'_>,
+    state: &RasterState,
+    additional_colors: &[&[u8]],
+    additional_blends: &[BlendState],
+    stencil: Option<StencilState>,
+    mip_levels: &[Texture],
+    mip_filter: Filter,
+) -> Result<MrtRasterResult, DxbcError> {
+    render_bound_mrt_impl(
+        vertex,
+        pixel,
+        inputs,
+        state,
+        additional_colors,
+        additional_blends,
+        stencil,
+        mip_levels,
+        Some(mip_filter),
+        None,
+        None,
+        None,
+        None,
+        None,
+        false,
+    )
+}
+
+/// Execute with one comparison-sampled D32Float depth texture at mip zero.
+/// No color texture may be bound simultaneously in this profile.
+#[allow(clippy::too_many_arguments)]
+pub fn render_bound_mrt_shadow(
+    vertex: &Shader,
+    pixel: &Shader,
+    inputs: &RasterInputs<'_>,
+    state: &RasterState,
+    additional_colors: &[&[u8]],
+    additional_blends: &[BlendState],
+    stencil: Option<StencilState>,
+    shadow: DepthSampleTexture<'_>,
+    compare: Compare,
+) -> Result<MrtRasterResult, DxbcError> {
+    render_bound_mrt_impl(
+        vertex,
+        pixel,
+        inputs,
+        state,
+        additional_colors,
+        additional_blends,
+        stencil,
+        &[],
+        None,
+        Some((shadow, compare)),
+        None,
+        None,
+        None,
+        None,
+        false,
+    )
+}
+
+/// Execute the combined raster state, including optional Direct3D depth
+/// bias. D32 uses native floating-point units. D24 is stored natively as
+/// floating depth, requiring one translated D24 constant across primitives.
+#[allow(clippy::too_many_arguments)]
+pub fn render_bound_mrt_full(
+    vertex: &Shader,
+    pixel: &Shader,
+    inputs: &RasterInputs<'_>,
+    state: &RasterState,
+    additional_colors: &[&[u8]],
+    additional_blends: &[BlendState],
+    stencil: Option<StencilState>,
+    sampling: RasterSampling<'_>,
+    bias: Option<RasterBias>,
+) -> Result<MrtRasterResult, DxbcError> {
+    let (levels, filter, shadow) = match sampling {
+        RasterSampling::Legacy => (&[][..], None, None),
+        RasterSampling::Mips { levels, mip_filter } => (levels, Some(mip_filter), None),
+        RasterSampling::Shadow { texture, compare } => (&[][..], None, Some((texture, compare))),
+    };
+    render_bound_mrt_impl(
+        vertex,
+        pixel,
+        inputs,
+        state,
+        additional_colors,
+        additional_blends,
+        stencil,
+        levels,
+        filter,
+        shadow,
+        bias,
+        None,
+        None,
+        None,
+        false,
+    )
+}
+
+/// Execute an expanded triangle list with guest vertex and instance IDs.
+/// Each row contains [SV_VertexID, SV_InstanceID] for one gathered vertex.
+#[allow(clippy::too_many_arguments)]
+pub fn render_bound_mrt_full_ids(
+    vertex: &Shader,
+    pixel: &Shader,
+    inputs: &RasterInputs<'_>,
+    state: &RasterState,
+    additional_colors: &[&[u8]],
+    additional_blends: &[BlendState],
+    stencil: Option<StencilState>,
+    sampling: RasterSampling<'_>,
+    bias: Option<RasterBias>,
+    ids: &[[u32; 2]],
+) -> Result<MrtRasterResult, DxbcError> {
+    let (levels, filter, shadow) = match sampling {
+        RasterSampling::Legacy => (&[][..], None, None),
+        RasterSampling::Mips { levels, mip_filter } => (levels, Some(mip_filter), None),
+        RasterSampling::Shadow { texture, compare } => (&[][..], None, Some((texture, compare))),
+    };
+    render_bound_mrt_impl(
+        vertex,
+        pixel,
+        inputs,
+        state,
+        additional_colors,
+        additional_blends,
+        stencil,
+        levels,
+        filter,
+        shadow,
+        bias,
+        Some(ids),
+        None,
+        None,
+        false,
+    )
+}
+
+/// Execute with independent t0..t7 textures and s0..s7 samplers.
+#[allow(clippy::too_many_arguments)]
+pub fn render_bound_mrt_slots(
+    vertex: &Shader,
+    pixel: &Shader,
+    inputs: &RasterInputs<'_>,
+    state: &RasterState,
+    additional_colors: &[&[u8]],
+    additional_blends: &[BlendState],
+    stencil: Option<StencilState>,
+    sampling: &GraphicsSampling<'_>,
+    bias: Option<RasterBias>,
+    ids: Option<&[[u32; 2]]>,
+) -> Result<MrtRasterResult, DxbcError> {
+    render_bound_mrt_impl(
+        vertex,
+        pixel,
+        inputs,
+        state,
+        additional_colors,
+        additional_blends,
+        stencil,
+        &[],
+        None,
+        None,
+        bias,
+        ids,
+        Some(sampling),
+        None,
+        false,
+    )
+}
+
+/// Execute up to four independently formatted color targets. Legacy
+/// color/texture fields in inputs must be empty; attachments and sampled
+/// resources are supplied explicitly by this entry point.
+#[allow(clippy::too_many_arguments)]
+pub fn render_bound_formatted(
+    vertex: &Shader,
+    pixel: &Shader,
+    inputs: &RasterInputs<'_>,
+    state: &RasterState,
+    colors: &[FormattedColor<'_>],
+    stencil: Option<StencilState>,
+    sampling: &GraphicsSampling<'_>,
+    bias: Option<RasterBias>,
+    ids: Option<&[[u32; 2]]>,
+) -> Result<MrtRasterResult, DxbcError> {
+    render_bound_mrt_impl(
+        vertex,
+        pixel,
+        inputs,
+        state,
+        &[],
+        &[],
+        stencil,
+        &[],
+        None,
+        None,
+        bias,
+        ids,
+        Some(sampling),
+        Some(colors),
+        false,
+    )
+}
+
+/// Additional state for a bound DXBC draw, including an optional aliased
+/// wireframe fill mode. The original raster entry points retain solid fill.
+pub struct RasterPassOptions<'a> {
+    pub additional_colors: &'a [&'a [u8]],
+    pub additional_blends: &'a [BlendState],
+    pub stencil: Option<StencilState>,
+    pub sampling: RasterSampling<'a>,
+    pub bias: Option<RasterBias>,
+    pub ids: Option<&'a [[u32; 2]]>,
+    pub slots: Option<&'a GraphicsSampling<'a>>,
+    pub formatted: Option<&'a [FormattedColor<'a>]>,
+    pub wireframe: bool,
+}
+
+impl Default for RasterPassOptions<'_> {
+    fn default() -> Self {
+        Self {
+            additional_colors: &[],
+            additional_blends: &[],
+            stencil: None,
+            sampling: RasterSampling::Legacy,
+            bias: None,
+            ids: None,
+            slots: None,
+            formatted: None,
+            wireframe: false,
+        }
+    }
+}
+
+/// Execute the bound profile with independently supplied attachment, sampling
+/// and fill options. Wireframe is limited to preflighted aliased triangles.
+pub fn render_bound_extended(
+    vertex: &Shader,
+    pixel: &Shader,
+    inputs: &RasterInputs<'_>,
+    state: &RasterState,
+    options: RasterPassOptions<'_>,
+) -> Result<MrtRasterResult, DxbcError> {
+    let (levels, filter, shadow) = match options.sampling {
+        RasterSampling::Legacy => (&[][..], None, None),
+        RasterSampling::Mips { levels, mip_filter } => (levels, Some(mip_filter), None),
+        RasterSampling::Shadow { texture, compare } => (&[][..], None, Some((texture, compare))),
+    };
+    render_bound_mrt_impl(
+        vertex,
+        pixel,
+        inputs,
+        state,
+        options.additional_colors,
+        options.additional_blends,
+        options.stencil,
+        levels,
+        filter,
+        shadow,
+        options.bias,
+        options.ids,
+        options.slots,
+        options.formatted,
+        options.wireframe,
+    )
+}
+
+fn validate_color_mips(base: &Texture, mips: &[Texture]) -> Result<(), DxbcError> {
+    if !base.validate() {
+        return Err(DxbcError::new(0, "invalid base texture"));
+    }
+    let mut extent = [base.width, base.height];
+    for mip in mips {
+        if extent == [1, 1] {
+            return Err(DxbcError::new(0, "mip chain exceeds dimensional limit"));
+        }
+        extent = extent.map(|dim| (dim / 2).max(1));
+        if !mip.validate() || [mip.width, mip.height] != extent {
+            return Err(DxbcError::new(0, "invalid mip extent"));
+        }
+    }
+    Ok(())
+}
+
+fn validate_shadow(shadow: DepthSampleTexture<'_>) -> Result<(), DxbcError> {
+    if !(1..=MAX_DIMENSION).contains(&shadow.width)
+        || !(1..=MAX_DIMENSION).contains(&shadow.height)
+        || shadow.words.len() != shadow.width * shadow.height
+        || shadow
+            .words
+            .iter()
+            .any(|&word| !(0.0..=1.0).contains(&f32::from_bits(word)))
+    {
+        return Err(DxbcError::new(0, "invalid comparison texture binding"));
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_bound_mrt_impl(
+    vertex: &Shader,
+    pixel: &Shader,
+    inputs: &RasterInputs<'_>,
+    state: &RasterState,
+    additional_colors: &[&[u8]],
+    additional_blends: &[BlendState],
+    stencil: Option<StencilState>,
+    mip_levels: &[Texture],
+    mip_filter: Option<Filter>,
+    shadow: Option<(DepthSampleTexture<'_>, Compare)>,
+    bias: Option<RasterBias>,
+    ids: Option<&[[u32; 2]]>,
+    slots: Option<&GraphicsSampling<'_>>,
+    formatted: Option<&[FormattedColor<'_>]>,
+    wireframe: bool,
+) -> Result<MrtRasterResult, DxbcError> {
     if vertex.stage != ShaderStage::Vertex || pixel.stage != ShaderStage::Pixel {
         return Err(DxbcError::new(0, "expected vertex and pixel shader"));
     }
     validate_inputs(inputs, state)?;
-    let vs = validate(vertex)?;
-    let ps = validate(pixel)?;
-    if vs.cbv * 4 > inputs.vertex_cbv.len() || (ps.texture && inputs.texture.is_none()) {
+    let mut textures = TextureBindings::default();
+    if let Some(slots) = slots {
+        if inputs.texture.is_some() || !mip_levels.is_empty() || shadow.is_some() {
+            return Err(DxbcError::new(
+                0,
+                "conflicting legacy and graphics slot texture bindings",
+            ));
+        }
+        for slot in 0..super::COMPUTE_SLOTS {
+            if let Some(texture) = slots.textures[slot] {
+                textures.textures[slot] = Some(match texture {
+                    GraphicsTexture::Rgba8 { base, mip_levels } => {
+                        validate_color_mips(base, mip_levels)?;
+                        TextureBinding::Rgba8 {
+                            base,
+                            mips: mip_levels,
+                        }
+                    }
+                    GraphicsTexture::Depth32(depth) => {
+                        validate_shadow(depth)?;
+                        TextureBinding::Depth(depth)
+                    }
+                    GraphicsTexture::Dimensional(texture) => {
+                        texture.validate()?;
+                        TextureBinding::Dimensional(texture)
+                    }
+                    GraphicsTexture::Formatted(texture) => {
+                        texture.validate()?;
+                        TextureBinding::Formatted(texture)
+                    }
+                });
+            }
+            if let Some(sampler) = slots.samplers[slot] {
+                textures.samplers[slot] = Some(SamplerBinding {
+                    state: Some(sampler.state),
+                    mip_filter: Some(sampler.mip_filter),
+                    compare: sampler.compare,
+                    address_w: sampler.address_w,
+                    lod: sampler.lod,
+                });
+            }
+        }
+    } else {
+        if !mip_levels.is_empty() && inputs.texture.is_none() {
+            return Err(DxbcError::new(0, "mip chain requires base texture"));
+        }
+        if let Some(base) = inputs.texture {
+            validate_color_mips(base, mip_levels)?;
+            textures.textures[0] = Some(TextureBinding::Rgba8 {
+                base,
+                mips: mip_levels,
+            });
+        }
+        if let Some((depth, _)) = shadow {
+            if inputs.texture.is_some() {
+                return Err(DxbcError::new(0, "conflicting comparison texture binding"));
+            }
+            validate_shadow(depth)?;
+            textures.textures[0] = Some(TextureBinding::Depth(depth));
+        }
+        textures.samplers[0] = Some(SamplerBinding {
+            state: Some(state.sampler),
+            mip_filter,
+            compare: shadow.map(|(_, compare)| compare),
+            address_w: AddressMode::Clamp,
+            lod: SamplerLod::default(),
+        });
+    }
+    if stencil.is_some()
+        && !inputs
+            .depth
+            .is_some_and(|d| d.format == DepthFormat::D24UnormS8)
+    {
         return Err(DxbcError::new(
             0,
-            "missing vertex constant buffer or pixel texture",
+            "stencil requires a D24UnormS8 attachment",
+        ));
+    }
+    let vs = validate_graphics_bound(vertex)?;
+    let ps = validate_graphics_bound(pixel)?;
+    let needs_quad = ps.derivatives || ps.affine_lod.iter().any(|&needed| needed);
+    if wireframe && (needs_quad || bias.is_some() || ps.front_face.is_some()) {
+        return Err(DxbcError::new(
+            0,
+            "wireframe derivatives, depth bias or front-face input outside profile",
+        ));
+    }
+    if (vs.has_vertex_systems() && ids.is_none())
+        || ids.is_some_and(|ids| ids.len() != inputs.vertices.len())
+    {
+        return Err(DxbcError::new(
+            0,
+            "vertex system ID metadata extent must match input vertices",
+        ));
+    }
+    if !vs.links_varyings(&ps) {
+        return Err(DxbcError::new(
+            0,
+            "pixel varying is not produced by vertex shader",
+        ));
+    }
+    let extra = slots
+        .map(|sampling| sampling.extra_vertex_registers)
+        .unwrap_or_default();
+    if (vs.extended_vertex_inputs() || !extra.is_empty()) && extra.len() != inputs.vertices.len() {
+        return Err(DxbcError::new(0, "extended vertex register count mismatch"));
+    }
+    if let Some(bias) = bias
+        && (!bias.slope_scaled.is_finite()
+            || !bias.clamp.is_finite()
+            || inputs.depth.is_none()
+            || ps.depth_output
+            || state.viewport[4..] != [0.0, 1.0])
+    {
+        return Err(DxbcError::new(0, "unsupported depth-bias state"));
+    }
+    let attachments = if let Some(formatted) = formatted {
+        if !inputs.color.is_empty()
+            || !additional_colors.is_empty()
+            || !additional_blends.is_empty()
+        {
+            return Err(DxbcError::new(
+                0,
+                "conflicting formatted and legacy color attachments",
+            ));
+        }
+        formatted.to_vec()
+    } else {
+        if (inputs.color.is_empty() && !additional_colors.is_empty())
+            || additional_colors.len() != additional_blends.len()
+        {
+            return Err(DxbcError::new(0, "inconsistent legacy color attachments"));
+        }
+        (!inputs.color.is_empty())
+            .then_some(FormattedColor {
+                format: ColorFormat::Rgba8,
+                bytes: inputs.color,
+                blend: state.blend,
+            })
+            .into_iter()
+            .chain(
+                additional_colors
+                    .iter()
+                    .zip(additional_blends)
+                    .map(|(&bytes, &blend)| FormattedColor {
+                        format: ColorFormat::Rgba8,
+                        bytes,
+                        blend,
+                    }),
+            )
+            .collect()
+    };
+    let pixels = inputs.extent[0] * inputs.extent[1];
+    if attachments.len() > 4
+        || (attachments.is_empty() || ps.depth_output) && inputs.depth.is_none()
+        || ps.pixel_target_count() != Some(attachments.len())
+        || attachments.iter().any(|attachment| {
+            attachment.bytes.len() != pixels * attachment.format.bytes_per_pixel()
+                || attachment.blend.write_mask & !15 != 0
+        })
+    {
+        return Err(DxbcError::new(
+            0,
+            "render target declarations or attachment states do not match",
+        ));
+    }
+    let (mut vertex_constants, pixel_constants) = slots.map_or(
+        (
+            [&[][..]; super::COMPUTE_SLOTS],
+            [&[][..]; super::COMPUTE_SLOTS],
+        ),
+        |slots| (slots.vertex_constants, slots.pixel_constants),
+    );
+    if !vertex_constants[0].is_empty() && !inputs.vertex_cbv.is_empty() {
+        return Err(DxbcError::new(
+            0,
+            "conflicting explicit and legacy vertex constant buffer zero",
+        ));
+    }
+    if vertex_constants[0].is_empty() {
+        vertex_constants[0] = inputs.vertex_cbv;
+    }
+    for (layout, constants) in [(&vs, vertex_constants), (&ps, pixel_constants)] {
+        for (&declared, words) in layout.cbv.iter().zip(constants) {
+            if words.len() > 4096 * 4
+                || !words.len().is_multiple_of(4)
+                || words.len() < declared * 4
+            {
+                return Err(DxbcError::new(
+                    0,
+                    "invalid graphics constant buffer aperture",
+                ));
+            }
+        }
+    }
+    for slot in 0..super::COMPUTE_SLOTS {
+        if ps.textures[slot] != 0
+            && textures.textures[slot].is_none_or(|texture| {
+                texture.is_depth() != ps.depth_textures[slot].unwrap_or(false)
+                    || texture.dimension() != ps.textures[slot]
+            })
+        {
+            return Err(DxbcError::new(
+                0,
+                "missing or mismatched pixel texture slot",
+            ));
+        }
+        if let Some(comparison) = ps.samplers[slot]
+            && textures.samplers[slot].is_none_or(|sampler| sampler.compare.is_some() != comparison)
+        {
+            return Err(DxbcError::new(
+                0,
+                "missing or mismatched pixel sampler slot",
+            ));
+        }
+    }
+    if slots.is_none() && shadow.is_some() && !ps.has_comparison_sampler() {
+        return Err(DxbcError::new(
+            0,
+            "comparison texture requires comparison shader",
         ));
     }
     let mut steps = 0;
@@ -389,27 +1415,43 @@ pub fn render_bound(
             i,
             [position.map(f32::to_bits), auxiliary.map(f32::to_bits)],
         );
-        run_until_stop(
+        if let Some(extra_registers) = extra.get(i) {
+            for (register, value) in extra_registers.iter().enumerate() {
+                lane.input[register + 2] = value.map(f32::to_bits);
+            }
+        }
+        if let Some(ids) = ids {
+            for (register, system) in vs.vertex_systems.iter().enumerate() {
+                if let Some(system) = system {
+                    lane.input[register][vs.vertex_system_component(register)] =
+                        ids[i][system.index()];
+                }
+            }
+        }
+        run_until_stop_bound(
             &mut lane,
             vertex,
             &vs,
-            inputs.vertex_cbv,
-            &mut [],
+            vertex_constants,
+            [&[]; super::COMPUTE_SLOTS],
+            &mut std::array::from_fn(|_| Vec::new()),
             &mut Shared::default(),
-            None,
+            &textures,
         )?;
         steps += lane.steps;
-        if lane.initialized_output != [15; 2] {
+        if lane.initialized_output != vs.outputs {
             return Err(DxbcError::new(0, "vertex output not fully initialized"));
         }
         let vertex = Vertex {
             position: lane.output[0].map(|v| f64::from(f32::from_bits(v))),
-            varying: lane.output[1].map(|v| f64::from(f32::from_bits(v))),
+            varying: std::array::from_fn(|register| {
+                lane.output[register + 1].map(|v| f64::from(f32::from_bits(v)))
+            }),
         };
         if vertex
             .position
             .iter()
-            .chain(&vertex.varying)
+            .chain(vertex.varying.iter().flatten())
             .any(|v| !v.is_finite())
             || vertex.position[3] <= 0.0
         {
@@ -420,17 +1462,46 @@ pub fn render_bound(
         }
         transformed.push(vertex);
     }
-    let mut result = RasterResult {
-        color: inputs.color.to_vec(),
+    let mut result = MrtRasterResult {
+        colors: attachments
+            .iter()
+            .map(|attachment| attachment.bytes.to_vec())
+            .collect(),
         depth: inputs.depth.map(|d| d.words.to_vec()),
+        visible_fragments: 0,
+        effective_depth_bias_bits: None,
+        reference_statistics: None,
+    };
+    let mut statistics = RasterStatistics {
+        vertex_invocations: transformed.len() as u64,
+        ..RasterStatistics::default()
     };
     let [width, height] = inputs.extent;
     let rect = state.scissor.unwrap_or([0, 0, width as i32, height as i32]);
     for triangle in transformed.as_chunks::<3>().0 {
-        let polygon = clip_triangle(*triangle, ps.perspective);
+        statistics.clipper_invocations += 1;
+        let mut triangle = *triangle;
+        for register in 0..8 {
+            if ps.interpolation[register] == 1 {
+                let provoking = triangle[0].varying[register];
+                for vertex in &mut triangle {
+                    vertex.varying[register] = provoking;
+                }
+            }
+        }
+        if wireframe
+            && triangle.iter().any(|vertex| {
+                let [x, y, z, w] = vertex.position;
+                x.abs() >= w || y.abs() >= w || z < 0.0 || z > w
+            })
+        {
+            return Err(DxbcError::new(0, "wireframe clipping outside profile"));
+        }
+        let polygon = clip_triangle(triangle, ps.interpolation);
         if polygon.len() < 3 {
             continue;
         }
+        statistics.clipper_primitives += (polygon.len() - 2) as u64;
         let screen: Vec<_> = polygon
             .into_iter()
             .map(|v| ScreenVertex::new(v, state.viewport))
@@ -439,6 +1510,37 @@ pub fn render_bound(
             let triangle = [screen[0], screen[i], screen[i + 1]];
             let screen = triangle.map(|v| v.xy);
             let area = edge(screen[0], screen[1], screen[2]);
+            if wireframe {
+                if area == 0.0 {
+                    return Err(DxbcError::new(
+                        0,
+                        "degenerate wireframe triangle outside profile",
+                    ));
+                }
+                if triangle.iter().any(|vertex| {
+                    vertex.xy[0] < 0.5
+                        || vertex.xy[0] > width as f64 - 0.5
+                        || vertex.xy[1] < 0.5
+                        || vertex.xy[1] > height as f64 - 0.5
+                }) {
+                    return Err(DxbcError::new(
+                        0,
+                        "wireframe target clipping outside profile",
+                    ));
+                }
+                if triangle[1..].iter().any(|vertex| {
+                    (state.depth_compare.is_some() && vertex.depth != triangle[0].depth)
+                        || (0..8).any(|register| {
+                            ps.interpolation[register] != 0
+                                && vertex.varying[register] != triangle[0].varying[register]
+                        })
+                }) {
+                    return Err(DxbcError::new(
+                        0,
+                        "nonuniform wireframe interpolation outside profile",
+                    ));
+                }
+            }
             if area == 0.0 {
                 continue;
             }
@@ -450,19 +1552,67 @@ pub fn render_bound(
             ) {
                 continue;
             }
+            let bias_value = if let Some(bias) = bias {
+                let format = inputs.depth.expect("bias requires depth attachment").format;
+                let max_depth = triangle.iter().map(|v| v.depth).fold(0.0, f64::max);
+                // D3D11 depth bias is normalized to UNORM precision or to
+                // the maximum primitive depth's floating-point exponent.
+                // https://learn.microsoft.com/windows/win32/direct3d11/d3d10-graphics-programming-guide-output-merger-stage-depth-bias
+                let exponent = (((max_depth as f32).to_bits() >> 23) & 0xff).max(1) as i32 - 127;
+                let float_precision = 2.0f64.powi(exponent - 23);
+                let precision = match format {
+                    DepthFormat::D24UnormS8 => 1.0 / 16_777_215.0,
+                    DepthFormat::D32Float => float_precision,
+                };
+                let normalized = (precision * f64::from(bias.constant)) as f32;
+                // The native D24 adapter actually uses D32FloatS8. Express
+                // D3D's fixed D24 step in that primitive's float ULP units.
+                // Native known-answer tests cover D32 exponents -2 and -1
+                // and D24 emulated at exponent -2.
+                let native_units = (precision / float_precision * f64::from(bias.constant)) as f32;
+                if !native_units.is_finite()
+                    || result
+                        .effective_depth_bias_bits
+                        .is_some_and(|previous| previous != native_units.to_bits())
+                {
+                    return Err(DxbcError::new(
+                        0,
+                        "depth bias requires uniform finite native units across primitives",
+                    ));
+                }
+                result.effective_depth_bias_bits = Some(native_units.to_bits());
+                let dz1 = triangle[1].depth - triangle[0].depth;
+                let dz2 = triangle[2].depth - triangle[0].depth;
+                let dx1 = screen[1][0] - screen[0][0];
+                let dx2 = screen[2][0] - screen[0][0];
+                let dy1 = screen[1][1] - screen[0][1];
+                let dy2 = screen[2][1] - screen[0][1];
+                let slope = ((dz1 * dy2 - dz2 * dy1) / area)
+                    .abs()
+                    .max(((dx1 * dz2 - dx2 * dz1) / area).abs());
+                let value = f64::from(normalized) + slope * f64::from(bias.slope_scaled);
+                if bias.clamp > 0.0 {
+                    value.min(f64::from(bias.clamp))
+                } else if bias.clamp < 0.0 {
+                    value.max(f64::from(bias.clamp))
+                } else {
+                    value
+                }
+            } else {
+                0.0
+            };
             let sign = area.signum();
+            let padding = if wireframe { 0.5 } else { 0.0 };
             let lower = |axis| {
-                screen
-                    .iter()
-                    .map(|p| p[axis])
-                    .fold(f64::INFINITY, f64::min)
-                    .floor() as i32
+                (screen.iter().map(|p| p[axis]).fold(f64::INFINITY, f64::min) - padding).floor()
+                    as i32
             };
             let upper = |axis| {
-                screen
+                (screen
                     .iter()
                     .map(|p| p[axis])
                     .fold(f64::NEG_INFINITY, f64::max)
+                    + padding)
                     .ceil() as i32
             };
             let x0 = lower(0).max(0).max(rect[0]).min(width as i32);
@@ -476,64 +1626,152 @@ pub fn render_bound(
                         return Err(DxbcError::new(0, "render instruction budget exhausted"));
                     }
                     let p = [f64::from(x) + 0.5, f64::from(y) + 0.5];
-                    let edges: [f64; 3] =
-                        std::array::from_fn(|i| edge(screen[(i + 1) % 3], screen[(i + 2) % 3], p));
-                    let inside = (0..3).all(|i| {
-                        let a = screen[(i + 1) % 3];
-                        let b = screen[(i + 2) % 3];
-                        edges[i] * sign > 0.0
-                            || (edges[i] == 0.0
-                                && if sign > 0.0 {
-                                    inclusive(a, b)
-                                } else {
-                                    inclusive(b, a)
-                                })
-                    });
-                    if !inside {
-                        continue;
-                    }
-                    let mut weights = edges.map(|v| v / area);
-                    let index = y as usize * width + x as usize;
-                    let mut next_depth = None;
-                    if let (Some(compare), Some(depth), Some(words)) =
-                        (state.depth_compare, inputs.depth, result.depth.as_ref())
-                    {
-                        let incoming = (0..3)
-                            .map(|i| weights[i] * triangle[i].depth)
-                            .sum::<f64>()
-                            .clamp(f64::from(state.viewport[4]), f64::from(state.viewport[5]));
-                        let previous = words[index];
-                        let next = quantize_depth(depth.format, incoming, previous);
-                        if !depth_pass(compare, depth.format, next, previous) {
+                    let mut weights = if wireframe {
+                        let covered_edges = (0..3)
+                            .filter(|&i| diamond_exit(screen[i], screen[(i + 1) % 3], p))
+                            .count();
+                        if covered_edges == 0 {
                             continue;
                         }
-                        if state.depth_write {
+                        if covered_edges != 1 {
+                            return Err(DxbcError::new(
+                                0,
+                                "overlapping wireframe edges outside profile",
+                            ));
+                        }
+                        // Profile preflight requires every consumed varying
+                        // and tested depth to be uniform over the triangle.
+                        [1.0, 0.0, 0.0]
+                    } else {
+                        let edges: [f64; 3] = std::array::from_fn(|i| {
+                            edge(screen[(i + 1) % 3], screen[(i + 2) % 3], p)
+                        });
+                        let inside = (0..3).all(|i| {
+                            let a = screen[(i + 1) % 3];
+                            let b = screen[(i + 2) % 3];
+                            edges[i] * sign > 0.0
+                                || (edges[i] == 0.0
+                                    && if sign > 0.0 {
+                                        inclusive(a, b)
+                                    } else {
+                                        inclusive(b, a)
+                                    })
+                        });
+                        if !inside {
+                            continue;
+                        }
+                        edges.map(|v| v / area)
+                    };
+                    let index = y as usize * width + x as usize;
+                    let mut next_depth = None;
+                    let mut depth_passed = true;
+                    if !ps.depth_output
+                        && let (Some(compare), Some(depth), Some(words)) =
+                            (state.depth_compare, inputs.depth, result.depth.as_ref())
+                    {
+                        let incoming =
+                            ((0..3).map(|i| weights[i] * triangle[i].depth).sum::<f64>()
+                                + bias_value)
+                                .clamp(f64::from(state.viewport[4]), f64::from(state.viewport[5]));
+                        let previous = words[index];
+                        let next = quantize_depth(depth.format, incoming, previous);
+                        depth_passed = depth_pass(compare, depth.format, next, previous);
+                        if !depth_passed && stencil.is_none() {
+                            continue;
+                        }
+                        if depth_passed && state.depth_write {
                             next_depth = Some(next);
                         }
                     }
-                    if ps.perspective {
-                        for i in 0..3 {
-                            weights[i] *= triangle[i].reciprocal_w;
-                        }
-                        let sum = weights.iter().sum::<f64>();
-                        weights = weights.map(|v| v / sum);
+                    let affine_weights = weights;
+                    for i in 0..3 {
+                        weights[i] *= triangle[i].reciprocal_w;
                     }
-                    let varying = std::array::from_fn(|c| {
-                        ((0..3)
-                            .map(|i| weights[i] * triangle[i].varying[c])
-                            .sum::<f64>() as f32)
-                            .to_bits()
-                    });
-                    let mut lane = Invocation::new(&ps, 0, [varying, [0; 4]]);
-                    lane.sampler = Some(state.sampler);
-                    run_until_stop(
+                    let sum = weights.iter().sum::<f64>();
+                    weights = weights.map(|v| v / sum);
+                    let mut lane = Invocation::new(&ps, 0, [[0; 4]; 2]);
+                    for register in 0..8 {
+                        let register_weights = if ps.interpolation[register] == 2 {
+                            weights
+                        } else {
+                            affine_weights
+                        };
+                        lane.input[register] = std::array::from_fn(|c| {
+                            ((0..3)
+                                .map(|i| register_weights[i] * triangle[i].varying[register][c])
+                                .sum::<f64>() as f32)
+                                .to_bits()
+                        });
+                    }
+                    if let Some(register) = ps.front_face {
+                        lane.input[register] = [if front { u32::MAX } else { 0 }, 0, 0, 0];
+                    }
+                    if needs_quad {
+                        // Evaluate the same primitive's input planes at all
+                        // four sample centers, even for uncovered helper lanes.
+                        let x0 = x & !1;
+                        let y0 = y & !1;
+                        let at = |x: i32, y: i32, register: usize| -> Result<[f32; 4], DxbcError> {
+                            let point = [f64::from(x) + 0.5, f64::from(y) + 0.5];
+                            let mut weights: [f64; 3] = std::array::from_fn(|i| {
+                                edge(screen[(i + 1) % 3], screen[(i + 2) % 3], point) / area
+                            });
+                            if ps.interpolation[register] == 2 {
+                                for i in 0..3 {
+                                    weights[i] *= triangle[i].reciprocal_w;
+                                }
+                                let sum = weights.iter().sum::<f64>();
+                                if sum == 0.0 || !sum.is_finite() {
+                                    return Err(DxbcError::new(
+                                        0,
+                                        "invalid helper-lane reciprocal w",
+                                    ));
+                                }
+                                weights = weights.map(|weight| weight / sum);
+                            }
+                            let values = std::array::from_fn(|c| {
+                                (0..3)
+                                    .map(|i| weights[i] * triangle[i].varying[register][c])
+                                    .sum::<f64>() as f32
+                            });
+                            if values.iter().any(|value| !value.is_finite()) {
+                                return Err(DxbcError::new(0, "nonfinite helper-lane input"));
+                            }
+                            Ok(values)
+                        };
+                        let mut derivatives = [[[0; 4]; 4]; 8];
+                        for (register, derivative) in derivatives.iter_mut().enumerate() {
+                            if !ps.quad_inputs[register] || ps.interpolation[register] == 1 {
+                                continue;
+                            }
+                            let quad = [
+                                at(x0, y0, register)?,
+                                at(x0 + 1, y0, register)?,
+                                at(x0, y0 + 1, register)?,
+                                at(x0 + 1, y0 + 1, register)?,
+                            ];
+                            let difference = |a: usize, b: usize| {
+                                std::array::from_fn(|c| (quad[b][c] - quad[a][c]).to_bits())
+                            };
+                            *derivative = [
+                                difference(0, 1),
+                                difference(0, 2),
+                                difference(2 * (y & 1) as usize, 2 * (y & 1) as usize + 1),
+                                difference((x & 1) as usize, (x & 1) as usize + 2),
+                            ];
+                        }
+                        lane.derivatives = Some(derivatives);
+                    }
+                    statistics.pixel_invocations += 1;
+                    run_until_stop_bound(
                         &mut lane,
                         pixel,
                         &ps,
-                        &[],
-                        &mut [],
+                        pixel_constants,
+                        [&[]; super::COMPUTE_SLOTS],
+                        &mut std::array::from_fn(|_| Vec::new()),
                         &mut Shared::default(),
-                        inputs.texture,
+                        &textures,
                     )?;
                     steps += lane.steps;
                     if steps > MAX_TOTAL_STEPS {
@@ -542,14 +1780,71 @@ pub fn render_bound(
                     if lane.discarded {
                         continue;
                     }
-                    if lane.initialized_output[0] != 15 {
-                        return Err(DxbcError::new(0, "pixel output not fully initialized"));
+                    if ps.depth_output {
+                        let incoming = lane
+                            .depth_output
+                            .map(f32::from_bits)
+                            .filter(|v| v.is_finite())
+                            .ok_or_else(|| {
+                                DxbcError::new(
+                                    0,
+                                    "pixel depth output must be initialized and finite",
+                                )
+                            })?
+                            .clamp(state.viewport[4], state.viewport[5]);
+                        if let (Some(compare), Some(depth), Some(words)) =
+                            (state.depth_compare, inputs.depth, result.depth.as_ref())
+                        {
+                            let previous = words[index];
+                            let next = quantize_depth(depth.format, f64::from(incoming), previous);
+                            depth_passed = depth_pass(compare, depth.format, next, previous);
+                            if depth_passed && state.depth_write {
+                                next_depth = Some(next);
+                            }
+                        }
+                        if !depth_passed && stencil.is_none() {
+                            continue;
+                        }
                     }
-                    color_write(
-                        lane.output[0].map(f32::from_bits),
-                        &mut result.color[index * 4..index * 4 + 4],
-                        state.blend,
-                    );
+                    if let Some(stencil) = stencil {
+                        let words = result.depth.as_mut().expect("validated stencil attachment");
+                        let stored = (words[index] >> 24) as u8;
+                        let face = if front { stencil.front } else { stencil.back };
+                        let passed = face.compare.passes(
+                            stencil.reference & stencil.read_mask,
+                            stored & stencil.read_mask,
+                        );
+                        let op = if !passed {
+                            face.fail
+                        } else if !depth_passed {
+                            face.depth_fail
+                        } else {
+                            face.pass
+                        };
+                        let updated = (stored & !stencil.write_mask)
+                            | (op.apply(stored, stencil.reference) & stencil.write_mask);
+                        words[index] = (words[index] & 0x00ff_ffff) | (u32::from(updated) << 24);
+                        if !passed || !depth_passed {
+                            continue;
+                        }
+                        if let Some(next) = &mut next_depth {
+                            *next = (*next & 0x00ff_ffff) | (u32::from(updated) << 24);
+                        }
+                    }
+                    for (target, (pixels, attachment)) in
+                        result.colors.iter_mut().zip(&attachments).enumerate()
+                    {
+                        if lane.initialized_output[target] != 15 {
+                            return Err(DxbcError::new(0, "pixel output not fully initialized"));
+                        }
+                        let bpp = attachment.format.bytes_per_pixel();
+                        formatted_color_write(
+                            lane.output[target].map(f32::from_bits),
+                            &mut pixels[index * bpp..(index + 1) * bpp],
+                            *attachment,
+                        )?;
+                    }
+                    result.visible_fragments += 1;
                     if let (Some(words), Some(next)) = (&mut result.depth, next_depth) {
                         words[index] = next;
                     }
@@ -557,6 +1852,7 @@ pub fn render_bound(
             }
         }
     }
+    result.reference_statistics = Some(statistics);
     Ok(result)
 }
 
@@ -727,6 +2023,214 @@ mod tests {
             render_bound(&vs, &ps, &inputs, &state).unwrap().color,
             color
         );
+    }
+
+    #[test]
+    fn multiple_render_targets_independent_blending_and_visibility() {
+        let (vs, mut ps) = shaders(false);
+        ps.instructions
+            .insert(2, instruction(101, vec![register(2, &[1])], vec![], 0));
+        let mut blue = register(4, &[]);
+        blue.immediate = [0.0f32, 0.0, 1.0, 0.5].map(f32::to_bits).to_vec();
+        ps.instructions
+            .insert(4, instruction(54, vec![register(2, &[1]), blue], vec![], 0));
+        let initial = [0, 64, 0, 255].repeat(16);
+        let auxiliary = [[1.0, 0.0, 0.0, 1.0]; 6];
+        let inputs = RasterInputs {
+            vertices: &QUAD,
+            auxiliary: &auxiliary,
+            vertex_cbv: &[],
+            extent: [4, 4],
+            color: &initial,
+            depth: None,
+            texture: None,
+        };
+        let state = raster_state();
+        let blend = BlendState {
+            enabled: true,
+            write_mask: 0b1101,
+            alpha: AlphaBlend::OneZero,
+        };
+        let result = render_bound_mrt(&vs, &ps, &inputs, &state, &[&initial], &[blend]).unwrap();
+        assert_eq!(
+            result.colors,
+            vec![[255, 0, 0, 255].repeat(16), [0, 64, 128, 128].repeat(16)]
+        );
+        assert_eq!(result.visible_fragments, 16);
+        assert_eq!(
+            result.reference_statistics,
+            Some(RasterStatistics {
+                vertex_invocations: 6,
+                clipper_invocations: 2,
+                clipper_primitives: 2,
+                pixel_invocations: 16
+            })
+        );
+        assert!(render_bound(&vs, &ps, &inputs, &state).is_err());
+        assert!(
+            crate::msl::graphics_msl_bound(&vs, &ps)
+                .unwrap()
+                .contains("[[color(1)]]")
+        );
+        assert!(crate::msl::graphics_msl(&vs, &ps).is_err());
+    }
+
+    #[test]
+    fn stencil_masks_face_and_depth_operations() {
+        let (vs, ps) = shaders(false);
+        let initial = [0; 64];
+        let auxiliary = [[1.0, 0.0, 0.0, 1.0]; 6];
+        // Three outcomes across the first row: stencil fail, depth fail, pass.
+        // Read only low stencil nibble; write only that nibble.
+        let depth = [0xa280_0000, 0xb300_0000, 0xc380_0000, 0xd380_0000].repeat(4);
+        let mut state = raster_state();
+        state.depth_compare = Some(Compare::Less);
+        state.depth_write = true;
+        let stencil = StencilState {
+            reference: 0x03,
+            read_mask: 0x0f,
+            write_mask: 0x0f,
+            front: StencilFace {
+                compare: Compare::Equal,
+                fail: StencilOp::Replace,
+                depth_fail: StencilOp::Increment,
+                pass: StencilOp::Invert,
+            },
+            back: StencilFace {
+                compare: Compare::Never,
+                fail: StencilOp::Zero,
+                depth_fail: StencilOp::Keep,
+                pass: StencilOp::Keep,
+            },
+        };
+        let inputs = RasterInputs {
+            vertices: &QUAD,
+            auxiliary: &auxiliary,
+            vertex_cbv: &[],
+            extent: [4, 4],
+            color: &initial,
+            depth: Some(DepthAttachment {
+                format: DepthFormat::D24UnormS8,
+                words: &depth,
+            }),
+            texture: None,
+        };
+        let result =
+            render_bound_mrt_stencil(&vs, &ps, &inputs, &state, &[], &[], Some(stencil)).unwrap();
+        assert_eq!(
+            result.depth.unwrap(),
+            [0xa380_0000, 0xb400_0000, 0xcc40_0000, 0xdc40_0000].repeat(4)
+        );
+        assert_eq!(result.visible_fragments, 8);
+        assert_eq!(
+            result.colors[0],
+            [0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255].repeat(4)
+        );
+
+        state.front_counter_clockwise = true;
+        let result =
+            render_bound_mrt_stencil(&vs, &ps, &inputs, &state, &[], &[], Some(stencil)).unwrap();
+        assert_eq!(
+            result.depth.unwrap(),
+            [0xa080_0000, 0xb000_0000, 0xc080_0000, 0xd080_0000].repeat(4)
+        );
+        assert_eq!(result.visible_fragments, 0);
+        assert_eq!(result.colors[0], initial);
+    }
+
+    #[test]
+    fn constant_interpolation_uses_first_vertex_for_each_triangle() {
+        let (vs, mut ps) = shaders(false);
+        ps.instructions[0].controls = 1 << 11;
+        let initial = [0; 64];
+        let auxiliary = [
+            [1.0, 0.0, 0.0, 1.0],
+            [0.0; 4],
+            [0.0; 4],
+            [0.0, 1.0, 0.0, 1.0],
+            [0.0; 4],
+            [0.0; 4],
+        ];
+        let inputs = RasterInputs {
+            vertices: &QUAD,
+            auxiliary: &auxiliary,
+            vertex_cbv: &[],
+            extent: [4, 4],
+            color: &initial,
+            depth: None,
+            texture: None,
+        };
+        let actual = render_bound(&vs, &ps, &inputs, &raster_state())
+            .unwrap()
+            .color;
+        assert!(
+            actual
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [255, 0, 0, 255] || *p == [0, 255, 0, 255])
+        );
+        // The first triangle excludes its diagonal bottom-right edge:
+        // sample centers satisfy x + y < 3, hence 3 + 2 + 1 = 6.
+        assert_eq!(
+            actual
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| **p == [255, 0, 0, 255])
+                .count(),
+            6
+        );
+        assert!(
+            crate::msl::graphics_msl_bound(&vs, &ps)
+                .unwrap()
+                .contains("[[flat]]")
+        );
+    }
+
+    #[test]
+    fn shader_depth_clamps_to_viewport_before_comparison() {
+        let (vs, mut ps) = shaders(false);
+        let mut output = register(12, &[]);
+        output.components = ComponentSelection::Scalar;
+        let mut value = register(4, &[]);
+        value.components = ComponentSelection::Scalar;
+        value.immediate = vec![0.9f32.to_bits()];
+        ps.instructions = vec![
+            instruction(101, vec![output.clone()], vec![], 0),
+            instruction(54, vec![output, value], vec![], 0),
+            instruction(62, vec![], vec![], 0),
+        ];
+        let auxiliary = [[0.0; 4]; 6];
+        let depth = [0.5f32.to_bits(); 16];
+        let mut state = raster_state();
+        state.viewport[4..].copy_from_slice(&[0.2, 0.6]);
+        state.depth_write = true;
+        let inputs = RasterInputs {
+            vertices: &QUAD,
+            auxiliary: &auxiliary,
+            vertex_cbv: &[],
+            extent: [4, 4],
+            color: &[],
+            depth: Some(DepthAttachment {
+                format: DepthFormat::D32Float,
+                words: &depth,
+            }),
+            texture: None,
+        };
+        for (shader_depth, compare, expected, visible) in [
+            (0.9f32, Compare::Always, 0.6f32, 16),
+            (-0.1, Compare::Less, 0.2, 16),
+            (0.9, Compare::Less, 0.5, 0),
+        ] {
+            ps.instructions[1].operands[1].immediate[0] = shader_depth.to_bits();
+            state.depth_compare = Some(compare);
+            let result = render_bound_mrt(&vs, &ps, &inputs, &state, &[], &[]).unwrap();
+            assert_eq!(result.depth, Some(vec![expected.to_bits(); 16]));
+            assert_eq!(result.visible_fragments, visible);
+        }
+        ps.instructions[1].operands[1].immediate[0] = f32::NAN.to_bits();
+        assert!(render_bound_mrt(&vs, &ps, &inputs, &state, &[], &[]).is_err());
     }
 
     #[test]

@@ -124,11 +124,11 @@ implementation = "implemented"
 correctness = "synthetic-six-image-witness-passed"
 hardware_verification = "verified"
 hardware_target = "Apple M1 Max"
-claims = ["CLAIM-GUEST-DXGI-PRESENT"]
+claims = ["CLAIM-GUEST-DXGI-PRESENT", "CLAIM-DXGI-PARTIAL-PRESENT-LOCAL"]
 architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
-semantics = "Public DXGI factory, adapter, output and swapchain subset over synthetic USER32 windows and Xenora direct graphics queues"
+semantics = "Public DXGI factory, adapter, output modes and swapchain subset over synthetic USER32 windows, D3D11 devices and Xenora direct graphics queues"
 metal_mapping = "Synchronous RGBA8 upload and blit into bounded native MetalPresenter headless rings"
-limitations = "Two or three buffers, at most 512 by 512 pixels, logical RGBA8 surface aliases for RGBA8 and BGRA8 declarations, synthetic display/timing and waitable credits, bounded explicit capture history. Exact six-frame CPU and native Metal readback passed locally, with Metal API and shader validation. Independent acceptance pending. Game execution, Windows and Xbox comparison remain unsupported."
+limitations = "Two or three buffers, up to 512 by 512 pixels for the original graphics queue path and 2048 by 2048 for D3D11, logical RGBA8 surface aliases for RGBA8 and BGRA8 declarations, synthetic display modes/timing and waitable credits, bounded dirty-region composition and explicit capture history. Exact six-frame CPU and native Metal readback passed locally, with Metal API and shader validation. Independent acceptance pending. Game execution, Windows and Xbox comparison remain unsupported."
 test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test dxgi_swapchain_present -- --test-threads=1"
 
 [[feature]]
@@ -347,11 +347,11 @@ implementation = "implemented"
 correctness = "local-cpu-metal-and-guest-witness-passed"
 hardware_verification = "verified"
 hardware_target = "Apple M1 Max"
-claims = ["CLAIM-DXBC-SM5-LOCAL"]
+claims = ["CLAIM-DXBC-SM5-LOCAL", "CLAIM-DXBC-SM5-EXTENDED-LOCAL"]
 architecture = "ARM64 macOS, SM5.0 DXBC and original PE32+ x86-64 guest"
 semantics = "Checked DXBC container and SM4/SM5 token decoding, bounded CPU and MSL execution, public D3DCompiler blob and shader-reflection services"
-metal_mapping = "Native trusted MSL compute using one-dimensional group memory and atomics, and one-triangle sampled raster with vertex constants, interpolation and discard"
-limitations = "Original synthetic profile and one Apple M1 Max GPU. Bounded one-dimensional compute and one-triangle raster, limited resources and operators, CPU preflight of concrete inputs, partial legacy metadata and public COM operations. Compiler-specific test parts and HLSL compilation unsupported. No independent Windows, Xbox or game execution evidence. Maintainer acceptance pending."
+metal_mapping = "Native MSL compute over three-dimensional groups with group memory and atomics, and bound triangle-list raster with multiple color attachments, stencil, independent texture and sampler slots, and comparison sampling"
+limitations = "Original synthetic profile and one Apple M1 Max GPU. Bounded compute and raster workloads, limited resource and operator combinations, CPU preflight of concrete inputs, partial legacy metadata and public COM operations. Compiler-specific test parts and HLSL compilation unsupported. No independent Windows, Xbox or game execution evidence. Maintainer acceptance pending."
 test = "cargo test --locked -p xenora-dxbc; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-dxbc --features gpu-tests -- --test-threads=1; cargo test --locked -p xenora-loader --test guest_d3dcompiler_dxbc"
 
 [[feature]]
@@ -385,12 +385,12 @@ implementation = "implemented"
 correctness = "local-cpu-metal-guest-witness-passed"
 hardware_verification = "verified"
 hardware_target = "Apple M1 Max"
-claims = ["CLAIM-D3D11-DXBC-LOCAL"]
+claims = ["CLAIM-D3D11-DXBC-LOCAL", "CLAIM-D3D11-GAME-PIPELINE-LOCAL"]
 architecture = "ARM64 macOS, SM5.0 DXBC and original PE32+ x86-64 guest"
-semantics = "Bounded D3D11 device/context COM ABI, checked resources and bindings, independent compute apertures, indexed/non-indexed triangle-list rasterization and logical DXGI back-buffer presentation"
+semantics = "Bounded D3D11 device and immediate/deferred context COM ABI, checked resources and bindings, independent 3D compute apertures, instanced triangle-list rasterization, MRT, HDR, shadow comparison, queries and logical DXGI back-buffer presentation"
 metal_mapping = "Native validated MSL compute and render passes with separate bindings, checked color/depth readback and MetalGuestPresenter"
-limitations = "Original synthetic feature-level 11.0 profile with one-dimensional lane-owned UAV dispatch, bounded slots and formats, one render target, viewport/scissor and limited raster/depth/blend/sampling state. D24S8 uses depth32/stencil8 conversion; precision-sensitive results may be refused. Windows, Xbox and game execution unverified, independent maintainer acceptance pending."
-test = "cargo test --locked -p xenora-loader --test guest_d3d11_dxbc --test dxgi_swapchain_present; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d3d11_dxbc --test dxgi_swapchain_present -- --test-threads=1; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-dxbc --features gpu-tests -- --test-threads=1"
+limitations = "Original synthetic feature-level 11.0 profile with bounded lane-owned UAV dispatch, slots, formats, raster extents and state. D24S8 uses depth32/stencil8 conversion; precision-sensitive results may be refused. No geometry or tessellation shaders, multisample resolve, unordered append and concurrent counter operations, physical timestamps or broad game compatibility. Windows, Xbox and game execution unverified, independent maintainer acceptance pending."
+test = "cargo test --locked -p xenora-loader --test guest_d3d11_game_pipeline --test guest_d3d11_dxbc --test dxgi_swapchain_present; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d3d11_game_pipeline --test guest_d3d11_dxbc --test dxgi_swapchain_present -- --test-threads=1; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-dxbc --features gpu-tests -- --test-threads=1"
 
 [[feature]]
 id = "dxil-sm6"

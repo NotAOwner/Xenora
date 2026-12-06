@@ -59,43 +59,70 @@ loop bounds and output writes. Native source is generated for the bounded
 profile and the caller must preflight the same input via the CPU interpreter
 before submitting that trusted MSL to the existing Metal backend.
 
-Compute uses one-dimensional full threadgroups of at most 256 threads,
-up to 65,536 input and output words, 256 temporary registers and 8,192
-threadgroup-shared memory (TGSM) words. There are at most 4,096 instructions
-and steps per lane, 256 loop iterations per loop and 16,777,216 total CPU
-steps. Shared memory accesses are checked by synchronization epoch, including
-explicit initialization before reads or atomic operations. Group barriers
-are admitted at uniform top-level positions. The original compute fixture
-uses a four-thread group, a constant buffer (CBV), structured shader resource
-view (SRV), raw unordered-access view (UAV), TGSM, a bounded loop,
-conditional integer arithmetic, `atomic_iadd`, and memory plus threadgroup
-synchronization.
+Compute uses complete threadgroups of at most 256 threads in one or three
+dimensions, up to 65,536 words per aperture, 256 temporary registers and
+8,192 threadgroup-shared memory (TGSM) words. There are at most 4,096
+instructions and steps per lane, 256 loop iterations per loop and 16,777,216
+total CPU steps. Shared-memory accesses are checked by synchronization epoch
+with explicit initialization. Group barriers are admitted at uniform top-level
+positions. Independent sparse raw and structured TGSM registers g0–g7 share the 8,192-word budget. Bounded returning/non-returning
+atomics are admitted where ordering is deterministic. Cross-lane dependent
+returning atomics and arbitrary UAV races are refused. The original compute fixture uses a four-thread group, a constant
+buffer (CBV), structured shader resource view (SRV), raw unordered access
+view (UAV), TGSM, a bounded loop, conditional integer arithmetic,
+atomic_iadd and memory plus threadgroup synchronization.
 
-The compute binding contract is intentionally small. Metal buffer 0 is the
-immutable input word aperture: CBV b0 addresses groups of four words in that
-aperture, structured t0 addresses one-word elements, and Metal buffer 1 is
-the lane-owned output aperture. The generated dispatch checks grid and group
-shape before resource access. Unsupported memory profiles are rejected.
-Invalid concrete inputs must be rejected by CPU preflight before GPU submission.
+The original legacy compute API maps b0 and t0 to one immutable input aperture
+and u0 to one output aperture. The bound single-slot API separates these
+three resources. The multi-slot bound API maps b0–b7 to Metal buffers 0–7,
+t0–t7 to buffers 8–15 and u0–u7 to buffers 16–23. The raw and structured
+buffer profiles admit aligned strides of 4–2048 bytes. Every structured UAV
+lane owns its record. Scalar stores and atomics and vector reads stay within
+that record. Untouched words are preserved and `bufinfo` reports whole-record
+counts. The legacy shared-aperture API retains its stride-four contract.
+The order-preserving `_opc` UAV profile admits single-invocation allocation
+or consumption, staging the hidden count separately from the visible data
+and comparing its final value exactly with Metal.
+Dispatch geometry, resource bounds, instruction budgets and returned
+outputs are validated before guest writes. The expanded integer and half
+precision subset includes bitfield extraction/insertion, population count,
+first-bit search, reversebits and f32/f16 conversions.
 
-The fixed raster profile accepts one vertex shader and one pixel shader,
-a triangle of finite clip-space float4 positions, and a single RGBA8Unorm
-target no larger than 512 by 512. Vertex output o0 is clip position and o1
-is the varying consumed as pixel input v0. Metal vertex buffer 0 provides
-positions. Vertex buffer 1 supplies three float4 values and serves as the
-immutable b0 CBV aperture. The sampled path admits one float4 2D texture
-and one point-clamp sampler, including `sample`, level-zero `sample_l`,
-linear or perspective interpolation and conditional discard. The fragment
-output is o0. The two original raster runs use independently derived texel
-colors, including unequal clip-space W to test perspective interpolation.
+The bound raster profile accepts triangle lists with eight ordinary float4
+vertex inputs, eight varyings with independent interpolation modes, optional dedicated vertex/instance IDs,
+up to four contiguous packed color attachments, optional D32/D24S8
+depth/stencil and an extent of at most 2048 by 2048. It supports constant,
+affine and perspective interpolation, top-level derivatives of declared flat, affine and perspective inputs (including distinct coarse and fine pairs), explicit depth output, front-face input
+and conditional discard. Stencil operations include keep, zero, replace,
+increment/decrement with saturation or wrap, and invert. Depth bias is
+restricted to uniform per-draw native bias precision, with exact
+CPU/Metal comparison. Packed color outputs include RGBA8, R8, R32 float,
+RGBA16 float and R11G11B10 float. The reference retains documented finite
+conversion behavior; native precision-sensitive disagreements are refused. Aliased wireframe has a bounded unclipped nondegenerate triangle profile with uniform varyings, exact line coverage and no derivative or depth-bias state.
 
-GPU source generation is bounded to 64 KiB. The execution profile does not
-include general SM4 execution, multiple resource slots, 3D threadgroups,
-indexable temporaries, generalized UAV formats, returning atomics, comparison
-sampling, full clipping/raster precision or arbitrary graphics pipelines.
-The decoder can describe more token forms than the interpreter and translator
-execute. Wider execution semantics remain research work. No Xbox or Windows
-reference result has been demonstrated.
+In the expanded graphics profile, vertex and pixel constant buffers b0–b7
+are independent, as are pixel textures t0–t7 and samplers s0–s7. The native
+vertex stage maps b0 to buffer 2 and b1–b7 to buffers 10–16; fragment
+constants occupy 10–17. Dedicated system-value metadata uses vertex buffer
+9. A native vertex descriptor binds independent per-vertex or per-instance DWORD streams from preflighted snapshots. Registers that mix rates use the explicit indexed fetch path, with v2–v7 at buffer 17. Typed dimensional RGBA8 textures cover 1D,
+2D arrays, cube and 3D explicit LOD. Ordinary and comparison sampling can
+coexist in one pixel shader. The additional bounded operators include
+sample_d, sample_b, implicit mip selection from admitted input derivatives, gather4 at mip zero,
+resinfo and bufinfo. D32 comparison textures support point and linear
+percentage-closer filtering. Cube sampling includes adjacent-face linear taps,
+the reference corner average and explicit D3D major-axis tie priority, with
+exact native readback checks. Point and linear sampling admit wrap, clamp,
+mirror, mirror-once and the three native border colors, with sampler bias
+and LOD clamps.
+
+Local extended known-answer evidence is recorded in CLAIM-DXBC-SM5-EXTENDED-LOCAL.
+
+GPU source generation is bounded to 64 KiB. The execution profile has no
+general SM4 execution, arbitrary vertex signature packing, unordered append
+and concurrent counter operations, derivatives of computed temporary registers
+and divergent control, geometry/tessellation or commercial-game compatibility.
+The container decoder recognizes additional token forms for structural
+inspection without admitting them for execution.
 
 ## Bound SM5 execution for D3D11
 

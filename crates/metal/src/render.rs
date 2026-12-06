@@ -18,7 +18,8 @@ use objc2_metal::{
     MTLRenderPipelineState, MTLResidencySet, MTLResource, MTLResourceOptions, MTLSamplerState,
     MTLScissorRect, MTLShaderValidation, MTLSharedEvent, MTLSize, MTLStencilDescriptor,
     MTLStencilOperation, MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureBinding,
-    MTLTextureDescriptor, MTLTextureUsage, MTLTriangleFillMode, MTLViewport, MTLWinding,
+    MTLTextureDescriptor, MTLTextureUsage, MTLTriangleFillMode, MTLViewport,
+    MTLVisibilityResultMode, MTLWinding,
 };
 
 use xenora_ref::graphics::{
@@ -31,6 +32,7 @@ use super::{
     complete_command, find_function, validate_source,
 };
 use crate::cache_key::{AttachmentKey, BindingLayout, PipelineKey, ShaderIdentity, Specialization};
+use crate::dxbc::{DXBC_ATTRIBUTE_BUFFER_START, NativeVertexLayout};
 
 const MAX_PIXELS: usize = 4096;
 const PIXEL_FORMAT: MTLPixelFormat = MTLPixelFormat::RGBA8Unorm;
@@ -1885,6 +1887,15 @@ pub(super) type NativeTexture = Retained<ProtocolObject<dyn MTLTexture>>;
 pub(super) struct TranslatedNativeSurfaces {
     pub colors: Vec<NativeTexture>,
     pub depth: Option<NativeTexture>,
+    visible_fragments: Option<usize>,
+}
+
+pub(crate) struct DxbcStageBindings<'a> {
+    pub extra_vertex_registers: &'a [[[f32; 4]; 6]],
+    pub textures: [Option<&'a ProtocolObject<dyn MTLTexture>>; 8],
+    pub samplers: [Option<&'a crate::MetalSampler>; 8],
+    pub vertex_constants: [&'a [u32]; 8],
+    pub pixel_constants: [&'a [u32]; 8],
 }
 
 #[derive(Default)]
@@ -1896,10 +1907,18 @@ pub(super) struct ExtendedTranslatedPass<'a> {
     pub depth_surface: Option<&'a NativeTexture>,
     pub strict_texture_types: bool,
     pub dxbc_viewport: Option<[f32; 6]>,
+    pub dxbc_count_visibility: bool,
+    pub dxbc_depth_bias: Option<(f32, f32, f32)>,
+    pub dxbc_vertex_ids: Option<&'a [[u32; 2]]>,
+    pub dxbc_stage_bindings: Option<&'a DxbcStageBindings<'a>>,
+    pub dxbc_color_formats: &'a [crate::dxbc::ColorFormat],
 }
 
 impl ExtendedTranslatedPass<'_> {
     fn format(&self, slot: usize) -> MTLPixelFormat {
+        if let Some(format) = self.dxbc_color_formats.get(slot) {
+            return format.metal();
+        }
         match self
             .color_formats
             .get(slot)
@@ -1909,6 +1928,12 @@ impl ExtendedTranslatedPass<'_> {
             RefColorFormat::Rgba8Unorm => PIXEL_FORMAT,
             RefColorFormat::R32Float => MTLPixelFormat::R32Float,
         }
+    }
+
+    fn color_bytes(&self, slot: usize) -> usize {
+        self.dxbc_color_formats
+            .get(slot)
+            .map_or(4, |format| format.texel_bytes())
     }
 }
 
@@ -1996,6 +2021,35 @@ impl NativeCompute {
         viewport: [f32; 6],
         cull: DxbcCullMode,
     ) -> Result<TranslatedIndexedPassOutput, MetalError> {
+        self.render_dxbc_pass_with_visibility(
+            pass,
+            viewport,
+            cull,
+            false,
+            false,
+            None,
+            None,
+            None,
+            &[],
+        )
+        .map(|(output, _)| output)
+    }
+
+    /// Execute the DXBC pass, optionally reading Metal's count of visible
+    /// samples from the render pass's visibility result buffer.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn render_dxbc_pass_with_visibility(
+        &self,
+        pass: &TranslatedIndexedPass<'_>,
+        viewport: [f32; 6],
+        cull: DxbcCullMode,
+        wireframe: bool,
+        count_visibility: bool,
+        depth_bias: Option<(f32, f32, f32)>,
+        system_ids: Option<&[[u32; 2]]>,
+        stage_bindings: Option<&DxbcStageBindings<'_>>,
+        color_formats: &[crate::dxbc::ColorFormat],
+    ) -> Result<(TranslatedIndexedPassOutput, Option<usize>), MetalError> {
         let [x, y, width, height, near, far] = viewport;
         if viewport.iter().any(|value| !value.is_finite())
             || width <= 0.0
@@ -2012,7 +2066,19 @@ impl NativeCompute {
                 .iter()
                 .any(|binding| binding.slot != 0)
             || !pass.scene.fragment_constants.is_empty()
-            || pass.colors.len() != 1
+            || pass.colors.len() > 4
+            || pass.writes_depth
+                != pass
+                    .scene
+                    .source
+                    .contains("dxbc_depth_range [[buffer(18)]]")
+            || depth_bias.is_some_and(|(constant, slope, clamp)| {
+                !constant.is_finite()
+                    || !slope.is_finite()
+                    || !clamp.is_finite()
+                    || pass.depth.is_none()
+                    || pass.writes_depth
+            })
         {
             return Err(MetalError::new(
                 "DXBC raster",
@@ -2025,19 +2091,28 @@ impl NativeCompute {
                 DxbcCullMode::Front => RefCullMode::Front,
                 DxbcCullMode::Back => RefCullMode::Back,
             },
+            fill: if wireframe {
+                RefFillMode::Wireframe
+            } else {
+                RefFillMode::Solid
+            },
             ..Default::default()
         };
-        Ok(self
-            .render_translated_pass_inner(
-                pass,
-                false,
-                &ExtendedTranslatedPass {
-                    raster,
-                    dxbc_viewport: Some(viewport),
-                    ..Default::default()
-                },
-            )?
-            .0)
+        let (output, surfaces) = self.render_translated_pass_inner(
+            pass,
+            false,
+            &ExtendedTranslatedPass {
+                raster,
+                dxbc_viewport: Some(viewport),
+                dxbc_count_visibility: count_visibility,
+                dxbc_depth_bias: depth_bias,
+                dxbc_vertex_ids: system_ids,
+                dxbc_stage_bindings: stage_bindings,
+                dxbc_color_formats: color_formats,
+                ..Default::default()
+            },
+        )?;
+        Ok((output, surfaces.visible_fragments))
     }
 
     pub(super) fn render_translated_pass_inner(
@@ -2049,7 +2124,7 @@ impl NativeCompute {
         let scene = draw.scene;
         validate_translated_scene(scene, legacy, extended)?;
         if !legacy {
-            validate_translated_pass(draw, extended.dxbc_viewport.is_some())?;
+            validate_translated_pass(draw, extended)?;
         }
         if draw.stencil.is_some() && !self.device.supportsFamily(MTLGPUFamily::Apple7) {
             return Err(MetalError::new(
@@ -2114,7 +2189,11 @@ impl NativeCompute {
                 .source
                 .split_once(&format!("{}(", scene.entries[1]))
                 .map_or(scene.source, |(_, body)| body);
-            let mut system_bindings = TranslatedSystemBindings::declared(fragment_source)?;
+            let mut system_bindings = if extended.dxbc_stage_bindings.is_some() {
+                TranslatedSystemBindings::default()
+            } else {
+                TranslatedSystemBindings::declared(fragment_source)?
+            };
             system_bindings.instances = scene
                 .source
                 .contains("device const float4* instances [[buffer(6)]]");
@@ -2144,6 +2223,20 @@ impl NativeCompute {
                     mask | (1 << binding.slot)
                 });
             system_bindings.validate_available(sampled_mask, scene.instances.is_some())?;
+            let native_layout =
+                if extended.dxbc_viewport.is_some() && scene.source.contains("[[attribute(0)]]") {
+                    let extra = extended
+                        .dxbc_stage_bindings
+                        .map_or(&[][..], |bindings| bindings.extra_vertex_registers);
+                    Some(NativeVertexLayout::new(
+                        scene.positions,
+                        scene.attributes,
+                        extra,
+                        scene.instance_count,
+                    )?)
+                } else {
+                    None
+                };
             let build = || {
                 let options = compile_options()?;
                 let library = self.compile_library(scene.source, &options)?;
@@ -2152,6 +2245,9 @@ impl NativeCompute {
                 let descriptor = MTLRenderPipelineDescriptor::new();
                 descriptor.setVertexFunction(Some(&vertex));
                 descriptor.setFragmentFunction(Some(&fragment));
+                if let Some(layout) = &native_layout {
+                    descriptor.setVertexDescriptor(Some(&layout.descriptor()));
+                }
                 for (slot, target) in draw.colors.iter().enumerate() {
                     // SAFETY: Pass validation bounds the color count to four.
                     let attachment =
@@ -2225,6 +2321,13 @@ impl NativeCompute {
             let [width, height] = scene.extent;
             let pixels = width * height;
             let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+            let visibility = extended
+                .dxbc_count_visibility
+                .then(|| self.new_buffer(&[0, 0]))
+                .transpose()?;
+            if let Some(buffer) = &visibility {
+                pass.setVisibilityResultBuffer(Some(buffer));
+            }
             let mut colors = Vec::with_capacity(draw.colors.len());
             for (slot, target) in draw.colors.iter().enumerate() {
                 let retained = extended.color_surfaces.get(slot).and_then(Option::as_ref);
@@ -2240,7 +2343,7 @@ impl NativeCompute {
                     )?
                 };
                 // SAFETY: Every slot is bounded to 0..4 and every Load image
-                // contains exactly width * height * 4 bytes.
+                // contains the checked width * height * texel size bytes.
                 let attachment = unsafe { pass.colorAttachments().objectAtIndexedSubscript(slot) };
                 attachment.setTexture(Some(&color));
                 match target.load {
@@ -2266,7 +2369,7 @@ impl NativeCompute {
                                     whole(width, height),
                                     0,
                                     NonNull::from(bytes).cast(),
-                                    width * 4,
+                                    width * extended.color_bytes(slot),
                                 );
                             }
                         }
@@ -2346,20 +2449,36 @@ impl NativeCompute {
                 }
             }
 
-            let positions: Vec<u32> = scene
-                .positions
-                .as_flattened()
-                .iter()
-                .map(|value| value.to_bits())
-                .collect();
-            let attributes: Vec<u32> = scene
-                .attributes
-                .as_flattened()
-                .iter()
-                .map(|value| value.to_bits())
-                .collect();
-            let positions = self.new_buffer(&positions)?;
-            let attributes = self.new_buffer(&attributes)?;
+            let vertex_buffers = if let Some(layout) = &native_layout {
+                layout
+                    .streams
+                    .iter()
+                    .enumerate()
+                    .map(|(register, words)| {
+                        Ok((
+                            DXBC_ATTRIBUTE_BUFFER_START + register,
+                            self.new_buffer(words)?,
+                        ))
+                    })
+                    .collect::<Result<Vec<_>, MetalError>>()?
+            } else {
+                [scene.positions, scene.attributes]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(slot, records)| {
+                        let words: Vec<u32> = records
+                            .as_flattened()
+                            .iter()
+                            .map(|value| value.to_bits())
+                            .collect();
+                        Ok((slot, self.new_buffer(&words)?))
+                    })
+                    .collect::<Result<Vec<_>, MetalError>>()?
+            };
+            let system_ids = extended
+                .dxbc_vertex_ids
+                .map(|ids| self.new_buffer(ids.as_flattened()))
+                .transpose()?;
             let instances = scene
                 .instances
                 .filter(|records| !records.is_empty())
@@ -2441,6 +2560,37 @@ impl NativeCompute {
                     self.new_buffer(&words)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
+            let mut dxbc_vertex_constants = Vec::new();
+            let mut dxbc_pixel_constants = Vec::new();
+            if let Some(bindings) = extended.dxbc_stage_bindings {
+                if native_layout.is_none() && !bindings.extra_vertex_registers.is_empty() {
+                    let words: Vec<u32> = bindings
+                        .extra_vertex_registers
+                        .iter()
+                        .flatten()
+                        .flatten()
+                        .map(|value| value.to_bits())
+                        .collect();
+                    dxbc_vertex_constants.push((17, self.new_buffer(&words)?));
+                }
+                for (slot, words) in bindings.vertex_constants.iter().enumerate().skip(1) {
+                    if !words.is_empty() {
+                        dxbc_vertex_constants.push((9 + slot, self.new_buffer(words)?));
+                    }
+                }
+                for (slot, words) in bindings.pixel_constants.iter().enumerate() {
+                    if !words.is_empty() {
+                        dxbc_pixel_constants.push((10 + slot, self.new_buffer(words)?));
+                    }
+                }
+            }
+            let dxbc_depth_range = if let Some([_, _, _, _, near, far]) =
+                extended.dxbc_viewport.filter(|_| draw.writes_depth)
+            {
+                Some(self.new_buffer(&[near.to_bits(), far.to_bits()])?)
+            } else {
+                None
+            };
             let depth_state = if draw.depth.is_some() || draw.stencil.is_some() {
                 let descriptor = MTLDepthStencilDescriptor::new();
                 if let Some(depth) = draw.depth {
@@ -2530,6 +2680,12 @@ impl NativeCompute {
             if let Some(stencil) = draw.stencil {
                 encoder.setStencilReferenceValue(u32::from(stencil.reference));
             }
+            if let Some((constant, slope, clamp)) = extended.dxbc_depth_bias {
+                encoder.setDepthBias_slopeScale_clamp(constant, slope, clamp);
+            }
+            if visibility.is_some() {
+                encoder.setVisibilityResultMode_offset(MTLVisibilityResultMode::Counting, 0);
+            }
             let visible = draw
                 .scissor
                 .is_none_or(|[left, top, right, bottom]| left < right && top < bottom);
@@ -2546,13 +2702,18 @@ impl NativeCompute {
             // SAFETY: Validation bounded every vertex, index range and fetched
             // vertex. All buffers and textures belong to this device and live
             // until after completion. Reflection proved every used binding is
-            // one of the slots populated here: positions and attributes at
-            // vertex buffers 0/1, logical vertex constant buffers at slots
+            // one of the slots populated here: legacy positions/attributes
+            // at buffers 0/1 or native DXBC stage inputs at buffers 19..27,
+            // logical vertex constant buffers at slots
             // 2+slot, instances at vertex buffer 6, logical fragment constants
             // at slot, LOD bias at fragment buffer 4, and texture/sampler 0..3.
             unsafe {
-                encoder.setVertexBuffer_offset_atIndex(Some(&positions), 0, 0);
-                encoder.setVertexBuffer_offset_atIndex(Some(&attributes), 0, 1);
+                for (slot, buffer) in &vertex_buffers {
+                    encoder.setVertexBuffer_offset_atIndex(Some(buffer), 0, *slot);
+                }
+                if let Some(ids) = &system_ids {
+                    encoder.setVertexBuffer_offset_atIndex(Some(ids), 0, 9);
+                }
                 for (binding, buffer) in scene.vertex_constants.iter().zip(&vertex_constants) {
                     encoder.setVertexBuffer_offset_atIndex(
                         Some(buffer),
@@ -2570,6 +2731,27 @@ impl NativeCompute {
                 if let Some((texture, sampler)) = scene.texture {
                     encoder.setFragmentTexture_atIndex(Some(texture.raw()), 0);
                     encoder.setFragmentSamplerState_atIndex(Some(sampler.raw()), 0);
+                }
+                for (slot, buffer) in &dxbc_vertex_constants {
+                    encoder.setVertexBuffer_offset_atIndex(Some(buffer), 0, *slot);
+                }
+                for (slot, buffer) in &dxbc_pixel_constants {
+                    encoder.setFragmentBuffer_offset_atIndex(Some(buffer), 0, *slot);
+                }
+                if let Some(range) = &dxbc_depth_range {
+                    encoder.setFragmentBuffer_offset_atIndex(Some(range), 0, 18);
+                }
+                if let Some(bindings) = extended.dxbc_stage_bindings {
+                    for (slot, texture) in bindings.textures.iter().enumerate() {
+                        if let Some(texture) = texture {
+                            encoder.setFragmentTexture_atIndex(Some(texture), slot);
+                        }
+                    }
+                    for (slot, sampler) in bindings.samplers.iter().enumerate() {
+                        if let Some(sampler) = sampler {
+                            encoder.setFragmentSamplerState_atIndex(Some(sampler.raw()), slot);
+                        }
+                    }
                 }
                 for binding in scene.sampled_textures {
                     let slot = usize::from(binding.slot);
@@ -2621,19 +2803,33 @@ impl NativeCompute {
             check_sampling_fault(sampling_fault.as_deref())?;
             check_sampling_fault(vertex_fault_buffer.as_deref())?;
 
+            let visible_fragments = visibility
+                .as_ref()
+                .map(|buffer| {
+                    // SAFETY: the visibility buffer has two initialized words;
+                    // the render command completed and Metal writes an unsigned
+                    // 64-bit count at the aligned offset zero.
+                    let count = unsafe { buffer.contents().cast::<u64>().as_ptr().read() };
+                    usize::try_from(count)
+                        .map_err(|_| MetalError::new("DXBC visibility", "sample count overflow"))
+                })
+                .transpose()?;
             let retained = TranslatedNativeSurfaces {
                 colors: colors.clone(),
                 depth: depth_texture.clone(),
+                visible_fragments,
             };
             let colors = colors
                 .into_iter()
-                .map(|color| {
-                    let mut output = vec![0; pixels * 4];
+                .enumerate()
+                .map(|(slot, color)| {
+                    let texel_bytes = extended.color_bytes(slot);
+                    let mut output = vec![0; pixels * texel_bytes];
                     // SAFETY: GPU writes completed and the shared destination holds the entire image.
                     unsafe {
                         color.getBytes_bytesPerRow_fromRegion_mipmapLevel(
                             NonNull::from(output.as_mut_slice()).cast(),
-                            width * 4,
+                            width * texel_bytes,
                             whole(width, height),
                             0,
                         );
@@ -2686,6 +2882,41 @@ impl NativeCompute {
                 },
                 retained,
             ))
+        })
+    }
+
+    /// Upload a D32_FLOAT snapshot for DXBC comparison sampling, using a
+    /// private depth texture and the same checked staging blit as depth
+    /// attachment load/readback.
+    pub(crate) fn dxbc_depth_sample_texture(
+        &self,
+        extent: [usize; 2],
+        words: &[u32],
+    ) -> Result<NativeTexture, MetalError> {
+        let [width, height] = extent;
+        if !(1..=crate::dxbc::MAX_DIMENSION).contains(&width)
+            || !(1..=crate::dxbc::MAX_DIMENSION).contains(&height)
+            || words.len() != width * height
+            || words
+                .iter()
+                .any(|&word| !(0.0..=1.0).contains(&f32::from_bits(word)))
+        {
+            return Err(MetalError::new(
+                "DXBC shadow texture",
+                "invalid depth snapshot",
+            ));
+        }
+        autoreleasepool(|_| {
+            let texture = self.new_target(
+                MTLPixelFormat::Depth32Float,
+                width,
+                height,
+                MTLStorageMode::Private,
+                MTLTextureUsage::ShaderRead,
+            )?;
+            let bytes: Vec<_> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+            self.transfer_translated_plane(&texture, extent, 4, MTLBlitOption::None, Some(&bytes))?;
+            Ok(texture)
         })
     }
 
@@ -2858,24 +3089,39 @@ fn validate_translated_scene(
 ) -> Result<(), MetalError> {
     let invalid = |reason: &str| Err(MetalError::new("translated indexed scene", reason));
     let [width, height] = scene.extent;
-    if !(1..=MAX_TRANSLATED_SCENE_WIDTH).contains(&width)
-        || !(1..=MAX_TRANSLATED_SCENE_HEIGHT).contains(&height)
-    {
-        return invalid("extent outside the bounded 1920x1080 target");
+    let maximum = if extended.dxbc_viewport.is_some() {
+        [crate::dxbc::MAX_DIMENSION; 2]
+    } else {
+        [MAX_TRANSLATED_SCENE_WIDTH, MAX_TRANSLATED_SCENE_HEIGHT]
+    };
+    if !(1..=maximum[0]).contains(&width) || !(1..=maximum[1]).contains(&height) {
+        return invalid("extent outside the bounded target");
     }
     validate_source(scene.source, &scene.entries)?;
+    let declares_ids = scene
+        .source
+        .contains("device const uint2* system_ids [[buffer(9)]]");
+    if extended.dxbc_viewport.is_some()
+        && (declares_ids != extended.dxbc_vertex_ids.is_some()
+            || extended
+                .dxbc_vertex_ids
+                .is_some_and(|ids| ids.len() != scene.positions.len()))
+    {
+        return invalid("DXBC vertex system ID metadata does not match the shader or stream");
+    }
     if scene.positions.len() != scene.attributes.len()
         || !(1..=MAX_INDEXED_VERTICES).contains(&scene.positions.len())
         || !(1..=MAX_INDICES).contains(&scene.indices.len())
     {
         return invalid("positions/attributes or indices outside the bounded counts");
     }
-    if scene
-        .positions
-        .iter()
-        .chain(scene.attributes)
-        .flatten()
-        .any(|value| !value.is_finite())
+    if extended.dxbc_viewport.is_none()
+        && scene
+            .positions
+            .iter()
+            .chain(scene.attributes)
+            .flatten()
+            .any(|value| !value.is_finite())
     {
         return Err(MetalError::new(
             "render input",
@@ -2904,6 +3150,19 @@ fn validate_translated_scene(
         .ok_or_else(|| {
             MetalError::new("translated indexed scene", "index range past the buffer")
         })?;
+    let native_attributes =
+        extended.dxbc_viewport.is_some() && scene.source.contains("[[attribute(0)]]");
+    let vertex_count = if native_attributes {
+        if scene.instance_count == 0
+            || scene.start_instance_location != 0
+            || !scene.positions.len().is_multiple_of(scene.instance_count)
+        {
+            return invalid("invalid native DXBC vertex or instance range");
+        }
+        scene.positions.len() / scene.instance_count
+    } else {
+        scene.positions.len()
+    };
     for position in scene.start_index..end {
         let index = scene.indices.index(position);
         if index == scene.indices.restart() {
@@ -2913,7 +3172,7 @@ fn validate_translated_scene(
             return invalid("primitive-restart index without restart enabled");
         }
         let vertex = i64::from(index) + i64::from(scene.base_vertex);
-        if !(0..scene.positions.len() as i64).contains(&vertex) {
+        if !(0..vertex_count as i64).contains(&vertex) {
             return invalid("an index fetches a vertex outside the vertex buffers");
         }
     }
@@ -2967,8 +3226,9 @@ fn validate_translated_scene(
 
 fn validate_translated_pass(
     draw: &TranslatedIndexedPass<'_>,
-    dxbc: bool,
+    extended: &ExtendedTranslatedPass<'_>,
 ) -> Result<(), MetalError> {
+    let dxbc = extended.dxbc_viewport.is_some();
     let invalid = |reason| MetalError::new("translated indexed pass", reason);
     let [width, height] = draw.scene.extent;
     let pixels = width * height;
@@ -2979,11 +3239,20 @@ fn validate_translated_pass(
             "expected at least one attachment and at most four color attachments",
         ));
     }
-    for color in draw.colors {
-        if let TranslatedLoad::Load(bytes) = color.load
-            && bytes.len() != pixels * 4
-        {
-            return Err(invalid("color load has incorrect byte length"));
+    if !extended.dxbc_color_formats.is_empty()
+        && extended.dxbc_color_formats.len() != draw.colors.len()
+    {
+        return Err(invalid("DXBC color formats do not match attachments"));
+    }
+    for (slot, color) in draw.colors.iter().enumerate() {
+        match color.load {
+            TranslatedLoad::Load(bytes) if bytes.len() != pixels * extended.color_bytes(slot) => {
+                return Err(invalid("color load has incorrect byte length"));
+            }
+            TranslatedLoad::Clear(_) if !extended.dxbc_color_formats.is_empty() => {
+                return Err(invalid("typed DXBC clear requires packed attachment bytes"));
+            }
+            _ => {}
         }
     }
     if draw.writes_depth && draw.depth.is_none() {
@@ -3120,53 +3389,84 @@ fn validate_translated_reflection(
     for binding in scene.vertex_constants {
         vertex_constants[usize::from(binding.slot)] = true;
     }
+    let native_attributes =
+        extended.dxbc_viewport.is_some() && scene.source.contains("[[attribute(0)]]");
     for index in 0..reflection.vertexBindings().count() {
         let binding = reflection.vertexBindings().objectAtIndex(index);
         let slot = binding.index();
         let name = binding.name().to_string();
         let kind = binding.r#type();
         let read_only = binding.access() == MTLBindingAccess::ReadOnly;
-        let supported =
-            if name == "xenora_sampling_fault" || kind == MTLBindingType::Buffer && slot == 8 {
-                vertex_fault
-                    && kind == MTLBindingType::Buffer
-                    && slot == 8
-                    && name == "xenora_sampling_fault"
-                    && binding.access() == MTLBindingAccess::ReadWrite
-            } else if name == "xenora_lod_bias" || kind == MTLBindingType::Buffer && slot == 7 {
-                vertex_lod
-                    && kind == MTLBindingType::Buffer
-                    && slot == 7
-                    && name == "xenora_lod_bias"
-                    && read_only
-            } else if !binding.isUsed() {
-                continue;
-            } else {
-                read_only
-                    && match kind {
-                        MTLBindingType::Buffer => {
-                            slot <= 1
-                                || (2..6).contains(&slot) && vertex_constants[slot - 2]
-                                || slot == 6 && scene.instances.is_some()
-                        }
-                        MTLBindingType::Texture => extended
-                            .vertex_textures
-                            .iter()
-                            .find(|resource| usize::from(resource.slot) == slot)
-                            .is_some_and(|resource| {
-                                reflected_texture_matches(
-                                    &binding,
-                                    resource.texture,
-                                    extended.strict_texture_types,
-                                )
-                            }),
-                        MTLBindingType::Sampler => extended
-                            .vertex_textures
-                            .iter()
-                            .any(|resource| usize::from(resource.slot) == slot),
-                        _ => false,
+        let supported = if extended.dxbc_viewport.is_some()
+            && (name == "system_ids" || kind == MTLBindingType::Buffer && slot == 9)
+        {
+            extended.dxbc_vertex_ids.is_some()
+                && name == "system_ids"
+                && kind == MTLBindingType::Buffer
+                && slot == 9
+                && read_only
+        } else if native_attributes
+            && kind == MTLBindingType::Buffer
+            && (DXBC_ATTRIBUTE_BUFFER_START..DXBC_ATTRIBUTE_BUFFER_START + 8).contains(&slot)
+        {
+            read_only
+        } else if name == "extra_registers" || kind == MTLBindingType::Buffer && slot == 17 {
+            !native_attributes
+                && name == "extra_registers"
+                && kind == MTLBindingType::Buffer
+                && slot == 17
+                && read_only
+                && extended
+                    .dxbc_stage_bindings
+                    .is_some_and(|bindings| !bindings.extra_vertex_registers.is_empty())
+        } else if kind == MTLBindingType::Buffer
+            && (10..17).contains(&slot)
+            && extended.dxbc_stage_bindings.is_some()
+        {
+            read_only
+                && extended
+                    .dxbc_stage_bindings
+                    .is_some_and(|bindings| !bindings.vertex_constants[slot - 9].is_empty())
+        } else if name == "xenora_sampling_fault" || kind == MTLBindingType::Buffer && slot == 8 {
+            vertex_fault
+                && kind == MTLBindingType::Buffer
+                && slot == 8
+                && name == "xenora_sampling_fault"
+                && binding.access() == MTLBindingAccess::ReadWrite
+        } else if name == "xenora_lod_bias" || kind == MTLBindingType::Buffer && slot == 7 {
+            vertex_lod
+                && kind == MTLBindingType::Buffer
+                && slot == 7
+                && name == "xenora_lod_bias"
+                && read_only
+        } else if !binding.isUsed() {
+            continue;
+        } else {
+            read_only
+                && match kind {
+                    MTLBindingType::Buffer => {
+                        (!native_attributes && slot <= 1)
+                            || (2..6).contains(&slot) && vertex_constants[slot - 2]
+                            || slot == 6 && scene.instances.is_some()
                     }
-            };
+                    MTLBindingType::Texture => extended
+                        .vertex_textures
+                        .iter()
+                        .find(|resource| usize::from(resource.slot) == slot)
+                        .is_some_and(|resource| {
+                            reflected_texture_matches(
+                                &binding,
+                                resource.texture,
+                                extended.strict_texture_types,
+                            )
+                        }),
+                    MTLBindingType::Sampler => extended
+                        .vertex_textures
+                        .iter()
+                        .any(|resource| usize::from(resource.slot) == slot),
+                    _ => false,
+                }
+        };
         if !supported {
             return Err(MetalError::new(
                 "validate render reflection",
@@ -3188,7 +3488,32 @@ fn validate_translated_reflection(
     for index in 0..reflection.fragmentBindings().count() {
         let binding = reflection.fragmentBindings().objectAtIndex(index);
         let slot = binding.index();
-        let supported = if let Some(supported) = system_bindings.validate_reserved(&binding) {
+        let supported = if extended.dxbc_viewport.is_some()
+            && binding.r#type() == MTLBindingType::Buffer
+            && slot == 18
+        {
+            binding.name().to_string() == "dxbc_depth_range"
+                && binding.access() == MTLBindingAccess::ReadOnly
+        } else if let Some(bindings) = extended.dxbc_stage_bindings {
+            if !binding.isUsed() {
+                continue;
+            }
+            binding.access() == MTLBindingAccess::ReadOnly
+                && match binding.r#type() {
+                    MTLBindingType::Texture => bindings
+                        .textures
+                        .get(slot)
+                        .and_then(|texture| *texture)
+                        .is_some_and(|texture| reflected_texture_matches(&binding, texture, true)),
+                    MTLBindingType::Sampler => {
+                        bindings.samplers.get(slot).is_some_and(Option::is_some)
+                    }
+                    MTLBindingType::Buffer if (10..18).contains(&slot) => {
+                        !bindings.pixel_constants[slot - 10].is_empty()
+                    }
+                    _ => false,
+                }
+        } else if let Some(supported) = system_bindings.validate_reserved(&binding) {
             supported
         } else if !binding.isUsed() {
             continue;

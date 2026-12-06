@@ -3,14 +3,19 @@
 use std::sync::Arc;
 use xenora_loader::ServicesState;
 use xenora_loader::services::d3d11::{
-    self, AddressMode, AlphaBlend, Compare, CullMode, DepthFormat, Execution, ExecutionResult,
-    Filter, RasterResult,
+    self, AddressMode, AlphaBlend, BlendState as GuestBlend, BorderColor,
+    ColorFormat as GuestColorFormat, Compare, CullMode, DepthFormat, DepthSampleTexture, Execution,
+    ExecutionResult, Filter, FormattedColor, GraphicsSampling, GraphicsTexture, MrtRasterResult,
+    RasterInputs, RasterResult, RasterState, StencilFace, StencilOp, StencilState, Texture,
+    TextureDimension,
 };
 use xenora_metal::{
     BlendFactor, BlendOperation, BlendState, ColorWriteMask, DepthCompare, DxbcCullMode,
-    NativeCompute, dxbc as metal,
+    NativeCompute, TranslatedStencilFace, TranslatedStencilOperation, dxbc as metal,
 };
-use xenora_texture::{AddressMode as MetalAddress, FilterMode, SamplerDesc};
+use xenora_texture::{
+    AddressMode as MetalAddress, BorderColor as MetalBorder, FilterMode, SamplerDesc,
+};
 
 fn compare(value: Compare) -> DepthCompare {
     match value {
@@ -29,7 +34,382 @@ fn address(value: AddressMode) -> MetalAddress {
     match value {
         AddressMode::Clamp => MetalAddress::ClampToEdge,
         AddressMode::Wrap => MetalAddress::Wrap,
+        AddressMode::Mirror => MetalAddress::Mirror,
+        AddressMode::MirrorOnce => MetalAddress::MirrorOnce,
+        AddressMode::Border(_) => MetalAddress::ClampToBorder,
     }
+}
+
+fn border_color(addresses: &[AddressMode]) -> MetalBorder {
+    addresses
+        .iter()
+        .find_map(|mode| match mode {
+            AddressMode::Border(color) => Some(match color {
+                BorderColor::TransparentBlack => MetalBorder::TransparentBlack,
+                BorderColor::OpaqueBlack => MetalBorder::OpaqueBlack,
+                BorderColor::OpaqueWhite => MetalBorder::OpaqueWhite,
+            }),
+            _ => None,
+        })
+        .unwrap_or(MetalBorder::TransparentBlack)
+}
+
+fn color<'a>(rgba8: &'a [u8], state: GuestBlend) -> metal::ColorInput<'a> {
+    let blend = state.enabled.then(|| {
+        let (source_alpha, destination_alpha) = match state.alpha {
+            AlphaBlend::OneZero => (BlendFactor::One, BlendFactor::Zero),
+            AlphaBlend::SrcAlphaInvSrcAlpha => {
+                (BlendFactor::SourceAlpha, BlendFactor::OneMinusSourceAlpha)
+            }
+        };
+        BlendState {
+            source_rgb: BlendFactor::SourceAlpha,
+            destination_rgb: BlendFactor::OneMinusSourceAlpha,
+            rgb_operation: BlendOperation::Add,
+            source_alpha,
+            destination_alpha,
+            alpha_operation: BlendOperation::Add,
+        }
+    });
+    let mask = state.write_mask;
+    metal::ColorInput {
+        rgba8,
+        blend,
+        write_mask: ColorWriteMask {
+            red: mask & 1 != 0,
+            green: mask & 2 != 0,
+            blue: mask & 4 != 0,
+            alpha: mask & 8 != 0,
+        },
+    }
+}
+
+fn stencil_face(value: StencilFace) -> TranslatedStencilFace {
+    let operation = |op| match op {
+        StencilOp::Keep => TranslatedStencilOperation::Keep,
+        StencilOp::Zero => TranslatedStencilOperation::Zero,
+        StencilOp::Replace => TranslatedStencilOperation::Replace,
+        StencilOp::IncrementSaturate => TranslatedStencilOperation::IncrementClamp,
+        StencilOp::DecrementSaturate => TranslatedStencilOperation::DecrementClamp,
+        StencilOp::Invert => TranslatedStencilOperation::Invert,
+        StencilOp::Increment => TranslatedStencilOperation::IncrementWrap,
+        StencilOp::Decrement => TranslatedStencilOperation::DecrementWrap,
+    };
+    TranslatedStencilFace {
+        compare: compare(value.compare),
+        fail: operation(value.fail),
+        depth_fail: operation(value.depth_fail),
+        pass: operation(value.pass),
+    }
+}
+
+fn color_format(value: GuestColorFormat) -> metal::ColorFormat {
+    match value {
+        GuestColorFormat::Rgba8 => metal::ColorFormat::Rgba8,
+        GuestColorFormat::R8Unorm => metal::ColorFormat::R8Unorm,
+        GuestColorFormat::R32Float => metal::ColorFormat::R32Float,
+        GuestColorFormat::Rgba16Float => metal::ColorFormat::Rgba16Float,
+        GuestColorFormat::Rgba32Float => metal::ColorFormat::Rgba32Float,
+        GuestColorFormat::R11G11B10Float => metal::ColorFormat::R11G11B10Float,
+    }
+}
+
+fn filter_mode(value: Filter) -> FilterMode {
+    match value {
+        Filter::Point => FilterMode::Nearest,
+        Filter::Linear => FilterMode::Linear,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_slots(
+    gpu: &NativeCompute,
+    source: &str,
+    input: metal::RasterPassInputs<'_>,
+    config: metal::RasterPassState,
+    sampling: &GraphicsSampling<'_>,
+    ids: Option<&[[u32; 2]]>,
+    formats: Option<&[FormattedColor<'_>]>,
+    wireframe: bool,
+) -> Result<metal::RasterPassOutput, xenora_metal::MetalError> {
+    let rgba_levels: [Vec<&[u8]>; 8] = std::array::from_fn(|slot| match sampling.textures[slot] {
+        Some(GraphicsTexture::Rgba8 { base, mip_levels }) => std::iter::once(base)
+            .chain(mip_levels)
+            .map(|texture| texture.rgba8.as_slice())
+            .collect(),
+        _ => Vec::new(),
+    });
+    let dimensional_levels: [Vec<metal::TextureLevelInput<'_>>; 8] =
+        std::array::from_fn(|slot| match sampling.textures[slot] {
+            Some(GraphicsTexture::Dimensional(texture)) => texture
+                .levels
+                .iter()
+                .map(|level| metal::TextureLevelInput {
+                    width: level.width,
+                    height: level.height,
+                    depth: level.depth,
+                    rgba8: &level.rgba8,
+                })
+                .collect(),
+            _ => Vec::new(),
+        });
+    let formatted_levels: [Vec<metal::FormattedTextureLevelInput<'_>>; 8] =
+        std::array::from_fn(|slot| match sampling.textures[slot] {
+            Some(GraphicsTexture::Formatted(texture)) => texture
+                .levels
+                .iter()
+                .map(|level| metal::FormattedTextureLevelInput {
+                    width: level.width,
+                    height: level.height,
+                    bytes: &level.bytes,
+                })
+                .collect(),
+            _ => Vec::new(),
+        });
+    let native_sampling = metal::GraphicsSamplingInput {
+        extra_vertex_registers: sampling.extra_vertex_registers,
+        vertex_constants: sampling.vertex_constants,
+        pixel_constants: sampling.pixel_constants,
+        textures: std::array::from_fn(|slot| {
+            sampling.textures[slot].map(|texture| match texture {
+                GraphicsTexture::Rgba8 { base, .. } => {
+                    metal::GraphicsTextureInput::Rgba8(metal::TextureMipInput {
+                        width: base.width,
+                        height: base.height,
+                        levels: &rgba_levels[slot],
+                    })
+                }
+                GraphicsTexture::Depth32(texture) => {
+                    metal::GraphicsTextureInput::Depth32(metal::DepthSampleInput {
+                        width: texture.width,
+                        height: texture.height,
+                        words: texture.words,
+                    })
+                }
+                GraphicsTexture::Formatted(texture) => {
+                    metal::GraphicsTextureInput::Formatted(metal::FormattedTextureInput {
+                        format: color_format(texture.format),
+                        levels: &formatted_levels[slot],
+                    })
+                }
+                GraphicsTexture::Dimensional(texture) => {
+                    metal::GraphicsTextureInput::Dimensional(metal::DimensionalTextureInput {
+                        dimension: match texture.dimension {
+                            TextureDimension::One => metal::TextureDimension::One,
+                            TextureDimension::Two => metal::TextureDimension::Two,
+                            TextureDimension::TwoArray => metal::TextureDimension::TwoArray,
+                            TextureDimension::Cube => metal::TextureDimension::Cube,
+                            TextureDimension::Three => metal::TextureDimension::Three,
+                        },
+                        levels: &dimensional_levels[slot],
+                    })
+                }
+            })
+        }),
+        samplers: sampling.samplers.map(|sampler| {
+            sampler.map(|sampler| metal::GraphicsSamplerInput {
+                desc: SamplerDesc {
+                    min_filter: filter_mode(sampler.state.filter),
+                    mag_filter: filter_mode(sampler.state.filter),
+                    mip_filter: filter_mode(sampler.mip_filter),
+                    address_u: address(sampler.state.address_u),
+                    address_v: address(sampler.state.address_v),
+                    min_lod: sampler.lod.minimum.max(0.0),
+                    max_lod: sampler.lod.maximum.max(0.0),
+                    border_color: border_color(&[
+                        sampler.state.address_u,
+                        sampler.state.address_v,
+                        sampler.address_w,
+                    ]),
+                    ..SamplerDesc::nearest_clamp()
+                },
+                comparison: sampler.compare.map(compare),
+                address_w: address(sampler.address_w),
+            })
+        }),
+    };
+    if let Some(formats) = formats {
+        let native_colors: Vec<_> = formats
+            .iter()
+            .map(|format| {
+                let state = color(format.bytes, format.blend);
+                metal::FormattedColorInput {
+                    format: color_format(format.format),
+                    bytes: format.bytes,
+                    blend: state.blend,
+                    write_mask: state.write_mask,
+                }
+            })
+            .collect();
+        metal::render_pass_bound_extended(
+            gpu,
+            source,
+            input,
+            config,
+            metal::RasterPassOptions {
+                graphics_sampling: Some(&native_sampling),
+                system_ids: ids,
+                formatted_colors: Some(&native_colors),
+                wireframe,
+                ..Default::default()
+            },
+        )
+    } else {
+        metal::render_pass_bound_extended(
+            gpu,
+            source,
+            input,
+            config,
+            metal::RasterPassOptions {
+                graphics_sampling: Some(&native_sampling),
+                system_ids: ids,
+                wireframe,
+                ..Default::default()
+            },
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render(
+    gpu: &NativeCompute,
+    source: &str,
+    inputs: &RasterInputs<'_>,
+    state: &RasterState,
+    additional_colors: &[&[u8]],
+    additional_blends: &[GuestBlend],
+    stencil: Option<StencilState>,
+    mip_levels: &[Texture],
+    mip_filter: Filter,
+    shadow: Option<(DepthSampleTexture<'_>, Compare)>,
+    writes_depth: bool,
+    depth_bias: Option<(f32, f32, f32)>,
+    system_ids: Option<&[[u32; 2]]>,
+    graphics_sampling: Option<&GraphicsSampling<'_>>,
+    formats: Option<&[FormattedColor<'_>]>,
+    count_visibility: bool,
+    instance_count: usize,
+    wireframe: bool,
+) -> Result<metal::RasterPassOutput, String> {
+    if additional_colors.len() != additional_blends.len() {
+        return Err("DXBC additional color attachment state mismatch".into());
+    }
+    let mut colors = Vec::with_capacity(1 + additional_colors.len());
+    if !inputs.color.is_empty() {
+        colors.push(color(inputs.color, state.blend));
+    }
+    colors.extend(
+        additional_colors
+            .iter()
+            .zip(additional_blends)
+            .map(|(&bytes, &blend)| color(bytes, blend)),
+    );
+    let filter = filter_mode(state.sampler.filter);
+    let sampler = SamplerDesc {
+        min_filter: filter,
+        mag_filter: filter,
+        mip_filter: filter_mode(mip_filter),
+        address_u: address(state.sampler.address_u),
+        address_v: address(state.sampler.address_v),
+        border_color: border_color(&[state.sampler.address_u, state.sampler.address_v]),
+        ..SamplerDesc::nearest_clamp()
+    };
+    if inputs.texture.is_none() && !mip_levels.is_empty() {
+        return Err("DXBC mip chain is missing its base texture".into());
+    }
+    let levels: Vec<&[u8]> = inputs
+        .texture
+        .into_iter()
+        .chain(mip_levels)
+        .map(|texture| texture.rgba8.as_slice())
+        .collect();
+    let input = metal::RasterPassInputs {
+        instance_count,
+        vertices: inputs.vertices,
+        auxiliary: inputs.auxiliary,
+        vertex_cbv: inputs.vertex_cbv,
+        extent: inputs.extent,
+        colors: &colors,
+        depth: inputs.depth.map(|input| metal::DepthInput {
+            format: match input.format {
+                DepthFormat::D32Float => metal::DepthFormat::D32Float,
+                DepthFormat::D24UnormS8 => metal::DepthFormat::D24UnormS8,
+            },
+            words: input.words,
+        }),
+        texture: inputs.texture.map(|texture| metal::TextureMipInput {
+            width: texture.width,
+            height: texture.height,
+            levels: &levels,
+        }),
+    };
+    let config = metal::RasterPassState {
+        viewport: state.viewport,
+        scissor: state.scissor,
+        cull: match state.cull {
+            CullMode::None => DxbcCullMode::None,
+            CullMode::Front => DxbcCullMode::Front,
+            CullMode::Back => DxbcCullMode::Back,
+        },
+        front_counter_clockwise: state.front_counter_clockwise,
+        depth_compare: state.depth_compare.map(compare),
+        depth_write: state.depth_write,
+        stencil: stencil.map(|state| metal::StencilState {
+            front: stencil_face(state.front),
+            back: stencil_face(state.back),
+            reference: state.reference,
+            read_mask: state.read_mask,
+            write_mask: state.write_mask,
+        }),
+        sampler,
+        writes_depth,
+        depth_bias,
+        count_visibility,
+    };
+    if let Some(sampling) = graphics_sampling {
+        return render_slots(
+            gpu, source, input, config, sampling, system_ids, formats, wireframe,
+        )
+        .map_err(|error| error.to_string());
+    }
+    let shadow = shadow.map(|(shadow, comparison)| {
+        (
+            metal::DepthSampleInput {
+                width: shadow.width,
+                height: shadow.height,
+                words: shadow.words,
+            },
+            compare(comparison),
+        )
+    });
+    let result = metal::render_pass_bound_extended(
+        gpu,
+        source,
+        input,
+        config,
+        metal::RasterPassOptions {
+            shadow,
+            system_ids,
+            wireframe,
+            ..Default::default()
+        },
+    );
+    result.map_err(|error| error.to_string())
+}
+
+fn mrt_output(
+    output: metal::RasterPassOutput,
+    depth_bias: Option<(f32, f32, f32)>,
+) -> Result<ExecutionResult, String> {
+    Ok(ExecutionResult::DrawMrt(MrtRasterResult {
+        colors: output.colors,
+        depth: output.depth,
+        effective_depth_bias_bits: depth_bias.map(|(constant, _, _)| constant.to_bits()),
+        reference_statistics: None,
+        visible_fragments: output
+            .visible_fragments
+            .ok_or("DXBC native visibility count missing")?,
+    }))
 }
 
 pub fn install(state: &ServicesState, gpu: Arc<NativeCompute>) {
@@ -52,86 +432,183 @@ pub fn install(state: &ServicesState, gpu: Arc<NativeCompute>) {
             )
             .map(ExecutionResult::Compute)
             .map_err(|error| error.to_string()),
+        Execution::Compute3d {
+            source,
+            constants,
+            structured,
+            initial_uav,
+            group,
+            groups,
+        } => gpu
+            .run_dxbc_compute_3d(source, constants, structured, initial_uav, group, groups)
+            .map(ExecutionResult::Compute)
+            .map_err(|error| error.to_string()),
+        Execution::ComputeSlots {
+            source,
+            constants,
+            structured,
+            initial_uavs,
+            group,
+            groups,
+        } => gpu
+            .run_dxbc_compute_slots(
+                source,
+                *constants,
+                *structured,
+                *initial_uavs,
+                group,
+                groups,
+            )
+            .map(ExecutionResult::ComputeSlots)
+            .map_err(|error| error.to_string()),
         Execution::Draw {
             source,
             inputs,
             state,
+            instance_count,
+        } => render(
+            &gpu,
+            source,
+            inputs,
+            state,
+            &[],
+            &[],
+            None,
+            &[],
+            Filter::Point,
+            None,
+            false,
+            None,
+            None,
+            None,
+            None,
+            false,
+            instance_count,
+            false,
+        )
+        .map(|mut output| {
+            ExecutionResult::Draw(RasterResult {
+                color: output.colors.remove(0),
+                depth: output.depth,
+            })
+        }),
+        Execution::GenerateMips {
+            format,
+            width,
+            height,
+            base,
+            levels,
+        } => metal::generate_mip_chain(&gpu, color_format(format), width, height, base, levels)
+            .map(ExecutionResult::MipChain)
+            .map_err(|error| error.to_string()),
+        Execution::DrawFormatted {
+            source,
+            inputs,
+            state,
+            colors,
+            stencil,
+            sampling,
+            writes_depth,
+            depth_bias,
+            system_ids,
+            instance_count,
+            wireframe,
         } => {
-            let filter = match state.sampler.filter {
-                Filter::Point => FilterMode::Nearest,
-                Filter::Linear => FilterMode::Linear,
-            };
-            let sampler = SamplerDesc {
-                min_filter: filter,
-                mag_filter: filter,
-                address_u: address(state.sampler.address_u),
-                address_v: address(state.sampler.address_v),
-                ..SamplerDesc::nearest_clamp()
-            };
-            let blend = state.blend.enabled.then(|| {
-                let (source_alpha, destination_alpha) = match state.blend.alpha {
-                    AlphaBlend::OneZero => (BlendFactor::One, BlendFactor::Zero),
-                    AlphaBlend::SrcAlphaInvSrcAlpha => {
-                        (BlendFactor::SourceAlpha, BlendFactor::OneMinusSourceAlpha)
-                    }
-                };
-                BlendState {
-                    source_rgb: BlendFactor::SourceAlpha,
-                    destination_rgb: BlendFactor::OneMinusSourceAlpha,
-                    rgb_operation: BlendOperation::Add,
-                    source_alpha,
-                    destination_alpha,
-                    alpha_operation: BlendOperation::Add,
-                }
-            });
-            let mask = state.blend.write_mask;
-            let input = metal::RasterInputs {
-                vertices: inputs.vertices,
-                auxiliary: inputs.auxiliary,
-                vertex_cbv: inputs.vertex_cbv,
-                extent: inputs.extent,
-                color: inputs.color,
-                depth: inputs.depth.map(|input| metal::DepthInput {
-                    format: match input.format {
-                        DepthFormat::D32Float => metal::DepthFormat::D32Float,
-                        DepthFormat::D24UnormS8 => metal::DepthFormat::D24UnormS8,
-                    },
-                    words: input.words,
-                }),
-                texture: inputs.texture.map(|texture| metal::TextureInput {
-                    width: texture.width,
-                    height: texture.height,
-                    rgba8: &texture.rgba8,
-                }),
-            };
-            let config = metal::RasterState {
-                viewport: state.viewport,
-                scissor: state.scissor,
-                cull: match state.cull {
-                    CullMode::None => DxbcCullMode::None,
-                    CullMode::Front => DxbcCullMode::Front,
-                    CullMode::Back => DxbcCullMode::Back,
-                },
-                front_counter_clockwise: state.front_counter_clockwise,
-                depth_compare: state.depth_compare.map(compare),
-                depth_write: state.depth_write,
-                blend,
-                write_mask: ColorWriteMask {
-                    red: mask & 1 != 0,
-                    green: mask & 2 != 0,
-                    blue: mask & 4 != 0,
-                    alpha: mask & 8 != 0,
-                },
-                sampler,
-            };
-            metal::render_bound(&gpu, source, input, config)
-                .map(|result| {
-                    ExecutionResult::Draw(RasterResult {
-                        color: result.color,
-                        depth: result.depth,
-                    })
-                })
-                .map_err(|error| error.to_string())
+            let output = render(
+                &gpu,
+                source,
+                inputs,
+                state,
+                &[],
+                &[],
+                stencil,
+                &[],
+                Filter::Point,
+                None,
+                writes_depth,
+                depth_bias,
+                system_ids,
+                Some(sampling),
+                Some(colors),
+                true,
+                instance_count,
+                wireframe,
+            )?;
+            mrt_output(output, depth_bias)
+        }
+        Execution::DrawSlots {
+            source,
+            inputs,
+            state,
+            additional_colors,
+            additional_blends,
+            stencil,
+            sampling,
+            writes_depth,
+            depth_bias,
+            system_ids,
+            instance_count,
+            wireframe,
+        } => {
+            let output = render(
+                &gpu,
+                source,
+                inputs,
+                state,
+                additional_colors,
+                additional_blends,
+                stencil,
+                &[],
+                Filter::Point,
+                None,
+                writes_depth,
+                depth_bias,
+                system_ids,
+                Some(sampling),
+                None,
+                true,
+                instance_count,
+                wireframe,
+            )?;
+            mrt_output(output, depth_bias)
+        }
+        Execution::DrawMrt {
+            source,
+            inputs,
+            state,
+            additional_colors,
+            additional_blends,
+            stencil,
+            mip_levels,
+            mip_filter,
+            shadow,
+            writes_depth,
+            depth_bias,
+            system_ids,
+            instance_count,
+            wireframe,
+        } => {
+            let output = render(
+                &gpu,
+                source,
+                inputs,
+                state,
+                additional_colors,
+                additional_blends,
+                stencil,
+                mip_levels,
+                mip_filter,
+                shadow,
+                writes_depth,
+                depth_bias,
+                system_ids,
+                None,
+                None,
+                true,
+                instance_count,
+                wireframe,
+            )?;
+            mrt_output(output, depth_bias)
         }
     });
 }

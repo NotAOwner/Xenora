@@ -34,6 +34,7 @@ use xenora_texture::{
 mod graphics_pass;
 #[path = "render.rs"]
 mod render;
+pub(crate) use render::DxbcStageBindings;
 #[path = "translated_adapter.rs"]
 mod translated_adapter;
 pub use translated_adapter::{
@@ -1498,15 +1499,73 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
         group_width: usize,
         groups: usize,
     ) -> Result<Vec<u32>, MetalError> {
+        self.run_dxbc_compute_3d(
+            source,
+            constants,
+            input,
+            output,
+            [group_width, 1, 1],
+            [groups, 1, 1],
+        )
+    }
+
+    /// Run a CPU-preflighted DXBC compute translation with three-dimensional
+    /// threadgroup and dispatch geometry. Uses the same three buffer binding
+    /// contract as the one-dimensional adapter.
+    pub fn run_dxbc_compute_3d(
+        &self,
+        source: &str,
+        constants: &[u32],
+        input: &[u32],
+        output: &[u32],
+        group: [usize; 3],
+        groups: [usize; 3],
+    ) -> Result<Vec<u32>, MetalError> {
+        self.run_dxbc_compute_apertures(source, &[constants, input], &[output], group, groups)
+            .map(|mut outputs| outputs.remove(0))
+    }
+
+    /// Execute a CPU-preflighted multi-slot compute translation. Metal
+    /// buffers 0..7, 8..15 and 16..23 carry the eight independent CBVs,
+    /// SRVs and initialized UAVs respectively. Read back every UAV.
+    pub fn run_dxbc_compute_slots(
+        &self,
+        source: &str,
+        constants: [&[u32]; 8],
+        structured: [&[u32]; 8],
+        outputs: [&[u32]; 8],
+        group: [usize; 3],
+        groups: [usize; 3],
+    ) -> Result<[Vec<u32>; 8], MetalError> {
+        let inputs: Vec<_> = constants.into_iter().chain(structured).collect();
+        self.run_dxbc_compute_apertures(source, &inputs, &outputs, group, groups)?
+            .try_into()
+            .map_err(|_| MetalError::new("DXBC compute", "unexpected output slot count"))
+    }
+
+    fn run_dxbc_compute_apertures(
+        &self,
+        source: &str,
+        inputs: &[&[u32]],
+        outputs: &[&[u32]],
+        group: [usize; 3],
+        groups: [usize; 3],
+    ) -> Result<Vec<Vec<u32>>, MetalError> {
         const ENTRY: &str = "dxbc_compute";
         const MAX_WORDS: usize = 65536;
-        if !(1..=256).contains(&group_width)
-            || groups == 0
-            || group_width
-                .checked_mul(groups)
-                .is_none_or(|lanes| lanes > output.len())
-            || [constants, input, output]
+        let product =
+            |dimensions: [usize; 3]| dimensions.into_iter().try_fold(1usize, usize::checked_mul);
+        let group_threads = product(group).filter(|threads| (1..=256).contains(threads));
+        if group_threads.is_none()
+            || groups.contains(&0)
+            || groups.iter().any(|&count| count > 65535)
+            || group_threads
+                .zip(product(groups))
+                .and_then(|(threads, count)| threads.checked_mul(count))
+                .is_none_or(|lanes| outputs.iter().all(|words| words.len() < lanes))
+            || inputs
                 .iter()
+                .chain(outputs)
                 .any(|words| words.len() > MAX_WORDS)
         {
             return Err(MetalError::new(
@@ -1516,19 +1575,25 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
         }
         validate_source(source, &[ENTRY])?;
         autoreleasepool(|_| {
-            let layout = BindingLayout::empty()
-                .with_buffer(0)?
-                .with_buffer(1)?
-                .with_buffer(2)?;
+            let layout = (0..inputs.len() + outputs.len())
+                .try_fold(BindingLayout::empty(), |layout, slot| {
+                    layout.with_buffer(slot)
+                })?;
             let (pipeline, _, _) = self.prepare_compute_pipeline(source, ENTRY, layout)?;
-            if group_width > self.pipeline_group_width_limit(&pipeline) {
+            let limit = self.device.maxThreadsPerThreadgroup();
+            if group[0] > limit.width
+                || group[1] > limit.height
+                || group[2] > limit.depth
+                || group_threads
+                    .is_none_or(|threads| threads > pipeline.maxTotalThreadsPerThreadgroup())
+            {
                 return Err(MetalError::new(
                     "DXBC compute",
-                    "device or pipeline group width unavailable",
+                    "device or pipeline threadgroup geometry unavailable",
                 ));
             }
-            let mut buffers = Vec::with_capacity(3);
-            for words in [constants, input, output] {
+            let mut buffers = Vec::with_capacity(inputs.len() + outputs.len());
+            for &words in inputs.iter().chain(outputs) {
                 let words = if words.is_empty() { &[0][..] } else { words };
                 if size_of_val(words) > self.device.maxBufferLength() {
                     return Err(MetalError::new(
@@ -1553,20 +1618,35 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
                     encoder.setBuffer_offset_atIndex(Some(buffer), 0, slot);
                 }
             }
-            encoder.dispatchThreadgroups_threadsPerThreadgroup(size(groups), size(group_width));
+            let geometry = |[width, height, depth]: [usize; 3]| MTLSize {
+                width,
+                height,
+                depth,
+            };
+            encoder.dispatchThreadgroups_threadsPerThreadgroup(geometry(groups), geometry(group));
             encoder.endEncoding();
             complete_command(&command)?;
-            let mut result = vec![0u32; output.len()];
-            // SAFETY: The command completed. The third allocation contains
-            // exactly the caller's output word range.
-            unsafe {
-                copy_nonoverlapping(
-                    buffers[2].contents().cast::<u32>().as_ptr(),
-                    result.as_mut_ptr(),
-                    result.len(),
-                );
-            }
-            Ok(result)
+            Ok(outputs
+                .iter()
+                .enumerate()
+                .map(|(slot, words)| {
+                    let mut result = vec![0u32; words.len()];
+                    // SAFETY: The command completed. The corresponding retained
+                    // allocation contains exactly the caller's output word range
+                    // (one dummy word for a logically empty range).
+                    unsafe {
+                        copy_nonoverlapping(
+                            buffers[inputs.len() + slot]
+                                .contents()
+                                .cast::<u32>()
+                                .as_ptr(),
+                            result.as_mut_ptr(),
+                            result.len(),
+                        );
+                    }
+                    result
+                })
+                .collect())
         })
     }
 

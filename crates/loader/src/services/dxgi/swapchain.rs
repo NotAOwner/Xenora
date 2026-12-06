@@ -8,9 +8,12 @@ use super::{
     E_OUTOFMEMORY, E_POINTER, IID_OBJECT, IID_UNKNOWN, ObjectKind, S_OK, expose,
     finish_device_releases, guid, read_guid, write_output,
 };
-use crate::cpu::CpuState;
+use crate::cpu::{CpuState, ExitReason};
+use crate::graphics::dxgi::{DxgiPartialPresent, DxgiPresentUpdate};
 use crate::graphics::{GraphicsError, GraphicsHandle};
-use crate::imports::{ImportRegistry, ServiceStatus, Win64Args};
+use crate::imports::{
+    CallbackStart, CallbackStep, CallbackTask, ImportRegistry, ServiceStatus, Win64Args,
+};
 use crate::memory::GuestMemory;
 use crate::services::{ServicesState, events, user32};
 
@@ -87,7 +90,12 @@ struct Description {
 }
 
 impl Description {
-    fn from_guest(memory: &GuestMemory, ptr: u64, extent: [u32; 2]) -> Result<Self, u64> {
+    fn from_guest(
+        memory: &GuestMemory,
+        ptr: u64,
+        extent: [u32; 2],
+        d3d11: bool,
+    ) -> Result<Self, u64> {
         // DXGI_SWAP_CHAIN_DESC1 has twelve consecutive DWORD fields.
         let mut bytes = [0; 48];
         if ptr == 0 {
@@ -116,16 +124,21 @@ impl Description {
             || !matches!(desc.effect, 3 | 4)
             || !matches!(desc.alpha, 0 | 3)
             || desc.flags & !LATENCY_WAITABLE != 0
-            || !desc.valid_buffers()
+            || !desc.valid_buffers(d3d11)
         {
             return Err(DXGI_ERROR_INVALID_CALL);
         }
         Ok(desc)
     }
 
-    fn valid_buffers(self) -> bool {
-        (1..=512).contains(&self.width)
-            && (1..=512).contains(&self.height)
+    fn valid_buffers(self, d3d11: bool) -> bool {
+        let maximum = if d3d11 {
+            crate::graphics::dxgi::MAX_D3D11_SWAPCHAIN_DIMENSION
+        } else {
+            crate::graphics::MAX_TEXTURE_DIMENSION
+        };
+        (1..=maximum).contains(&self.width)
+            && (1..=maximum).contains(&self.height)
             && (2..=3).contains(&self.count)
             && matches!(self.format, 28 | 87)
     }
@@ -194,10 +207,13 @@ pub(super) struct SwapChain {
     queue: GraphicsHandle,
     device11: Option<u64>,
     desc: Description,
+    fullscreen: [u8; 20],
     buffers: Vec<GraphicsHandle>,
     surfaces: [u64; 3],
     index: usize,
     presents: u64,
+    // Bounded by one image per live sequential swapchain.
+    previous: Option<Vec<u8>>,
     refreshes: u32,
     qpc: u64,
     maximum_latency: u32,
@@ -293,12 +309,72 @@ pub(super) fn create_swapchain(
     }
 }
 
-pub(super) fn create_swapchain_for_hwnd(
+fn fullscreen_description(memory: &GuestMemory, address: u64) -> Result<[u8; 20], u64> {
+    let mut bytes = [0; 20];
+    if address == 0 {
+        // Refresh rate and scanline/scaling unspecified; windowed = TRUE.
+        bytes[4..8].copy_from_slice(&1u32.to_le_bytes());
+        bytes[16..20].copy_from_slice(&1u32.to_le_bytes());
+        return Ok(bytes);
+    }
+    memory
+        .read_bytes(address, &mut bytes)
+        .map_err(|_| E_POINTER)?;
+    let [numerator, denominator, scanline, scaling, windowed] =
+        std::array::from_fn(|i| u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap()));
+    if (numerator != 0 && denominator == 0) || scanline > 3 || scaling > 2 {
+        return Err(DXGI_ERROR_INVALID_CALL);
+    }
+    if windowed == 0 {
+        return Err(DXGI_ERROR_UNSUPPORTED);
+    }
+    bytes[16..20].copy_from_slice(&1u32.to_le_bytes());
+    Ok(bytes)
+}
+
+pub(super) fn expose_create_swapchain_for_hwnd(
+    registry: &mut ImportRegistry,
+    state: &std::sync::Arc<ServicesState>,
+) -> u64 {
+    let shared = std::sync::Arc::clone(state);
+    registry.register_with_status(
+        super::INTERNAL,
+        "CreateSwapChainForHwnd",
+        ServiceStatus::Partial,
+        move |args: &Win64Args, cpu: &mut CpuState, memory: &mut GuestMemory| {
+            // D3D11 calls happen outside the DXGI lock. The synthetic command
+            // queue path remains available to the original Xenora witnesses.
+            let retained = match crate::services::d3d11::retain_swapchain_device(&shared, args.rdx)
+            {
+                Ok(device) => Some(device),
+                Err(super::E_INVALIDARG) => None,
+                Err(error) => return Ok(error),
+            };
+            let result = {
+                let mut d = shared.dxgi.lock().expect("DXGI state");
+                create_swapchain_for_hwnd(&mut d, &shared, args, cpu, memory, retained)
+            };
+            if result != S_OK
+                && let Some((device, _, _)) = retained
+            {
+                crate::services::d3d11::release_swapchain_device(&shared, device);
+            }
+            Ok(result)
+        },
+    );
+    let index = registry
+        .service_index(super::INTERNAL, "CreateSwapChainForHwnd")
+        .unwrap();
+    registry.dynamic_trampolines().expose(index)
+}
+
+fn create_swapchain_for_hwnd(
     d: &mut DxgiState,
     state: &ServicesState,
     args: &Win64Args,
     cpu: &mut CpuState,
     memory: &mut GuestMemory,
+    device: Option<(u64, GraphicsHandle, u64)>,
 ) -> u64 {
     let Ok(output) = args.get(6, memory) else {
         return E_POINTER;
@@ -318,7 +394,7 @@ pub(super) fn create_swapchain_for_hwnd(
     let (Ok(fullscreen), Ok(restrict_output)) = (args.get(4, memory), args.get(5, memory)) else {
         return E_POINTER;
     };
-    if fullscreen != 0 || restrict_output != 0 {
+    if restrict_output != 0 {
         return DXGI_ERROR_UNSUPPORTED;
     }
     let Some(extent) = user32::dxgi_client_extent(state, args.r8) else {
@@ -327,11 +403,15 @@ pub(super) fn create_swapchain_for_hwnd(
     if d.has_swapchain_for_hwnd(args.r8) {
         return DXGI_ERROR_INVALID_CALL;
     }
-    let desc = match Description::from_guest(memory, args.r9, extent) {
+    let desc = match Description::from_guest(memory, args.r9, extent, device.is_some()) {
         Ok(desc) => desc,
         Err(error) => return error,
     };
-    let queue = GraphicsHandle::from_u64(args.rdx);
+    let fullscreen = match fullscreen_description(memory, fullscreen) {
+        Ok(fullscreen) => fullscreen,
+        Err(error) => return error,
+    };
+    let queue = device.map_or_else(|| GraphicsHandle::from_u64(args.rdx), |(_, queue, _)| queue);
     if let Err(error) = state.graphics.lock().unwrap().dxgi_validate_queue(queue) {
         return graphics_error(error);
     }
@@ -342,10 +422,12 @@ pub(super) fn create_swapchain_for_hwnd(
             queue,
             device11: None,
             desc,
+            fullscreen,
             buffers: Vec::new(),
             surfaces: [0; 3],
             index: 0,
             presents: 0,
+            previous: None,
             refreshes: 0,
             qpc: 0,
             maximum_latency: 1,
@@ -366,12 +448,20 @@ pub(super) fn create_swapchain_for_hwnd(
             .graphics
             .lock()
             .unwrap()
-            .dxgi_create_back_buffers(queue, desc.width, desc.height, desc.count, desc.format)
+            .dxgi_create_back_buffers(
+                queue,
+                desc.width,
+                desc.height,
+                desc.count,
+                desc.format,
+                device.is_some(),
+            )
             .map_err(graphics_error)?;
         chain_mut(d, address).unwrap().buffers = buffers;
         if !write_output(memory, output, address) {
             return Err(E_POINTER);
         }
+        chain_mut(d, address).unwrap().device11 = device.map(|(device, _, _)| device);
         Ok(S_OK)
     })();
     match result {
@@ -422,7 +512,7 @@ pub(super) fn create_d3d11_swapchain(
         || field(56) != 1
         || !matches!(desc.effect, 3 | 4)
         || desc.flags != 0
-        || !desc.valid_buffers()
+        || !desc.valid_buffers(true)
         || d.has_swapchain_for_hwnd(hwnd)
     {
         return Err(DXGI_ERROR_INVALID_CALL);
@@ -433,6 +523,10 @@ pub(super) fn create_d3d11_swapchain(
         .unwrap()
         .dxgi_validate_queue(queue)
         .map_err(graphics_error)?;
+    let mut fullscreen = [0; 20];
+    fullscreen[..8].copy_from_slice(&bytes[8..16]);
+    fullscreen[8..16].copy_from_slice(&bytes[20..28]);
+    fullscreen[16..20].copy_from_slice(&bytes[56..60]);
     let result = d.create(
         memory,
         ObjectKind::SwapChain(SwapChain {
@@ -440,10 +534,12 @@ pub(super) fn create_d3d11_swapchain(
             queue,
             device11: None,
             desc,
+            fullscreen,
             buffers: Vec::new(),
             surfaces: [0; 3],
             index: 0,
             presents: 0,
+            previous: None,
             refreshes: 0,
             qpc: 0,
             maximum_latency: 1,
@@ -458,6 +554,7 @@ pub(super) fn create_d3d11_swapchain(
         desc.height,
         desc.count,
         desc.format,
+        true,
     );
     match buffers {
         Ok(buffers) => {
@@ -660,6 +757,15 @@ fn present(
     _: &mut CpuState,
     _: &mut GuestMemory,
 ) -> u64 {
+    present_frame(d, state, args, None)
+}
+
+fn present_frame(
+    d: &mut DxgiState,
+    state: &ServicesState,
+    args: &Win64Args,
+    partial: Option<&DxgiPartialPresent>,
+) -> u64 {
     let Some(chain) = chain_mut(d, args.rcx) else {
         return DXGI_ERROR_INVALID_CALL;
     };
@@ -669,6 +775,9 @@ fn present(
         || flags & !(PRESENT_TEST | PRESENT_DO_NOT_WAIT) != 0
         || user32::dxgi_client_extent(state, chain.hwnd).is_none()
     {
+        return DXGI_ERROR_INVALID_CALL;
+    }
+    if partial.is_some() && (chain.desc.effect != 3 || chain.previous.is_none()) {
         return DXGI_ERROR_INVALID_CALL;
     }
     if flags & PRESENT_TEST != 0 {
@@ -688,6 +797,14 @@ fn present(
     let rotation = chain
         .device11
         .map(|_| (chain.surfaces[0], chain.buffers[next_index]));
+    let update = if chain.desc.effect == 3 {
+        DxgiPresentUpdate::Sequential {
+            previous: &mut chain.previous,
+            partial,
+        }
+    } else {
+        DxgiPresentUpdate::Full
+    };
     let result = state.graphics.lock().unwrap().dxgi_present_with_rotation(
         chain.queue,
         chain.buffers[chain.index],
@@ -695,6 +812,7 @@ fn present(
         sequence,
         chain.desc.format,
         rotation,
+        update,
     );
     if let Err(error) = result {
         return graphics_error(error);
@@ -709,11 +827,92 @@ fn present(
     S_OK
 }
 
+fn read_present_rect(
+    memory: &GuestMemory,
+    address: u64,
+    width: usize,
+    height: usize,
+) -> Result<[usize; 4], u64> {
+    let mut bytes = [0; 16];
+    if address == 0 || memory.read_bytes(address, &mut bytes).is_err() {
+        return Err(E_POINTER);
+    }
+    let [left, top, right, bottom] = std::array::from_fn(|index| {
+        i32::from_le_bytes(bytes[index * 4..index * 4 + 4].try_into().unwrap())
+    });
+    if left < 0
+        || top < 0
+        || right <= left
+        || bottom <= top
+        || right as usize > width
+        || bottom as usize > height
+    {
+        return Err(DXGI_ERROR_INVALID_CALL);
+    }
+    Ok([left as usize, top as usize, right as usize, bottom as usize])
+}
+
+fn read_partial_present(
+    memory: &GuestMemory,
+    bytes: &[u8; 32],
+    desc: Description,
+) -> Result<Option<DxgiPartialPresent>, u64> {
+    let count = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+    let dirty_address = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
+    let scroll_address = u64::from_le_bytes(bytes[16..24].try_into().unwrap());
+    let offset_address = u64::from_le_bytes(bytes[24..].try_into().unwrap());
+    if count == 0 && scroll_address == 0 && offset_address == 0 {
+        return Ok(None);
+    }
+    if desc.effect != 3 || count > 64 {
+        return Err(DXGI_ERROR_UNSUPPORTED);
+    }
+    if (count != 0 && dirty_address == 0) || (scroll_address == 0 && offset_address != 0) {
+        return Err(DXGI_ERROR_INVALID_CALL);
+    }
+    let width = desc.width as usize;
+    let height = desc.height as usize;
+    let mut dirty = Vec::with_capacity(count as usize);
+    for i in 0..u64::from(count) {
+        let address = dirty_address.checked_add(i * 16).ok_or(E_POINTER)?;
+        dirty.push(read_present_rect(memory, address, width, height)?);
+    }
+    let scroll = if scroll_address == 0 {
+        None
+    } else {
+        let destination = read_present_rect(memory, scroll_address, width, height)?;
+        let mut offset = [0; 8];
+        if offset_address != 0 && memory.read_bytes(offset_address, &mut offset).is_err() {
+            return Err(E_POINTER);
+        }
+        let [dx, dy] = std::array::from_fn(|i| {
+            i32::from_le_bytes(offset[i * 4..i * 4 + 4].try_into().unwrap())
+        });
+        // The scroll rectangle gives destination coordinates. Subtract the
+        // signed scroll offset to locate the source in the previous frame.
+        let source_x = destination[0] as i64 - i64::from(dx);
+        let source_y = destination[1] as i64 - i64::from(dy);
+        let extent_x = (destination[2] - destination[0]) as i64;
+        let extent_y = (destination[3] - destination[1]) as i64;
+        if source_x < 0
+            || source_y < 0
+            || source_x + extent_x > width as i64
+            || source_y + extent_y > height as i64
+        {
+            return Err(DXGI_ERROR_INVALID_CALL);
+        }
+        Some((destination, [source_x as usize, source_y as usize]))
+    };
+    // A zero dirty count denotes a full-frame update. Any validated
+    // scroll description is superseded by the complete current image.
+    Ok((count != 0).then_some(DxgiPartialPresent { dirty, scroll }))
+}
+
 fn present1(
     d: &mut DxgiState,
     state: &ServicesState,
     args: &Win64Args,
-    cpu: &mut CpuState,
+    _: &mut CpuState,
     memory: &mut GuestMemory,
 ) -> u64 {
     // Win64 DXGI_PRESENT_PARAMETERS: UINT, pad, three pointers.
@@ -721,10 +920,13 @@ fn present1(
     if args.r9 == 0 || memory.read_bytes(args.r9, &mut bytes).is_err() {
         return E_POINTER;
     }
-    if bytes[..4].iter().chain(&bytes[8..]).any(|byte| *byte != 0) {
-        return DXGI_ERROR_UNSUPPORTED;
+    let Some(chain) = chain(d, args.rcx) else {
+        return DXGI_ERROR_INVALID_CALL;
+    };
+    match read_partial_present(memory, &bytes, chain.desc) {
+        Ok(partial) => present_frame(d, state, args, partial.as_ref()),
+        Err(error) => error,
     }
-    present(d, state, args, cpu, memory)
 }
 
 fn resize_buffers(
@@ -767,7 +969,7 @@ fn resize_buffers(
     if format as u32 != 0 {
         desc.format = format as u32;
     }
-    if flags as u32 != desc.flags || !desc.valid_buffers() {
+    if flags as u32 != desc.flags || !desc.valid_buffers(old.device11.is_some()) {
         return DXGI_ERROR_INVALID_CALL;
     }
     let buffers = match state.graphics.lock().unwrap().dxgi_resize_back_buffers(
@@ -777,6 +979,7 @@ fn resize_buffers(
         desc.height,
         desc.count,
         desc.format,
+        old.device11.is_some(),
     ) {
         Ok(buffers) => buffers,
         Err(error) => return graphics_error(error),
@@ -786,7 +989,76 @@ fn resize_buffers(
     chain.desc = desc;
     chain.surfaces = [0; 3];
     chain.index = 0;
+    chain.previous = None;
     S_OK
+}
+
+struct ResizeTargetNotification;
+
+impl CallbackTask for ResizeTargetNotification {
+    fn resume(&mut self, _: u64, _: u64, _: &mut GuestMemory) -> Result<CallbackStep, ExitReason> {
+        Ok(CallbackStep::Return(S_OK))
+    }
+}
+
+fn expose_resize_target(
+    registry: &mut ImportRegistry,
+    state: &std::sync::Arc<ServicesState>,
+) -> u64 {
+    let shared = std::sync::Arc::clone(state);
+    registry.register_callback_task(
+        super::INTERNAL,
+        "SwapChain_ResizeTarget",
+        ServiceStatus::Partial,
+        move |args, teb, memory, _| {
+            let (hwnd, format) = {
+                let d = shared.dxgi.lock().expect("DXGI state");
+                let Some(chain) = chain(&d, args.rcx) else {
+                    return Ok(CallbackStart::Return(DXGI_ERROR_INVALID_CALL));
+                };
+                (chain.hwnd, chain.desc.format)
+            };
+            let mut bytes = [0; 28];
+            if args.rdx == 0 || memory.read_bytes(args.rdx, &mut bytes).is_err() {
+                return Ok(CallbackStart::Return(E_POINTER));
+            }
+            let [
+                width,
+                height,
+                numerator,
+                denominator,
+                requested_format,
+                scanline,
+                scaling,
+            ] = std::array::from_fn(|i| {
+                u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap())
+            });
+            if !(1..=1920).contains(&width)
+                || !(1..=1080).contains(&height)
+                || (numerator != 0 && denominator == 0)
+                || scanline > 3
+                || scaling > 2
+                || !matches!(requested_format, 0) && requested_format != format
+            {
+                return Ok(CallbackStart::Return(DXGI_ERROR_INVALID_CALL));
+            }
+            // A windowed ResizeTarget changes the window, independently of
+            // back-buffer dimensions. Deliver its WM_SIZE synchronously.
+            match user32::dxgi_resize_client(&shared, teb, hwnd, [width, height]) {
+                Ok(Some((entry, args))) => Ok(CallbackStart::Call {
+                    task: Box::new(ResizeTargetNotification),
+                    entry,
+                    args,
+                }),
+                Ok(None) => Ok(CallbackStart::Return(S_OK)),
+                Err(_) => Ok(CallbackStart::Return(DXGI_ERROR_INVALID_CALL)),
+            }
+        },
+    );
+    let index = registry
+        .service_index(super::INTERNAL, "SwapChain_ResizeTarget")
+        .unwrap();
+    registry.dynamic_trampolines().expose(index)
 }
 
 fn get_desc(
@@ -799,7 +1071,10 @@ fn get_desc(
     let Some(chain) = chain(d, args.rcx) else {
         return DXGI_ERROR_INVALID_CALL;
     };
-    put(memory, args.rdx, &chain.desc.legacy(chain.hwnd))
+    let mut bytes = chain.desc.legacy(chain.hwnd);
+    bytes[8..16].copy_from_slice(&chain.fullscreen[..8]);
+    bytes[20..28].copy_from_slice(&chain.fullscreen[8..16]);
+    put(memory, args.rdx, &bytes)
 }
 
 fn get_desc1(
@@ -813,6 +1088,43 @@ fn get_desc1(
         return DXGI_ERROR_INVALID_CALL;
     };
     put(memory, args.rdx, &chain.desc.desc1())
+}
+
+fn get_fullscreen_desc(
+    d: &mut DxgiState,
+    _: &ServicesState,
+    args: &Win64Args,
+    _: &mut CpuState,
+    memory: &mut GuestMemory,
+) -> u64 {
+    let Some(chain) = chain(d, args.rcx) else {
+        return DXGI_ERROR_INVALID_CALL;
+    };
+    put(memory, args.rdx, &chain.fullscreen)
+}
+
+fn get_fullscreen_state(
+    d: &mut DxgiState,
+    _: &ServicesState,
+    args: &Win64Args,
+    _: &mut CpuState,
+    memory: &mut GuestMemory,
+) -> u64 {
+    if chain(d, args.rcx).is_none() {
+        return DXGI_ERROR_INVALID_CALL;
+    }
+    if (args.rdx != 0 && memory.check_write(args.rdx, 4).is_err())
+        || (args.r8 != 0 && memory.check_write(args.r8, 8).is_err())
+    {
+        return E_POINTER;
+    }
+    if args.rdx != 0 && memory.write_u32(args.rdx, 0).is_err() {
+        return E_POINTER;
+    }
+    if args.r8 != 0 && !write_output(memory, args.r8, 0) {
+        return E_POINTER;
+    }
+    S_OK
 }
 
 fn get_surface_desc(
@@ -1054,22 +1366,23 @@ pub(super) fn register(
     let paced_present1 = expose_paced_present(registry, state, "SwapChain1_Present1", present1);
     let buffer = expose_get_buffer(registry, state);
     let get_device = expose_get_device(registry, state);
+    let resize_target = expose_resize_target(registry, state);
     let mut slot = |name, method: super::Method| expose(registry, name, state, method);
     swapchain.extend([
         get_device, // IDXGIDeviceSubObject, slot 7
         paced_present,
         buffer,
         slot("SwapChain_SetFullscreenState", unsupported),
-        slot("SwapChain_GetFullscreenState", unsupported),
+        slot("SwapChain_GetFullscreenState", get_fullscreen_state),
         slot("SwapChain_GetDesc", get_desc),
         slot("SwapChain_ResizeBuffers", resize_buffers),
-        slot("SwapChain_ResizeTarget", unsupported),
+        resize_target,
         slot("SwapChain_GetContainingOutput", unsupported),
         slot("SwapChain_GetFrameStatistics", get_frame_statistics),
         slot("SwapChain_GetLastPresentCount", get_last_present_count),
         // IDXGISwapChain1, slots 18–28.
         slot("SwapChain1_GetDesc1", get_desc1),
-        slot("SwapChain1_GetFullscreenDesc", unsupported),
+        slot("SwapChain1_GetFullscreenDesc", get_fullscreen_desc),
         slot("SwapChain1_GetHwnd", get_hwnd),
         slot("SwapChain1_GetCoreWindow", unsupported),
         paced_present1,
@@ -1103,4 +1416,74 @@ pub(super) fn register(
         slot("Surface_Unmap", unsupported),
     ]);
     (swapchain, surface)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memory::MemoryPermissions;
+
+    #[test]
+    fn partial_present_parameters_validate_guest_rectangles_and_signed_scroll_offset() {
+        let mut memory = GuestMemory::new();
+        memory
+            .map_region(0x1000, 0x1000, MemoryPermissions::READ_WRITE)
+            .unwrap();
+        let desc = Description {
+            width: 4,
+            height: 2,
+            format: 28,
+            count: 2,
+            scaling: 0,
+            effect: 3,
+            alpha: 0,
+            flags: 0,
+        };
+        // One dirty rectangle and a 3x1 destination rectangle. Translating
+        // the scroll destination by the inverse offset reaches (1,1).
+        for (index, word) in [1i32, 0, 2, 1, 0, 0, 3, 1, -1, -1].into_iter().enumerate() {
+            memory
+                .write_u32(0x1000 + index as u64 * 4, word as u32)
+                .unwrap();
+        }
+        let mut parameters = [0; 32];
+        parameters[..4].copy_from_slice(&1u32.to_le_bytes());
+        parameters[8..16].copy_from_slice(&0x1000u64.to_le_bytes());
+        parameters[16..24].copy_from_slice(&0x1010u64.to_le_bytes());
+        parameters[24..32].copy_from_slice(&0x1020u64.to_le_bytes());
+        let partial = read_partial_present(&memory, &parameters, desc)
+            .unwrap()
+            .unwrap();
+        assert_eq!(partial.dirty, vec![[1, 0, 2, 1]]);
+        assert_eq!(partial.scroll, Some(([0, 0, 3, 1], [1, 1])));
+        // A zero dirty count means the complete frame is dirty, even
+        // when a valid scroll description is supplied.
+        parameters[..4].fill(0);
+        assert!(
+            read_partial_present(&memory, &parameters, desc)
+                .unwrap()
+                .is_none()
+        );
+        parameters[..4].copy_from_slice(&1u32.to_le_bytes());
+        assert!(matches!(
+            read_partial_present(&memory, &parameters, Description { effect: 4, ..desc }),
+            Err(DXGI_ERROR_UNSUPPORTED)
+        ));
+        memory.write_u32(0x1020, (-2i32) as u32).unwrap();
+        assert!(matches!(
+            read_partial_present(&memory, &parameters, desc),
+            Err(DXGI_ERROR_INVALID_CALL)
+        ));
+        memory.write_u32(0x1020, (-1i32) as u32).unwrap();
+        memory.write_u32(0x1008, 5).unwrap();
+        assert!(matches!(
+            read_partial_present(&memory, &parameters, desc),
+            Err(DXGI_ERROR_INVALID_CALL)
+        ));
+        parameters[8..16].copy_from_slice(&0x5000u64.to_le_bytes());
+        assert!(matches!(
+            read_partial_present(&memory, &parameters, desc),
+            Err(E_POINTER)
+        ));
+    }
 }
