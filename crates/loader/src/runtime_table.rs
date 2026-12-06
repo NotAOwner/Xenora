@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1542] = [
+pub static SERVICES: [ServiceMetadata; 1562] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -11334,9 +11334,20 @@ pub static SERVICES: [ServiceMetadata; 1542] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "ERROR_INVALID_PARAMETER for a null output, ERROR_FILE_NOT_FOUND for a key outside the current-user hive or one that does not exist, and ERROR_NOT_ENOUGH_MEMORY when no handle remains in the synthetic registry; invalid guest memory may fault",
+        failure: "ERROR_INVALID_PARAMETER for a null output, ERROR_FILE_NOT_FOUND for an unsupported root or a key that does not exist, and ERROR_NOT_ENOUGH_MEMORY when no handle remains in the synthetic registry; invalid guest memory may fault",
         reference: "winreg.h RegOpenKeyW",
         tests: &["runtime_registry::reg_open_key_w_returns_the_predefined_handle_through_its_third_argument", "runtime_registry::reg_open_key_w_reports_synthetic_failures_without_writing_a_handle"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegOpenKeyA",
+        parameters: &[Parameter { name: "key", kind: "u64" }, Parameter { name: "subkey", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_INVALID_PARAMETER for a null output, ERROR_FILE_NOT_FOUND for an unsupported root or a key that does not exist, and ERROR_NOT_ENOUGH_MEMORY when no handle remains in the synthetic registry; invalid guest memory may fault",
+        reference: "winreg.h RegOpenKeyA",
+        tests: &["runtime_registry_extended::reg_open_key_a_matches_the_wide_legacy_open"],
     },
     ServiceMetadata {
         library: "advapi32.dll",
@@ -11345,7 +11356,7 @@ pub static SERVICES: [ServiceMetadata; 1542] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-registry-l1-1-0.dll"],
-        failure: "ERROR_INVALID_PARAMETER for a nonzero reserved argument, conflicting wow64 views or a null output, ERROR_FILE_NOT_FOUND for a key outside the current-user hive or one that does not exist, and ERROR_NOT_ENOUGH_MEMORY when no handle remains in the synthetic registry; invalid guest memory may fault",
+        failure: "ERROR_INVALID_PARAMETER for a nonzero reserved argument, conflicting wow64 views or a null output, ERROR_FILE_NOT_FOUND for an unsupported root or a key that does not exist, and ERROR_NOT_ENOUGH_MEMORY when no handle remains in the synthetic registry; invalid guest memory may fault",
         reference: "winreg.h RegOpenKeyExW",
         tests: &["runtime_registry::opening_a_predefined_key_returns_the_same_handle"],
     },
@@ -11356,7 +11367,7 @@ pub static SERVICES: [ServiceMetadata; 1542] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-registry-l1-1-0.dll"],
-        failure: "ERROR_INVALID_PARAMETER for a nonzero reserved argument, conflicting wow64 views or a null output, ERROR_FILE_NOT_FOUND for a key outside the current-user hive or one that does not exist, and ERROR_NOT_ENOUGH_MEMORY when no handle remains in the synthetic registry; invalid guest memory may fault",
+        failure: "ERROR_INVALID_PARAMETER for a nonzero reserved argument, conflicting wow64 views or a null output, ERROR_FILE_NOT_FOUND for an unsupported root or a key that does not exist, and ERROR_NOT_ENOUGH_MEMORY when no handle remains in the synthetic registry; invalid guest memory may fault",
         reference: "winreg.h RegOpenKeyExA",
         tests: &["runtime_registry::opening_a_predefined_key_returns_the_same_handle"],
     },
@@ -11367,9 +11378,20 @@ pub static SERVICES: [ServiceMetadata; 1542] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "ERROR_INVALID_PARAMETER for a null subkey, a nonzero reserved argument or a null output, ERROR_ACCESS_DENIED outside the current-user hive, ERROR_NOT_SUPPORTED for security attributes or options beyond the volatile flag, and ERROR_NOT_ENOUGH_MEMORY at the machine's key or handle budget in the synthetic registry; invalid guest memory may fault",
+        failure: "ERROR_INVALID_PARAMETER for a null subkey, a nonzero reserved argument or a null output, ERROR_ACCESS_DENIED for the read-only local-machine hive or a parent handle without KEY_CREATE_SUB_KEY when a key must be created, ERROR_NOT_SUPPORTED for security attributes or options beyond the volatile flag, and ERROR_NOT_ENOUGH_MEMORY at the machine's key or handle budget in the synthetic registry; invalid guest memory may fault",
         reference: "winreg.h RegCreateKeyExW",
         tests: &["runtime_guest_registry_settings::guest_registry_settings_round_trip_and_fresh_sessions"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegCreateKeyExA",
+        parameters: &[Parameter { name: "key", kind: "u64" }, Parameter { name: "subkey", kind: "ptr" }, Parameter { name: "reserved", kind: "u64" }, Parameter { name: "class", kind: "u64" }, Parameter { name: "options", kind: "u64" }, Parameter { name: "access", kind: "u64" }, Parameter { name: "security", kind: "u64" }, Parameter { name: "output", kind: "u64" }, Parameter { name: "disposition", kind: "u64" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_INVALID_PARAMETER for a null subkey, a nonzero reserved argument or a null output, ERROR_ACCESS_DENIED for the read-only local-machine hive or a parent handle without KEY_CREATE_SUB_KEY when a key must be created, ERROR_NOT_SUPPORTED for security attributes or options beyond the volatile flag, and ERROR_NOT_ENOUGH_MEMORY at the machine's key or handle budget in the synthetic registry; invalid guest memory may fault",
+        reference: "winreg.h RegCreateKeyExA",
+        tests: &["runtime_registry_extended::reg_create_key_ex_a_creates_the_narrow_path"],
     },
     ServiceMetadata {
         library: "advapi32.dll",
@@ -11378,29 +11400,62 @@ pub static SERVICES: [ServiceMetadata; 1542] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "ERROR_ACCESS_DENIED outside the current-user hive or without set access, ERROR_NOT_SUPPORTED for a type other than the dword, ERROR_INVALID_PARAMETER for a nonzero reserved argument, a null data pointer or a size other than four, and ERROR_NOT_ENOUGH_MEMORY at the machine's value budget in the synthetic registry; invalid guest memory may fault",
+        failure: "ERROR_ACCESS_DENIED for the read-only local-machine hive or without set access, ERROR_NOT_SUPPORTED for a registry type outside REG_NONE, REG_SZ, REG_EXPAND_SZ, REG_BINARY, REG_DWORD, REG_MULTI_SZ and REG_QWORD, ERROR_INVALID_PARAMETER for a nonzero reserved argument, a missing data pointer, a dword or qword of the wrong width, or a string without its documented terminator, and ERROR_NOT_ENOUGH_MEMORY at the value budget or above the bounded value size; invalid guest memory may fault",
         reference: "winreg.h RegSetValueExW",
-        tests: &["runtime_guest_registry_settings::guest_registry_settings_round_trip_and_fresh_sessions"],
+        tests: &["runtime_registry_extended::registry_value_types_round_trip_wide_and_narrow"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegSetValueExA",
+        parameters: &[Parameter { name: "key", kind: "u64" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "reserved", kind: "u64" }, Parameter { name: "value_type", kind: "u64" }, Parameter { name: "data", kind: "u64" }, Parameter { name: "size", kind: "u64" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_ACCESS_DENIED for the read-only local-machine hive or without set access, ERROR_NOT_SUPPORTED for an unmodeled registry type, ERROR_INVALID_PARAMETER for a nonzero reserved argument, a missing data pointer, a dword or qword of the wrong width, a string without its terminator, or bytes that are not the guest's synthetic UTF-8 spelling, and ERROR_NOT_ENOUGH_MEMORY at the value budget or above the bounded value size; invalid guest memory may fault",
+        reference: "winreg.h RegSetValueExA",
+        tests: &["runtime_registry_extended::reg_set_value_ex_a_round_trips_narrow_values"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegSetKeyValueW",
+        parameters: &[Parameter { name: "key", kind: "u64" }, Parameter { name: "subkey", kind: "ptr" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "value_type", kind: "u64" }, Parameter { name: "data", kind: "u64" }, Parameter { name: "size", kind: "u64" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_FILE_NOT_FOUND for a missing subkey, ERROR_ACCESS_DENIED for the read-only local-machine hive or without set access, and the RegSetValueExW type, size and storage errors; invalid guest memory may fault",
+        reference: "winreg.h RegSetKeyValueW",
+        tests: &["runtime_registry_extended::reg_set_key_value_writes_existing_subkeys"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegSetKeyValueA",
+        parameters: &[Parameter { name: "key", kind: "u64" }, Parameter { name: "subkey", kind: "ptr" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "value_type", kind: "u64" }, Parameter { name: "data", kind: "u64" }, Parameter { name: "size", kind: "u64" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_FILE_NOT_FOUND for a missing subkey, ERROR_ACCESS_DENIED for the read-only local-machine hive or without set access, and the RegSetValueExA type, size and storage errors; invalid guest memory may fault",
+        reference: "winreg.h RegSetKeyValueA",
+        tests: &["runtime_registry_extended::reg_set_key_value_writes_existing_subkeys"],
     },
     ServiceMetadata {
         library: "advapi32.dll",
         symbol: "RegQueryValueExW",
-        parameters: &[Parameter { name: "key", kind: "u64" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "reserved", kind: "u64" }, Parameter { name: "type_out", kind: "u64" }, Parameter { name: "data", kind: "u64" }, Parameter { name: "size", kind: "u64" }],
+        parameters: &[Parameter { name: "key", kind: "u64" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "reserved", kind: "u64" }, Parameter { name: "type_out", kind: "ptr" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "size", kind: "ptr" }],
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-registry-l1-1-0.dll"],
-        failure: "ERROR_ACCESS_DENIED without query access, ERROR_FILE_NOT_FOUND outside the current-user hive or for a value that does not exist, ERROR_INVALID_PARAMETER for a nonzero reserved argument or data without size, and ERROR_MORE_DATA when the caller's buffer is short in the synthetic registry; invalid guest memory may fault",
+        failure: "ERROR_ACCESS_DENIED without query access, ERROR_FILE_NOT_FOUND for an unsupported root, a missing key or a missing value, ERROR_INVALID_PARAMETER for a nonzero reserved argument or data without size, and ERROR_MORE_DATA when the caller's buffer is short, with the exact required size written first; invalid guest memory may fault",
         reference: "winreg.h RegQueryValueExW",
         tests: &["runtime_guest_registry_settings::guest_registry_settings_round_trip_and_fresh_sessions"],
     },
     ServiceMetadata {
         library: "advapi32.dll",
         symbol: "RegQueryValueExA",
-        parameters: &[Parameter { name: "key", kind: "u64" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "reserved", kind: "u64" }, Parameter { name: "type_out", kind: "u64" }, Parameter { name: "data", kind: "u64" }, Parameter { name: "size", kind: "u64" }],
+        parameters: &[Parameter { name: "key", kind: "u64" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "reserved", kind: "u64" }, Parameter { name: "type_out", kind: "ptr" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "size", kind: "ptr" }],
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-registry-l1-1-0.dll"],
-        failure: "ERROR_ACCESS_DENIED without query access, ERROR_FILE_NOT_FOUND outside the current-user hive or for a value that does not exist, ERROR_INVALID_PARAMETER for a nonzero reserved argument or data without size, and ERROR_MORE_DATA when the caller's buffer is short in the synthetic registry; invalid guest memory may fault",
+        failure: "ERROR_ACCESS_DENIED without query access, ERROR_FILE_NOT_FOUND for an unsupported root, a missing key or a missing value, ERROR_INVALID_PARAMETER for a nonzero reserved argument or data without size, and ERROR_MORE_DATA when the caller's narrow buffer is short, with the exact required size written first; a stored string that cannot be narrowed also fails with ERROR_INVALID_PARAMETER; invalid guest memory may fault",
         reference: "winreg.h RegQueryValueExA",
         tests: &["runtime_guest_registry_settings::guest_registry_settings_round_trip_and_fresh_sessions"],
     },
@@ -11425,6 +11480,171 @@ pub static SERVICES: [ServiceMetadata; 1542] = [
         failure: "ERROR_INVALID_PARAMETER for a non-null reserved argument, a missing name or size pointer, a class buffer without its size, or a stored subkey spelling that is not ASCII in the narrow form; ERROR_ACCESS_DENIED without KEY_ENUMERATE_SUB_KEYS; ERROR_MORE_DATA when the name or class buffer is short and the required size is written; ERROR_NO_MORE_ITEMS past the last direct subkey; invalid guest memory may fault",
         reference: "winreg.h RegEnumKeyExA",
         tests: &["runtime_registry_enum::reg_enum_key_ex_ansi_and_last_write_contract"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegEnumValueW",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "index", kind: "u32" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "name_size", kind: "ptr" }, Parameter { name: "reserved", kind: "ptr" }, Parameter { name: "type_out", kind: "ptr" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "size", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_ACCESS_DENIED without query access; ERROR_INVALID_PARAMETER for a non-null reserved argument, a missing name or name-size pointer, or data without size; ERROR_MORE_DATA when either buffer is short, with the required data size written and the name-size variable unchanged for a short name buffer; ERROR_NO_MORE_ITEMS past the last value; invalid guest memory may fault",
+        reference: "winreg.h RegEnumValueW",
+        tests: &["runtime_registry_extended::reg_enum_value_w_a_enumerates_values"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegEnumValueA",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "index", kind: "u32" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "name_size", kind: "ptr" }, Parameter { name: "reserved", kind: "ptr" }, Parameter { name: "type_out", kind: "ptr" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "size", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_ACCESS_DENIED without query access; ERROR_INVALID_PARAMETER for a non-null reserved argument, a missing name or name-size pointer, data without size, or a value name that is not ASCII in the narrow form; ERROR_MORE_DATA when either buffer is short; ERROR_NO_MORE_ITEMS past the last value; invalid guest memory may fault",
+        reference: "winreg.h RegEnumValueA",
+        tests: &["runtime_registry_extended::reg_enum_value_w_a_enumerates_values"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegQueryInfoKeyW",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "class", kind: "ptr" }, Parameter { name: "class_size", kind: "ptr" }, Parameter { name: "reserved", kind: "ptr" }, Parameter { name: "subkeys", kind: "ptr" }, Parameter { name: "max_subkey", kind: "ptr" }, Parameter { name: "max_class", kind: "ptr" }, Parameter { name: "values", kind: "ptr" }, Parameter { name: "max_value_name", kind: "ptr" }, Parameter { name: "max_value_len", kind: "ptr" }, Parameter { name: "security", kind: "ptr" }, Parameter { name: "last_write", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_ACCESS_DENIED without query access, ERROR_INVALID_PARAMETER for a non-null reserved argument or a class buffer without its size, ERROR_FILE_NOT_FOUND for a missing key, ERROR_MORE_DATA for a zero-length class buffer, and the documented per-field sizes otherwise; invalid guest memory may fault",
+        reference: "winreg.h RegQueryInfoKeyW",
+        tests: &["runtime_registry_extended::reg_query_info_key_w_a_reports_counts_and_maxima"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegQueryInfoKeyA",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "class", kind: "ptr" }, Parameter { name: "class_size", kind: "ptr" }, Parameter { name: "reserved", kind: "ptr" }, Parameter { name: "subkeys", kind: "ptr" }, Parameter { name: "max_subkey", kind: "ptr" }, Parameter { name: "max_class", kind: "ptr" }, Parameter { name: "values", kind: "ptr" }, Parameter { name: "max_value_name", kind: "ptr" }, Parameter { name: "max_value_len", kind: "ptr" }, Parameter { name: "security", kind: "ptr" }, Parameter { name: "last_write", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_ACCESS_DENIED without query access, ERROR_INVALID_PARAMETER for a non-null reserved argument or a class buffer without its size, ERROR_FILE_NOT_FOUND for a missing key, ERROR_MORE_DATA for a zero-length class buffer, and the documented per-field sizes otherwise; invalid guest memory may fault",
+        reference: "winreg.h RegQueryInfoKeyA",
+        tests: &["runtime_registry_extended::reg_query_info_key_w_a_reports_counts_and_maxima"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegGetValueW",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "subkey", kind: "ptr" }, Parameter { name: "value", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "type_out", kind: "ptr" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "size", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_INVALID_PARAMETER for an unknown flag, both WOW64 subkey views together or a missing size pointer; ERROR_UNSUPPORTED_TYPE when the stored type misses the RRF_RT filter; ERROR_MORE_DATA when the buffer is short, with the required size written and the buffer zeroed under RRF_ZEROONFAILURE; ERROR_FILE_NOT_FOUND for a missing key or value; ERROR_ACCESS_DENIED without query access; invalid guest memory may fault",
+        reference: "winreg.h RegGetValueW",
+        tests: &["runtime_registry_extended::reg_get_value_w_a_filters_types_and_expands"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegGetValueA",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "subkey", kind: "ptr" }, Parameter { name: "value", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "type_out", kind: "ptr" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "size", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_INVALID_PARAMETER for an unknown flag, both WOW64 subkey views together or a missing size pointer; ERROR_UNSUPPORTED_TYPE when the stored type misses the RRF_RT filter; ERROR_MORE_DATA when the narrow buffer is short, with the required size written and the buffer zeroed under RRF_ZEROONFAILURE; ERROR_FILE_NOT_FOUND for a missing key or value; ERROR_ACCESS_DENIED without query access; invalid guest memory may fault",
+        reference: "winreg.h RegGetValueA",
+        tests: &["runtime_registry_extended::reg_get_value_w_a_filters_types_and_expands"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegDeleteValueW",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "name", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_ACCESS_DENIED for the read-only local-machine hive or without set access, ERROR_FILE_NOT_FOUND for a missing key or value, and ERROR_INVALID_HANDLE for an unknown handle; invalid guest memory may fault",
+        reference: "winreg.h RegDeleteValueW",
+        tests: &["runtime_registry_extended::reg_delete_value_w_a_removes_named_and_default_values"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegDeleteValueA",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "name", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_ACCESS_DENIED for the read-only local-machine hive or without set access, ERROR_FILE_NOT_FOUND for a missing key or value, and ERROR_INVALID_HANDLE for an unknown handle; invalid guest memory may fault",
+        reference: "winreg.h RegDeleteValueA",
+        tests: &["runtime_registry_extended::reg_delete_value_w_a_removes_named_and_default_values"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegDeleteKeyW",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "subkey", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_INVALID_PARAMETER for a null or empty subkey, ERROR_ACCESS_DENIED for the read-only local-machine hive or a subkey that still has subkeys (the parent handle's access rights do not affect the delete operation), ERROR_FILE_NOT_FOUND for a missing key, and ERROR_INVALID_HANDLE for an unknown handle; invalid guest memory may fault",
+        reference: "winreg.h RegDeleteKeyW",
+        tests: &["runtime_registry_extended::reg_delete_key_w_a_requires_a_leaf_key"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegDeleteKeyA",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "subkey", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_INVALID_PARAMETER for a null or empty subkey, ERROR_ACCESS_DENIED for the read-only local-machine hive or a subkey that still has subkeys (the parent handle's access rights do not affect the delete operation), ERROR_FILE_NOT_FOUND for a missing key, and ERROR_INVALID_HANDLE for an unknown handle; invalid guest memory may fault",
+        reference: "winreg.h RegDeleteKeyA",
+        tests: &["runtime_registry_extended::reg_delete_key_w_a_requires_a_leaf_key"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegDeleteKeyExW",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "subkey", kind: "ptr" }, Parameter { name: "sam", kind: "u32" }, Parameter { name: "reserved", kind: "u32" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_INVALID_PARAMETER for a nonzero reserved argument, both WOW64 views together, or a null or empty subkey; ERROR_ACCESS_DENIED for the read-only local-machine hive or a subkey that still has subkeys (the parent handle's access rights do not affect the delete operation); ERROR_FILE_NOT_FOUND for a missing key; invalid guest memory may fault",
+        reference: "winreg.h RegDeleteKeyExW",
+        tests: &["runtime_registry_extended::reg_delete_key_ex_w_a_validates_the_view"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegDeleteKeyExA",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "subkey", kind: "ptr" }, Parameter { name: "sam", kind: "u32" }, Parameter { name: "reserved", kind: "u32" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_INVALID_PARAMETER for a nonzero reserved argument, both WOW64 views together, or a null or empty subkey; ERROR_ACCESS_DENIED for the read-only local-machine hive or a subkey that still has subkeys (the parent handle's access rights do not affect the delete operation); ERROR_FILE_NOT_FOUND for a missing key; invalid guest memory may fault",
+        reference: "winreg.h RegDeleteKeyExA",
+        tests: &["runtime_registry_extended::reg_delete_key_ex_w_a_validates_the_view"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegDeleteTreeW",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "subkey", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_ACCESS_DENIED for the read-only local-machine hive, without DELETE, KEY_ENUMERATE_SUB_KEYS and KEY_QUERY_VALUE, or without KEY_SET_VALUE when the key itself holds values, ERROR_FILE_NOT_FOUND for a missing key or subkey, and ERROR_INVALID_HANDLE for an unknown handle; a null or empty subkey clears the handle's children and values without deleting the key; invalid guest memory may fault",
+        reference: "winreg.h RegDeleteTreeW",
+        tests: &["runtime_registry_extended::reg_delete_tree_w_a_removes_subtrees"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegDeleteTreeA",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "subkey", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_ACCESS_DENIED for the read-only local-machine hive, without DELETE, KEY_ENUMERATE_SUB_KEYS and KEY_QUERY_VALUE, or without KEY_SET_VALUE when the key itself holds values, ERROR_FILE_NOT_FOUND for a missing key or subkey, and ERROR_INVALID_HANDLE for an unknown handle; a null or empty subkey clears the handle's children and values without deleting the key; invalid guest memory may fault",
+        reference: "winreg.h RegDeleteTreeA",
+        tests: &["runtime_registry_extended::reg_delete_tree_w_a_removes_subtrees"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegFlushKey",
+        parameters: &[Parameter { name: "key", kind: "handle" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_INVALID_HANDLE for a handle that is neither a predefined root nor an open key, answered directly without modifying last error; the in-memory hive has nothing to flush",
+        reference: "winreg.h RegFlushKey",
+        tests: &["runtime_registry_extended::reg_flush_key_checks_its_handle"],
     },
     ServiceMetadata {
         library: "advapi32.dll",
@@ -26201,6 +26421,16 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         Ok(result.place(cpu))
     });
     let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegOpenKeyA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_open_key_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
     registry.register_with_status("advapi32.dll", "RegOpenKeyExW", ServiceStatus::Partial, move |args, cpu, memory| {
         let call = Call::new(args, cpu, memory);
         let a0 = call.u64(0)?;
@@ -26241,6 +26471,22 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         Ok(result.place(cpu))
     });
     let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegCreateKeyExA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_create_key_ex_a(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
     registry.register_with_status("advapi32.dll", "RegSetValueExW", ServiceStatus::Partial, move |args, cpu, memory| {
         let call = Call::new(args, cpu, memory);
         let a0 = call.u64(0)?;
@@ -26251,6 +26497,45 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a5 = call.u64(5)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: u64 = handlers::reg_set_value_ex_w(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegSetValueExA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_set_value_ex_a(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegSetKeyValueW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_set_key_value_w(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegSetKeyValueA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_set_key_value_a(&mut context, a0, a1, a2, a3, a4, a5)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
@@ -26307,6 +26592,186 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a7 = call.u64(7)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: u64 = handlers::reg_enum_key_ex_a(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegEnumValueW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_enum_value_w(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegEnumValueA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_enum_value_a(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegQueryInfoKeyW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let a9 = call.u64(9)?;
+        let a10 = call.u64(10)?;
+        let a11 = call.u64(11)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_query_info_key_w(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegQueryInfoKeyA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let a9 = call.u64(9)?;
+        let a10 = call.u64(10)?;
+        let a11 = call.u64(11)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_query_info_key_a(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegGetValueW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_get_value_w(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegGetValueA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_get_value_a(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegDeleteValueW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_delete_value_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegDeleteValueA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_delete_value_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegDeleteKeyW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_delete_key_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegDeleteKeyA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_delete_key_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegDeleteKeyExW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_delete_key_ex_w(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegDeleteKeyExA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_delete_key_ex_a(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegDeleteTreeW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_delete_tree_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegDeleteTreeA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_delete_tree_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegFlushKey", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_flush_key(&mut context, a0)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();

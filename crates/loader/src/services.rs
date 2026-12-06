@@ -6130,7 +6130,7 @@ pub(crate) mod handlers {
         )
     }
 
-    /// RegOpenKeyW answers the legacy wide open of the current-user hive.
+    /// RegOpenKeyW answers the legacy wide open of the registry hive.
     pub fn reg_open_key_w(
         context: &mut ServiceContext<'_>,
         key: u64,
@@ -6152,7 +6152,29 @@ pub(crate) mod handlers {
         )
     }
 
-    /// RegOpenKeyExW answers the wide open of the current-user hive.
+    /// RegOpenKeyA answers the legacy narrow open of the registry hive.
+    pub fn reg_open_key_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        subkey: u64,
+        output: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_open_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            subkey,
+            0,
+            0,
+            output,
+            true,
+            false,
+        )
+    }
+
+    /// RegOpenKeyExW answers the wide open of the registry hive.
     pub fn reg_open_key_ex_w(
         context: &mut ServiceContext<'_>,
         key: u64,
@@ -6176,7 +6198,7 @@ pub(crate) mod handlers {
         )
     }
 
-    /// RegOpenKeyExA answers the narrow open of the current-user hive.
+    /// RegOpenKeyExA answers the narrow open of the registry hive.
     pub fn reg_open_key_ex_a(
         context: &mut ServiceContext<'_>,
         key: u64,
@@ -6200,7 +6222,7 @@ pub(crate) mod handlers {
         )
     }
 
-    /// RegCreateKeyExW creates the missing keys of the path.
+    /// RegCreateKeyExW creates the missing keys of the wide path.
     #[allow(clippy::too_many_arguments)]
     pub fn reg_create_key_ex_w(
         context: &mut ServiceContext<'_>,
@@ -6228,10 +6250,44 @@ pub(crate) mod handlers {
             security,
             output,
             disposition,
+            true,
         )
     }
 
-    /// RegSetValueExW stores the dword value under the canonicalized name.
+    /// RegCreateKeyExA creates the missing keys of the narrow path.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_create_key_ex_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        subkey: u64,
+        reserved: u64,
+        class: u64,
+        options: u64,
+        access: u64,
+        security: u64,
+        output: u64,
+        disposition: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        let _ = class;
+        super::registry::reg_create_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            subkey,
+            reserved,
+            options,
+            access,
+            security,
+            output,
+            disposition,
+            false,
+        )
+    }
+
+    /// RegSetValueExW stores one wide-named value of the documented type.
+    #[allow(clippy::too_many_arguments)]
     pub fn reg_set_value_ex_w(
         context: &mut ServiceContext<'_>,
         key: u64,
@@ -6252,10 +6308,90 @@ pub(crate) mod handlers {
             value_type,
             data,
             size,
+            true,
+        )
+    }
+
+    /// RegSetValueExA stores one narrow-named value of the documented type.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_set_value_ex_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        name: u64,
+        reserved: u64,
+        value_type: u64,
+        data: u64,
+        size: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_set_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            name,
+            reserved,
+            value_type,
+            data,
+            size,
+            false,
+        )
+    }
+
+    /// RegSetKeyValueW writes a value in an existing subkey.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_set_key_value_w(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        subkey: u64,
+        name: u64,
+        value_type: u64,
+        data: u64,
+        size: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_set_key_value_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            subkey,
+            name,
+            value_type,
+            data,
+            size,
+            true,
+        )
+    }
+
+    /// RegSetKeyValueA writes a narrow value in an existing subkey.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_set_key_value_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        subkey: u64,
+        name: u64,
+        value_type: u64,
+        data: u64,
+        size: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_set_key_value_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            subkey,
+            name,
+            value_type,
+            data,
+            size,
+            false,
         )
     }
 
     /// RegQueryValueExW answers the type, size and data of the wide value.
+    #[allow(clippy::too_many_arguments)]
     pub fn reg_query_value_ex_w(
         context: &mut ServiceContext<'_>,
         key: u64,
@@ -6281,6 +6417,7 @@ pub(crate) mod handlers {
     }
 
     /// RegQueryValueExA answers the type, size and data of the narrow value.
+    #[allow(clippy::too_many_arguments)]
     pub fn reg_query_value_ex_a(
         context: &mut ServiceContext<'_>,
         key: u64,
@@ -6363,6 +6500,344 @@ pub(crate) mod handlers {
             last_write,
             false,
         )
+    }
+
+    /// RegEnumValueW enumerates one value name, type and data.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_enum_value_w(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        index: u32,
+        name: u64,
+        name_size: u64,
+        reserved: u64,
+        type_out: u64,
+        data: u64,
+        size: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_enum_value_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            index,
+            name,
+            name_size,
+            reserved,
+            type_out,
+            data,
+            size,
+            true,
+        )
+    }
+
+    /// RegEnumValueA enumerates one value through the narrow form.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_enum_value_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        index: u32,
+        name: u64,
+        name_size: u64,
+        reserved: u64,
+        type_out: u64,
+        data: u64,
+        size: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_enum_value_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            index,
+            name,
+            name_size,
+            reserved,
+            type_out,
+            data,
+            size,
+            false,
+        )
+    }
+
+    /// RegQueryInfoKeyW answers counts and longest lengths for a key.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_query_info_key_w(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        class: u64,
+        class_size: u64,
+        reserved: u64,
+        subkeys: u64,
+        max_subkey: u64,
+        max_class: u64,
+        values: u64,
+        max_value_name: u64,
+        max_value_len: u64,
+        security: u64,
+        last_write: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_query_info_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            class,
+            class_size,
+            reserved,
+            subkeys,
+            max_subkey,
+            max_class,
+            values,
+            max_value_name,
+            max_value_len,
+            security,
+            last_write,
+            true,
+        )
+    }
+
+    /// RegQueryInfoKeyA answers counts and longest lengths through the narrow form.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_query_info_key_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        class: u64,
+        class_size: u64,
+        reserved: u64,
+        subkeys: u64,
+        max_subkey: u64,
+        max_class: u64,
+        values: u64,
+        max_value_name: u64,
+        max_value_len: u64,
+        security: u64,
+        last_write: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_query_info_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            class,
+            class_size,
+            reserved,
+            subkeys,
+            max_subkey,
+            max_class,
+            values,
+            max_value_name,
+            max_value_len,
+            security,
+            last_write,
+            false,
+        )
+    }
+
+    /// RegGetValueW applies the documented type filter and expansion options.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_get_value_w(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        subkey: u64,
+        value: u64,
+        flags: u32,
+        type_out: u64,
+        data: u64,
+        size: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_get_value_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            subkey,
+            value,
+            u64::from(flags),
+            type_out,
+            data,
+            size,
+            true,
+        )
+    }
+
+    /// RegGetValueA applies the documented type filter through the narrow form.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_get_value_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        subkey: u64,
+        value: u64,
+        flags: u32,
+        type_out: u64,
+        data: u64,
+        size: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_get_value_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            subkey,
+            value,
+            u64::from(flags),
+            type_out,
+            data,
+            size,
+            false,
+        )
+    }
+
+    /// RegDeleteValueW removes one wide-named value.
+    pub fn reg_delete_value_w(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        name: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_delete_value_typed(context.state, teb, context.memory, key, name, true)
+    }
+
+    /// RegDeleteValueA removes one narrow-named value.
+    pub fn reg_delete_value_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        name: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_delete_value_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            name,
+            false,
+        )
+    }
+
+    /// RegDeleteKeyW removes one wide-named key without subkeys.
+    pub fn reg_delete_key_w(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        subkey: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_delete_key_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            subkey,
+            0,
+            0,
+            true,
+        )
+    }
+
+    /// RegDeleteKeyA removes one narrow-named key without subkeys.
+    pub fn reg_delete_key_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        subkey: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_delete_key_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            subkey,
+            0,
+            0,
+            false,
+        )
+    }
+
+    /// RegDeleteKeyExW removes one wide-named key and validates its view.
+    pub fn reg_delete_key_ex_w(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        subkey: u64,
+        sam: u32,
+        reserved: u32,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_delete_key_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            subkey,
+            sam,
+            reserved,
+            true,
+        )
+    }
+
+    /// RegDeleteKeyExA removes one narrow-named key and validates its view.
+    pub fn reg_delete_key_ex_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        subkey: u64,
+        sam: u32,
+        reserved: u32,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_delete_key_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            subkey,
+            sam,
+            reserved,
+            false,
+        )
+    }
+
+    /// RegDeleteTreeW removes a subkey and everything under it.
+    pub fn reg_delete_tree_w(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        subkey: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_delete_tree_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            subkey,
+            true,
+        )
+    }
+
+    /// RegDeleteTreeA removes a narrow-named subkey and everything under it.
+    pub fn reg_delete_tree_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        subkey: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_delete_tree_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            subkey,
+            false,
+        )
+    }
+
+    /// RegFlushKey answers the error directly as its return value.
+    pub fn reg_flush_key(context: &mut ServiceContext<'_>, key: u64) -> Outcome<u64> {
+        Ok(super::registry::reg_flush_typed(context.state, key))
     }
 
     /// RegCloseKey releases the handle and answers the error directly.
