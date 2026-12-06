@@ -45,6 +45,7 @@ reproducible tests, not by estimated game compatibility percentages.
 | guest-peb-ntdll-abi | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | Windows 10 22H2 selected public-symbol offsets, bounded closed-world guest modules and local VM operations, synthetic clock/process/system state, UTF-8 ANSI codepage and partial native status mapping. Original multi-image and child witnesses passed at scheduler quanta 1 and 64 on both CPU engines. No Windows comparison, Xbox execution or commercial-title compatibility; independent runtime rerun and maintainer acceptance pending. |
 | guest-d3d11-dxbc | ARM64 macOS, SM5.0 DXBC and original PE32+ x86-64 guest | implemented | local-cpu-metal-guest-witness-passed | verified on Apple M1 Max | A | Original synthetic feature-level 11.0 profile with one-dimensional lane-owned UAV dispatch, bounded slots and formats, one render target, viewport/scissor and limited raster/depth/blend/sampling state. D24S8 uses depth32/stencil8 conversion; precision-sensitive results may be refused. Windows, Xbox and game execution unverified, independent maintainer acceptance pending. |
 | xbox-execution | Xbox Series X\|S | unsupported | untested | unverified | U | Game execution, proprietary guest containers and full guest execution-mask divergence are unsupported. The console launch ABI is unknown. |
+| guest-gdi32-paint | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | 4,096 objects, 64 saved states per context, 32 Mi pixels aggregate backing storage and 64 MiB mapped DIB bytes. Synthetic display, paint, edge rasterization and font model. No desktop composition, native presentation, complex shaping, section-backed DIBs, full Win32 flags, Windows or Xbox comparison or game execution. Independent maintainer acceptance pending. |
 | guest-oleaut32-safearray | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-registry-and-witness-passed | not-applicable | A | 4096 live descriptors, 16 dimensions and 16 MiB of element storage per array; VT_RECORD, VT_UNKNOWN, VT_DISPATCH, VT_DECIMAL, VT_EMPTY and VT_NULL elements, zero-element creation, foreign descriptors and array coercion in VariantChangeType are refused with documented results. SafeArrayRedim publishes a new pvData, so a guest must re-read it. The rgIndices order follows the published reference without a Windows runtime oracle. All evidence is local synthetic guest execution on Apple Silicon: no Windows or Xbox comparison, no commercial-title compatibility, and independent acceptance remains pending. |
 <!-- status:features:end -->
 
@@ -108,11 +109,24 @@ The deterministic USER32 model now covers Unicode classes and windows, the
 `GWLP_WNDPROC`, bounded `cbWndExtra`, synthetic geometry and monitor queries,
 same-thread `SendMessage`, a blocking `GetMessage` loop with `PostQuitMessage`,
 and clock-driven `SetTimer`/`KillTimer` records including `TIMERPROC`
-dispatch. It remains a headless synthetic model with no host surface,
-painting, input, z-order or menu, and it has not been compared with Windows
-or Xbox. An original PE witness passes locally on Apple Silicon through both
-the ARM64 DBT and the x86-64 interpreter; independent acceptance is pending.
+dispatch. It remains a headless synthetic model with no native window
+surface, hardware input, z-order or menu. Windows and Xbox comparisons
+remain unverified. An original PE witness passes locally on Apple Silicon
+through both the ARM64 DBT and the x86-64 interpreter; independent acceptance is pending.
 See [USER32 windows, messages and timers](runtime/thread-messages.md).
+
+The guest GDI32 and USER32 painting subset adds software device contexts,
+region algebra and clipping, paths, packed and mapped device-independent
+bitmaps, raster operations, alpha blending and TrueType text. Each window
+can retain a logical RGBA8 bitmap and a client update region. The message
+retrieval path synthesizes pending `WM_PAINT` records ahead of timers and
+`UpdateWindow` invokes the owning guest window procedure synchronously.
+An original two-window PE32+ witness passed locally on native ARM64 with
+both CPU engines at scheduler quanta 1 and 64. The host harness compares all 1,600 final window pixels; the guest
+checks the rendered update regions, all mapped backbuffer pixels and
+reentrant background erasure. Independent maintainer
+acceptance and Windows raster equivalence remain unverified.
+See [Guest GDI32 device contexts and USER32 painting](runtime/gdi32.md).
 
 ## Guest Windows Imaging Component (WIC)
 

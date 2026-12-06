@@ -11689,3 +11689,1155 @@ service kernel32.dll SetCurrentDirectoryW(path: ptr) -> bool32
     fails false for inaccessible or invalid directory within the synthetic VFS
     ref processenv.h SetCurrentDirectoryW
     test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service gdi32.dll GetStockObject(index: i32) -> ptr
+    handler gdi_getstockobject
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h GetStockObject
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll SelectObject(hdc: ptr, object: ptr) -> ptr
+    handler gdi_selectobject
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile, HGDI_ERROR (-1) for a valid region with an invalid DC
+    ref wingdi.h SelectObject
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll DeleteObject(object: ptr) -> bool32
+    handler gdi_deleteobject
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h DeleteObject
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll GetObjectType(object: ptr) -> u32
+    handler gdi_getobjecttype
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h GetObjectType
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll GetCurrentObject(hdc: ptr, kind: u32) -> ptr
+    handler gdi_getcurrentobject
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h GetCurrentObject
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll GetObjectW(object: ptr, count: i32, output: ptr) -> i32
+    handler gdi_getobjectw
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h GetObjectW
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll GetObjectA(object: ptr, count: i32, output: ptr) -> i32
+    handler gdi_getobjecta
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h GetObjectA
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll CreateCompatibleDC(hdc: ptr) -> ptr
+    handler gdi_createcompatibledc
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h CreateCompatibleDC
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll CreateDCW(driver: ptr, device: ptr, port: ptr, devmode: ptr) -> ptr
+    handler gdi_createdcw
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h CreateDCW
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll CreateDCA(driver: ptr, device: ptr, port: ptr, devmode: ptr) -> ptr
+    handler gdi_createdca
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h CreateDCA
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll DeleteDC(hdc: ptr) -> bool32
+    handler gdi_deletedc
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h DeleteDC
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll SaveDC(hdc: ptr) -> i32
+    handler gdi_savedc
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h SaveDC
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll RestoreDC(hdc: ptr, saved: i32) -> bool32
+    handler gdi_restoredc
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h RestoreDC
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll GetDeviceCaps(hdc: ptr, index: i32) -> i32
+    handler gdi_getdevicecaps
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h GetDeviceCaps
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll SetBkMode(hdc: ptr, mode: i32) -> i32
+    handler gdi_setbkmode
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h SetBkMode
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll SetBkColor(hdc: ptr, color: u32) -> u32
+    handler gdi_setbkcolor
+    status partial
+    fails 0xffffffff for an invalid handle, descriptor or unsupported profile
+    ref wingdi.h SetBkColor
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll SetTextColor(hdc: ptr, color: u32) -> u32
+    handler gdi_settextcolor
+    status partial
+    fails 0xffffffff for an invalid handle, descriptor or unsupported profile
+    ref wingdi.h SetTextColor
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll SetDCBrushColor(hdc: ptr, color: u32) -> u32
+    handler gdi_setdcbrushcolor
+    status partial
+    fails 0xffffffff for an invalid handle, descriptor or unsupported profile
+    ref wingdi.h SetDCBrushColor
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll SetDCPenColor(hdc: ptr, color: u32) -> u32
+    handler gdi_setdcpencolor
+    status partial
+    fails 0xffffffff for an invalid handle, descriptor or unsupported profile
+    ref wingdi.h SetDCPenColor
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll SetTextAlign(hdc: ptr, align: u32) -> u32
+    handler gdi_settextalign
+    status partial
+    fails 0xffffffff for an invalid handle, descriptor or unsupported profile
+    ref wingdi.h SetTextAlign
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll SetMapMode(hdc: ptr, mode: i32) -> i32
+    handler gdi_setmapmode
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h SetMapMode
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll SetViewportOrgEx(hdc: ptr, x: i32, y: i32, previous: ptr) -> bool32
+    handler gdi_setviewportorgex
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h SetViewportOrgEx
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll SetWindowOrgEx(hdc: ptr, x: i32, y: i32, previous: ptr) -> bool32
+    handler gdi_setwindoworgex
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h SetWindowOrgEx
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll SetViewportExtEx(hdc: ptr, x: i32, y: i32, previous: ptr) -> bool32
+    handler gdi_setviewportextex
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h SetViewportExtEx
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll SetWindowExtEx(hdc: ptr, x: i32, y: i32, previous: ptr) -> bool32
+    handler gdi_setwindowextex
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h SetWindowExtEx
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll CreateRectRgn(left: i32, top: i32, right: i32, bottom: i32) -> ptr
+    handler gdi_createrectrgn
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h CreateRectRgn
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll CreateRectRgnIndirect(rect: ptr) -> ptr
+    handler gdi_createrectrgnindirect
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h CreateRectRgnIndirect
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll CreateEllipticRgn(left: i32, top: i32, right: i32, bottom: i32) -> ptr
+    handler gdi_createellipticrgn
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h CreateEllipticRgn
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll CreateRoundRectRgn(left: i32, top: i32, right: i32, bottom: i32, width: i32, height: i32) -> ptr
+    handler gdi_createroundrectrgn
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h CreateRoundRectRgn
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll CreatePolygonRgn(points: ptr, count: i32, fill: i32) -> ptr
+    handler gdi_createpolygonrgn
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h CreatePolygonRgn
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll CombineRgn(dest: ptr, first: ptr, second: ptr, mode: i32) -> i32
+    handler gdi_combinergn
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h CombineRgn
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll OffsetRgn(region: ptr, x: i32, y: i32) -> i32
+    handler gdi_offsetrgn
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h OffsetRgn
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll EqualRgn(first: ptr, second: ptr) -> bool32
+    handler gdi_equalrgn
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h EqualRgn
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll PtInRegion(region: ptr, x: i32, y: i32) -> bool32
+    handler gdi_ptinregion
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h PtInRegion
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll RectInRegion(region: ptr, rect: ptr) -> bool32
+    handler gdi_rectinregion
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h RectInRegion
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll GetRgnBox(region: ptr, rect: ptr) -> i32
+    handler gdi_getrgnbox
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h GetRgnBox
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll GetRegionData(region: ptr, count: u32, data: ptr) -> u32
+    handler gdi_getregiondata
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h GetRegionData
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll SelectClipRgn(hdc: ptr, region: ptr) -> i32
+    handler gdi_selectcliprgn
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h SelectClipRgn
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll ExtSelectClipRgn(hdc: ptr, region: ptr, mode: i32) -> i32
+    handler gdi_extselectcliprgn
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h ExtSelectClipRgn
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll IntersectClipRect(hdc: ptr, left: i32, top: i32, right: i32, bottom: i32) -> i32
+    handler gdi_intersectcliprect
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h IntersectClipRect
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll ExcludeClipRect(hdc: ptr, left: i32, top: i32, right: i32, bottom: i32) -> i32
+    handler gdi_excludecliprect
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h ExcludeClipRect
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll GetClipBox(hdc: ptr, rect: ptr) -> i32
+    handler gdi_getclipbox
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h GetClipBox
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll SetPolyFillMode(hdc: ptr, mode: i32) -> i32
+    handler gdi_setpolyfillmode
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h SetPolyFillMode
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll BeginPath(hdc: ptr) -> bool32
+    handler gdi_beginpath
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h BeginPath
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll EndPath(hdc: ptr) -> bool32
+    handler gdi_endpath
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h EndPath
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll AbortPath(hdc: ptr) -> bool32
+    handler gdi_abortpath
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h AbortPath
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll CloseFigure(hdc: ptr) -> bool32
+    handler gdi_closefigure
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h CloseFigure
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll MoveToEx(hdc: ptr, x: i32, y: i32, previous: ptr) -> bool32
+    handler gdi_movetoex
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h MoveToEx
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll LineTo(hdc: ptr, x: i32, y: i32) -> bool32
+    handler gdi_lineto
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h LineTo
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll Polyline(hdc: ptr, points: ptr, count: i32) -> bool32
+    handler gdi_polyline
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h Polyline
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll PolylineTo(hdc: ptr, points: ptr, count: u32) -> bool32
+    handler gdi_polylineto
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h PolylineTo
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll PolyBezier(hdc: ptr, points: ptr, count: u32) -> bool32
+    handler gdi_polybezier
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h PolyBezier
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll PolyBezierTo(hdc: ptr, points: ptr, count: u32) -> bool32
+    handler gdi_polybezierto
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h PolyBezierTo
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll FillPath(hdc: ptr) -> bool32
+    handler gdi_fillpath
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h FillPath
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll StrokePath(hdc: ptr) -> bool32
+    handler gdi_strokepath
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h StrokePath
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll StrokeAndFillPath(hdc: ptr) -> bool32
+    handler gdi_strokeandfillpath
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h StrokeAndFillPath
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll PathToRegion(hdc: ptr) -> ptr
+    handler gdi_pathtoregion
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h PathToRegion
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll CreateBitmap(width: i32, height: i32, planes: u32, bits_per_pixel: u32, bits: ptr) -> ptr
+    handler gdi_createbitmap
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h CreateBitmap
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll CreateCompatibleBitmap(hdc: ptr, width: i32, height: i32) -> ptr
+    handler gdi_createcompatiblebitmap
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h CreateCompatibleBitmap
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll CreateDIBSection(hdc: ptr, info: ptr, usage: u32, bits_out: ptr, section: ptr, offset: u32) -> ptr
+    handler gdi_createdibsection
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h CreateDIBSection
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll GetDIBits(hdc: ptr, bitmap: ptr, start: u32, lines: u32, bits: ptr, info: ptr, usage: u32) -> i32
+    handler gdi_getdibits
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h GetDIBits
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll SetDIBits(hdc: ptr, bitmap: ptr, start: u32, lines: u32, bits: ptr, info: ptr, usage: u32) -> i32
+    handler gdi_setdibits
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h SetDIBits
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll SetDIBitsToDevice(hdc: ptr, x: i32, y: i32, width: u32, height: u32, source_x: i32, source_y: i32, start: u32, lines: u32, bits: ptr, info: ptr, usage: u32) -> i32
+    handler gdi_setdibitstodevice
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h SetDIBitsToDevice
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll StretchDIBits(hdc: ptr, x: i32, y: i32, width: i32, height: i32, source_x: i32, source_y: i32, source_width: i32, source_height: i32, bits: ptr, info: ptr, usage: u32, rop: u32) -> i32
+    handler gdi_stretchdibits
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h StretchDIBits
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll BitBlt(hdc: ptr, x: i32, y: i32, width: i32, height: i32, source: ptr, source_x: i32, source_y: i32, rop: u32) -> bool32
+    handler gdi_bitblt
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h BitBlt
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll PatBlt(hdc: ptr, x: i32, y: i32, width: i32, height: i32, rop: u32) -> bool32
+    handler gdi_patblt
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h PatBlt
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll StretchBlt(hdc: ptr, x: i32, y: i32, width: i32, height: i32, source: ptr, source_x: i32, source_y: i32, source_width: i32, source_height: i32, rop: u32) -> bool32
+    handler gdi_stretchblt
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h StretchBlt
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll TransparentBlt(hdc: ptr, x: i32, y: i32, width: i32, height: i32, source: ptr, source_x: i32, source_y: i32, source_width: i32, source_height: i32, transparent: u32) -> bool32
+    handler gdi_transparentblt
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h TransparentBlt
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service msimg32.dll TransparentBlt(hdc: ptr, x: i32, y: i32, width: i32, height: i32, source: ptr, source_x: i32, source_y: i32, source_width: i32, source_height: i32, transparent: u32) -> bool32
+    handler gdi_transparentblt
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h TransparentBlt
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll AlphaBlend(hdc: ptr, x: i32, y: i32, width: i32, height: i32, source: ptr, source_x: i32, source_y: i32, source_width: i32, source_height: i32, blend: u32) -> bool32
+    handler gdi_alphablend
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h AlphaBlend
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service msimg32.dll AlphaBlend(hdc: ptr, x: i32, y: i32, width: i32, height: i32, source: ptr, source_x: i32, source_y: i32, source_width: i32, source_height: i32, blend: u32) -> bool32
+    handler gdi_alphablend
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h AlphaBlend
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll SetStretchBltMode(hdc: ptr, mode: i32) -> i32
+    handler gdi_setstretchbltmode
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h SetStretchBltMode
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll SetPixel(hdc: ptr, x: i32, y: i32, color: u32) -> u32
+    handler gdi_setpixel
+    status partial
+    fails 0xffffffff for an invalid handle, descriptor or unsupported profile
+    ref wingdi.h SetPixel
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll GetPixel(hdc: ptr, x: i32, y: i32) -> u32
+    handler gdi_getpixel
+    status partial
+    fails 0xffffffff for an invalid handle, descriptor or unsupported profile
+    ref wingdi.h GetPixel
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll Rectangle(hdc: ptr, left: i32, top: i32, right: i32, bottom: i32) -> bool32
+    handler gdi_rectangle
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h Rectangle
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll RoundRect(hdc: ptr, left: i32, top: i32, right: i32, bottom: i32, width: i32, height: i32) -> bool32
+    handler gdi_roundrect
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h RoundRect
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll Ellipse(hdc: ptr, left: i32, top: i32, right: i32, bottom: i32) -> bool32
+    handler gdi_ellipse
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h Ellipse
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll Polygon(hdc: ptr, points: ptr, count: i32) -> bool32
+    handler gdi_polygon
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h Polygon
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll PolyPolygon(hdc: ptr, points: ptr, counts: ptr, polygons: i32) -> bool32
+    handler gdi_polypolygon
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h PolyPolygon
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll FillRgn(hdc: ptr, region: ptr, brush: ptr) -> bool32
+    handler gdi_fillrgn
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h FillRgn
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll FrameRgn(hdc: ptr, region: ptr, brush: ptr, width: i32, height: i32) -> bool32
+    handler gdi_framergn
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h FrameRgn
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll InvertRgn(hdc: ptr, region: ptr) -> bool32
+    handler gdi_invertrgn
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h InvertRgn
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll CreateSolidBrush(color: u32) -> ptr
+    handler gdi_createsolidbrush
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h CreateSolidBrush
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll CreateHatchBrush(hatch: i32, color: u32) -> ptr
+    handler gdi_createhatchbrush
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h CreateHatchBrush
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll CreatePatternBrush(bitmap: ptr) -> ptr
+    handler gdi_createpatternbrush
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h CreatePatternBrush
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll CreatePen(style: i32, width: i32, color: u32) -> ptr
+    handler gdi_createpen
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h CreatePen
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll ExtCreatePen(style: u32, width: u32, brush: ptr, count: u32, styles: ptr) -> ptr
+    handler gdi_extcreatepen
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h ExtCreatePen
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll CreateFontW(height: i32, width: i32, escapement: i32, orientation: i32, weight: i32, italic: u32, underline: u32, strikeout: u32, charset: u32, output_precision: u32, clip_precision: u32, quality: u32, pitch_family: u32, face: ptr) -> ptr
+    handler gdi_createfontw
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h CreateFontW
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll CreateFontA(height: i32, width: i32, escapement: i32, orientation: i32, weight: i32, italic: u32, underline: u32, strikeout: u32, charset: u32, output_precision: u32, clip_precision: u32, quality: u32, pitch_family: u32, face: ptr) -> ptr
+    handler gdi_createfonta
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h CreateFontA
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll CreateFontIndirectW(font: ptr) -> ptr
+    handler gdi_createfontindirectw
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h CreateFontIndirectW
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll CreateFontIndirectA(font: ptr) -> ptr
+    handler gdi_createfontindirecta
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h CreateFontIndirectA
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll TextOutW(hdc: ptr, x: i32, y: i32, text: ptr, count: i32) -> bool32
+    handler gdi_textoutw
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h TextOutW
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll TextOutA(hdc: ptr, x: i32, y: i32, text: ptr, count: i32) -> bool32
+    handler gdi_textouta
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h TextOutA
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll ExtTextOutW(hdc: ptr, x: i32, y: i32, options: u32, rect: ptr, text: ptr, count: u32, dx: ptr) -> bool32
+    handler gdi_exttextoutw
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h ExtTextOutW
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll ExtTextOutA(hdc: ptr, x: i32, y: i32, options: u32, rect: ptr, text: ptr, count: u32, dx: ptr) -> bool32
+    handler gdi_exttextouta
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h ExtTextOutA
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll GetTextMetricsW(hdc: ptr, metrics: ptr) -> bool32
+    handler gdi_gettextmetricsw
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h GetTextMetricsW
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll GetTextMetricsA(hdc: ptr, metrics: ptr) -> bool32
+    handler gdi_gettextmetricsa
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h GetTextMetricsA
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll GetTextExtentPoint32W(hdc: ptr, text: ptr, count: i32, size: ptr) -> bool32
+    handler gdi_gettextextentpoint32w
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h GetTextExtentPoint32W
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll GetTextExtentPoint32A(hdc: ptr, text: ptr, count: i32, size: ptr) -> bool32
+    handler gdi_gettextextentpoint32a
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref wingdi.h GetTextExtentPoint32A
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service gdi32.dll GetGlyphOutlineW(hdc: ptr, glyph: u32, format: u32, metrics: ptr, bytes: u32, buffer: ptr, matrix: ptr) -> u32
+    handler gdi_getglyphoutlinew
+    status partial
+    fails 0xffffffff for an invalid handle, descriptor or unsupported profile
+    ref wingdi.h GetGlyphOutlineW
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+    test runtime_gdi32::gdi_objects_and_dc_state
+    test runtime_gdi32::gdi_regions_and_dibs
+
+service user32.dll FillRect(hdc: ptr, rect: ptr, brush: ptr) -> i32
+    handler gdi_fillrect
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref winuser.h FillRect
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+
+service user32.dll FrameRect(hdc: ptr, rect: ptr, brush: ptr) -> i32
+    handler gdi_framerect
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref winuser.h FrameRect
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+
+service user32.dll InvertRect(hdc: ptr, rect: ptr) -> bool32
+    handler gdi_invertrect
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref winuser.h InvertRect
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+
+service user32.dll DrawTextW(hdc: ptr, text: ptr, count: i32, rect: ptr, format: u32) -> i32
+    handler gdi_drawtextw
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref winuser.h DrawTextW
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+
+service user32.dll DrawTextA(hdc: ptr, text: ptr, count: i32, rect: ptr, format: u32) -> i32
+    handler gdi_drawtexta
+    status partial
+    fails 0 for an invalid handle, argument, pointer or unsupported profile
+    ref winuser.h DrawTextA
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+
+service user32.dll InvalidateRect(hwnd: ptr, rect: ptr, erase: bool32) -> bool32
+    handler invalidate_rect
+    status partial
+    fails 0 for invalid window, pointer, ownership or unsupported paint flags
+    ref winuser.h InvalidateRect
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+
+service user32.dll InvalidateRgn(hwnd: ptr, region: ptr, erase: bool32) -> bool32
+    handler invalidate_rgn
+    status partial
+    fails 0 for invalid window, pointer, ownership or unsupported paint flags
+    ref winuser.h InvalidateRgn
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+
+service user32.dll ValidateRect(hwnd: ptr, rect: ptr) -> bool32
+    handler validate_rect
+    status partial
+    fails 0 for invalid window, pointer, ownership or unsupported paint flags
+    ref winuser.h ValidateRect
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+
+service user32.dll ValidateRgn(hwnd: ptr, region: ptr) -> bool32
+    handler validate_rgn
+    status partial
+    fails 0 for invalid window, pointer, ownership or unsupported paint flags
+    ref winuser.h ValidateRgn
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+
+callback user32.dll GetUpdateRect(hwnd: ptr, rect: ptr, erase: bool32) -> bool32
+    handler get_update_rect
+    status partial
+    fails 0 for invalid window, pointer, ownership or unsupported paint flags
+    ref winuser.h GetUpdateRect
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+
+callback user32.dll GetUpdateRgn(hwnd: ptr, region: ptr, erase: bool32) -> i32
+    handler get_update_rgn
+    status partial
+    fails 0 for invalid window, pointer, ownership or unsupported paint flags
+    ref winuser.h GetUpdateRgn
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+
+service user32.dll GetDC(hwnd: ptr) -> ptr
+    handler get_dc
+    status partial
+    fails 0 for invalid window, pointer, ownership or unsupported paint flags
+    ref winuser.h GetDC
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+
+service user32.dll GetDCEx(hwnd: ptr, region: ptr, flags: u32) -> ptr
+    handler get_dc_ex
+    status partial
+    fails 0 for invalid window, pointer, ownership or unsupported paint flags
+    ref winuser.h GetDCEx
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+
+service user32.dll GetWindowDC(hwnd: ptr) -> ptr
+    handler get_window_dc
+    status partial
+    fails 0 for invalid window, pointer, ownership or unsupported paint flags
+    ref winuser.h GetWindowDC
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+
+service user32.dll ReleaseDC(hwnd: ptr, dc: ptr) -> i32
+    handler release_dc
+    status partial
+    fails 0 for invalid window, pointer, ownership or unsupported paint flags
+    ref winuser.h ReleaseDC
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+
+callback user32.dll BeginPaint(hwnd: ptr, paint: ptr) -> ptr
+    handler begin_paint
+    status partial
+    fails 0 for invalid window, pointer, ownership or unsupported paint flags
+    ref winuser.h BeginPaint
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+
+service user32.dll EndPaint(hwnd: ptr, paint: ptr) -> bool32
+    handler end_paint
+    status partial
+    fails 0 for invalid window, pointer, ownership or unsupported paint flags
+    ref winuser.h EndPaint
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+
+callback user32.dll UpdateWindow(hwnd: ptr) -> bool32
+    handler update_window
+    status partial
+    fails 0 for invalid window, pointer, ownership or unsupported paint flags
+    ref winuser.h UpdateWindow
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter
+
+callback user32.dll RedrawWindow(hwnd: ptr, rect: ptr, region: ptr, flags: u32) -> bool32
+    handler redraw_window
+    status partial
+    fails 0 for invalid window, pointer, ownership or unsupported paint flags
+    ref winuser.h RedrawWindow
+    test guest_gdi32_full::gdi32_full_dbt
+    test guest_gdi32_full::gdi32_full_interpreter

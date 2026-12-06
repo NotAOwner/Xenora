@@ -132,8 +132,17 @@ fn client_for(rect: &Rect, style: u32) -> Rect {
     }
 }
 
-fn client_rect(window: &Window) -> Rect {
+pub(super) fn client_rect(window: &Window) -> Rect {
     client_for(&window.rect, window.style)
+}
+
+/// Client view relative to the full window framebuffer.
+pub(super) fn client_view(window: &Window) -> [i32; 4] {
+    let frame = sizing_frame(window.style);
+    let left = frame.min(window.rect.width());
+    let top = (frame + caption(window.style)).min(window.rect.height());
+    let rect = client_rect(window);
+    [left, top, left + rect.width(), top + rect.height()]
 }
 
 pub(super) fn dxgi_client_extent(window: &Window) -> [u32; 2] {
@@ -161,7 +170,7 @@ pub(super) fn creation_rect(x: i32, y: i32, width: i32, height: i32) -> Result<R
     })
 }
 
-fn read_rect(memory: &GuestMemory, address: u64) -> Result<Rect, u32> {
+pub(super) fn read_rect(memory: &GuestMemory, address: u64) -> Result<Rect, u32> {
     let mut bytes = [0; 16];
     if address == 0 || memory.read_bytes(address, &mut bytes).is_err() {
         return Err(ERROR_NOACCESS);
@@ -169,7 +178,7 @@ fn read_rect(memory: &GuestMemory, address: u64) -> Result<Rect, u32> {
     Ok(Rect::decode(&bytes))
 }
 
-fn write_rect(memory: &mut GuestMemory, address: u64, rect: &Rect) -> Result<(), u32> {
+pub(super) fn write_rect(memory: &mut GuestMemory, address: u64, rect: &Rect) -> Result<(), u32> {
     if address == 0 || !memory.can_write(address, 16) {
         return Err(ERROR_NOACCESS);
     }
@@ -184,6 +193,7 @@ fn pack(low: i32, high: i32) -> u64 {
 }
 
 /// Apply a new window rectangle and report the changes to the procedure.
+#[allow(clippy::too_many_arguments)]
 fn set_rect(
     desktop: &Desktop,
     state: &ServicesState,
@@ -192,6 +202,7 @@ fn set_rect(
     rect: Rect,
     moving: bool,
     sizing: bool,
+    repaint: bool,
 ) -> CallbackStart {
     let owner = state.thread_id_of(teb);
     let mut messages = VecDeque::new();
@@ -214,7 +225,11 @@ fn set_rect(
             ]);
         }
         window.rect = rect;
+        if rect.width() != previous.width() || rect.height() != previous.height() {
+            super::paint::resized(state, hwnd, window, repaint);
+        }
     }
+    state.wake_blocked();
     notify(desktop, hwnd, messages)
 }
 
@@ -227,6 +242,7 @@ pub(super) fn register(
     let desktop = Desktop {
         windows: Arc::clone(windows),
         messages: Arc::clone(messages),
+        state: Arc::clone(state),
     };
 
     for (symbol, client) in [("GetClientRect", true), ("GetWindowRect", false)] {
@@ -292,7 +308,7 @@ pub(super) fn register(
         ServiceStatus::Partial,
         move |args, teb, memory, _| {
             // The repaint flag is accepted and ignored: nothing paints.
-            let _repaint = args.get(5, memory).map_err(ExitReason::MemoryFault)?;
+            let repaint = args.get(5, memory).map_err(ExitReason::MemoryFault)? as u32 != 0;
             let (x, y) = (args.rdx as u32 as i32, args.r8 as u32 as i32);
             let width = args.r9 as u32 as i32;
             let height = args.get(4, memory).map_err(ExitReason::MemoryFault)? as u32 as i32;
@@ -317,6 +333,7 @@ pub(super) fn register(
                 rect,
                 true,
                 true,
+                repaint,
             ))
         },
     );
@@ -390,6 +407,7 @@ pub(super) fn register(
                 rect,
                 moving,
                 sizing,
+                flags & SWP_NOREDRAW == 0,
             ))
         },
     );

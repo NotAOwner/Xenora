@@ -2671,14 +2671,23 @@ blocking `GetMessageA/W` loop fed by posted records, `PostQuitMessage` and
 clock-driven `SetTimer`/`KillTimer` records. `DispatchMessageA/W` invokes a
 validated `TIMERPROC` for timer records and the window procedure otherwise.
 Cross-thread blocking `SendMessage` is refused with `ERROR_NOT_SUPPORTED`
-rather than calling another thread's stack. There is no host surface,
-painting, activation, hardware input, z-order, menu or cross-thread
-callback return. The exact entry points, synthetic geometry constants,
+rather than calling another thread's stack. Native window surfaces,
+activation, hardware input, z-order, menus and cross-thread callback
+return are unsupported. The exact entry points, synthetic geometry constants,
 layouts and error codes are in
 [USER32 windows, messages and timers](runtime/thread-messages.md). An
 original PE witness runs through the ARM64 DBT and the x86-64 interpreter
 on Apple Silicon; Windows comparison and independent acceptance are
 pending.
+
+The GDI32 portion of `ServicesState` owns process-local GDI objects, mapped
+bitmap memory and headless RGBA8 window backing stores. USER32 owns
+invalidation, device-context leases and paint callbacks. `BeginPaint`
+receives a clipped context and Win64 `PAINTSTRUCT`, and `EndPaint` releases
+the matching lease. Host-side `services::gdi32::window_frame` and
+`window_frames` copy logical pixels for readback. `register_session_font`
+admits supported TrueType data to the process-local font registry.
+See [Guest GDI32 device contexts and USER32 painting](runtime/gdi32.md).
 
 ### C runtime startup configuration
 
