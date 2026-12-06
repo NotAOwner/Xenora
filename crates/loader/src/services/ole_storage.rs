@@ -317,17 +317,12 @@ fn read_drive_file(state: &ServicesState, path: &str) -> Option<Vec<u8>> {
 }
 
 fn write_drive_file(state: &ServicesState, path: &str, bytes: &[u8]) -> bool {
-    let mut objects = state.objects.lock().expect("guest object state");
-    if objects.drive_file_len(path).is_none() && !objects.drive_create(path) {
-        return false;
-    }
-    let Some(storage) = objects.drive_file_arc(path) else {
-        return false;
-    };
-    drop(objects);
-    let mut file = storage.lock().expect("file storage");
-    *file = crate::memory::SparsePageStorage::default();
-    file.write_at(0, bytes).is_ok()
+    state
+        .objects
+        .lock()
+        .expect("guest object state")
+        .replace_cfb_file(path, bytes, true)
+        .is_ok()
 }
 
 fn cfb_error(err: xenora_cfb::Error) -> i32 {
