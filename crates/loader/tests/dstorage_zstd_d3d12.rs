@@ -42,6 +42,10 @@ const MIP0_ZSTD: &[u8] = include_bytes!("dstorage-zstd-vectors/mip0.zst");
 const MIP0_PLAIN: &[u8] = include_bytes!("dstorage-zstd-vectors/mip0.plain");
 const MIPS_ZSTD: &[u8] = include_bytes!("dstorage-zstd-vectors/mips.zst");
 const MIPS_PLAIN: &[u8] = include_bytes!("dstorage-zstd-vectors/mips.plain");
+const GMIP0_GDEFLATE: &[u8] = include_bytes!("dstorage-zstd-vectors/gmip0.gd");
+const GMIP0_PLAIN: &[u8] = include_bytes!("dstorage-zstd-vectors/gmip0.plain");
+const GMIPS_GDEFLATE: &[u8] = include_bytes!("dstorage-zstd-vectors/gmips.gd");
+const GMIPS_PLAIN: &[u8] = include_bytes!("dstorage-zstd-vectors/gmips.plain");
 
 struct Guest {
     registry: ImportRegistry,
@@ -262,13 +266,14 @@ fn write_memory_request(
     request: u64,
     source: u64,
     source_len: usize,
+    compression: u64,
     destination_type: u8,
     resource: u64,
     uncompressed: usize,
     tag: u64,
 ) {
     guest.memory.write_bytes(request, &[0; 120]).unwrap();
-    put64(&mut guest.memory, request, 2); // COMPRESSION_ZSTD
+    put64(&mut guest.memory, request, compression);
     put64(
         &mut guest.memory,
         request + 8,
@@ -299,6 +304,34 @@ fn write_memory_zstd_request(
         request_at,
         source_at,
         compressed.len(),
+        2,
+        destination_type,
+        resource,
+        uncompressed,
+        tag,
+    );
+    let _ = queue;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_memory_gdeflate_request(
+    guest: &mut Guest,
+    queue: u64,
+    compressed: &[u8],
+    source_at: u64,
+    request_at: u64,
+    destination_type: u8,
+    resource: u64,
+    uncompressed: usize,
+    tag: u64,
+) {
+    guest.memory.write_bytes(source_at, compressed).unwrap();
+    write_memory_request(
+        guest,
+        request_at,
+        source_at,
+        compressed.len(),
+        1,
         destination_type,
         resource,
         uncompressed,
@@ -331,6 +364,7 @@ fn zstd_requests_target_live_d3d12_resources_and_signal_com_fence() {
     let status = create_status(&mut guest, dstorage);
     let buffer = create_resource(&mut guest, device, 0, 1024, 1, 1);
     let texture = create_resource(&mut guest, device, 2, 4, 4, 3);
+    let gdtexture = create_resource(&mut guest, device, 2, 4, 4, 3);
     let fence = create_fence(&mut guest, device);
     let event = guest.call("kernel32.dll", "CreateEventW", 0, 1, 0, 0, &[]);
     assert_ne!(event, 0);
@@ -390,6 +424,41 @@ fn zstd_requests_target_live_d3d12_resources_and_signal_com_fence() {
     put32(&mut guest.memory, SCRATCH + 0x400 + 48, 1);
     enqueue_request(&mut guest, queue, SCRATCH + 0x400);
 
+    write_memory_gdeflate_request(
+        &mut guest,
+        queue,
+        GMIP0_GDEFLATE,
+        SCRATCH + 0x1800,
+        SCRATCH + 0x480,
+        2,
+        gdtexture,
+        GMIP0_PLAIN.len(),
+        0x14,
+    );
+    put32(&mut guest.memory, SCRATCH + 0x480 + 48, 0);
+    for (index, value) in [0, 0, 0, 4, 4, 1].into_iter().enumerate() {
+        put32(
+            &mut guest.memory,
+            SCRATCH + 0x480 + 52 + index as u64 * 4,
+            value,
+        );
+    }
+    enqueue_request(&mut guest, queue, SCRATCH + 0x480);
+
+    write_memory_gdeflate_request(
+        &mut guest,
+        queue,
+        GMIPS_GDEFLATE,
+        SCRATCH + 0x1a00,
+        SCRATCH + 0x500,
+        3,
+        gdtexture,
+        GMIPS_PLAIN.len(),
+        0x15,
+    );
+    put32(&mut guest.memory, SCRATCH + 0x500 + 48, 1);
+    enqueue_request(&mut guest, queue, SCRATCH + 0x500);
+
     assert_eq!(guest.com(queue, 4, status, 0, 0, &[]) as u32, S_OK);
     assert_eq!(guest.com(queue, 5, fence, 7, 0, &[]) as u32, S_OK);
     assert_eq!(guest.com(queue, 6, 0, 0, 0, &[]) as u32, S_OK);
@@ -405,6 +474,7 @@ fn zstd_requests_target_live_d3d12_resources_and_signal_com_fence() {
     for (resource, expected) in [
         (buffer, BUFFER_PLAIN.to_vec()),
         (texture, [MIP0_PLAIN, MIPS_PLAIN].concat()),
+        (gdtexture, [GMIP0_PLAIN, GMIPS_PLAIN].concat()),
     ] {
         let out = SCRATCH + 0x290;
         assert_eq!(guest.com(resource, 8, 0, 0, out, &[]) as u32, S_OK);
