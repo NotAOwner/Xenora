@@ -1454,6 +1454,35 @@ pub(super) fn create_file_typed(
         read_guest_path(memory, path_ptr)
     }
     .map_err(ExitReason::MemoryFault)?;
+    if let Some(path) = raw_path
+        .as_deref()
+        .filter(|path| path.starts_with(r"\\?\hid#"))
+    {
+        if access & !(READ | WRITE) != 0 || disposition != 3 || backup_semantics || open_reparse {
+            return state.fail(teb, ERROR_INVALID_PARAMETER, INVALID_HANDLE);
+        }
+        let Some(device) = super::hid::device_for_path(state, path) else {
+            return state.fail(teb, FILE_NOT_FOUND, INVALID_HANDLE);
+        };
+        let mut objects = state.objects.lock().expect("guest object state");
+        if objects.handles.iter().any(|(handle, object)| {
+            matches!(object, GuestObject::Hid(open)
+                if objects.owned_handle(*handle, state.process_id).is_some()
+                    && open.device == device
+                    && (share_mask(access) & !open.share != 0
+                        || share_mask(open.access) & !share != 0))
+        }) {
+            return state.fail(teb, SHARING_VIOLATION, INVALID_HANDLE);
+        }
+        let Some(handle) = objects.next_handle() else {
+            return state.fail(teb, ERROR_NOT_ENOUGH_MEMORY, INVALID_HANDLE);
+        };
+        objects.insert_handle(
+            handle,
+            GuestObject::Hid(super::hid::OpenHid::new(device, access, share, overlapped)),
+        );
+        return Ok(handle);
+    }
     if let Some(path) = raw_path.filter(|path| path.starts_with("\\\\.\\pipe\\")) {
         return super::named_pipes::open(state, teb, &path, access, disposition, flags);
     }
@@ -1653,7 +1682,77 @@ pub(super) fn create_file_typed(
     Ok(handle)
 }
 
-/// Transfers file or pipe bytes, including the supported immediate IOCP form.
+fn hid_handle(state: &ServicesState, handle: u64) -> Option<super::hid::OpenHid> {
+    let objects = state.objects.lock().expect("guest object state");
+    match objects.owned_handle(handle, state.process_id) {
+        Some(GuestObject::Hid(open)) => Some(open.clone()),
+        _ => None,
+    }
+}
+
+/// Validate the transfer's output and optional immediate OVERLAPPED completion
+/// before consuming a reading or applying an output report.
+fn hid_transfer_outputs(
+    state: &ServicesState,
+    memory: &GuestMemory,
+    open: &super::hid::OpenHid,
+    returned: u64,
+    overlapped: u64,
+) -> Result<Option<super::events::GuestEvent>, u32> {
+    if open.overlapped != (overlapped != 0) {
+        return Err(ERROR_INVALID_PARAMETER);
+    }
+    if (returned == 0 && overlapped == 0)
+        || (returned != 0 && memory.check_write(returned, 4).is_err())
+    {
+        return Err(ERROR_NOACCESS);
+    }
+    if overlapped == 0 {
+        return Ok(None);
+    }
+    if memory.check_write(overlapped, 16).is_err() {
+        return Err(ERROR_NOACCESS);
+    }
+    let event = memory
+        .read_u64(overlapped.checked_add(24).ok_or(ERROR_NOACCESS)?)
+        .map_err(|_| ERROR_NOACCESS)?;
+    if event == 0 {
+        return Ok(None);
+    }
+    let event = super::events::resolve_event_handle(state, event)?;
+    if !event.can_modify() {
+        return Err(ERROR_ACCESS_DENIED);
+    }
+    Ok(Some(event))
+}
+
+fn finish_hid_transfer(
+    state: &ServicesState,
+    memory: &mut GuestMemory,
+    returned: u64,
+    overlapped: u64,
+    event: Option<super::events::GuestEvent>,
+    transferred: u32,
+) -> Result<u64, ExitReason> {
+    if returned != 0 {
+        memory
+            .write_u32(returned, transferred)
+            .map_err(ExitReason::MemoryFault)?;
+    }
+    if overlapped != 0 {
+        let mut result = [0; 16];
+        result[8..].copy_from_slice(&u64::from(transferred).to_le_bytes());
+        memory
+            .write_bytes(overlapped, &result)
+            .map_err(ExitReason::MemoryFault)?;
+        if let Some(event) = event {
+            event.signal(&state.hooks);
+        }
+    }
+    Ok(1)
+}
+
+/// Transfers file, pipe or HID report bytes, including the supported immediate IOCP form.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn read_write_file_typed(
     state: &Arc<ServicesState>,
@@ -1679,6 +1778,42 @@ pub(super) fn read_write_file_typed(
         {
             return state.fail(teb, ERROR_INVALID_HANDLE, 0);
         }
+    }
+    if let Some(open) = hid_handle(state, handle) {
+        let event = match hid_transfer_outputs(state, memory, &open, transferred_out, overlapped) {
+            Ok(event) => event,
+            Err(error) => return state.fail(teb, error, 0),
+        };
+        let result = if open.access & (if writing { WRITE } else { READ }) == 0 {
+            Err(ERROR_ACCESS_DENIED)
+        } else if count == 0 {
+            Ok(0)
+        } else if writing {
+            super::hid::write_report(state, &open, memory, buffer, count as u32)
+        } else {
+            super::hid::read_report(state, &open, memory, buffer, count as u32)
+        };
+        return match result {
+            Ok(transferred) => finish_hid_transfer(
+                state,
+                memory,
+                transferred_out,
+                overlapped,
+                event,
+                transferred,
+            ),
+            Err(232) if !open.overlapped && state.hooks.is_attached() => {
+                Err(ExitReason::GuestBlocked)
+            }
+            Err(error) => {
+                if transferred_out != 0 {
+                    memory
+                        .write_u32(transferred_out, 0)
+                        .map_err(ExitReason::MemoryFault)?;
+                }
+                state.fail(teb, error, 0)
+            }
+        };
     }
     let named_end = {
         let objects = state.objects.lock().expect("guest object state");
@@ -2564,6 +2699,9 @@ pub(super) fn get_file_type_typed(
     }
     let objects = state.objects.lock().expect("guest object state");
     match objects.handles.get(&handle) {
+        Some(GuestObject::Hid(_)) if objects.owned_handle(handle, state.process_id).is_some() => {
+            Ok(2)
+        }
         Some(GuestObject::File(file)) if is_nul_path(&file.path) => Ok(2), // FILE_TYPE_CHAR
         Some(GuestObject::File(_)) => Ok(1),                               // FILE_TYPE_DISK
         Some(GuestObject::Pipe { .. } | GuestObject::NamedPipe(_))
@@ -4266,10 +4404,42 @@ pub(super) fn device_io_control_typed(
     memory: &mut GuestMemory,
     handle: u64,
     code: u64,
+    input: u64,
+    input_len: u64,
     out: u64,
     capacity: u64,
     returned: u64,
+    overlapped: u64,
 ) -> Result<u64, ExitReason> {
+    if let Some(open) = hid_handle(state, handle) {
+        let event = match hid_transfer_outputs(state, memory, &open, returned, overlapped) {
+            Ok(event) => event,
+            Err(error) => return state.fail(teb, error, 0),
+        };
+        let result = super::hid::device_io_control(
+            state,
+            &open,
+            memory,
+            code as u32,
+            input,
+            input_len as u32,
+            out,
+            capacity as u32,
+        );
+        return match result {
+            Ok(transferred) => {
+                finish_hid_transfer(state, memory, returned, overlapped, event, transferred)
+            }
+            Err(error) => {
+                if returned != 0 {
+                    memory
+                        .write_u32(returned, 0)
+                        .map_err(ExitReason::MemoryFault)?;
+                }
+                state.fail(teb, error, 0)
+            }
+        };
+    }
     let target = {
         let objects = state.objects.lock().expect("guest object state");
         let Some(object) = objects.handles.get(&handle) else {

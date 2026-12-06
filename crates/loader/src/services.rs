@@ -55,6 +55,7 @@ mod d3dcompiler;
 mod datetime;
 mod dbghelp;
 mod delayload;
+mod dinput8;
 mod dstorage;
 pub mod dwrite;
 mod dxgi;
@@ -74,6 +75,7 @@ mod graphics;
 mod graphics_frame;
 mod graphics_raytracing;
 mod heap;
+mod hid;
 mod http_request;
 mod iocp;
 pub(crate) mod jobs;
@@ -117,6 +119,7 @@ mod registry;
 mod secur32;
 mod session_namespace;
 pub(crate) mod session_schedule;
+mod setupapi;
 mod shell_paths;
 mod startup_info;
 mod static_cxx;
@@ -311,6 +314,7 @@ impl Clock for SystemClock {
 enum GuestObject {
     Thread(u32),
     File(files::OpenFile),
+    Hid(hid::OpenHid),
     Search(files::Search),
     Waitable {
         state: Arc<Mutex<events::Waitable>>,
@@ -836,6 +840,8 @@ pub struct ServicesState {
     pub(crate) gameinput: xenora_gameinput::GameInputHost,
     gameinput_xinput: Mutex<[Option<xenora_gameinput::DeviceId>; 4]>,
     gameinput_virtual: Mutex<GameInputVirtual>,
+    hid: Mutex<hid::HidState>,
+    dinput8: Mutex<dinput8::Shared>,
     winsock: Mutex<winsock::Winsock>,
     task_fixture: Mutex<task_fixture::TaskFixture>,
     platform_fixture: Mutex<platform_fixture::PlatformFixture>,
@@ -1093,6 +1099,8 @@ impl ServicesState {
             gameinput: xenora_gameinput::GameInputHost::new(),
             gameinput_xinput: Mutex::default(),
             gameinput_virtual: Mutex::default(),
+            hid: Mutex::default(),
+            dinput8: Mutex::default(),
             winsock: Mutex::default(),
             task_fixture: Mutex::default(),
             platform_fixture: Mutex::default(),
@@ -1852,6 +1860,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     xapu_queue::register(registry);
     audio_hal_fixture::register(registry);
     gameinput_v0::register(registry, &state);
+    dinput8::register(registry, &state);
     d3d12_xs_fixture::register(registry, &state);
     d3d_root_blob::register(registry);
     d3dcompiler::register(registry, &state);
@@ -1977,6 +1986,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
                 }
                 Some(
                     GuestObject::Search(_)
+                    | GuestObject::Hid(_)
                     | GuestObject::FileMapping { .. }
                     | GuestObject::Snapshot
                     | GuestObject::ConsoleBuffer(_),
@@ -2013,6 +2023,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
             | GuestObject::ChildProcess(_)
             | GuestObject::CompletionPort(_) => {}
             GuestObject::Search(_)
+            | GuestObject::Hid(_)
             | GuestObject::FileMapping { .. }
             | GuestObject::Snapshot
             | GuestObject::ConsoleBuffer(_)
@@ -2418,6 +2429,16 @@ pub(crate) mod handlers {
         d3d_compile, d3d_compile2, d3d_create_blob, d3d_disassemble, d3d_get_blob_part,
         d3d_reflect, d3d_strip_shader,
     };
+    pub(crate) use super::dinput8::direct_input8_create;
+    pub(crate) use super::hid::{
+        hid_flush_queue, hid_free_preparsed, hid_get_attributes, hid_get_buffers, hid_get_feature,
+        hid_get_guid, hid_get_indexed_string, hid_get_input_report, hid_get_manufacturer,
+        hid_get_preparsed, hid_get_product, hid_get_serial, hid_set_buffers, hid_set_feature,
+        hid_set_output_report, hidp_get_button_caps, hidp_get_caps, hidp_get_scaled_usage_value,
+        hidp_get_usage_value, hidp_get_usages, hidp_get_usages_ex, hidp_get_value_caps,
+        hidp_initialize_report, hidp_max_usage_list, hidp_set_usage_value, hidp_set_usages,
+        hidp_unset_usages,
+    };
     pub(crate) use super::media_foundation::{mf_get_system_time, mf_shutdown, mf_startup};
     pub(crate) use super::mfreadwrite::{
         mf_create_aligned_memory_buffer, mf_create_file, mf_create_memory_buffer, mf_create_sample,
@@ -2439,6 +2460,10 @@ pub(crate) mod handlers {
         apply_control_token, decrypt_message, delete_security_context, encrypt_message,
         free_context_buffer, free_credentials_handle, initialize_security_context_a,
         initialize_security_context_w, query_context_attributes_a, query_context_attributes_w,
+    };
+    pub(crate) use super::setupapi::{
+        setup_destroy_list, setup_enum_device_info, setup_enum_interfaces, setup_get_class_devs,
+        setup_get_detail_a, setup_get_detail_w, setup_get_property_a, setup_get_property_w,
     };
     pub(crate) use super::wintrust::win_verify_trust;
 
@@ -13946,16 +13971,18 @@ pub(crate) mod handlers {
         overlapped: u64,
     ) -> Outcome<u64> {
         let teb = context.teb;
-        let _ = (in_buffer, in_size, overlapped);
         super::files::device_io_control_typed(
             context.state,
             teb,
             context.memory,
             handle,
             code,
+            in_buffer,
+            in_size,
             out_buffer,
             out_size,
             returned,
+            overlapped,
         )
     }
 

@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1596 |
+| Services with a declared ABI | 1633 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1581 |
-| Unique handler implementations | 1502 |
+| Generated adapters | 1618 |
+| Unique handler implementations | 1538 |
 | Implemented | 377 |
-| Partial | 1211 |
+| Partial | 1248 |
 | Stub | 8 |
-| Conformance-tested through guest dispatch | 1596 |
+| Conformance-tested through guest dispatch | 1633 |
 | API-set aliases (not services) | 1126 |
 | Independently accepted | 0 |
 
@@ -569,7 +569,7 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!OpenSemaphoreA` | `(access: u64, inherit: u64, name: ptr) -> u64` | partial | 0 with ERROR_FILE_NOT_FOUND for an unknown name, ERROR_INVALID_NAME for a null name and ERROR_NOT_SUPPORTED for inheritance or access bits beyond the semaphore set, exactly as documented |
 | `kernel32.dll!OpenSemaphoreW` | `(access: u64, inherit: u64, name: ptr) -> u64` | partial | 0 with ERROR_FILE_NOT_FOUND for an unknown name, ERROR_INVALID_NAME for a null name and ERROR_NOT_SUPPORTED for inheritance or access bits beyond the semaphore set, exactly as documented |
 | `kernel32.dll!ReleaseSemaphore` | `(handle: ptr, amount: i32, output: ptr) -> u64` | partial | 0 with ERROR_INVALID_PARAMETER for a non-positive amount, ERROR_INVALID_HANDLE for a foreign or non-semaphore handle, ERROR_ACCESS_DENIED without the modify-state right, ERROR_TOO_MANY_POSTS beyond the maximum and ERROR_NOACCESS for an unwritable count output, exactly as documented |
-| `kernel32.dll!DeviceIoControl` | `(handle: ptr, code: u64, in_buffer: ptr, in_size: u64, out_buffer: ptr, out_size: u64, returned: ptr, overlapped: ptr) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for a handle the machine does not know, ERROR_NOT_SUPPORTED for every control code but the reparse-point read and for objects that are not reparse-opened files, the file-gone error for a link no longer on the drive, and ERROR_INVALID_PARAMETER for an output too small for the serialization, exactly as documented for the machine's one answer |
+| `kernel32.dll!DeviceIoControl` | `(handle: ptr, code: u64, in_buffer: ptr, in_size: u64, out_buffer: ptr, out_size: u64, returned: ptr, overlapped: ptr) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for a handle the machine does not know, ERROR_NOT_SUPPORTED for unimplemented control codes and unsupported handle types, the file-gone error for a link no longer on the drive, and ERROR_INVALID_PARAMETER for an output too small for the serialization, or a refused synthetic HID request. Collection, report, feature and input-buffer controls apply to owned HID device handles; the reparse control continues to apply to reparse-opened files |
 | `kernel32.dll!GetStartupInfoA` | `(output: ptr) -> void` | partial | never; the structure that cannot be written stops the guest — no window, console or handle follows from it |
 | `kernel32.dll!GetStartupInfoW` | `(output: ptr) -> void` | partial | never; the structure that cannot be written stops the guest — no window, console or handle follows from it |
 | `kernel32.dll!GetCommandLineA` | `() -> ptr` | partial | never; the process code page is always UTF-8 |
@@ -1598,6 +1598,43 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `user32.dll!EndPaint` | `(hwnd: ptr, paint: ptr) -> bool32` | partial | 0 for invalid window, pointer, ownership or unsupported paint flags |
 | `user32.dll!UpdateWindow` | `(hwnd: ptr) -> bool32` | partial | 0 for invalid window, pointer, ownership or unsupported paint flags |
 | `user32.dll!RedrawWindow` | `(hwnd: ptr, rect: ptr, region: ptr, flags: u32) -> bool32` | partial | 0 for invalid window, pointer, ownership or unsupported paint flags |
+| `hid.dll!HidD_GetHidGuid` | `(output: ptr) -> void` | partial | guest memory fault |
+| `hid.dll!HidD_GetAttributes` | `(h: handle, output: ptr) -> bool32` | partial | FALSE with last error |
+| `hid.dll!HidD_GetManufacturerString` | `(h: handle, output: ptr, count: u32) -> bool32` | partial | FALSE with last error |
+| `hid.dll!HidD_GetProductString` | `(h: handle, output: ptr, count: u32) -> bool32` | partial | FALSE with last error |
+| `hid.dll!HidD_GetSerialNumberString` | `(h: handle, output: ptr, count: u32) -> bool32` | partial | FALSE with last error |
+| `hid.dll!HidD_GetIndexedString` | `(h: handle, index: u32, output: ptr, count: u32) -> bool32` | partial | FALSE with last error |
+| `hid.dll!HidD_GetPreparsedData` | `(h: handle, output: ptr) -> bool32` | partial | FALSE with last error |
+| `hid.dll!HidD_FreePreparsedData` | `(token: ptr) -> bool32` | partial | FALSE with last error |
+| `hid.dll!HidD_GetInputReport` | `(h: handle, output: ptr, count: u32) -> bool32` | partial | FALSE with last error |
+| `hid.dll!HidD_SetOutputReport` | `(h: handle, source: ptr, count: u32) -> bool32` | partial | FALSE with last error |
+| `hid.dll!HidD_SetFeature` | `(h: handle, source: ptr, count: u32) -> bool32` | partial | FALSE with last error |
+| `hid.dll!HidD_GetFeature` | `(h: handle, output: ptr, count: u32) -> bool32` | partial | FALSE with last error |
+| `hid.dll!HidD_GetNumInputBuffers` | `(h: handle, output: ptr) -> bool32` | partial | FALSE with last error |
+| `hid.dll!HidD_SetNumInputBuffers` | `(h: handle, count: u32) -> bool32` | partial | FALSE with last error |
+| `hid.dll!HidD_FlushQueue` | `(h: handle) -> bool32` | partial | FALSE with last error |
+| `hid.dll!HidP_GetCaps` | `(token: ptr, output: ptr) -> u32` | partial | HIDP_STATUS error |
+| `hid.dll!HidP_GetButtonCaps` | `(typ: u32, output: ptr, count: ptr, token: ptr) -> u32` | partial | HIDP_STATUS error |
+| `hid.dll!HidP_GetValueCaps` | `(typ: u32, output: ptr, count: ptr, token: ptr) -> u32` | partial | HIDP_STATUS error |
+| `hid.dll!HidP_InitializeReportForID` | `(typ: u32, id: u32, token: ptr, output: ptr, length: u32) -> u32` | partial | HIDP_STATUS error |
+| `hid.dll!HidP_GetUsages` | `(typ: u32, page: u32, link: u32, output: ptr, count: ptr, token: ptr, report_ptr: ptr, length: u32) -> u32` | partial | HIDP_STATUS error |
+| `hid.dll!HidP_SetUsages` | `(typ: u32, page: u32, link: u32, input: ptr, count: ptr, token: ptr, report_ptr: ptr, length: u32) -> u32` | partial | HIDP_STATUS error |
+| `hid.dll!HidP_UnsetUsages` | `(typ: u32, page: u32, link: u32, input: ptr, count: ptr, token: ptr, report_ptr: ptr, length: u32) -> u32` | partial | HIDP_STATUS error |
+| `hid.dll!HidP_GetUsagesEx` | `(typ: u32, link: u32, output: ptr, count: ptr, token: ptr, report_ptr: ptr, length: u32) -> u32` | partial | HIDP_STATUS error |
+| `hid.dll!HidP_GetScaledUsageValue` | `(typ: u32, page: u32, link: u32, id: u32, output: ptr, token: ptr, report_ptr: ptr, length: u32) -> u32` | partial | HIDP_STATUS error |
+| `hid.dll!HidP_GetUsageValue` | `(typ: u32, page: u32, link: u32, id: u32, output: ptr, token: ptr, report_ptr: ptr, length: u32) -> u32` | partial | HIDP_STATUS error |
+| `hid.dll!HidP_SetUsageValue` | `(typ: u32, page: u32, link: u32, id: u32, value: u32, token: ptr, report_ptr: ptr, length: u32) -> u32` | partial | HIDP_STATUS error |
+| `hid.dll!HidP_MaxUsageListLength` | `(typ: u32, page: u32, token: ptr) -> u32` | partial | HIDP_STATUS error |
+| `setupapi.dll!SetupDiGetDeviceRegistryPropertyA` | `(set: handle, device: ptr, key: u32, typ: ptr, output: ptr, count: u32, required: ptr) -> bool32` | partial | FALSE with last error |
+| `setupapi.dll!SetupDiGetDeviceRegistryPropertyW` | `(set: handle, device: ptr, key: u32, typ: ptr, output: ptr, count: u32, required: ptr) -> bool32` | partial | FALSE with last error |
+| `setupapi.dll!SetupDiGetClassDevsA` | `(class: ptr, enumerator: ptr, parent: handle, flags: u32) -> handle` | partial | INVALID_HANDLE_VALUE with last error |
+| `setupapi.dll!SetupDiGetClassDevsW` | `(class: ptr, enumerator: ptr, parent: handle, flags: u32) -> handle` | partial | INVALID_HANDLE_VALUE with last error |
+| `setupapi.dll!SetupDiDestroyDeviceInfoList` | `(set: handle) -> bool32` | partial | FALSE with last error |
+| `setupapi.dll!SetupDiEnumDeviceInfo` | `(set: handle, index: u32, output: ptr) -> bool32` | partial | FALSE with last error |
+| `setupapi.dll!SetupDiEnumDeviceInterfaces` | `(set: handle, device: ptr, class: ptr, index: u32, output: ptr) -> bool32` | partial | FALSE with last error |
+| `setupapi.dll!SetupDiGetDeviceInterfaceDetailA` | `(set: handle, interface: ptr, output: ptr, count: u32, required: ptr, device: ptr) -> bool32` | partial | FALSE with last error |
+| `setupapi.dll!SetupDiGetDeviceInterfaceDetailW` | `(set: handle, interface: ptr, output: ptr, count: u32, required: ptr, device: ptr) -> bool32` | partial | FALSE with last error |
+| `dinput8.dll!DirectInput8Create` | `(instance: ptr, version: u32, iid: ptr, output: ptr, outer: ptr) -> u32` | partial | HRESULT for invalid version, interface, output or aggregation |
 | `propsys.dll!PSPropertyKeyFromString` | `(text: ptr, key: ptr) -> i32` | partial | E_INVALIDARG for a null pointer or text that is not exactly "{GUID} pid" with a decimal pid up to 4294967295, with the key zeroed; invalid guest pointers fault |
 | `propsys.dll!PSStringFromPropertyKey` | `(key: ptr, buffer: ptr, units: u32) -> i32` | partial | E_INVALIDARG for a null pointer; HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) when the buffer cannot hold the text and its terminator, with the buffer unchanged; invalid guest pointers fault |
 | `propsys.dll!PSCreateMemoryPropertyStore` | `(iid: ptr, store: ptr) -> i32` | partial | E_POINTER for a null output, E_INVALIDARG for a null IID, E_NOINTERFACE for an interface other than IUnknown, IPropertyStore, IPropertyStoreCapabilities, INamedPropertyStore and IPersistSerializedPropStorage, with the output nulled; E_OUTOFMEMORY when the vtable cannot be allocated; calling through a released store stops the guest |

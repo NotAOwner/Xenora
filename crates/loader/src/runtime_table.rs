@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1596] = [
+pub static SERVICES: [ServiceMetadata; 1633] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -6072,9 +6072,9 @@ pub static SERVICES: [ServiceMetadata; 1596] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-file-l1-1-0.dll"],
-        failure: "0 with ERROR_INVALID_HANDLE for a handle the machine does not know, ERROR_NOT_SUPPORTED for every control code but the reparse-point read and for objects that are not reparse-opened files, the file-gone error for a link no longer on the drive, and ERROR_INVALID_PARAMETER for an output too small for the serialization, exactly as documented for the machine's one answer",
+        failure: "0 with ERROR_INVALID_HANDLE for a handle the machine does not know, ERROR_NOT_SUPPORTED for unimplemented control codes and unsupported handle types, the file-gone error for a link no longer on the drive, and ERROR_INVALID_PARAMETER for an output too small for the serialization, or a refused synthetic HID request. Collection, report, feature and input-buffer controls apply to owned HID device handles; the reparse control continues to apply to reparse-opened files",
         reference: "winioctl.h DeviceIoControl",
-        tests: &["runtime_file_types::device_control_library_ex_and_the_fixed_environment"],
+        tests: &["runtime_file_types::device_control_library_ex_and_the_fixed_environment", "guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
     },
     ServiceMetadata {
         library: "kernel32.dll",
@@ -9030,6 +9030,7 @@ pub static SERVICES: [ServiceMetadata; 1596] = [
         parameters: &[Parameter { name: "handle", kind: "ptr" }],
         result: "u64",
         status: ServiceStatus::Partial,
+        // Owned synthetic HID handles report FILE_TYPE_CHAR.
         aliases: &["api-ms-win-core-file-l1-1-0.dll"],
         failure: "with ERROR_INVALID_HANDLE for a handle the machine does not know, exactly as documented",
         reference: "fileapi.h GetFileType",
@@ -11255,10 +11256,11 @@ pub static SERVICES: [ServiceMetadata; 1596] = [
         parameters: &[Parameter { name: "file", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "count", kind: "u32" }, Parameter { name: "transferred", kind: "ptr" }, Parameter { name: "overlapped", kind: "u64" }],
         result: "u64",
         status: ServiceStatus::Partial,
+        // Owned HID handles transfer one report at a time, with checked counts, access, report ID and immediate OVERLAPPED completion. A synchronous scheduled HID read may cooperatively wait for a new reading.
         aliases: &["api-ms-win-core-file-l1-1-0.dll"],
         failure: "zero for unsupported transfer sizes, unsupported overlapped/pipe shapes or a blocking pipe read, invalid handles, insufficient access, missing OVERLAPPED on an overlapped file, unwritable output or full completion queues; synchronous transfers and bounded immediate IOCP transfers at explicit offsets are modeled",
         reference: "fileapi.h ReadFile",
-        tests: &["runtime_file_types::the_nul_device_discards_writes_and_reads_end_of_file", "crt_files::a_file_written_through_a_c_stream_is_read_through_win32", "runtime_overlapped_io::overlapped_file_transfers_use_offsets_and_complete_through_iocp", "runtime_overlapped_io::overlapped_file_boundaries_are_explicit_errors"],
+        tests: &["runtime_file_types::the_nul_device_discards_writes_and_reads_end_of_file", "crt_files::a_file_written_through_a_c_stream_is_read_through_win32", "runtime_overlapped_io::overlapped_file_transfers_use_offsets_and_complete_through_iocp", "runtime_overlapped_io::overlapped_file_boundaries_are_explicit_errors", "guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
     },
     ServiceMetadata {
         library: "kernel32.dll",
@@ -11266,10 +11268,11 @@ pub static SERVICES: [ServiceMetadata; 1596] = [
         parameters: &[Parameter { name: "file", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "count", kind: "u32" }, Parameter { name: "transferred", kind: "ptr" }, Parameter { name: "overlapped", kind: "u64" }],
         result: "u64",
         status: ServiceStatus::Partial,
+        // Owned HID handles transfer one report at a time, with checked counts, access, report ID and immediate OVERLAPPED completion. A synchronous scheduled HID read may cooperatively wait for a new reading.
         aliases: &["api-ms-win-core-file-l1-1-0.dll"],
         failure: "zero for unsupported transfer sizes or overlapped/pipe shapes, invalid handles, insufficient access, missing OVERLAPPED on an overlapped file, unreadable input or unwritable count, disk or pipe budget exhaustion, a closed pipe reader or full completion queues; synchronous transfers and bounded immediate IOCP transfers at explicit offsets are modeled",
         reference: "fileapi.h WriteFile",
-        tests: &["runtime_file_types::the_nul_device_discards_writes_and_reads_end_of_file", "crt_files::a_file_written_through_win32_is_read_through_a_c_stream", "runtime_overlapped_io::overlapped_file_transfers_use_offsets_and_complete_through_iocp", "runtime_overlapped_io::overlapped_file_boundaries_are_explicit_errors"],
+        tests: &["runtime_file_types::the_nul_device_discards_writes_and_reads_end_of_file", "crt_files::a_file_written_through_win32_is_read_through_a_c_stream", "runtime_overlapped_io::overlapped_file_transfers_use_offsets_and_complete_through_iocp", "runtime_overlapped_io::overlapped_file_boundaries_are_explicit_errors", "guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
     },
     ServiceMetadata {
         library: "kernel32.dll",
@@ -11322,10 +11325,11 @@ pub static SERVICES: [ServiceMetadata; 1596] = [
         parameters: &[Parameter { name: "path", kind: "ptr" }, Parameter { name: "access", kind: "u32" }, Parameter { name: "share", kind: "u32" }, Parameter { name: "security", kind: "u64" }, Parameter { name: "disposition", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "template", kind: "u64" }],
         result: "u64",
         status: ServiceStatus::Partial,
+        // The synthetic HID interface path opens an owned virtual device handle with OPEN_EXISTING and read/write sharing checks. No disk lookup is performed for this path.
         aliases: &["api-ms-win-core-file-l1-1-0.dll"],
         failure: "the invalid handle with ERROR_NOT_SUPPORTED for security attributes, a template file, unmodeled flags (backup semantics, reparse access and FILE_FLAG_OVERLAPPED are supported) or access or share bits or a reparse open that is not a plain open, ERROR_INVALID_PARAMETER for a disposition outside one through five, ERROR_ACCESS_DENIED for creation without write access or a directory open without backup semantics, the invalid-name error for an invalid path; unreadable guest memory can fault, the not-found errors for a missing parent or a dangling symlink target or a missing file the disposition requires, the exists error when CREATE_NEW meets an existing file, the sharing violation when the access and share modes conflict, the disk-full error at the machine's file budget, and the not-enough-memory error when no handle remains, in the bounded synthetic drive model",
         reference: "fileapi.h CreateFileW",
-        tests: &["runtime_file_types::create_file_of_the_narrow_width_shares_the_drive", "runtime_file_types::create_file_opens_directories_only_with_backup_semantics", "crt_files::a_file_written_through_win32_is_read_through_a_c_stream", "runtime_overlapped_io::overlapped_file_transfers_use_offsets_and_complete_through_iocp"],
+        tests: &["runtime_file_types::create_file_of_the_narrow_width_shares_the_drive", "runtime_file_types::create_file_opens_directories_only_with_backup_semantics", "crt_files::a_file_written_through_win32_is_read_through_a_c_stream", "runtime_overlapped_io::overlapped_file_transfers_use_offsets_and_complete_through_iocp", "guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
     },
     ServiceMetadata {
         library: "kernel32.dll",
@@ -11333,10 +11337,11 @@ pub static SERVICES: [ServiceMetadata; 1596] = [
         parameters: &[Parameter { name: "path", kind: "ptr" }, Parameter { name: "access", kind: "u32" }, Parameter { name: "share", kind: "u32" }, Parameter { name: "security", kind: "u64" }, Parameter { name: "disposition", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "template", kind: "u64" }],
         result: "u64",
         status: ServiceStatus::Partial,
+        // The synthetic HID interface path opens an owned virtual device handle with OPEN_EXISTING and read/write sharing checks. No disk lookup is performed for this path.
         aliases: &[],
         failure: "the invalid handle with ERROR_NOT_SUPPORTED for security attributes, a template file, unmodeled flags (backup semantics, reparse access and FILE_FLAG_OVERLAPPED are supported) or access or share bits or a reparse open that is not a plain open, ERROR_INVALID_PARAMETER for a disposition outside one through five, ERROR_ACCESS_DENIED for creation without write access or a directory open without backup semantics, the invalid-name error for an invalid path; unreadable guest memory can fault, the not-found errors for a missing parent or a dangling symlink target or a missing file the disposition requires, the exists error when CREATE_NEW meets an existing file, the sharing violation when the access and share modes conflict, the disk-full error at the machine's file budget, and the not-enough-memory error when no handle remains, in the bounded synthetic drive model",
         reference: "fileapi.h CreateFileA",
-        tests: &["runtime_file_types::create_file_of_the_narrow_width_shares_the_drive", "crt_files::the_narrow_file_services_share_the_drive_with_the_wide_ones", "runtime_overlapped_io::narrow_open_preserves_overlapped_completion"],
+        tests: &["runtime_file_types::create_file_of_the_narrow_width_shares_the_drive", "crt_files::the_narrow_file_services_share_the_drive_with_the_wide_ones", "runtime_overlapped_io::narrow_open_preserves_overlapped_completion", "guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
     },
     ServiceMetadata {
         library: "advapi32.dll",
@@ -17402,6 +17407,413 @@ pub static SERVICES: [ServiceMetadata; 1596] = [
         failure: "0 for invalid window, pointer, ownership or unsupported paint flags",
         reference: "winuser.h RedrawWindow",
         tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidD_GetHidGuid",
+        parameters: &[Parameter { name: "output", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest memory fault",
+        reference: "hidsdi.h HidD_GetHidGuid",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidD_GetAttributes",
+        parameters: &[Parameter { name: "h", kind: "handle" }, Parameter { name: "output", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with last error",
+        reference: "hidsdi.h HidD_GetAttributes",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidD_GetManufacturerString",
+        parameters: &[Parameter { name: "h", kind: "handle" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "count", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with last error",
+        reference: "hidsdi.h HidD_GetManufacturerString",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidD_GetProductString",
+        parameters: &[Parameter { name: "h", kind: "handle" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "count", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with last error",
+        reference: "hidsdi.h HidD_GetProductString",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidD_GetSerialNumberString",
+        parameters: &[Parameter { name: "h", kind: "handle" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "count", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with last error",
+        reference: "hidsdi.h HidD_GetSerialNumberString",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidD_GetIndexedString",
+        parameters: &[Parameter { name: "h", kind: "handle" }, Parameter { name: "index", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "count", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with last error",
+        reference: "hidsdi.h HidD_GetIndexedString",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidD_GetPreparsedData",
+        parameters: &[Parameter { name: "h", kind: "handle" }, Parameter { name: "output", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with last error",
+        reference: "hidsdi.h HidD_GetPreparsedData",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidD_FreePreparsedData",
+        parameters: &[Parameter { name: "token", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with last error",
+        reference: "hidsdi.h HidD_FreePreparsedData",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidD_GetInputReport",
+        parameters: &[Parameter { name: "h", kind: "handle" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "count", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with last error",
+        reference: "hidsdi.h HidD_GetInputReport",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidD_SetOutputReport",
+        parameters: &[Parameter { name: "h", kind: "handle" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "count", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with last error",
+        reference: "hidsdi.h HidD_SetOutputReport",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidD_SetFeature",
+        parameters: &[Parameter { name: "h", kind: "handle" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "count", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with last error",
+        reference: "hidsdi.h HidD_SetFeature",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidD_GetFeature",
+        parameters: &[Parameter { name: "h", kind: "handle" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "count", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with last error",
+        reference: "hidsdi.h HidD_GetFeature",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidD_GetNumInputBuffers",
+        parameters: &[Parameter { name: "h", kind: "handle" }, Parameter { name: "output", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with last error",
+        reference: "hidsdi.h HidD_GetNumInputBuffers",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidD_SetNumInputBuffers",
+        parameters: &[Parameter { name: "h", kind: "handle" }, Parameter { name: "count", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with last error",
+        reference: "hidsdi.h HidD_SetNumInputBuffers",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidD_FlushQueue",
+        parameters: &[Parameter { name: "h", kind: "handle" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with last error",
+        reference: "hidsdi.h HidD_FlushQueue",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidP_GetCaps",
+        parameters: &[Parameter { name: "token", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HIDP_STATUS error",
+        reference: "hidpi.h HidP_GetCaps",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidP_GetButtonCaps",
+        parameters: &[Parameter { name: "typ", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "count", kind: "ptr" }, Parameter { name: "token", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HIDP_STATUS error",
+        reference: "hidpi.h HidP_GetButtonCaps",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidP_GetValueCaps",
+        parameters: &[Parameter { name: "typ", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "count", kind: "ptr" }, Parameter { name: "token", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HIDP_STATUS error",
+        reference: "hidpi.h HidP_GetValueCaps",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidP_InitializeReportForID",
+        parameters: &[Parameter { name: "typ", kind: "u32" }, Parameter { name: "id", kind: "u32" }, Parameter { name: "token", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HIDP_STATUS error",
+        reference: "hidpi.h HidP_InitializeReportForID",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidP_GetUsages",
+        parameters: &[Parameter { name: "typ", kind: "u32" }, Parameter { name: "page", kind: "u32" }, Parameter { name: "link", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "count", kind: "ptr" }, Parameter { name: "token", kind: "ptr" }, Parameter { name: "report_ptr", kind: "ptr" }, Parameter { name: "length", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HIDP_STATUS error",
+        reference: "hidpi.h HidP_GetUsages",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidP_SetUsages",
+        parameters: &[Parameter { name: "typ", kind: "u32" }, Parameter { name: "page", kind: "u32" }, Parameter { name: "link", kind: "u32" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "count", kind: "ptr" }, Parameter { name: "token", kind: "ptr" }, Parameter { name: "report_ptr", kind: "ptr" }, Parameter { name: "length", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HIDP_STATUS error",
+        reference: "hidpi.h HidP_SetUsages",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidP_UnsetUsages",
+        parameters: &[Parameter { name: "typ", kind: "u32" }, Parameter { name: "page", kind: "u32" }, Parameter { name: "link", kind: "u32" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "count", kind: "ptr" }, Parameter { name: "token", kind: "ptr" }, Parameter { name: "report_ptr", kind: "ptr" }, Parameter { name: "length", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HIDP_STATUS error",
+        reference: "hidpi.h HidP_UnsetUsages",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidP_GetUsagesEx",
+        parameters: &[Parameter { name: "typ", kind: "u32" }, Parameter { name: "link", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "count", kind: "ptr" }, Parameter { name: "token", kind: "ptr" }, Parameter { name: "report_ptr", kind: "ptr" }, Parameter { name: "length", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HIDP_STATUS error",
+        reference: "hidpi.h HidP_GetUsagesEx",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidP_GetScaledUsageValue",
+        parameters: &[Parameter { name: "typ", kind: "u32" }, Parameter { name: "page", kind: "u32" }, Parameter { name: "link", kind: "u32" }, Parameter { name: "id", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "token", kind: "ptr" }, Parameter { name: "report_ptr", kind: "ptr" }, Parameter { name: "length", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HIDP_STATUS error",
+        reference: "hidpi.h HidP_GetScaledUsageValue",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidP_GetUsageValue",
+        parameters: &[Parameter { name: "typ", kind: "u32" }, Parameter { name: "page", kind: "u32" }, Parameter { name: "link", kind: "u32" }, Parameter { name: "id", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "token", kind: "ptr" }, Parameter { name: "report_ptr", kind: "ptr" }, Parameter { name: "length", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HIDP_STATUS error",
+        reference: "hidpi.h HidP_GetUsageValue",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidP_SetUsageValue",
+        parameters: &[Parameter { name: "typ", kind: "u32" }, Parameter { name: "page", kind: "u32" }, Parameter { name: "link", kind: "u32" }, Parameter { name: "id", kind: "u32" }, Parameter { name: "value", kind: "u32" }, Parameter { name: "token", kind: "ptr" }, Parameter { name: "report_ptr", kind: "ptr" }, Parameter { name: "length", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HIDP_STATUS error",
+        reference: "hidpi.h HidP_SetUsageValue",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "hid.dll",
+        symbol: "HidP_MaxUsageListLength",
+        parameters: &[Parameter { name: "typ", kind: "u32" }, Parameter { name: "page", kind: "u32" }, Parameter { name: "token", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HIDP_STATUS error",
+        reference: "hidpi.h HidP_MaxUsageListLength",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "setupapi.dll",
+        symbol: "SetupDiGetDeviceRegistryPropertyA",
+        parameters: &[Parameter { name: "set", kind: "handle" }, Parameter { name: "device", kind: "ptr" }, Parameter { name: "key", kind: "u32" }, Parameter { name: "typ", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "count", kind: "u32" }, Parameter { name: "required", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with last error",
+        reference: "setupapi.h SetupDiGetDeviceRegistryPropertyA",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "setupapi.dll",
+        symbol: "SetupDiGetDeviceRegistryPropertyW",
+        parameters: &[Parameter { name: "set", kind: "handle" }, Parameter { name: "device", kind: "ptr" }, Parameter { name: "key", kind: "u32" }, Parameter { name: "typ", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "count", kind: "u32" }, Parameter { name: "required", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with last error",
+        reference: "setupapi.h SetupDiGetDeviceRegistryPropertyW",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "setupapi.dll",
+        symbol: "SetupDiGetClassDevsA",
+        parameters: &[Parameter { name: "class", kind: "ptr" }, Parameter { name: "enumerator", kind: "ptr" }, Parameter { name: "parent", kind: "handle" }, Parameter { name: "flags", kind: "u32" }],
+        result: "handle",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "INVALID_HANDLE_VALUE with last error",
+        reference: "setupapi.h SetupDiGetClassDevsA",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "setupapi.dll",
+        symbol: "SetupDiGetClassDevsW",
+        parameters: &[Parameter { name: "class", kind: "ptr" }, Parameter { name: "enumerator", kind: "ptr" }, Parameter { name: "parent", kind: "handle" }, Parameter { name: "flags", kind: "u32" }],
+        result: "handle",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "INVALID_HANDLE_VALUE with last error",
+        reference: "setupapi.h SetupDiGetClassDevsW",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "setupapi.dll",
+        symbol: "SetupDiDestroyDeviceInfoList",
+        parameters: &[Parameter { name: "set", kind: "handle" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with last error",
+        reference: "setupapi.h SetupDiDestroyDeviceInfoList",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "setupapi.dll",
+        symbol: "SetupDiEnumDeviceInfo",
+        parameters: &[Parameter { name: "set", kind: "handle" }, Parameter { name: "index", kind: "u32" }, Parameter { name: "output", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with last error",
+        reference: "setupapi.h SetupDiEnumDeviceInfo",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "setupapi.dll",
+        symbol: "SetupDiEnumDeviceInterfaces",
+        parameters: &[Parameter { name: "set", kind: "handle" }, Parameter { name: "device", kind: "ptr" }, Parameter { name: "class", kind: "ptr" }, Parameter { name: "index", kind: "u32" }, Parameter { name: "output", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with last error",
+        reference: "setupapi.h SetupDiEnumDeviceInterfaces",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "setupapi.dll",
+        symbol: "SetupDiGetDeviceInterfaceDetailA",
+        parameters: &[Parameter { name: "set", kind: "handle" }, Parameter { name: "interface", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "count", kind: "u32" }, Parameter { name: "required", kind: "ptr" }, Parameter { name: "device", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with last error",
+        reference: "setupapi.h SetupDiGetDeviceInterfaceDetailA",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "setupapi.dll",
+        symbol: "SetupDiGetDeviceInterfaceDetailW",
+        parameters: &[Parameter { name: "set", kind: "handle" }, Parameter { name: "interface", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "count", kind: "u32" }, Parameter { name: "required", kind: "ptr" }, Parameter { name: "device", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with last error",
+        reference: "setupapi.h SetupDiGetDeviceInterfaceDetailW",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "dinput8.dll",
+        symbol: "DirectInput8Create",
+        parameters: &[Parameter { name: "instance", kind: "ptr" }, Parameter { name: "version", kind: "u32" }, Parameter { name: "iid", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "outer", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HRESULT for invalid version, interface, output or aggregation",
+        reference: "dinput.h DirectInput8Create",
+        tests: &["guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
     },
     ServiceMetadata {
         library: "propsys.dll",
@@ -32395,6 +32807,422 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
         let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
         handlers::redraw_window(&s, memory, teb, scratch, a0, a1, a2, a3)
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidD_GetHidGuid", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::hid_get_guid(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidD_GetAttributes", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::hid_get_attributes(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidD_GetManufacturerString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::hid_get_manufacturer(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidD_GetProductString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::hid_get_product(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidD_GetSerialNumberString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::hid_get_serial(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidD_GetIndexedString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::hid_get_indexed_string(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidD_GetPreparsedData", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::hid_get_preparsed(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidD_FreePreparsedData", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::hid_free_preparsed(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidD_GetInputReport", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::hid_get_input_report(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidD_SetOutputReport", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::hid_set_output_report(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidD_SetFeature", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::hid_set_feature(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidD_GetFeature", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::hid_get_feature(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidD_GetNumInputBuffers", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::hid_get_buffers(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidD_SetNumInputBuffers", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::hid_set_buffers(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidD_FlushQueue", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::hid_flush_queue(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidP_GetCaps", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::hidp_get_caps(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidP_GetButtonCaps", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::hidp_get_button_caps(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidP_GetValueCaps", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::hidp_get_value_caps(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidP_InitializeReportForID", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::hidp_initialize_report(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidP_GetUsages", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u32(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::hidp_get_usages(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidP_SetUsages", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u32(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::hidp_set_usages(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidP_UnsetUsages", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u32(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::hidp_unset_usages(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidP_GetUsagesEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u32(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::hidp_get_usages_ex(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidP_GetScaledUsageValue", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u32(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::hidp_get_scaled_usage_value(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidP_GetUsageValue", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u32(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::hidp_get_usage_value(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidP_SetUsageValue", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u32(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::hidp_set_usage_value(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("hid.dll", "HidP_MaxUsageListLength", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::hidp_max_usage_list(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("setupapi.dll", "SetupDiGetDeviceRegistryPropertyA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::setup_get_property_a(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("setupapi.dll", "SetupDiGetDeviceRegistryPropertyW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::setup_get_property_w(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("setupapi.dll", "SetupDiGetClassDevsA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::setup_get_class_devs(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("setupapi.dll", "SetupDiGetClassDevsW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::setup_get_class_devs(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("setupapi.dll", "SetupDiDestroyDeviceInfoList", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::setup_destroy_list(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("setupapi.dll", "SetupDiEnumDeviceInfo", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::setup_enum_device_info(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("setupapi.dll", "SetupDiEnumDeviceInterfaces", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::setup_enum_interfaces(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("setupapi.dll", "SetupDiGetDeviceInterfaceDetailA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::setup_get_detail_a(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("setupapi.dll", "SetupDiGetDeviceInterfaceDetailW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::setup_get_detail_w(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("dinput8.dll", "DirectInput8Create", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::direct_input8_create(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
     });
     let s = state.clone();
     registry.register_with_status("propsys.dll", "PSPropertyKeyFromString", ServiceStatus::Partial, move |args, cpu, memory| {

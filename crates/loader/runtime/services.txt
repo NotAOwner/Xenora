@@ -4752,10 +4752,11 @@ service kernel32.dll ReleaseSemaphore(handle: ptr, amount: i32, output: ptr) -> 
 service kernel32.dll DeviceIoControl(handle: ptr, code: u64, in_buffer: ptr, in_size: u64, out_buffer: ptr, out_size: u64, returned: ptr, overlapped: ptr) -> u64
     handler device_io_control
     status partial
-    fails 0 with ERROR_INVALID_HANDLE for a handle the machine does not know, ERROR_NOT_SUPPORTED for every control code but the reparse-point read and for objects that are not reparse-opened files, the file-gone error for a link no longer on the drive, and ERROR_INVALID_PARAMETER for an output too small for the serialization, exactly as documented for the machine's one answer
+    fails 0 with ERROR_INVALID_HANDLE for a handle the machine does not know, ERROR_NOT_SUPPORTED for unimplemented control codes and unsupported handle types, the file-gone error for a link no longer on the drive, and ERROR_INVALID_PARAMETER for an output too small for the serialization, or a refused synthetic HID request. Collection, report, feature and input-buffer controls apply to owned HID device handles; the reparse control continues to apply to reparse-opened files
     ref winioctl.h DeviceIoControl
     alias api-ms-win-core-file-l1-1-0.dll
     test runtime_file_types::device_control_library_ex_and_the_fixed_environment
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
 
 service kernel32.dll GetStartupInfoA(output: ptr) -> void
     handler get_startup_info_a
@@ -6881,6 +6882,7 @@ service kernel32.dll GetFileType(handle: ptr) -> u64
     ref fileapi.h GetFileType
     alias api-ms-win-core-file-l1-1-0.dll
     test runtime_file_types::the_file_type_distinguishes_disks_consoles_and_other_objects
+    note Owned synthetic HID handles report FILE_TYPE_CHAR.
 
 service advapi32.dll SaferCreateLevel(scope: u64, level: u64, flags: u64, output: ptr, reserved: u64) -> u64
     handler safer_create_level
@@ -8551,6 +8553,8 @@ service kernel32.dll ReadFile(file: handle, buffer: ptr, count: u32, transferred
     test crt_files::a_file_written_through_a_c_stream_is_read_through_win32
     test runtime_overlapped_io::overlapped_file_transfers_use_offsets_and_complete_through_iocp
     test runtime_overlapped_io::overlapped_file_boundaries_are_explicit_errors
+    note Owned HID handles transfer one report at a time, with checked counts, access, report ID and immediate OVERLAPPED completion. A synchronous scheduled HID read may cooperatively wait for a new reading.
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
 
 service kernel32.dll WriteFile(file: handle, buffer: ptr, count: u32, transferred: ptr, overlapped: u64) -> u64
     handler write_file
@@ -8562,6 +8566,8 @@ service kernel32.dll WriteFile(file: handle, buffer: ptr, count: u32, transferre
     test crt_files::a_file_written_through_win32_is_read_through_a_c_stream
     test runtime_overlapped_io::overlapped_file_transfers_use_offsets_and_complete_through_iocp
     test runtime_overlapped_io::overlapped_file_boundaries_are_explicit_errors
+    note Owned HID handles transfer one report at a time, with checked counts, access, report ID and immediate OVERLAPPED completion. A synchronous scheduled HID read may cooperatively wait for a new reading.
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
 
 service kernel32.dll WriteConsoleOutputW(console: handle, buffer: ptr, dimensions: u64, origin: u64, region: ptr) -> u64
     handler write_console_output_w
@@ -8606,6 +8612,8 @@ service kernel32.dll CreateFileW(path: ptr, access: u32, share: u32, security: u
     test runtime_file_types::create_file_opens_directories_only_with_backup_semantics
     test crt_files::a_file_written_through_win32_is_read_through_a_c_stream
     test runtime_overlapped_io::overlapped_file_transfers_use_offsets_and_complete_through_iocp
+    note The synthetic HID interface path opens an owned virtual device handle with OPEN_EXISTING and read/write sharing checks. No disk lookup is performed for this path.
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
 
 service kernel32.dll CreateFileA(path: ptr, access: u32, share: u32, security: u64, disposition: u32, flags: u32, template: u64) -> u64
     handler create_file_a
@@ -8615,6 +8623,8 @@ service kernel32.dll CreateFileA(path: ptr, access: u32, share: u32, security: u
     test runtime_file_types::create_file_of_the_narrow_width_shares_the_drive
     test crt_files::the_narrow_file_services_share_the_drive_with_the_wide_ones
     test runtime_overlapped_io::narrow_open_preserves_overlapped_completion
+    note The synthetic HID interface path opens an owned virtual device handle with OPEN_EXISTING and read/write sharing checks. No disk lookup is performed for this path.
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
 
 # The guest registry: a read-write current-user hive and a deterministic,
 # read-only local-machine hive seeded from the synthetic machine profile.
@@ -13126,6 +13136,267 @@ callback user32.dll RedrawWindow(hwnd: ptr, rect: ptr, region: ptr, flags: u32) 
     ref winuser.h RedrawWindow
     test guest_gdi32_full::gdi32_full_dbt
     test guest_gdi32_full::gdi32_full_interpreter
+
+# Synthetic HID and DirectInput 8 peripherals.
+
+service hid.dll HidD_GetHidGuid(output: ptr) -> void
+    handler hid_get_guid
+    status partial
+    fails guest memory fault
+    ref hidsdi.h HidD_GetHidGuid
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_GetAttributes(h: handle, output: ptr) -> bool32
+    handler hid_get_attributes
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_GetAttributes
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_GetManufacturerString(h: handle, output: ptr, count: u32) -> bool32
+    handler hid_get_manufacturer
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_GetManufacturerString
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_GetProductString(h: handle, output: ptr, count: u32) -> bool32
+    handler hid_get_product
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_GetProductString
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_GetSerialNumberString(h: handle, output: ptr, count: u32) -> bool32
+    handler hid_get_serial
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_GetSerialNumberString
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_GetIndexedString(h: handle, index: u32, output: ptr, count: u32) -> bool32
+    handler hid_get_indexed_string
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_GetIndexedString
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_GetPreparsedData(h: handle, output: ptr) -> bool32
+    handler hid_get_preparsed
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_GetPreparsedData
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_FreePreparsedData(token: ptr) -> bool32
+    handler hid_free_preparsed
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_FreePreparsedData
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_GetInputReport(h: handle, output: ptr, count: u32) -> bool32
+    handler hid_get_input_report
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_GetInputReport
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_SetOutputReport(h: handle, source: ptr, count: u32) -> bool32
+    handler hid_set_output_report
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_SetOutputReport
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_SetFeature(h: handle, source: ptr, count: u32) -> bool32
+    handler hid_set_feature
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_SetFeature
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_GetFeature(h: handle, output: ptr, count: u32) -> bool32
+    handler hid_get_feature
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_GetFeature
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_GetNumInputBuffers(h: handle, output: ptr) -> bool32
+    handler hid_get_buffers
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_GetNumInputBuffers
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_SetNumInputBuffers(h: handle, count: u32) -> bool32
+    handler hid_set_buffers
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_SetNumInputBuffers
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_FlushQueue(h: handle) -> bool32
+    handler hid_flush_queue
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_FlushQueue
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidP_GetCaps(token: ptr, output: ptr) -> u32
+    handler hidp_get_caps
+    status partial
+    fails HIDP_STATUS error
+    ref hidpi.h HidP_GetCaps
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidP_GetButtonCaps(typ: u32, output: ptr, count: ptr, token: ptr) -> u32
+    handler hidp_get_button_caps
+    status partial
+    fails HIDP_STATUS error
+    ref hidpi.h HidP_GetButtonCaps
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidP_GetValueCaps(typ: u32, output: ptr, count: ptr, token: ptr) -> u32
+    handler hidp_get_value_caps
+    status partial
+    fails HIDP_STATUS error
+    ref hidpi.h HidP_GetValueCaps
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidP_InitializeReportForID(typ: u32, id: u32, token: ptr, output: ptr, length: u32) -> u32
+    handler hidp_initialize_report
+    status partial
+    fails HIDP_STATUS error
+    ref hidpi.h HidP_InitializeReportForID
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidP_GetUsages(typ: u32, page: u32, link: u32, output: ptr, count: ptr, token: ptr, report_ptr: ptr, length: u32) -> u32
+    handler hidp_get_usages
+    status partial
+    fails HIDP_STATUS error
+    ref hidpi.h HidP_GetUsages
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidP_SetUsages(typ: u32, page: u32, link: u32, input: ptr, count: ptr, token: ptr, report_ptr: ptr, length: u32) -> u32
+    handler hidp_set_usages
+    status partial
+    fails HIDP_STATUS error
+    ref hidpi.h HidP_SetUsages
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidP_UnsetUsages(typ: u32, page: u32, link: u32, input: ptr, count: ptr, token: ptr, report_ptr: ptr, length: u32) -> u32
+    handler hidp_unset_usages
+    status partial
+    fails HIDP_STATUS error
+    ref hidpi.h HidP_UnsetUsages
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidP_GetUsagesEx(typ: u32, link: u32, output: ptr, count: ptr, token: ptr, report_ptr: ptr, length: u32) -> u32
+    handler hidp_get_usages_ex
+    status partial
+    fails HIDP_STATUS error
+    ref hidpi.h HidP_GetUsagesEx
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidP_GetScaledUsageValue(typ: u32, page: u32, link: u32, id: u32, output: ptr, token: ptr, report_ptr: ptr, length: u32) -> u32
+    handler hidp_get_scaled_usage_value
+    status partial
+    fails HIDP_STATUS error
+    ref hidpi.h HidP_GetScaledUsageValue
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidP_GetUsageValue(typ: u32, page: u32, link: u32, id: u32, output: ptr, token: ptr, report_ptr: ptr, length: u32) -> u32
+    handler hidp_get_usage_value
+    status partial
+    fails HIDP_STATUS error
+    ref hidpi.h HidP_GetUsageValue
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidP_SetUsageValue(typ: u32, page: u32, link: u32, id: u32, value: u32, token: ptr, report_ptr: ptr, length: u32) -> u32
+    handler hidp_set_usage_value
+    status partial
+    fails HIDP_STATUS error
+    ref hidpi.h HidP_SetUsageValue
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidP_MaxUsageListLength(typ: u32, page: u32, token: ptr) -> u32
+    handler hidp_max_usage_list
+    status partial
+    fails HIDP_STATUS error
+    ref hidpi.h HidP_MaxUsageListLength
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service setupapi.dll SetupDiGetDeviceRegistryPropertyA(set: handle, device: ptr, key: u32, typ: ptr, output: ptr, count: u32, required: ptr) -> bool32
+    handler setup_get_property_a
+    status partial
+    fails FALSE with last error
+    ref setupapi.h SetupDiGetDeviceRegistryPropertyA
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service setupapi.dll SetupDiGetDeviceRegistryPropertyW(set: handle, device: ptr, key: u32, typ: ptr, output: ptr, count: u32, required: ptr) -> bool32
+    handler setup_get_property_w
+    status partial
+    fails FALSE with last error
+    ref setupapi.h SetupDiGetDeviceRegistryPropertyW
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service setupapi.dll SetupDiGetClassDevsA(class: ptr, enumerator: ptr, parent: handle, flags: u32) -> handle
+    handler setup_get_class_devs
+    status partial
+    fails INVALID_HANDLE_VALUE with last error
+    ref setupapi.h SetupDiGetClassDevsA
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service setupapi.dll SetupDiGetClassDevsW(class: ptr, enumerator: ptr, parent: handle, flags: u32) -> handle
+    handler setup_get_class_devs
+    status partial
+    fails INVALID_HANDLE_VALUE with last error
+    ref setupapi.h SetupDiGetClassDevsW
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service setupapi.dll SetupDiDestroyDeviceInfoList(set: handle) -> bool32
+    handler setup_destroy_list
+    status partial
+    fails FALSE with last error
+    ref setupapi.h SetupDiDestroyDeviceInfoList
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service setupapi.dll SetupDiEnumDeviceInfo(set: handle, index: u32, output: ptr) -> bool32
+    handler setup_enum_device_info
+    status partial
+    fails FALSE with last error
+    ref setupapi.h SetupDiEnumDeviceInfo
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service setupapi.dll SetupDiEnumDeviceInterfaces(set: handle, device: ptr, class: ptr, index: u32, output: ptr) -> bool32
+    handler setup_enum_interfaces
+    status partial
+    fails FALSE with last error
+    ref setupapi.h SetupDiEnumDeviceInterfaces
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service setupapi.dll SetupDiGetDeviceInterfaceDetailA(set: handle, interface: ptr, output: ptr, count: u32, required: ptr, device: ptr) -> bool32
+    handler setup_get_detail_a
+    status partial
+    fails FALSE with last error
+    ref setupapi.h SetupDiGetDeviceInterfaceDetailA
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service setupapi.dll SetupDiGetDeviceInterfaceDetailW(set: handle, interface: ptr, output: ptr, count: u32, required: ptr, device: ptr) -> bool32
+    handler setup_get_detail_w
+    status partial
+    fails FALSE with last error
+    ref setupapi.h SetupDiGetDeviceInterfaceDetailW
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service dinput8.dll DirectInput8Create(instance: ptr, version: u32, iid: ptr, output: ptr, outer: ptr) -> u32
+    handler direct_input8_create
+    status partial
+    fails HRESULT for invalid version, interface, output or aggregation
+    ref dinput.h DirectInput8Create
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
 
 # propsys.dll: PROPERTYKEY text, the propvarutil.h helpers, the serialized
 # property storage and the in-memory property store. Evidence class: public

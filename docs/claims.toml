@@ -761,6 +761,22 @@ test = "cargo test --locked -p xenora-loader --test guest_gdi32_full --test runt
 uncertainty = "Original synthetic guest and font, one local host and bounded software rasterization. No native GPU execution, Windows raster parity, Xbox hardware, desktop composition, commercial software or game execution evidence. Independent static reviews identified and prompted corrections; independent runtime reruns and maintainer acceptance remain pending."
 
 [[claim]]
+id = "CLAIM-LOCAL-HID-DIRECTINPUT8"
+class = "A"
+claim = "The dependency-free synthetic HID parser passed nine native Rust tests, including 768 vectors from a separate Python bit-packing oracle. The original freestanding PE32+ input-stack witness passed on the x86-64 interpreter and the ARM64 dynamic binary translator at scheduler quanta 1 and 64, covering HID discovery, report transfers and usage parsing, DirectInput callback enumeration, data formats, buffered events, synthetic effect output and connection loss/reacquisition."
+sources = [
+    "crates/hid/tests/reports.rs",
+    "crates/hid/tests/oracle.py",
+    "fixtures/pe/hid-dinput8/hid_dinput8.c",
+    "crates/loader/tests/guest_hid_dinput8.rs",
+    "docs/runtime/hid-setupapi-dinput8.md",
+]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, macOS 27.2.1, native ARM64 host and original PE32+ x86-64 guest"
+test = "python3 crates/hid/tests/oracle.py --check; cargo test --locked -p xenora-hid; fixtures/pe/hid-dinput8/build.sh --check; cargo test --locked -p xenora-loader --test guest_hid_dinput8"
+uncertainty = "Local synthetic CPU and runtime evidence. Device and report layouts are derived from public documentation; physical HID/PID hardware, Windows ABI equivalence, Xbox access and game execution are unverified. Independent static source reviews were completed; independent runtime rerun and maintainer acceptance remain pending."
+
+[[claim]]
 id = "CLAIM-PROPSYS-LOCAL"
 class = "A"
 claim = "The bounded propsys.dll surface (property key text, the in-memory property store and its four interfaces, the serialized property storage buffer, and the PROPVARIANT and VARIANT helpers) passed 16 codec unit tests, 15 PE-bound registry tests and an original PE32+ x86-64 witness on the x86-64 interpreter and on the ARM64 dynamic binary translator at scheduler quanta 1 and 64."
