@@ -578,6 +578,10 @@ name = "xenora-cfb"
 version = "0.1.0"
 
 [[package]]
+name = "xenora-cng"
+version = "0.1.0"
+
+[[package]]
 name = "xenora-compress"
 version = "0.1.0"
 
@@ -670,6 +674,7 @@ dependencies = [
  "sha2",
  "xenora-audio",
  "xenora-cfb",
+ "xenora-cng",
  "xenora-compress",
  "xenora-dxbc",
  "xenora-frame",
