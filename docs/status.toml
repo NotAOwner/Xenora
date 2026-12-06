@@ -203,8 +203,20 @@ claims = ["CLAIM-AUDIO-M1-NATIVE-PULL", "CLAIM-GUEST-AUDIO-M1-SCHEDULED", "CLAIM
 architecture = "arm64 macOS"
 semantics = "Original PE32+ XAudio2 and WASAPI render clients with scheduled audio callbacks, PCM mixing and sample-rate conversion"
 metal_mapping = "Not applicable; native CoreAudio output and headless PCM capture"
-limitations = "Bounded Windows audio interfaces and codecs. Voice and send filters, a built-in volume meter and reverb, and WASAPI event-driven buffering, stream clock, render loopback and synthetic capture are covered by local CPU tests only, outside the native claims of this row, and were not compared with Windows or Xbox audio. No XAPOs implemented by a guest, host microphone capture, exclusive mode, XMA decoding, physical waveform measurement or Xbox execution. Independent acceptance remains pending."
+limitations = "Bounded Windows audio interfaces and codecs. Voice and send filters, a built-in volume meter and reverb, and WASAPI event-driven buffering, stream clock, render loopback and synthetic capture are covered by local CPU tests only, outside the native claims of this row, and were not compared with Windows or Xbox audio. No XAPOs implemented by a guest, host microphone capture, exclusive mode, XMA1 decoding, physical waveform measurement or Xbox execution. XMA2 headless evidence is recorded separately. Independent acceptance remains pending."
 test = "cargo test --locked -p xenora-loader --test guest_audio_stream; explicit CoreAudio tests in guest_xaudio2_callbacks and guest_audio_stream; local CPU tests guest_wasapi_capture and wasapi_services"
+
+[[feature]]
+id = "guest-xma2-audio"
+implementation = "implemented"
+correctness = "local-codec-oracle-and-dual-engine-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-XAUDIO2-XMA2-M2"]
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Bounded XMA2 source voices, incremental packet and frame decoding, aligned mono/stereo/quad/5.1 mixing, sample regions and loops, grouped fragmented buffer ownership, and generic WMA Pro raw-frame decoding"
+metal_mapping = "Not applicable; CPU audio and headless PCM capture"
+limitations = "Packet-aligned logical extents are limited to 64 MiB and 64 queued physical fragments, with grouped fragment callbacks, bounded decoder seeks and canonical mono/stereo/quad/5.1 source layouts. Unknown transform flags and nonzero codec trim in source voices are refused. Generic WMA Pro frame decoding requires container configuration. Synthetic public-format evidence only; no Windows/Xbox comparison, native device measurement or commercial game compatibility. Independent maintainer acceptance remains pending."
+test = "cargo test --locked -p xenora-xaudio2; cargo test --locked -p xenora-loader --test guest_xaudio2_xma2 --test xaudio2_services"
 
 [[feature]]
 id = "guest-winhttp-async"

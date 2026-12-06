@@ -43,11 +43,123 @@ pub enum SampleFormat {
         /// Decoded frames in each compressed block.
         samples_per_block: u16,
     },
+    /// XMA2 packetized compressed audio.
+    Xma2(Xma2Format),
     /// IMA/DVI ADPCM, using the standard 89-step quantization table.
     ImaAdpcm {
         /// Decoded frames in each compressed block.
         samples_per_block: u16,
     },
+}
+
+/// XMA2WAVEFORMATEX metadata describing one complete data extent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Xma2Format {
+    /// Number of independently coded mono or stereo streams.
+    pub streams: u16,
+    /// Speaker position mask.
+    pub channel_mask: u32,
+    /// Total encoded sample frames per channel.
+    pub samples_encoded: u32,
+    /// Maximum bytes per encoded block.
+    pub bytes_per_block: u32,
+    /// First sample frame of the default play region.
+    pub play_begin: u32,
+    /// Length of the default play region.
+    pub play_length: u32,
+    /// First sample frame of the default loop region.
+    pub loop_begin: u32,
+    /// Length of the default loop region.
+    pub loop_length: u32,
+    /// Default repeat count (255 repeats indefinitely).
+    pub loop_count: u8,
+    /// XMA encoder version.
+    pub encoder_version: u8,
+    /// Number of blocks in the declared data extent.
+    pub block_count: u16,
+}
+
+impl Xma2Format {
+    fn validate(self, channels: u16, rate: u32) -> Result<(), Error> {
+        let maximum_bytes = u64::from(self.bytes_per_block) * u64::from(self.block_count);
+        if self.streams == 0
+            || usize::from(self.streams) > crate::xma::XMA_MAX_STREAMS
+            || self.streams > channels
+            || self.streams.saturating_mul(2) < channels
+            || (self.channel_mask != 0 && self.channel_mask.count_ones() != u32::from(channels))
+            || self.samples_encoded == 0
+            || self.bytes_per_block == 0
+            || !self
+                .bytes_per_block
+                .is_multiple_of(crate::xma::XMA_PACKET_BYTES as u32)
+            || self.block_count == 0
+            || maximum_bytes > u64::from(u32::MAX)
+            || self
+                .play_begin
+                .checked_add(self.play_length)
+                .is_none_or(|end| end > self.samples_encoded)
+            || self
+                .loop_begin
+                .checked_add(self.loop_length)
+                .is_none_or(|end| end > self.samples_encoded)
+            || (self.play_length == 0 && self.play_begin != 0)
+            || (self.loop_count != 0
+                && (self.loop_length == 0
+                    || self.loop_begin + self.loop_length <= self.play_begin
+                    || (self.play_length != 0
+                        && self.loop_begin + self.loop_length
+                            > self.play_begin + self.play_length)))
+        {
+            return Err(Error::InvalidArg(
+                "the XMA2 header has an invalid or unbounded extent",
+            ));
+        }
+        // A packet declares at most 63 frame starts. Reject an impossible
+        // nominal sample extent at voice creation as well as submission.
+        let maximum_samples = maximum_bytes / crate::xma::XMA_PACKET_BYTES as u64 * 63 * 512
+            / u64::from(self.streams);
+        if u64::from(self.samples_encoded) > maximum_samples {
+            return Err(Error::InvalidArg(
+                "XMA2 sample count exceeds the declared packet extent",
+            ));
+        }
+        if maximum_bytes > crate::xma::XMA_MAX_INPUT_BYTES as u64
+            || self.streams != channels.div_ceil(2)
+            || !matches!(channels, 1 | 2 | 4 | 6)
+            || !matches!(rate, 24_000 | 32_000 | 44_100 | 48_000)
+            || !matches!(self.encoder_version, 4)
+            || (self.channel_mask != 0
+                && !matches!(
+                    (channels, self.channel_mask),
+                    (1, 0x4) | (2, 0x3) | (4, 0x33) | (6, 0x3f | 0x60f)
+                ))
+        {
+            return Err(Error::NotImplemented(
+                "the XMA2 stream configuration is not modelled",
+            ));
+        }
+        Ok(())
+    }
+
+    fn frame_count(self, bytes: u32) -> Result<u32, Error> {
+        if bytes == 0
+            || !bytes.is_multiple_of(crate::xma::XMA_PACKET_BYTES as u32)
+            || bytes.div_ceil(self.bytes_per_block) != u32::from(self.block_count)
+            || bytes / (crate::xma::XMA_PACKET_BYTES as u32) < u32::from(self.streams)
+        {
+            return Err(Error::InvalidArg(
+                "XMA2 needs a complete packet-aligned data extent",
+            ));
+        }
+        let maximum_samples = u64::from(bytes / crate::xma::XMA_PACKET_BYTES as u32) * 63 * 512
+            / u64::from(self.streams);
+        if u64::from(self.samples_encoded) > maximum_samples {
+            return Err(Error::InvalidArg(
+                "XMA2 sample count exceeds the packet frame-count domain",
+            ));
+        }
+        Ok(self.samples_encoded)
+    }
 }
 
 /// The wave format of a source voice.
@@ -133,7 +245,7 @@ impl WaveFormat {
         validate_common(channels, sample_rate)?;
 
         if tag == XMA2_TAG {
-            return reject_xma2(bytes, channels, block_align, bits);
+            return parse_xma2(bytes, channels, sample_rate, block_align, bits);
         }
         if tag == EXTENSIBLE_TAG {
             tag = extensible_subtype(bytes, channels, bits)?;
@@ -228,6 +340,10 @@ impl WaveFormat {
         let channels = u32::from(self.channels);
         let expected = match self.format {
             SampleFormat::Pcm16 => channels * 2,
+            SampleFormat::Xma2(metadata) => {
+                metadata.validate(self.channels, self.sample_rate)?;
+                channels * 2
+            }
             SampleFormat::Pcm24 => channels * 3,
             SampleFormat::Float32 => channels * 4,
             SampleFormat::MsAdpcm { samples_per_block } => {
@@ -270,6 +386,7 @@ impl WaveFormat {
             SampleFormat::MsAdpcm { .. } | SampleFormat::ImaAdpcm { .. } => {
                 matches!(self.channels, 1 | 2)
             }
+            SampleFormat::Xma2(_) => matches!(self.channels, 1 | 2 | 4 | 6),
             _ => matches!(self.channels, 1 | 2 | 6),
         };
         if !supported {
@@ -293,6 +410,9 @@ impl WaveFormat {
     /// Linear encodings must contain complete frames.
     pub fn frame_count(&self, audio_bytes: u32) -> Result<u32, Error> {
         self.validate()?;
+        if let SampleFormat::Xma2(metadata) = self.format {
+            return metadata.frame_count(audio_bytes);
+        }
         let align = u32::from(self.block_align);
         let tail = audio_bytes % align;
         let adpcm_header = match self.format {
@@ -315,6 +435,11 @@ impl WaveFormat {
     /// must be finite. Only the input block is read, with no external state.
     pub fn decode_block(&self, bytes: &[u8]) -> Result<Vec<f32>, Error> {
         self.validate()?;
+        if matches!(self.format, SampleFormat::Xma2(_)) {
+            return Err(Error::InvalidCall(
+                "XMA2 requires a stateful packet decoder",
+            ));
+        }
         let max_size = usize::from(self.block_align);
         let min_size = match self.format {
             SampleFormat::MsAdpcm { .. } => 7 * usize::from(self.channels),
@@ -378,7 +503,9 @@ impl WaveFormat {
                     }
                 })
                 .collect(),
-            SampleFormat::MsAdpcm { .. } | SampleFormat::ImaAdpcm { .. } => Err(Error::InvalidArg(
+            SampleFormat::MsAdpcm { .. }
+            | SampleFormat::ImaAdpcm { .. }
+            | SampleFormat::Xma2(_) => Err(Error::InvalidArg(
                 "linear audio decoding requires PCM or IEEE float",
             )),
         }
@@ -441,42 +568,39 @@ fn validate_common(channels: u16, sample_rate: u32) -> Result<(), Error> {
     Ok(())
 }
 
-/// Validate bounded XMA2 metadata without decoding or allocating audio.
-fn reject_xma2(bytes: &[u8], channels: u16, align: u16, bits: u16) -> Result<WaveFormat, Error> {
-    let streams = read_u16(bytes, 18);
-    let mask = read_u32(bytes, 20);
-    let samples = read_u32(bytes, 24);
-    let block_bytes = read_u32(bytes, 28);
-    let play_begin = read_u32(bytes, 32);
-    let play_length = read_u32(bytes, 36);
-    let loop_begin = read_u32(bytes, 40);
-    let loop_length = read_u32(bytes, 44);
-    let loop_count = bytes[48];
-    let block_count = read_u16(bytes, 50);
-    if streams == 0
-        || streams > channels
-        || streams.saturating_mul(2) < channels
-        || (mask != 0 && mask.count_ones() != u32::from(channels))
-        || bits != 16
-        || u32::from(align) != u32::from(channels) * 2
-        || samples == 0
-        || block_bytes == 0
-        || !block_bytes.is_multiple_of(2048)
-        || block_count == 0
-        || u64::from(block_bytes) * u64::from(block_count) > u64::from(u32::MAX)
-        || play_begin
-            .checked_add(play_length)
-            .is_none_or(|end| end > samples)
-        || loop_begin
-            .checked_add(loop_length)
-            .is_none_or(|end| end > samples)
-        || (loop_count != 0 && loop_length == 0)
-    {
+/// Parse the fixed 34-byte XMA2 extension to WAVEFORMATEX.
+fn parse_xma2(
+    bytes: &[u8],
+    channels: u16,
+    sample_rate: u32,
+    align: u16,
+    bits: u16,
+) -> Result<WaveFormat, Error> {
+    if bits != 16 {
         return Err(Error::InvalidArg(
-            "the XMA2 header has an invalid or unbounded extent",
+            "XMA2 must use a 16-bit decoded sample width",
         ));
     }
-    Err(Error::NotImplemented("XMA2 decoding is not implemented"))
+    let wave = WaveFormat {
+        format: SampleFormat::Xma2(Xma2Format {
+            streams: read_u16(bytes, 18),
+            channel_mask: read_u32(bytes, 20),
+            samples_encoded: read_u32(bytes, 24),
+            bytes_per_block: read_u32(bytes, 28),
+            play_begin: read_u32(bytes, 32),
+            play_length: read_u32(bytes, 36),
+            loop_begin: read_u32(bytes, 40),
+            loop_length: read_u32(bytes, 44),
+            loop_count: bytes[48],
+            encoder_version: bytes[49],
+            block_count: read_u16(bytes, 50),
+        }),
+        channels,
+        sample_rate,
+        block_align: align,
+    };
+    wave.validate()?;
+    Ok(wave)
 }
 
 #[derive(Clone, Copy, Default)]
