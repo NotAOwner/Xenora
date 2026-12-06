@@ -12,12 +12,12 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 4740 |
-| Typed registry services | 1763 |
-| Manual code registrations | 2977 |
-| Canonical libraries | 108 |
+| Canonical services | 4932 |
+| Typed registry services | 1765 |
+| Manual code registrations | 3167 |
+| Canonical libraries | 109 |
 | Implemented | 546 |
-| Partial | 4110 |
+| Partial | 4302 |
 | Stub | 84 |
 | Data-import services | 24 |
 | Aliases of every kind | 1507 |
@@ -45,7 +45,7 @@ independent acceptance or compatibility claims.
 | <code>crypt32.dll</code> | <code>other</code> | 34 | 34 | 0 | 0 | 0 | 34 | 0 | 0 |
 | <code>d2d1.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>d3d11.dll</code> | <code>other</code> | 2 | 2 | 0 | 0 | 0 | 2 | 0 | 0 |
-| <code>d3d12.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
+| <code>d3d12.dll</code> | <code>other</code> | 3 | 2 | 1 | 0 | 0 | 3 | 0 | 0 |
 | <code>d3d12_xs.dll</code> | <code>other</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>d3d9.dll</code> | <code>other</code> | 7 | 7 | 0 | 0 | 0 | 7 | 0 | 0 |
 | <code>d3dcompiler_47.dll</code> | <code>other</code> | 7 | 7 | 0 | 0 | 0 | 5 | 2 | 0 |
@@ -105,6 +105,7 @@ independent acceptance or compatibility claims.
 | <code>xenora_com_objects.dll</code> | <code>xenora-fixture</code> | 25 | 0 | 25 | 0 | 0 | 25 | 0 | 0 |
 | <code>xenora_d2d1_internal.dll</code> | <code>xenora-fixture</code> | 109 | 0 | 109 | 0 | 0 | 109 | 0 | 0 |
 | <code>xenora_d3d11_internal.dll</code> | <code>xenora-fixture</code> | 288 | 0 | 288 | 0 | 0 | 288 | 0 | 0 |
+| <code>xenora_d3d12_internal.dll</code> | <code>xenora-fixture</code> | 190 | 0 | 190 | 0 | 0 | 190 | 0 | 0 |
 | <code>xenora_d3d12_xs_fixture.dll</code> | <code>xenora-fixture</code> | 10 | 0 | 10 | 0 | 0 | 10 | 0 | 0 |
 | <code>xenora_d3d9_internal.dll</code> | <code>xenora-fixture</code> | 420 | 0 | 420 | 0 | 0 | 420 | 0 | 0 |
 | <code>xenora_d3d_blob.dll</code> | <code>xenora-fixture</code> | 5 | 0 | 5 | 0 | 0 | 5 | 0 | 0 |

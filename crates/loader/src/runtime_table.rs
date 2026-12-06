@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1763] = [
+pub static SERVICES: [ServiceMetadata; 1765] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -16784,6 +16784,28 @@ pub static SERVICES: [ServiceMetadata; 1763] = [
         failure: "false for inaccessible or invalid directory within the synthetic VFS",
         reference: "processenv.h SetCurrentDirectoryW",
         tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "d3d12.dll",
+        symbol: "D3D12CreateDevice",
+        parameters: &[Parameter { name: "adapter", kind: "ptr" }, Parameter { name: "minimum_feature_level", kind: "u32" }, Parameter { name: "riid", kind: "ptr" }, Parameter { name: "device", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HRESULT for unsupported feature levels, unknown interface identifiers or invalid output; creates the synthetic device whose command, resource and synchronization objects run through the COM vtables",
+        reference: "d3d12.h D3D12CreateDevice",
+        tests: &["guest_d3d12_dxbc::d3d12_dxbc_interpreter", "guest_d3d12_dxbc::d3d12_dxbc_dbt"],
+    },
+    ServiceMetadata {
+        library: "d3d12.dll",
+        symbol: "D3D12GetDebugInterface",
+        parameters: &[Parameter { name: "riid", kind: "ptr" }, Parameter { name: "debug", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HRESULT for unknown interface identifiers or invalid output; admits the bounded debug interface whose EnableDebugLayer is tracked on devices",
+        reference: "d3d12.h D3D12GetDebugInterface",
+        tests: &["guest_d3d12_dxbc::d3d12_dxbc_interpreter", "guest_d3d12_dxbc::d3d12_dxbc_dbt"],
     },
     ServiceMetadata {
         library: "cabinet.dll",
@@ -33628,6 +33650,26 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a0 = call.u64(0)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: bool = handlers::set_current_directory_w(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3d12.dll", "D3D12CreateDevice", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::d3d12_create_device(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3d12.dll", "D3D12GetDebugInterface", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::d3d12_get_debug_interface(&mut context, a0, a1)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();

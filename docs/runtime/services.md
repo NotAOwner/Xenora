@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1763 |
+| Services with a declared ABI | 1765 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1748 |
-| Unique handler implementations | 1641 |
+| Generated adapters | 1750 |
+| Unique handler implementations | 1643 |
 | Implemented | 377 |
-| Partial | 1377 |
+| Partial | 1379 |
 | Stub | 9 |
-| Conformance-tested through guest dispatch | 1763 |
+| Conformance-tested through guest dispatch | 1765 |
 | API-set aliases (not services) | 1270 |
 | Independently accepted | 0 |
 
@@ -1541,6 +1541,8 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!GetCurrentDirectoryW` | `(capacity: u32, buffer: ptr) -> u32` | partial | zero on invalid output; required size including NUL when undersized; synthetic VFS only |
 | `kernel32.dll!SetCurrentDirectoryA` | `(path: ptr) -> bool32` | partial | false for inaccessible or invalid directory within the synthetic VFS |
 | `kernel32.dll!SetCurrentDirectoryW` | `(path: ptr) -> bool32` | partial | false for inaccessible or invalid directory within the synthetic VFS |
+| `d3d12.dll!D3D12CreateDevice` | `(adapter: ptr, minimum_feature_level: u32, riid: ptr, device: ptr) -> i32` | partial | HRESULT for unsupported feature levels, unknown interface identifiers or invalid output; creates the synthetic device whose command, resource and synchronization objects run through the COM vtables |
+| `d3d12.dll!D3D12GetDebugInterface` | `(riid: ptr, debug: ptr) -> i32` | partial | HRESULT for unknown interface identifiers or invalid output; admits the bounded debug interface whose EnableDebugLayer is tracked on devices |
 | `cabinet.dll!CreateCompressor` | `(algorithm: u32, routines: ptr, output: ptr) -> bool32` | partial | false with ERROR_INVALID_PARAMETER for an unknown algorithm, non-null custom allocation routines or a null output pointer |
 | `cabinet.dll!SetCompressorInformation` | `(compressor: handle, class: u32, information: ptr, size: u64) -> bool32` | partial | false with ERROR_INVALID_HANDLE, ERROR_UNSUPPORTED_TYPE, ERROR_NOT_SUPPORTED or ERROR_INVALID_PARAMETER |
 | `cabinet.dll!QueryCompressorInformation` | `(compressor: handle, class: u32, information: ptr, size: u64) -> bool32` | partial | false with ERROR_INVALID_HANDLE, ERROR_UNSUPPORTED_TYPE, ERROR_NOT_SUPPORTED or ERROR_INSUFFICIENT_BUFFER |
