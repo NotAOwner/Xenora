@@ -64,8 +64,10 @@ retired prototype's fixture and coverage record is in
 - [Package entry observation](runtime/package-entry-observer.md) — Root executable entry boundaries and the initial guest thread environment block.
 - [COM base services](runtime/com.md) — Partial apartment, GUID, task allocation and class lookup behavior, with explicit object-model limits.
 - [Local TLS, certificates and Schannel SSPI](runtime/tls-x509-sspi.md) — Explicit session trust, X.509 chains, signed messages, Authenticode and memory-loopback TLS 1.2.
+- [Guest WinRT system classes](runtime/winrt-system.md) — Foundation, observable collections, storage, streams, JSON, URI and Gamepad.
 - [Windows platform infrastructure](runtime/windows-platform-infrastructure.md) — HSTRING, bounded COM objects, WinRT activation/errors, CNG hashing, loopback networking, ETW registration and OLE Automation ownership limits.
 - [OLE Automation safe arrays](runtime/oleaut32-safearray.md) — Owned `SAFEARRAY` descriptors on the private OLE heap, the Win64 layout and documented dimension order, deep `BSTR` and `VARIANT` element ownership, lock, copy and redimension rules, `VT_ARRAY` variant handling, and the element types and limits Xenora refuses.
+- [Guest property store and PROPVARIANT helpers](runtime/propsys.md) — The `propsys.dll` property key text, the in-memory property store and its four COM interfaces, a bounded serialized property storage buffer, `PropVariantCopy`, `PropVariantClear` for `BSTR` and vectors, conversion and comparison, and the `VARIANT` bridge, with Xenora's own policy choices and the forms that stop the guest.
 - [Guest threads](runtime/threads.md) — Deterministic scheduler, thread services, limits and tests.
 - [Guest process sessions and named IPC](runtime/session-ipc.md) — Session namespaces, shared sections, named waitable objects, job limits, pipe endpoint lifetime and deterministic child scheduling.
 - [Guest GDI32 device contexts and USER32 painting](runtime/gdi32.md) — Device contexts, bitmap transfers, regions, paths, text and window invalidation.
@@ -107,6 +109,7 @@ retired prototype's fixture and coverage record is in
 - [Middleware compatibility coverage](middleware/coverage.md) — Implemented, partial, unsupported and research-only networking, upscaling, acceleration-structure and media surfaces.
 - [Native video playback foundation](video-playback.md) — AVFoundation-backed lifecycle, frame timing, seeking, ownership and explicit codec/Bink limitations.
 - [Host GameInput-style input model](runtime/gameinput-host.md) — Deterministic synthetic devices, timestamped snapshots, callback dispatch, bounds and explicit ABI/HID limits.
+- [Synthetic guest HID, SetupAPI and DirectInput 8](runtime/hid-setupapi-dinput8.md) — Report descriptors, session device discovery, report transfers, guest callbacks, buffered input and synthetic force feedback.
 - [Host media synchronization and guest Media Foundation](runtime/media-sync.md) — Exact sample-clock conversion, bounded native H.264 and AAC/PCM decoding with presentation ordering and seek, synthetic-VFS source readers, and guest WASAPI/DXGI playback evidence.
 
 ## Testing, validation, and benchmarks

@@ -38,7 +38,7 @@ The registered `ole32.dll` surface includes `StgCreateDocfile`, `StgOpenStorage`
 `StgCreateDocfileOnILockBytes`, `StgOpenStorageOnILockBytes`,
 `StgIsStorageILockBytes`, `WriteClassStg`, `ReadClassStg`, `StgSetTimes`,
 `WriteFmtUserTypeStg` and `ReadFmtUserTypeStg`. The presentation-cache helpers
-write and parse the documented `CompObj` ANSI/Unicode length-prefixed form for
+write and parse the documented `\x01CompObj` ANSI/Unicode length-prefixed form for
 numeric clipboard formats; registered clipboard-format names in foreign images
 are skipped conservatively rather than interpreted as numeric formats.
 
@@ -73,7 +73,7 @@ writes and reads a stream crossing the MiniFAT threshold in both directions,
 builds enough siblings to rotate the red-black directory tree, clones a stream,
 checks task-memory enumeration names, class IDs, rename/destroy behavior,
 transactional commit and revert, HGlobal-backed memory documents and reopening,
-version-4 `STGOPTIONS`, `CompObj` round trips, corrupt/missing-file errors,
+version-4 `STGOPTIONS`, `\x01CompObj` round trips, corrupt/missing-file errors,
 duplicate creation, read-only denial and overlong names. Direct PE-bound runtime
 tests add vtable lifecycle coverage, nested recursive copy across documents,
 same/cross-document moves, merge/exclusion copy semantics, transaction

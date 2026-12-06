@@ -403,6 +403,18 @@ metal_mapping = "Not applicable; software rasterization into headless logical RG
 limitations = "4,096 objects, 64 saved states per context, 32 Mi pixels aggregate backing storage and 64 MiB mapped DIB bytes. Synthetic display, paint, edge rasterization and font model. No desktop composition, native presentation, complex shaping, section-backed DIBs, full Win32 flags, Windows or Xbox comparison or game execution. Independent maintainer acceptance pending."
 test = "cargo test --locked -p xenora-loader --test guest_gdi32_full --test runtime_gdi32"
 
+[[feature]]
+id = "guest-winrt-system"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-WINRT-SYSTEM"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "Bounded desktop WinRT factory and object ABI, HSTRING/property values, weak identity, typed async completion, observable maps, VFS storage, streams, JSON/URI and host-fed Gamepad"
+metal_mapping = "Not applicable; pure CPU and guest service operations"
+limitations = "4,096 live system objects, 16 MiB JSON/stream buffers, 128 JSON nesting, typed collection combinations and cooperative LoadAsync/Gamepad event delivery. Legacy Buffer fixture IID compatibility profile alongside public SDK views. No Windows or Xbox runtime comparison, cross-apartment marshaling, real games or independent maintainer acceptance."
+test = "cargo test --locked -p xenora-winrt; cargo test --locked -p xenora-loader --test guest_winrt_system"
+
 [[instruction]]
 form = "flat_load_dword"
 encoding = "FLAT, SEG 0, VGPR address pair and destination, zero immediate offset, null SADDR, cache-control bits clear"
@@ -7048,3 +7060,27 @@ semantics = "cabinet.dll Compression API buffer/raw services and bounded FDI ext
 metal_mapping = "not applicable"
 limitations = "CPU-only synthetic witness. LZMS is licensed vendored pure Rust rather than clean-room MS-XCA work because public MS-XCA does not specify it. FDICopy does not invoke arbitrary guest callbacks. Compression ratio, Windows/Xbox comparison, games and independent acceptance are not claimed."
 test = "cargo test --locked -p xenora-loader --test guest_cabinet_compress"
+
+[[feature]]
+id = "guest-hid-setupapi-dinput8"
+implementation = "implemented"
+correctness = "local-hid-oracle-and-dual-engine-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-LOCAL-HID-DIRECTINPUT8"]
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Bounded USB HID report descriptor and bitfield engine, synthetic device-interface discovery and report I/O, guest HID parsing and DirectInput 8 COM enumeration, custom data formats, input event buffers and deterministic synthetic effects"
+metal_mapping = "Not applicable; guest CPU runtime input services"
+limitations = "Synthetic GameInput snapshots, boot keyboard runtime profile and standalone NKRO descriptor, bounded HID and DirectInput contracts, process-owned handles and immediate overlapped completion, service-driven force feedback on mirrored vibration-capable slots. No physical device discovery or Windows comparison, Xbox hardware or game execution. Independent runtime and maintainer acceptance pending."
+test = "cargo test --locked -p xenora-hid; cargo test --locked -p xenora-loader --test guest_hid_dinput8"
+
+[[feature]]
+id = "guest-propsys-property-store"
+implementation = "implemented"
+correctness = "local-registry-and-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-PROPSYS-LOCAL"]
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Bounded propsys.dll PROPERTYKEY text, an in-memory property store with IPropertyStore, IPropertyStoreCapabilities, INamedPropertyStore and IPersistSerializedPropStorage sharing one reference count, a strict [MS-PROPSTORE] serialized buffer, PropVariantCopy and PropVariantClear for BSTR and CA* vectors, comparison, type conversion, the PropVariantTo* coercions, vector initializers, SHStrDupW and the VARIANT bridge"
+metal_mapping = "Not applicable; guest CPU runtime services"
+limitations = "4096 properties and 16 MiB of payload per store; VT_ARRAY, VT_BYREF, interface-valued types, VT_VARIANT vectors, VT_BLOB to IStream, empty-vector conversion to SAFEARRAY, non-default PropVariantChangeType flags, GUID and blob comparison, locale collation, PSGetNameFromPropertyKey, the property schema and PSCreatePropertyStoreFromPropertySetStorage stop the guest or are absent. The serialized buffer layout, DISP_E_* codes for refused conversions, rounding and text forms are Xenora policy without a Windows oracle. All evidence is local synthetic guest execution; independent acceptance is pending."
+test = "cargo test --locked -p xenora-loader --test runtime_propsys --test guest_propsys"

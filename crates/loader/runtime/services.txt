@@ -2689,9 +2689,22 @@ service combase.dll PropVariantClear(variant: ptr) -> i32
     alias api-ms-win-core-com-l1-1-0.dll
     alias api-ms-win-core-com-l1-1-1.dll
     alias ole32.dll
-    fails stops the guest for a null pointer, array, vector and by-reference forms, VT_BSTR, VT_UNKNOWN and VT_DISPATCH; their results or release paths are not modelled
+    fails stops the guest for a null pointer, array and by-reference forms, vectors of element types outside the CA* set Xenora models, VT_UNKNOWN and VT_DISPATCH; faults the guest for a BSTR, string or element block the matching allocator does not own; E_INVALIDARG for a descriptor stored inside its own element block
     ref propidl.h PROPVARIANT and PropVariantClear
     test prop_variant_clear_clears_values_and_frees_task_strings
+    test runtime_propsys::prop_variant_clear_releases_bstr_and_vectors
+    test guest_propsys::guest_propsys_interpreter
+    test guest_propsys::guest_propsys_arm64_dbt
+
+service combase.dll PropVariantCopy(destination: ptr, source: ptr) -> i32
+    handler prop_variant_copy
+    status partial
+    alias ole32.dll
+    fails E_INVALIDARG for a null pointer or a null string, GUID or element pointer; E_OUTOFMEMORY when an allocation fails, with the destination set to VT_EMPTY; stops the guest for array, by-reference and interface-valued forms and vectors of element types outside the CA* set; strings longer than 1048576 units and vectors longer than 1048576 elements stop the guest
+    ref https://learn.microsoft.com/en-us/windows/win32/api/propidl/nf-propidl-propvariantcopy
+    test runtime_propsys::prop_variant_copy_is_deep_for_owned_types
+    test guest_propsys::guest_propsys_interpreter
+    test guest_propsys::guest_propsys_arm64_dbt
 
 
 # Itanium C++ ABI thread-safe static initialization (#934). The guard is an
@@ -4739,10 +4752,11 @@ service kernel32.dll ReleaseSemaphore(handle: ptr, amount: i32, output: ptr) -> 
 service kernel32.dll DeviceIoControl(handle: ptr, code: u64, in_buffer: ptr, in_size: u64, out_buffer: ptr, out_size: u64, returned: ptr, overlapped: ptr) -> u64
     handler device_io_control
     status partial
-    fails 0 with ERROR_INVALID_HANDLE for a handle the machine does not know, ERROR_NOT_SUPPORTED for every control code but the reparse-point read and for objects that are not reparse-opened files, the file-gone error for a link no longer on the drive, and ERROR_INVALID_PARAMETER for an output too small for the serialization, exactly as documented for the machine's one answer
+    fails 0 with ERROR_INVALID_HANDLE for a handle the machine does not know, ERROR_NOT_SUPPORTED for unimplemented control codes and unsupported handle types, the file-gone error for a link no longer on the drive, and ERROR_INVALID_PARAMETER for an output too small for the serialization, or a refused synthetic HID request. Collection, report, feature and input-buffer controls apply to owned HID device handles; the reparse control continues to apply to reparse-opened files
     ref winioctl.h DeviceIoControl
     alias api-ms-win-core-file-l1-1-0.dll
     test runtime_file_types::device_control_library_ex_and_the_fixed_environment
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
 
 service kernel32.dll GetStartupInfoA(output: ptr) -> void
     handler get_startup_info_a
@@ -6868,6 +6882,7 @@ service kernel32.dll GetFileType(handle: ptr) -> u64
     ref fileapi.h GetFileType
     alias api-ms-win-core-file-l1-1-0.dll
     test runtime_file_types::the_file_type_distinguishes_disks_consoles_and_other_objects
+    note Owned synthetic HID handles report FILE_TYPE_CHAR.
 
 service advapi32.dll SaferCreateLevel(scope: u64, level: u64, flags: u64, output: ptr, reserved: u64) -> u64
     handler safer_create_level
@@ -8538,6 +8553,8 @@ service kernel32.dll ReadFile(file: handle, buffer: ptr, count: u32, transferred
     test crt_files::a_file_written_through_a_c_stream_is_read_through_win32
     test runtime_overlapped_io::overlapped_file_transfers_use_offsets_and_complete_through_iocp
     test runtime_overlapped_io::overlapped_file_boundaries_are_explicit_errors
+    note Owned HID handles transfer one report at a time, with checked counts, access, report ID and immediate OVERLAPPED completion. A synchronous scheduled HID read may cooperatively wait for a new reading.
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
 
 service kernel32.dll WriteFile(file: handle, buffer: ptr, count: u32, transferred: ptr, overlapped: u64) -> u64
     handler write_file
@@ -8549,6 +8566,8 @@ service kernel32.dll WriteFile(file: handle, buffer: ptr, count: u32, transferre
     test crt_files::a_file_written_through_win32_is_read_through_a_c_stream
     test runtime_overlapped_io::overlapped_file_transfers_use_offsets_and_complete_through_iocp
     test runtime_overlapped_io::overlapped_file_boundaries_are_explicit_errors
+    note Owned HID handles transfer one report at a time, with checked counts, access, report ID and immediate OVERLAPPED completion. A synchronous scheduled HID read may cooperatively wait for a new reading.
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
 
 service kernel32.dll WriteConsoleOutputW(console: handle, buffer: ptr, dimensions: u64, origin: u64, region: ptr) -> u64
     handler write_console_output_w
@@ -8593,6 +8612,8 @@ service kernel32.dll CreateFileW(path: ptr, access: u32, share: u32, security: u
     test runtime_file_types::create_file_opens_directories_only_with_backup_semantics
     test crt_files::a_file_written_through_win32_is_read_through_a_c_stream
     test runtime_overlapped_io::overlapped_file_transfers_use_offsets_and_complete_through_iocp
+    note The synthetic HID interface path opens an owned virtual device handle with OPEN_EXISTING and read/write sharing checks. No disk lookup is performed for this path.
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
 
 service kernel32.dll CreateFileA(path: ptr, access: u32, share: u32, security: u64, disposition: u32, flags: u32, template: u64) -> u64
     handler create_file_a
@@ -8602,6 +8623,8 @@ service kernel32.dll CreateFileA(path: ptr, access: u32, share: u32, security: u
     test runtime_file_types::create_file_of_the_narrow_width_shares_the_drive
     test crt_files::the_narrow_file_services_share_the_drive_with_the_wide_ones
     test runtime_overlapped_io::narrow_open_preserves_overlapped_completion
+    note The synthetic HID interface path opens an owned virtual device handle with OPEN_EXISTING and read/write sharing checks. No disk lookup is performed for this path.
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
 
 # The guest registry: a read-write current-user hive and a deterministic,
 # read-only local-machine hive seeded from the synthetic machine profile.
@@ -8749,14 +8772,14 @@ service advapi32.dll RegQueryInfoKeyA(key: handle, class: ptr, class_size: ptr, 
 service advapi32.dll RegGetValueW(key: handle, subkey: ptr, value: ptr, flags: u32, type_out: ptr, data: ptr, size: ptr) -> u64
     handler reg_get_value_w
     status partial
-    fails ERROR_INVALID_PARAMETER for an unknown flag, both WOW64 subkey views together or a missing size pointer; ERROR_UNSUPPORTED_TYPE when the stored type misses the RRF_RT filter; ERROR_MORE_DATA when the buffer is short, with the required size written and the buffer zeroed under RRF_ZEROONFAILURE; ERROR_FILE_NOT_FOUND for a missing key or value; ERROR_ACCESS_DENIED without query access; invalid guest memory may fault
+    fails ERROR_INVALID_PARAMETER for an unknown flag, both WOW64 subkey views together, a missing size pointer, or an explicit RRF_RT_REG_EXPAND_SZ filter without RRF_NOEXPAND; ERROR_UNSUPPORTED_TYPE when the stored type misses the RRF_RT filter, with the required size and reported type written, except that an expanded REG_EXPAND_SZ is reported as REG_SZ (so RRF_RT_REG_SZ accepts it) unless RRF_NOEXPAND; ERROR_MORE_DATA when the buffer is short, with the required size and type written and at most the first 1 MiB of the buffer zeroed on an error status under RRF_ZEROONFAILURE when a data pointer and size are supplied; ERROR_FILE_NOT_FOUND for a missing key or value; ERROR_ACCESS_DENIED without query access; invalid guest memory may fault
     ref winreg.h RegGetValueW
     test runtime_registry_extended::reg_get_value_w_a_filters_types_and_expands
 
 service advapi32.dll RegGetValueA(key: handle, subkey: ptr, value: ptr, flags: u32, type_out: ptr, data: ptr, size: ptr) -> u64
     handler reg_get_value_a
     status partial
-    fails ERROR_INVALID_PARAMETER for an unknown flag, both WOW64 subkey views together or a missing size pointer; ERROR_UNSUPPORTED_TYPE when the stored type misses the RRF_RT filter; ERROR_MORE_DATA when the narrow buffer is short, with the required size written and the buffer zeroed under RRF_ZEROONFAILURE; ERROR_FILE_NOT_FOUND for a missing key or value; ERROR_ACCESS_DENIED without query access; invalid guest memory may fault
+    fails ERROR_INVALID_PARAMETER for an unknown flag, both WOW64 subkey views together, a missing size pointer, or an explicit RRF_RT_REG_EXPAND_SZ filter without RRF_NOEXPAND; ERROR_UNSUPPORTED_TYPE when the stored type misses the RRF_RT filter, with the required size and reported type written, except that an expanded REG_EXPAND_SZ is reported as REG_SZ (so RRF_RT_REG_SZ accepts it) unless RRF_NOEXPAND; ERROR_MORE_DATA when the narrow buffer is short, with the required size and type written and at most the first 1 MiB of the buffer zeroed on an error status under RRF_ZEROONFAILURE when a data pointer and size are supplied; ERROR_FILE_NOT_FOUND for a missing key or value; ERROR_ACCESS_DENIED without query access; invalid guest memory may fault
     ref winreg.h RegGetValueA
     test runtime_registry_extended::reg_get_value_w_a_filters_types_and_expands
 
@@ -9616,16 +9639,18 @@ service combase.dll RoUninitialize() -> void
 service combase.dll RoActivateInstance(class: handle, instance: ptr) -> i32
     handler ro_activate_instance
     status partial
-    fails E_POINTER for null output, CO_E_NOTINITIALIZED before RoInitialize, REGDB_E_CLASSNOTREG outside the explicit Windows.Storage.Streams.Buffer registration, E_NOTIMPL because Buffer has no zero-argument constructor, or E_OUTOFMEMORY
+    fails E_POINTER for null output, CO_E_NOTINITIALIZED before RoInitialize, REGDB_E_CLASSNOTREG for unregistered system classes, E_NOTIMPL for classes without a zero-argument constructor, or E_OUTOFMEMORY
     ref roapi.h RoActivateInstance
     test runtime_winrt_activation::winrt_activation_registers_buffer_class_and_lifetime
+    test guest_winrt_system::guest_winrt_system
 
 service combase.dll RoGetActivationFactory(class: handle, iid: ptr, factory: ptr) -> i32
     handler ro_get_activation_factory
     status partial
-    fails E_POINTER for null output, CO_E_NOTINITIALIZED before RoInitialize, REGDB_E_CLASSNOTREG outside the explicit Buffer registration, or E_NOINTERFACE outside the interfaces implemented by the agile factory object
+    fails E_POINTER for null output, CO_E_NOTINITIALIZED before RoInitialize, REGDB_E_CLASSNOTREG for unregistered system classes, or E_NOINTERFACE for an unsupported factory interface
     ref roapi.h RoGetActivationFactory
     test runtime_winrt_activation::buffer_factory_views_and_byte_access_share_object_lifetime
+    test guest_winrt_system::guest_winrt_system
 
 service wintypes.dll RoGetBufferMarshaler(marshaler: ptr) -> i32
     handler ro_get_buffer_marshaler
@@ -13219,3 +13244,422 @@ callback user32.dll RedrawWindow(hwnd: ptr, rect: ptr, region: ptr, flags: u32) 
     ref winuser.h RedrawWindow
     test guest_gdi32_full::gdi32_full_dbt
     test guest_gdi32_full::gdi32_full_interpreter
+
+# Synthetic HID and DirectInput 8 peripherals.
+
+service hid.dll HidD_GetHidGuid(output: ptr) -> void
+    handler hid_get_guid
+    status partial
+    fails guest memory fault
+    ref hidsdi.h HidD_GetHidGuid
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_GetAttributes(h: handle, output: ptr) -> bool32
+    handler hid_get_attributes
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_GetAttributes
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_GetManufacturerString(h: handle, output: ptr, count: u32) -> bool32
+    handler hid_get_manufacturer
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_GetManufacturerString
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_GetProductString(h: handle, output: ptr, count: u32) -> bool32
+    handler hid_get_product
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_GetProductString
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_GetSerialNumberString(h: handle, output: ptr, count: u32) -> bool32
+    handler hid_get_serial
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_GetSerialNumberString
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_GetIndexedString(h: handle, index: u32, output: ptr, count: u32) -> bool32
+    handler hid_get_indexed_string
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_GetIndexedString
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_GetPreparsedData(h: handle, output: ptr) -> bool32
+    handler hid_get_preparsed
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_GetPreparsedData
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_FreePreparsedData(token: ptr) -> bool32
+    handler hid_free_preparsed
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_FreePreparsedData
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_GetInputReport(h: handle, output: ptr, count: u32) -> bool32
+    handler hid_get_input_report
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_GetInputReport
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_SetOutputReport(h: handle, source: ptr, count: u32) -> bool32
+    handler hid_set_output_report
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_SetOutputReport
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_SetFeature(h: handle, source: ptr, count: u32) -> bool32
+    handler hid_set_feature
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_SetFeature
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_GetFeature(h: handle, output: ptr, count: u32) -> bool32
+    handler hid_get_feature
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_GetFeature
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_GetNumInputBuffers(h: handle, output: ptr) -> bool32
+    handler hid_get_buffers
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_GetNumInputBuffers
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_SetNumInputBuffers(h: handle, count: u32) -> bool32
+    handler hid_set_buffers
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_SetNumInputBuffers
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidD_FlushQueue(h: handle) -> bool32
+    handler hid_flush_queue
+    status partial
+    fails FALSE with last error
+    ref hidsdi.h HidD_FlushQueue
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidP_GetCaps(token: ptr, output: ptr) -> u32
+    handler hidp_get_caps
+    status partial
+    fails HIDP_STATUS error
+    ref hidpi.h HidP_GetCaps
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidP_GetButtonCaps(typ: u32, output: ptr, count: ptr, token: ptr) -> u32
+    handler hidp_get_button_caps
+    status partial
+    fails HIDP_STATUS error
+    ref hidpi.h HidP_GetButtonCaps
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidP_GetValueCaps(typ: u32, output: ptr, count: ptr, token: ptr) -> u32
+    handler hidp_get_value_caps
+    status partial
+    fails HIDP_STATUS error
+    ref hidpi.h HidP_GetValueCaps
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidP_InitializeReportForID(typ: u32, id: u32, token: ptr, output: ptr, length: u32) -> u32
+    handler hidp_initialize_report
+    status partial
+    fails HIDP_STATUS error
+    ref hidpi.h HidP_InitializeReportForID
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidP_GetUsages(typ: u32, page: u32, link: u32, output: ptr, count: ptr, token: ptr, report_ptr: ptr, length: u32) -> u32
+    handler hidp_get_usages
+    status partial
+    fails HIDP_STATUS error
+    ref hidpi.h HidP_GetUsages
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidP_SetUsages(typ: u32, page: u32, link: u32, input: ptr, count: ptr, token: ptr, report_ptr: ptr, length: u32) -> u32
+    handler hidp_set_usages
+    status partial
+    fails HIDP_STATUS error
+    ref hidpi.h HidP_SetUsages
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidP_UnsetUsages(typ: u32, page: u32, link: u32, input: ptr, count: ptr, token: ptr, report_ptr: ptr, length: u32) -> u32
+    handler hidp_unset_usages
+    status partial
+    fails HIDP_STATUS error
+    ref hidpi.h HidP_UnsetUsages
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidP_GetUsagesEx(typ: u32, link: u32, output: ptr, count: ptr, token: ptr, report_ptr: ptr, length: u32) -> u32
+    handler hidp_get_usages_ex
+    status partial
+    fails HIDP_STATUS error
+    ref hidpi.h HidP_GetUsagesEx
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidP_GetScaledUsageValue(typ: u32, page: u32, link: u32, id: u32, output: ptr, token: ptr, report_ptr: ptr, length: u32) -> u32
+    handler hidp_get_scaled_usage_value
+    status partial
+    fails HIDP_STATUS error
+    ref hidpi.h HidP_GetScaledUsageValue
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidP_GetUsageValue(typ: u32, page: u32, link: u32, id: u32, output: ptr, token: ptr, report_ptr: ptr, length: u32) -> u32
+    handler hidp_get_usage_value
+    status partial
+    fails HIDP_STATUS error
+    ref hidpi.h HidP_GetUsageValue
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidP_SetUsageValue(typ: u32, page: u32, link: u32, id: u32, value: u32, token: ptr, report_ptr: ptr, length: u32) -> u32
+    handler hidp_set_usage_value
+    status partial
+    fails HIDP_STATUS error
+    ref hidpi.h HidP_SetUsageValue
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service hid.dll HidP_MaxUsageListLength(typ: u32, page: u32, token: ptr) -> u32
+    handler hidp_max_usage_list
+    status partial
+    fails HIDP_STATUS error
+    ref hidpi.h HidP_MaxUsageListLength
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service setupapi.dll SetupDiGetDeviceRegistryPropertyA(set: handle, device: ptr, key: u32, typ: ptr, output: ptr, count: u32, required: ptr) -> bool32
+    handler setup_get_property_a
+    status partial
+    fails FALSE with last error
+    ref setupapi.h SetupDiGetDeviceRegistryPropertyA
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service setupapi.dll SetupDiGetDeviceRegistryPropertyW(set: handle, device: ptr, key: u32, typ: ptr, output: ptr, count: u32, required: ptr) -> bool32
+    handler setup_get_property_w
+    status partial
+    fails FALSE with last error
+    ref setupapi.h SetupDiGetDeviceRegistryPropertyW
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service setupapi.dll SetupDiGetClassDevsA(class: ptr, enumerator: ptr, parent: handle, flags: u32) -> handle
+    handler setup_get_class_devs
+    status partial
+    fails INVALID_HANDLE_VALUE with last error
+    ref setupapi.h SetupDiGetClassDevsA
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service setupapi.dll SetupDiGetClassDevsW(class: ptr, enumerator: ptr, parent: handle, flags: u32) -> handle
+    handler setup_get_class_devs
+    status partial
+    fails INVALID_HANDLE_VALUE with last error
+    ref setupapi.h SetupDiGetClassDevsW
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service setupapi.dll SetupDiDestroyDeviceInfoList(set: handle) -> bool32
+    handler setup_destroy_list
+    status partial
+    fails FALSE with last error
+    ref setupapi.h SetupDiDestroyDeviceInfoList
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service setupapi.dll SetupDiEnumDeviceInfo(set: handle, index: u32, output: ptr) -> bool32
+    handler setup_enum_device_info
+    status partial
+    fails FALSE with last error
+    ref setupapi.h SetupDiEnumDeviceInfo
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service setupapi.dll SetupDiEnumDeviceInterfaces(set: handle, device: ptr, class: ptr, index: u32, output: ptr) -> bool32
+    handler setup_enum_interfaces
+    status partial
+    fails FALSE with last error
+    ref setupapi.h SetupDiEnumDeviceInterfaces
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service setupapi.dll SetupDiGetDeviceInterfaceDetailA(set: handle, interface: ptr, output: ptr, count: u32, required: ptr, device: ptr) -> bool32
+    handler setup_get_detail_a
+    status partial
+    fails FALSE with last error
+    ref setupapi.h SetupDiGetDeviceInterfaceDetailA
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service setupapi.dll SetupDiGetDeviceInterfaceDetailW(set: handle, interface: ptr, output: ptr, count: u32, required: ptr, device: ptr) -> bool32
+    handler setup_get_detail_w
+    status partial
+    fails FALSE with last error
+    ref setupapi.h SetupDiGetDeviceInterfaceDetailW
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+service dinput8.dll DirectInput8Create(instance: ptr, version: u32, iid: ptr, output: ptr, outer: ptr) -> u32
+    handler direct_input8_create
+    status partial
+    fails HRESULT for invalid version, interface, output or aggregation
+    ref dinput.h DirectInput8Create
+    test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
+
+# propsys.dll: PROPERTYKEY text, the propvarutil.h helpers, the serialized
+# property storage and the in-memory property store. Evidence class: public
+# documentation and original tests only; nothing is compared with Windows.
+
+service propsys.dll PSPropertyKeyFromString(text: ptr, key: ptr) -> i32
+    handler ps_property_key_from_string
+    status partial
+    fails E_INVALIDARG for a null pointer or text that is not exactly "{GUID} pid" with a decimal pid up to 4294967295, with the key zeroed; invalid guest pointers fault
+    ref https://learn.microsoft.com/en-us/windows/win32/api/propsys/nf-propsys-pspropertykeyfromstring
+    test runtime_propsys::property_key_text_parses_and_formats
+    test guest_propsys::guest_propsys_interpreter
+    test guest_propsys::guest_propsys_arm64_dbt
+
+service propsys.dll PSStringFromPropertyKey(key: ptr, buffer: ptr, units: u32) -> i32
+    handler ps_string_from_property_key
+    status partial
+    fails E_INVALIDARG for a null pointer; HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) when the buffer cannot hold the text and its terminator, with the buffer unchanged; invalid guest pointers fault
+    ref https://learn.microsoft.com/en-us/windows/win32/api/propsys/nf-propsys-psstringfrompropertykey
+    test runtime_propsys::property_key_text_parses_and_formats
+    test guest_propsys::guest_propsys_interpreter
+    test guest_propsys::guest_propsys_arm64_dbt
+
+service propsys.dll PSCreateMemoryPropertyStore(iid: ptr, store: ptr) -> i32
+    handler ps_create_memory_property_store
+    status partial
+    fails E_POINTER for a null output, E_INVALIDARG for a null IID, E_NOINTERFACE for an interface other than IUnknown, IPropertyStore, IPropertyStoreCapabilities, INamedPropertyStore and IPersistSerializedPropStorage, with the output nulled; E_OUTOFMEMORY when the vtable cannot be allocated; calling through a released store stops the guest
+    ref https://learn.microsoft.com/en-us/windows/win32/api/propsys/nf-propsys-pscreatememorypropertystore
+    test runtime_propsys::memory_property_store_interfaces_and_lifetime
+    test runtime_propsys::property_store_methods_cover_values_names_and_flags
+    test guest_propsys::guest_propsys_interpreter
+    test guest_propsys::guest_propsys_arm64_dbt
+
+service propsys.dll PSGetPropertyFromPropertyStorage(storage: ptr, size: u32, key: ptr, value: ptr) -> i32
+    handler ps_get_property_from_property_storage
+    status partial
+    fails E_INVALIDARG for a null pointer or zero size; STG_E_INVALIDHEADER for a truncated or malformed buffer; E_NOTIMPL for a valid buffer holding a type Xenora does not model; E_OUTOFMEMORY above 16 MiB; a property the buffer lacks reads as VT_EMPTY; only buffers whose layout Xenora's own IPersistSerializedPropStorage produces are guaranteed, as the buffer is opaque in the public documentation
+    ref https://learn.microsoft.com/en-us/windows/win32/api/propsys/nf-propsys-psgetpropertyfrompropertystorage
+    test runtime_propsys::serialized_storage_round_trips_and_refuses_damage
+    test guest_propsys::guest_propsys_interpreter
+    test guest_propsys::guest_propsys_arm64_dbt
+
+service propsys.dll PropVariantCompareEx(left: ptr, right: ptr, unit: u32, flags: u32) -> i32
+    handler prop_variant_compare_ex
+    status partial
+    fails stops the guest for a flag or unit Learn does not define, an operand type Learn does not list as comparable (CLSID, blob, non-empty vectors), malformed operands and the forms PropVariantCopy refuses; DIGITSASNUMBERS-style locale collation is not reproduced
+    ref https://learn.microsoft.com/en-us/windows/win32/api/propvarutil/nf-propvarutil-propvariantcompareex
+    test runtime_propsys::prop_variant_compare_orders_documented_cases
+    test guest_propsys::guest_propsys_interpreter
+    test guest_propsys::guest_propsys_arm64_dbt
+
+service propsys.dll PropVariantChangeType(destination: ptr, source: ptr, flags: u32, vt: u32) -> i32
+    handler prop_variant_change_type
+    status partial
+    fails E_INVALIDARG for a null pointer; DISP_E_TYPEMISMATCH, DISP_E_OVERFLOW or DISP_E_BADVARTYPE (Xenora's choice, Learn names none) with the destination set to VT_EMPTY unless it is the source; stops the guest for any flag other than PVCHF_DEFAULT; target types other than I2, I4, I8, UI2, UI4, UI8, R8, BOOL, LPWSTR, BSTR, FILETIME, DATE and CLSID answer DISP_E_BADVARTYPE
+    ref https://learn.microsoft.com/en-us/windows/win32/api/propvarutil/nf-propvarutil-propvariantchangetype
+    test runtime_propsys::prop_variant_change_type_converts_and_range_checks
+    test guest_propsys::guest_propsys_interpreter
+    test guest_propsys::guest_propsys_arm64_dbt
+
+service propsys.dll PropVariantToInt32(value: ptr, result: ptr) -> i32
+    handler prop_variant_to_int32
+    status partial
+    fails E_INVALIDARG for a null pointer; the DISP_E_* codes of PropVariantChangeType with the result zeroed
+    ref https://learn.microsoft.com/en-us/windows/win32/api/propvarutil/nf-propvarutil-propvarianttoint32
+    test runtime_propsys::prop_variant_to_scalars_coerce_and_zero_on_failure
+    test guest_propsys::guest_propsys_interpreter
+    test guest_propsys::guest_propsys_arm64_dbt
+
+service propsys.dll PropVariantToUInt32(value: ptr, result: ptr) -> i32
+    handler prop_variant_to_uint32
+    status partial
+    fails E_INVALIDARG for a null pointer; the DISP_E_* codes of PropVariantChangeType with the result zeroed
+    ref https://learn.microsoft.com/en-us/windows/win32/api/propvarutil/nf-propvarutil-propvarianttouint32
+    test runtime_propsys::prop_variant_to_scalars_coerce_and_zero_on_failure
+    test guest_propsys::guest_propsys_interpreter
+    test guest_propsys::guest_propsys_arm64_dbt
+
+service propsys.dll PropVariantToInt64(value: ptr, result: ptr) -> i32
+    handler prop_variant_to_int64
+    status partial
+    fails E_INVALIDARG for a null pointer; the DISP_E_* codes of PropVariantChangeType with the result zeroed
+    ref https://learn.microsoft.com/en-us/windows/win32/api/propvarutil/nf-propvarutil-propvarianttoint64
+    test runtime_propsys::prop_variant_to_scalars_coerce_and_zero_on_failure
+    test guest_propsys::guest_propsys_interpreter
+    test guest_propsys::guest_propsys_arm64_dbt
+
+service propsys.dll PropVariantToDouble(value: ptr, result: ptr) -> i32
+    handler prop_variant_to_double
+    status partial
+    fails E_INVALIDARG for a null pointer; the DISP_E_* codes of PropVariantChangeType with the result zeroed
+    ref https://learn.microsoft.com/en-us/windows/win32/api/propvarutil/nf-propvarutil-propvarianttodouble
+    test runtime_propsys::prop_variant_to_scalars_coerce_and_zero_on_failure
+    test guest_propsys::guest_propsys_interpreter
+    test guest_propsys::guest_propsys_arm64_dbt
+
+service propsys.dll PropVariantToBoolean(value: ptr, result: ptr) -> i32
+    handler prop_variant_to_boolean
+    status partial
+    fails E_INVALIDARG for a null pointer; the DISP_E_* codes of PropVariantChangeType with the result zeroed; the four-byte BOOL is 1 or 0
+    ref https://learn.microsoft.com/en-us/windows/win32/api/propvarutil/nf-propvarutil-propvarianttoboolean
+    test runtime_propsys::prop_variant_to_scalars_coerce_and_zero_on_failure
+    test guest_propsys::guest_propsys_interpreter
+    test guest_propsys::guest_propsys_arm64_dbt
+
+service propsys.dll PropVariantToStringAlloc(value: ptr, text: ptr) -> i32
+    handler prop_variant_to_string_alloc
+    status partial
+    fails E_INVALIDARG for a null pointer; DISP_E_TYPEMISMATCH for a blob or VT_NULL; E_OUTOFMEMORY when the task allocator fails; the output is nulled first and the guest frees the text with CoTaskMemFree
+    ref https://learn.microsoft.com/en-us/windows/win32/api/propvarutil/nf-propvarutil-propvarianttostringalloc
+    test runtime_propsys::prop_variant_to_string_alloc_formats_values
+    test guest_propsys::guest_propsys_interpreter
+    test guest_propsys::guest_propsys_arm64_dbt
+
+service propsys.dll InitPropVariantFromInt32Vector(values: ptr, count: u32, value: ptr) -> i32
+    handler init_prop_variant_from_int32_vector
+    status partial
+    fails E_INVALIDARG for a null output, a null array with a nonzero count or more than 1048576 elements; E_OUTOFMEMORY when an allocation fails, with the output set to VT_EMPTY
+    ref https://learn.microsoft.com/en-us/windows/win32/api/propvarutil/nf-propvarutil-initpropvariantfromint32vector
+    test runtime_propsys::vector_initializers_build_owned_vectors
+    test guest_propsys::guest_propsys_interpreter
+    test guest_propsys::guest_propsys_arm64_dbt
+
+service propsys.dll InitPropVariantFromStringAsVector(text: ptr, value: ptr) -> i32
+    handler init_prop_variant_from_string_as_vector
+    status partial
+    fails E_INVALIDARG for a null output; a null or empty list gives VT_EMPTY as Learn documents; E_OUTOFMEMORY when an allocation fails, with the output set to VT_EMPTY
+    ref https://learn.microsoft.com/en-us/windows/win32/api/propvarutil/nf-propvarutil-initpropvariantfromstringasvector
+    test runtime_propsys::vector_initializers_build_owned_vectors
+    test guest_propsys::guest_propsys_interpreter
+    test guest_propsys::guest_propsys_arm64_dbt
+
+service propsys.dll VariantToPropVariant(variant: ptr, value: ptr) -> i32
+    handler variant_to_prop_variant
+    status partial
+    fails E_INVALIDARG for a null pointer, a SAFEARRAY this runtime did not create or one with more than one dimension; DISP_E_BADVARTYPE for the by-reference date, string and interface forms Learn lists and for PROPVARIANT-only types; stops the guest for other by-reference forms, VARIANT arrays, interface, record and decimal types; a VT_BSTR stays VT_BSTR because Learn states no conversion
+    ref https://learn.microsoft.com/en-us/windows/win32/api/propvarutil/nf-propvarutil-varianttopropvariant
+    test runtime_propsys::variant_bridge_converts_strings_dates_and_arrays
+    test guest_propsys::guest_propsys_interpreter
+    test guest_propsys::guest_propsys_arm64_dbt
+
+service propsys.dll PropVariantToVariant(value: ptr, variant: ptr) -> i32
+    handler prop_variant_to_variant
+    status partial
+    fails E_INVALIDARG for a null pointer; applies the conversions Learn lists (LPSTR, LPWSTR and CLSID to VT_BSTR, FILETIME to VT_DATE, vectors to one-dimensional SAFEARRAYs); stops the guest for VT_BLOB (the IStream bridge is not modelled), an empty vector (SafeArrayCreate refuses zero elements) and the types Learn lists as unconvertible
+    ref https://learn.microsoft.com/en-us/windows/win32/api/propvarutil/nf-propvarutil-propvarianttovariant
+    test runtime_propsys::variant_bridge_converts_strings_dates_and_arrays
+    test guest_propsys::guest_propsys_interpreter
+    test guest_propsys::guest_propsys_arm64_dbt
+
+service shlwapi.dll SHStrDupW(source: ptr, copy: ptr) -> i32
+    handler sh_str_dup_w
+    status partial
+    fails E_INVALIDARG for a null pointer, with the output nulled; E_OUTOFMEMORY when the task allocator fails; the guest frees the copy with CoTaskMemFree; exists because the SDK inline InitPropVariantFromString calls it, as propsys.dll exports no such function
+    ref https://learn.microsoft.com/en-us/windows/win32/api/shlwapi/nf-shlwapi-shstrdupw
+    test runtime_propsys::sh_str_dup_w_allocates_from_the_task_heap
+    test guest_propsys::guest_propsys_interpreter
+    test guest_propsys::guest_propsys_arm64_dbt

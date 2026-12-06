@@ -55,6 +55,7 @@ mod d3dcompiler;
 mod datetime;
 mod dbghelp;
 mod delayload;
+mod dinput8;
 mod dstorage;
 pub mod dwrite;
 mod dxgi;
@@ -74,6 +75,7 @@ mod graphics;
 mod graphics_frame;
 mod graphics_raytracing;
 mod heap;
+mod hid;
 mod http_request;
 mod iocp;
 pub(crate) mod jobs;
@@ -113,10 +115,12 @@ mod oleauto;
 mod platform_fixture;
 mod pointer;
 mod process;
+mod propsys;
 mod registry;
 mod secur32;
 mod session_namespace;
 pub(crate) mod session_schedule;
+mod setupapi;
 mod shell_paths;
 mod startup_info;
 mod static_cxx;
@@ -133,6 +137,7 @@ mod winhttp;
 mod winmm;
 mod winrt;
 mod winrt_activation;
+mod winrt_system;
 mod winsock;
 mod wintrust;
 pub mod x3daudio;
@@ -310,6 +315,7 @@ impl Clock for SystemClock {
 enum GuestObject {
     Thread(u32),
     File(files::OpenFile),
+    Hid(hid::OpenHid),
     Search(files::Search),
     Waitable {
         state: Arc<Mutex<events::Waitable>>,
@@ -679,6 +685,8 @@ pub struct ServicesState {
     dbghelp: Mutex<dbghelp::DebugHelpState>,
     pub(crate) oleauto: Mutex<oleauto::OleAuto>,
     pub(crate) ole_storage: Mutex<ole_storage::OleStorage>,
+    /// The in-memory property stores and their guest-visible vtables.
+    propsys: Mutex<propsys::PropSys>,
     pub(crate) network: Mutex<network::Network>,
     pub(crate) eventing: Mutex<eventing::Eventing>,
     /// The process-local DirectStorage COM objects and host queue factory.
@@ -692,6 +700,7 @@ pub struct ServicesState {
     pub(crate) wic: Mutex<wincodec::WicState>,
     user32_windows: Arc<Mutex<user32::WindowState>>,
     pub(crate) winrt: Mutex<winrt::WinRt>,
+    winrt_system: Mutex<winrt_system::System>,
     startup: Mutex<startup_info::StartupState>,
     synch: Mutex<synch::Synch>,
     pub(crate) fibers: Mutex<fibers::FiberSet>,
@@ -833,6 +842,8 @@ pub struct ServicesState {
     pub(crate) gameinput: xenora_gameinput::GameInputHost,
     gameinput_xinput: Mutex<[Option<xenora_gameinput::DeviceId>; 4]>,
     gameinput_virtual: Mutex<GameInputVirtual>,
+    hid: Mutex<hid::HidState>,
+    dinput8: Mutex<dinput8::Shared>,
     winsock: Mutex<winsock::Winsock>,
     task_fixture: Mutex<task_fixture::TaskFixture>,
     platform_fixture: Mutex<platform_fixture::PlatformFixture>,
@@ -1053,6 +1064,7 @@ impl ServicesState {
             com_ext: Mutex::default(),
             oleauto: Mutex::default(),
             ole_storage: Mutex::default(),
+            propsys: Mutex::default(),
             network: Mutex::default(),
             eventing: Mutex::default(),
             dstorage: Mutex::default(),
@@ -1064,6 +1076,7 @@ impl ServicesState {
             wic: Mutex::default(),
             user32_windows: Arc::default(),
             winrt: Mutex::default(),
+            winrt_system: Mutex::default(),
             threads: Mutex::default(),
             hooks: Arc::default(),
             atexit: Mutex::default(),
@@ -1089,6 +1102,8 @@ impl ServicesState {
             gameinput: xenora_gameinput::GameInputHost::new(),
             gameinput_xinput: Mutex::default(),
             gameinput_virtual: Mutex::default(),
+            hid: Mutex::default(),
+            dinput8: Mutex::default(),
             winsock: Mutex::default(),
             task_fixture: Mutex::default(),
             platform_fixture: Mutex::default(),
@@ -1838,6 +1853,8 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     xgamesave::register(registry, &state);
     com_ext::register_object_methods(registry, &state);
     ole_storage::register_object_methods(registry, &state);
+    propsys::register_object_methods(registry, &state);
+    winrt_system::register_object_methods(registry, &state);
     xaudio2::register(registry, &state);
     wasapi::register(registry, &state);
     bink_workers::register(registry);
@@ -1847,6 +1864,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     xapu_queue::register(registry);
     audio_hal_fixture::register(registry);
     gameinput_v0::register(registry, &state);
+    dinput8::register(registry, &state);
     d3d12_xs_fixture::register(registry, &state);
     d3d_root_blob::register(registry);
     d3dcompiler::register(registry, &state);
@@ -1972,6 +1990,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
                 }
                 Some(
                     GuestObject::Search(_)
+                    | GuestObject::Hid(_)
                     | GuestObject::FileMapping { .. }
                     | GuestObject::Snapshot
                     | GuestObject::ConsoleBuffer(_),
@@ -2008,6 +2027,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
             | GuestObject::ChildProcess(_)
             | GuestObject::CompletionPort(_) => {}
             GuestObject::Search(_)
+            | GuestObject::Hid(_)
             | GuestObject::FileMapping { .. }
             | GuestObject::Snapshot
             | GuestObject::ConsoleBuffer(_)
@@ -2413,6 +2433,16 @@ pub(crate) mod handlers {
         d3d_compile, d3d_compile2, d3d_create_blob, d3d_disassemble, d3d_get_blob_part,
         d3d_reflect, d3d_strip_shader,
     };
+    pub(crate) use super::dinput8::direct_input8_create;
+    pub(crate) use super::hid::{
+        hid_flush_queue, hid_free_preparsed, hid_get_attributes, hid_get_buffers, hid_get_feature,
+        hid_get_guid, hid_get_indexed_string, hid_get_input_report, hid_get_manufacturer,
+        hid_get_preparsed, hid_get_product, hid_get_serial, hid_set_buffers, hid_set_feature,
+        hid_set_output_report, hidp_get_button_caps, hidp_get_caps, hidp_get_scaled_usage_value,
+        hidp_get_usage_value, hidp_get_usages, hidp_get_usages_ex, hidp_get_value_caps,
+        hidp_initialize_report, hidp_max_usage_list, hidp_set_usage_value, hidp_set_usages,
+        hidp_unset_usages,
+    };
     pub(crate) use super::media_foundation::{mf_get_system_time, mf_shutdown, mf_startup};
     pub(crate) use super::mfreadwrite::{
         mf_create_aligned_memory_buffer, mf_create_file, mf_create_memory_buffer, mf_create_sample,
@@ -2429,11 +2459,22 @@ pub(crate) mod handlers {
         nt_query_information_process, nt_query_information_thread, nt_query_system_information,
         nt_query_virtual_memory, nt_set_information_process,
     };
+    pub(crate) use super::ole_storage::{
+        create_ilockbytes_on_hglobal, get_hglobal_from_ilockbytes, read_class_stg,
+        read_fmt_user_type_stg, stg_create_docfile, stg_create_docfile_on_ilockbytes,
+        stg_create_storage_ex, stg_is_storage_file, stg_is_storage_ilockbytes, stg_open_storage,
+        stg_open_storage_ex, stg_open_storage_on_ilockbytes, stg_set_times, write_class_stg,
+        write_fmt_user_type_stg,
+    };
     pub(crate) use super::secur32::{
         accept_security_context, acquire_credentials_handle_a, acquire_credentials_handle_w,
         apply_control_token, decrypt_message, delete_security_context, encrypt_message,
         free_context_buffer, free_credentials_handle, initialize_security_context_a,
         initialize_security_context_w, query_context_attributes_a, query_context_attributes_w,
+    };
+    pub(crate) use super::setupapi::{
+        setup_destroy_list, setup_enum_device_info, setup_enum_interfaces, setup_get_class_devs,
+        setup_get_detail_a, setup_get_detail_w, setup_get_property_a, setup_get_property_w,
     };
     pub(crate) use super::wintrust::win_verify_trust;
 
@@ -3691,9 +3732,12 @@ pub(crate) mod handlers {
     pub(crate) use super::com::{
         clsid_from_string, co_create_guid, co_create_instance, co_create_instance_ex,
         co_get_class_object, co_initialize, co_initialize_ex, co_task_mem_alloc, co_task_mem_free,
-        co_task_mem_realloc, co_uninitialize, iid_from_string, prop_variant_clear,
-        string_from_guid2,
+        co_task_mem_realloc, co_uninitialize, iid_from_string, string_from_guid2,
     };
+
+    // The property system: `PROPERTYKEY` text, `PROPVARIANT` helpers, the
+    // serialized property storage and the in-memory property store. Its
+    // `PropVariantClear` extends the COM base implementation.
     pub(crate) use super::d2d1::d2d1_create_factory_typed;
     pub(crate) use super::d3d11::{d3d11_create_device, d3d11_create_device_and_swapchain};
     pub(crate) use super::gdi32::api::*;
@@ -3704,6 +3748,15 @@ pub(crate) mod handlers {
     };
 
     pub(crate) use super::dwrite::dwrite_create_factory_typed;
+    pub(crate) use super::propsys::{
+        init_prop_variant_from_int32_vector, init_prop_variant_from_string_as_vector,
+        prop_variant_change_type, prop_variant_clear, prop_variant_compare_ex, prop_variant_copy,
+        prop_variant_to_boolean, prop_variant_to_double, prop_variant_to_int32,
+        prop_variant_to_int64, prop_variant_to_string_alloc, prop_variant_to_uint32,
+        prop_variant_to_variant, ps_create_memory_property_store,
+        ps_get_property_from_property_storage, ps_property_key_from_string,
+        ps_string_from_property_key, sh_str_dup_w, variant_to_prop_variant,
+    };
 
     pub(crate) use super::wincodec::{wic_convert_bitmap_source, wic_create_imaging_factory};
 
@@ -3767,13 +3820,6 @@ pub(crate) mod handlers {
         co_marshal_inter_thread_interface_in_stream, co_marshal_interface, co_release_marshal_data,
         co_unmarshal_interface, co_wait_for_multiple_handles, create_stream_on_hglobal,
         ro_get_agile_reference,
-    };
-    pub(crate) use super::ole_storage::{
-        create_ilockbytes_on_hglobal, get_hglobal_from_ilockbytes, read_class_stg,
-        read_fmt_user_type_stg, stg_create_docfile, stg_create_docfile_on_ilockbytes,
-        stg_create_storage_ex, stg_is_storage_file, stg_is_storage_ilockbytes, stg_open_storage,
-        stg_open_storage_ex, stg_open_storage_on_ilockbytes, stg_set_times, write_class_stg,
-        write_fmt_user_type_stg,
     };
 
     // WinRT activation and restricted-error services.
@@ -13936,16 +13982,18 @@ pub(crate) mod handlers {
         overlapped: u64,
     ) -> Outcome<u64> {
         let teb = context.teb;
-        let _ = (in_buffer, in_size, overlapped);
         super::files::device_io_control_typed(
             context.state,
             teb,
             context.memory,
             handle,
             code,
+            in_buffer,
+            in_size,
             out_buffer,
             out_size,
             returned,
+            overlapped,
         )
     }
 

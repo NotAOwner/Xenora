@@ -2611,6 +2611,20 @@ protection. An original generated PE image imports both exports and round-trips
 a pointer through the translated service path. Local Apple Silicon verification
 only; no Windows comparison is claimed.
 
+### Guest Windows Runtime system classes
+
+The standard guest WinRT activation path admits explicitly registered
+Foundation, Storage, Streams, JSON and Gamepad classes. Their Win64
+interface views share a process-local reference count, weak reference
+generation and owned HSTRING/task-memory outputs. The original Buffer
+provider is retained. Generic interface IDs follow the documented WinRT
+parameterized-interface signatures. IAsyncInfo, collection views and
+iterators are separate queried interfaces. Async completion, observable
+map notifications and cooperative Gamepad events use the existing
+callback tasks. Storage uses only the existing synthetic drive and
+authorized package mount, with live path-component validation.
+See [Guest WinRT system classes](runtime/winrt-system.md).
+
 ### Services that call guest code
 
 A service registered as a callback task can call guest functions before it
@@ -4007,7 +4021,8 @@ case-insensitively through simple Unicode uppercase matching.
 `HARDWARE\DESCRIPTION\SYSTEM\CentralProcessor\<n>` key per reported
 processor, each with `Identifier`, `ProcessorNameString`, `Update Status` and
 `VendorIdentifier`. The processor keys are rebuilt when the profile's processor
-count changes. Reads and enumeration work through the usual access masks; every
+count changes. The root itself is addressable and enumerates `HARDWARE` and
+`SOFTWARE`. Reads and enumeration work through the usual access masks; every
 write path - value set, key create, value delete, key delete, key delete with
 the extended form and tree delete - returns `ERROR_ACCESS_DENIED`.
 
@@ -4043,15 +4058,20 @@ are the same in both widths because they describe the stored data.
 
 **`RegGetValueA/W`.** The flags restrict the accepted stored type through one
 `RRF_RT_*` bit per type; zero or `RRF_RT_ANY` accepts every modeled type. A
-stored type outside the filter returns `ERROR_UNSUPPORTED_TYPE`. A
-`REG_EXPAND_SZ` value is expanded through the guest environment unless
-`RRF_NOEXPAND` is set, and the returned type stays `REG_EXPAND_SZ`.
-`RRF_ZEROONFAILURE` zeroes the caller's data buffer, up to its declared
-capacity, whenever the call fails. A null data pointer with a size pointer is a
-size-only request; a null size pointer is invalid. The subkey argument resolves
-relative to the handle, and the machine hive is readable through this path.
-Unknown flag bits, both `RRF_SUBKEY_WOW64*` bits together and a missing size
-pointer return `ERROR_INVALID_PARAMETER`.
+stored type outside the filter returns `ERROR_UNSUPPORTED_TYPE`, with the
+required byte count and reported type written when their pointers are non-null.
+An expanded `REG_EXPAND_SZ` value is reported as `REG_SZ`, including under
+`RRF_RT_ANY`; `RRF_NOEXPAND` keeps `REG_EXPAND_SZ` and its stored spelling.
+`RRF_RT_REG_SZ` therefore accepts a stored `REG_EXPAND_SZ` value and expands it
+unless `RRF_NOEXPAND` is set; with `RRF_NOEXPAND` that value does not match the
+filter. An explicit `RRF_RT_REG_EXPAND_SZ` filter requires `RRF_NOEXPAND`
+(combining it with `RRF_RT_REG_SZ` uses the SZ behavior). `RRF_ZEROONFAILURE`
+zeroes at most the first 1 MiB of the caller's data buffer on an error status,
+after receiving a data buffer and a size pointer. A null data pointer with a
+size pointer is a size-only request; a null size pointer is invalid. The subkey
+argument resolves relative to the handle, and the machine hive is readable
+through this path. Unknown flag bits, both `RRF_SUBKEY_WOW64*` bits together
+and a missing size pointer return `ERROR_INVALID_PARAMETER`.
 
 **Deleting.** `RegDeleteValueA/W` removes one named value and returns
 `ERROR_FILE_NOT_FOUND` when it is absent; an empty name addresses the default
@@ -4941,6 +4961,18 @@ CAMetalLayer frames at an 80-by-60 initial content rectangle. A forced GPU
 command fault and physical display output were not exercised.
 
 
+## Synthetic guest HID, SetupAPI and DirectInput 8
+
+The dependency-free `xenora-hid` crate parses bounded USB HID report
+descriptors and manipulates reports in little-endian bit order. The guest
+`setupapi.dll` and `hid.dll` services enumerate connected synthetic
+GameInput devices, open typed HID handles through the ordinary file services,
+and interpret or submit reports using opaque process-local preparsed data.
+The `dinput8.dll` factory provides ANSI and wide callback enumeration, data
+formats, state, buffered device events and clock-driven synthetic effects
+over the same host publications. See the [input profile and evidence
+limits](runtime/hid-setupapi-dinput8.md) for the layouts and refusal cases.
+
 ## Host GameInput-style input snapshots (`xenora_gameinput`)
 
 `GameInputHost` is a host-only deterministic input model with explicit synthetic
@@ -5112,3 +5144,34 @@ interfaces. The binary64 Fma lowering performs exact integer software
 arithmetic and rounds once. This standalone research component has no guest
 Direct3D or Xbox-native shader execution claim. See [Public DXIL Shader Model 6](shaders/dxil-sm6.md)
 for supported operations, concrete-input preflight and the evidence boundary.
+
+## Guest property store and PROPVARIANT helpers
+
+`propsys.dll` exports 16 typed runtime services, `combase.dll` (alias
+`ole32.dll`) adds `PropVariantCopy`, and `shlwapi.dll` adds `SHStrDupW`, which
+the SDK's inline `InitPropVariantFromString` calls. A guest compiled against
+`<propsys.h>`, `<propidl.h>` and `<propvarutil.h>` reads and writes the 24-byte
+Win64 `PROPVARIANT` directly: the `vt` word at `0x00`, scalar members at
+`0x08`, and for blobs and counted vectors a `DWORD` count at `0x08` with the
+pointer at `0x10`. Strings, GUIDs, blobs and vector element arrays come from
+the COM task allocator; a `BSTR` comes from the OLE Automation allocator.
+`PropVariantClear` now releases both, and refuses to free anything the matching
+allocator does not own.
+
+`PSCreateMemoryPropertyStore` returns a reference-counted object whose views
+`IPropertyStore`, `IPropertyStoreCapabilities`, `INamedPropertyStore` and
+`IPersistSerializedPropStorage` share one reference count and are reached with
+`QueryInterface`. Values are copied in and out, so the guest never aliases
+store memory, and the last `Release` destroys the store and every view.
+`IPersistSerializedPropStorage` exports and loads a bounded `[MS-PROPSTORE]`
+buffer; its exact layout is Xenora's own because the public pages call it
+opaque, and damaged input returns `STG_E_INVALIDHEADER` rather than faulting.
+
+Forms the public documentation defines but this runtime does not model (array
+and by-reference `PROPVARIANT`s, interface-valued types, `VT_BLOB` to
+`IStream`, the property schema and `PSGetNameFromPropertyKey`) stop the guest
+instead of returning a guessed value.
+
+See [Guest property store and PROPVARIANT helpers](runtime/propsys.md) for the
+interface table, the serialized layout, the conversion and comparison policy,
+the list of Xenora's own choices, the limits and the local evidence.

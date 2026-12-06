@@ -631,6 +631,10 @@ name = "xenora-gameinput"
 version = "0.1.0"
 
 [[package]]
+name = "xenora-hid"
+version = "0.1.0"
+
+[[package]]
 name = "xenora-imaging"
 version = "0.1.0"
 dependencies = [
@@ -670,6 +674,7 @@ dependencies = [
  "xenora-dxbc",
  "xenora-frame",
  "xenora-gameinput",
+ "xenora-hid",
  "xenora-imaging",
  "xenora-import-gen",
  "xenora-media",
@@ -684,6 +689,7 @@ dependencies = [
  "xenora-streaming",
  "xenora-texture",
  "xenora-tls",
+ "xenora-winrt",
  "xenora-xaudio2",
 ]
 
@@ -786,6 +792,10 @@ dependencies = [
  "hmac",
  "sha2",
 ]
+
+[[package]]
+name = "xenora-winrt"
+version = "0.1.0"
 
 [[package]]
 name = "xenora-xaudio2"
