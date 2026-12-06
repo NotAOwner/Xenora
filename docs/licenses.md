@@ -14,6 +14,7 @@ The workspace is GPL-3.0-or-later. The following is the lead's preliminary compa
 | objc2-quartz-core | 0.3.2, `7b1abfd750a2cacaea71d6a56ecfb83cb7de560b` | MIT from Zlib OR Apache-2.0 OR MIT | Native Metal presentation layer |
 | bitflags | 2.13.2, `80ce9b545acb0bd42150695fc351889cac1d8eb4` | MIT from MIT OR Apache-2.0 | Runtime transitive dependency |
 | AMD RDNA 2 ISA XML | 2026-02-20, schema 1.1.1 | MIT | Source for generated decoder constants |
+| vendored LZMS codec | ms-compress 0.2.1, upstream commit `96ab465bfbb7eba0f82b2cb279e486079c8cc46d` | LGPL-2.1-or-later | Pure-Rust LZMS decoder/encoder files under `crates/compress/src/lzms/`; copyright notices and license text preserved |
 | LLVM AMDGPU tools | 23.1.6 | Apache-2.0 WITH LLVM-exception | External fixture tool, not linked |
 | Xcode and Metal tools | Xcode 27.2 | Apple proprietary terms | External host tools, not distributed |
 

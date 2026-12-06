@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1423] = [
+pub static SERVICES: [ServiceMetadata; 1578] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -11334,9 +11334,20 @@ pub static SERVICES: [ServiceMetadata; 1423] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "ERROR_INVALID_PARAMETER for a null output, ERROR_FILE_NOT_FOUND for a key outside the current-user hive or one that does not exist, and ERROR_NOT_ENOUGH_MEMORY when no handle remains in the synthetic registry; invalid guest memory may fault",
+        failure: "ERROR_INVALID_PARAMETER for a null output, ERROR_FILE_NOT_FOUND for an unsupported root or a key that does not exist, and ERROR_NOT_ENOUGH_MEMORY when no handle remains in the synthetic registry; invalid guest memory may fault",
         reference: "winreg.h RegOpenKeyW",
         tests: &["runtime_registry::reg_open_key_w_returns_the_predefined_handle_through_its_third_argument", "runtime_registry::reg_open_key_w_reports_synthetic_failures_without_writing_a_handle"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegOpenKeyA",
+        parameters: &[Parameter { name: "key", kind: "u64" }, Parameter { name: "subkey", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_INVALID_PARAMETER for a null output, ERROR_FILE_NOT_FOUND for an unsupported root or a key that does not exist, and ERROR_NOT_ENOUGH_MEMORY when no handle remains in the synthetic registry; invalid guest memory may fault",
+        reference: "winreg.h RegOpenKeyA",
+        tests: &["runtime_registry_extended::reg_open_key_a_matches_the_wide_legacy_open"],
     },
     ServiceMetadata {
         library: "advapi32.dll",
@@ -11345,7 +11356,7 @@ pub static SERVICES: [ServiceMetadata; 1423] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-registry-l1-1-0.dll"],
-        failure: "ERROR_INVALID_PARAMETER for a nonzero reserved argument, conflicting wow64 views or a null output, ERROR_FILE_NOT_FOUND for a key outside the current-user hive or one that does not exist, and ERROR_NOT_ENOUGH_MEMORY when no handle remains in the synthetic registry; invalid guest memory may fault",
+        failure: "ERROR_INVALID_PARAMETER for a nonzero reserved argument, conflicting wow64 views or a null output, ERROR_FILE_NOT_FOUND for an unsupported root or a key that does not exist, and ERROR_NOT_ENOUGH_MEMORY when no handle remains in the synthetic registry; invalid guest memory may fault",
         reference: "winreg.h RegOpenKeyExW",
         tests: &["runtime_registry::opening_a_predefined_key_returns_the_same_handle"],
     },
@@ -11356,7 +11367,7 @@ pub static SERVICES: [ServiceMetadata; 1423] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-registry-l1-1-0.dll"],
-        failure: "ERROR_INVALID_PARAMETER for a nonzero reserved argument, conflicting wow64 views or a null output, ERROR_FILE_NOT_FOUND for a key outside the current-user hive or one that does not exist, and ERROR_NOT_ENOUGH_MEMORY when no handle remains in the synthetic registry; invalid guest memory may fault",
+        failure: "ERROR_INVALID_PARAMETER for a nonzero reserved argument, conflicting wow64 views or a null output, ERROR_FILE_NOT_FOUND for an unsupported root or a key that does not exist, and ERROR_NOT_ENOUGH_MEMORY when no handle remains in the synthetic registry; invalid guest memory may fault",
         reference: "winreg.h RegOpenKeyExA",
         tests: &["runtime_registry::opening_a_predefined_key_returns_the_same_handle"],
     },
@@ -11367,9 +11378,20 @@ pub static SERVICES: [ServiceMetadata; 1423] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "ERROR_INVALID_PARAMETER for a null subkey, a nonzero reserved argument or a null output, ERROR_ACCESS_DENIED outside the current-user hive, ERROR_NOT_SUPPORTED for security attributes or options beyond the volatile flag, and ERROR_NOT_ENOUGH_MEMORY at the machine's key or handle budget in the synthetic registry; invalid guest memory may fault",
+        failure: "ERROR_INVALID_PARAMETER for a null subkey, a nonzero reserved argument or a null output, ERROR_ACCESS_DENIED for the read-only local-machine hive or a parent handle without KEY_CREATE_SUB_KEY when a key must be created, ERROR_NOT_SUPPORTED for security attributes or options beyond the volatile flag, and ERROR_NOT_ENOUGH_MEMORY at the machine's key or handle budget in the synthetic registry; invalid guest memory may fault",
         reference: "winreg.h RegCreateKeyExW",
         tests: &["runtime_guest_registry_settings::guest_registry_settings_round_trip_and_fresh_sessions"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegCreateKeyExA",
+        parameters: &[Parameter { name: "key", kind: "u64" }, Parameter { name: "subkey", kind: "ptr" }, Parameter { name: "reserved", kind: "u64" }, Parameter { name: "class", kind: "u64" }, Parameter { name: "options", kind: "u64" }, Parameter { name: "access", kind: "u64" }, Parameter { name: "security", kind: "u64" }, Parameter { name: "output", kind: "u64" }, Parameter { name: "disposition", kind: "u64" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_INVALID_PARAMETER for a null subkey, a nonzero reserved argument or a null output, ERROR_ACCESS_DENIED for the read-only local-machine hive or a parent handle without KEY_CREATE_SUB_KEY when a key must be created, ERROR_NOT_SUPPORTED for security attributes or options beyond the volatile flag, and ERROR_NOT_ENOUGH_MEMORY at the machine's key or handle budget in the synthetic registry; invalid guest memory may fault",
+        reference: "winreg.h RegCreateKeyExA",
+        tests: &["runtime_registry_extended::reg_create_key_ex_a_creates_the_narrow_path"],
     },
     ServiceMetadata {
         library: "advapi32.dll",
@@ -11378,29 +11400,62 @@ pub static SERVICES: [ServiceMetadata; 1423] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "ERROR_ACCESS_DENIED outside the current-user hive or without set access, ERROR_NOT_SUPPORTED for a type other than the dword, ERROR_INVALID_PARAMETER for a nonzero reserved argument, a null data pointer or a size other than four, and ERROR_NOT_ENOUGH_MEMORY at the machine's value budget in the synthetic registry; invalid guest memory may fault",
+        failure: "ERROR_ACCESS_DENIED for the read-only local-machine hive or without set access, ERROR_NOT_SUPPORTED for a registry type outside REG_NONE, REG_SZ, REG_EXPAND_SZ, REG_BINARY, REG_DWORD, REG_MULTI_SZ and REG_QWORD, ERROR_INVALID_PARAMETER for a nonzero reserved argument, a missing data pointer, a dword or qword of the wrong width, or a string without its documented terminator, and ERROR_NOT_ENOUGH_MEMORY at the value budget or above the bounded value size; invalid guest memory may fault",
         reference: "winreg.h RegSetValueExW",
-        tests: &["runtime_guest_registry_settings::guest_registry_settings_round_trip_and_fresh_sessions"],
+        tests: &["runtime_registry_extended::registry_value_types_round_trip_wide_and_narrow"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegSetValueExA",
+        parameters: &[Parameter { name: "key", kind: "u64" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "reserved", kind: "u64" }, Parameter { name: "value_type", kind: "u64" }, Parameter { name: "data", kind: "u64" }, Parameter { name: "size", kind: "u64" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_ACCESS_DENIED for the read-only local-machine hive or without set access, ERROR_NOT_SUPPORTED for an unmodeled registry type, ERROR_INVALID_PARAMETER for a nonzero reserved argument, a missing data pointer, a dword or qword of the wrong width, a string without its terminator, or bytes that are not the guest's synthetic UTF-8 spelling, and ERROR_NOT_ENOUGH_MEMORY at the value budget or above the bounded value size; invalid guest memory may fault",
+        reference: "winreg.h RegSetValueExA",
+        tests: &["runtime_registry_extended::reg_set_value_ex_a_round_trips_narrow_values"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegSetKeyValueW",
+        parameters: &[Parameter { name: "key", kind: "u64" }, Parameter { name: "subkey", kind: "ptr" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "value_type", kind: "u64" }, Parameter { name: "data", kind: "u64" }, Parameter { name: "size", kind: "u64" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_FILE_NOT_FOUND for a missing subkey, ERROR_ACCESS_DENIED for the read-only local-machine hive or without set access, and the RegSetValueExW type, size and storage errors; invalid guest memory may fault",
+        reference: "winreg.h RegSetKeyValueW",
+        tests: &["runtime_registry_extended::reg_set_key_value_writes_existing_subkeys"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegSetKeyValueA",
+        parameters: &[Parameter { name: "key", kind: "u64" }, Parameter { name: "subkey", kind: "ptr" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "value_type", kind: "u64" }, Parameter { name: "data", kind: "u64" }, Parameter { name: "size", kind: "u64" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_FILE_NOT_FOUND for a missing subkey, ERROR_ACCESS_DENIED for the read-only local-machine hive or without set access, and the RegSetValueExA type, size and storage errors; invalid guest memory may fault",
+        reference: "winreg.h RegSetKeyValueA",
+        tests: &["runtime_registry_extended::reg_set_key_value_writes_existing_subkeys"],
     },
     ServiceMetadata {
         library: "advapi32.dll",
         symbol: "RegQueryValueExW",
-        parameters: &[Parameter { name: "key", kind: "u64" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "reserved", kind: "u64" }, Parameter { name: "type_out", kind: "u64" }, Parameter { name: "data", kind: "u64" }, Parameter { name: "size", kind: "u64" }],
+        parameters: &[Parameter { name: "key", kind: "u64" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "reserved", kind: "u64" }, Parameter { name: "type_out", kind: "ptr" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "size", kind: "ptr" }],
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-registry-l1-1-0.dll"],
-        failure: "ERROR_ACCESS_DENIED without query access, ERROR_FILE_NOT_FOUND outside the current-user hive or for a value that does not exist, ERROR_INVALID_PARAMETER for a nonzero reserved argument or data without size, and ERROR_MORE_DATA when the caller's buffer is short in the synthetic registry; invalid guest memory may fault",
+        failure: "ERROR_ACCESS_DENIED without query access, ERROR_FILE_NOT_FOUND for an unsupported root, a missing key or a missing value, ERROR_INVALID_PARAMETER for a nonzero reserved argument or data without size, and ERROR_MORE_DATA when the caller's buffer is short, with the exact required size written first; invalid guest memory may fault",
         reference: "winreg.h RegQueryValueExW",
         tests: &["runtime_guest_registry_settings::guest_registry_settings_round_trip_and_fresh_sessions"],
     },
     ServiceMetadata {
         library: "advapi32.dll",
         symbol: "RegQueryValueExA",
-        parameters: &[Parameter { name: "key", kind: "u64" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "reserved", kind: "u64" }, Parameter { name: "type_out", kind: "u64" }, Parameter { name: "data", kind: "u64" }, Parameter { name: "size", kind: "u64" }],
+        parameters: &[Parameter { name: "key", kind: "u64" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "reserved", kind: "u64" }, Parameter { name: "type_out", kind: "ptr" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "size", kind: "ptr" }],
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-registry-l1-1-0.dll"],
-        failure: "ERROR_ACCESS_DENIED without query access, ERROR_FILE_NOT_FOUND outside the current-user hive or for a value that does not exist, ERROR_INVALID_PARAMETER for a nonzero reserved argument or data without size, and ERROR_MORE_DATA when the caller's buffer is short in the synthetic registry; invalid guest memory may fault",
+        failure: "ERROR_ACCESS_DENIED without query access, ERROR_FILE_NOT_FOUND for an unsupported root, a missing key or a missing value, ERROR_INVALID_PARAMETER for a nonzero reserved argument or data without size, and ERROR_MORE_DATA when the caller's narrow buffer is short, with the exact required size written first; a stored string that cannot be narrowed also fails with ERROR_INVALID_PARAMETER; invalid guest memory may fault",
         reference: "winreg.h RegQueryValueExA",
         tests: &["runtime_guest_registry_settings::guest_registry_settings_round_trip_and_fresh_sessions"],
     },
@@ -11425,6 +11480,171 @@ pub static SERVICES: [ServiceMetadata; 1423] = [
         failure: "ERROR_INVALID_PARAMETER for a non-null reserved argument, a missing name or size pointer, a class buffer without its size, or a stored subkey spelling that is not ASCII in the narrow form; ERROR_ACCESS_DENIED without KEY_ENUMERATE_SUB_KEYS; ERROR_MORE_DATA when the name or class buffer is short and the required size is written; ERROR_NO_MORE_ITEMS past the last direct subkey; invalid guest memory may fault",
         reference: "winreg.h RegEnumKeyExA",
         tests: &["runtime_registry_enum::reg_enum_key_ex_ansi_and_last_write_contract"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegEnumValueW",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "index", kind: "u32" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "name_size", kind: "ptr" }, Parameter { name: "reserved", kind: "ptr" }, Parameter { name: "type_out", kind: "ptr" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "size", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_ACCESS_DENIED without query access; ERROR_INVALID_PARAMETER for a non-null reserved argument, a missing name or name-size pointer, or data without size; ERROR_MORE_DATA when either buffer is short, with the required data size written and the name-size variable unchanged for a short name buffer; ERROR_NO_MORE_ITEMS past the last value; invalid guest memory may fault",
+        reference: "winreg.h RegEnumValueW",
+        tests: &["runtime_registry_extended::reg_enum_value_w_a_enumerates_values"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegEnumValueA",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "index", kind: "u32" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "name_size", kind: "ptr" }, Parameter { name: "reserved", kind: "ptr" }, Parameter { name: "type_out", kind: "ptr" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "size", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_ACCESS_DENIED without query access; ERROR_INVALID_PARAMETER for a non-null reserved argument, a missing name or name-size pointer, data without size, or a value name that is not ASCII in the narrow form; ERROR_MORE_DATA when either buffer is short; ERROR_NO_MORE_ITEMS past the last value; invalid guest memory may fault",
+        reference: "winreg.h RegEnumValueA",
+        tests: &["runtime_registry_extended::reg_enum_value_w_a_enumerates_values"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegQueryInfoKeyW",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "class", kind: "ptr" }, Parameter { name: "class_size", kind: "ptr" }, Parameter { name: "reserved", kind: "ptr" }, Parameter { name: "subkeys", kind: "ptr" }, Parameter { name: "max_subkey", kind: "ptr" }, Parameter { name: "max_class", kind: "ptr" }, Parameter { name: "values", kind: "ptr" }, Parameter { name: "max_value_name", kind: "ptr" }, Parameter { name: "max_value_len", kind: "ptr" }, Parameter { name: "security", kind: "ptr" }, Parameter { name: "last_write", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_ACCESS_DENIED without query access, ERROR_INVALID_PARAMETER for a non-null reserved argument or a class buffer without its size, ERROR_FILE_NOT_FOUND for a missing key, ERROR_MORE_DATA for a zero-length class buffer, and the documented per-field sizes otherwise; invalid guest memory may fault",
+        reference: "winreg.h RegQueryInfoKeyW",
+        tests: &["runtime_registry_extended::reg_query_info_key_w_a_reports_counts_and_maxima"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegQueryInfoKeyA",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "class", kind: "ptr" }, Parameter { name: "class_size", kind: "ptr" }, Parameter { name: "reserved", kind: "ptr" }, Parameter { name: "subkeys", kind: "ptr" }, Parameter { name: "max_subkey", kind: "ptr" }, Parameter { name: "max_class", kind: "ptr" }, Parameter { name: "values", kind: "ptr" }, Parameter { name: "max_value_name", kind: "ptr" }, Parameter { name: "max_value_len", kind: "ptr" }, Parameter { name: "security", kind: "ptr" }, Parameter { name: "last_write", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_ACCESS_DENIED without query access, ERROR_INVALID_PARAMETER for a non-null reserved argument or a class buffer without its size, ERROR_FILE_NOT_FOUND for a missing key, ERROR_MORE_DATA for a zero-length class buffer, and the documented per-field sizes otherwise; invalid guest memory may fault",
+        reference: "winreg.h RegQueryInfoKeyA",
+        tests: &["runtime_registry_extended::reg_query_info_key_w_a_reports_counts_and_maxima"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegGetValueW",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "subkey", kind: "ptr" }, Parameter { name: "value", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "type_out", kind: "ptr" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "size", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_INVALID_PARAMETER for an unknown flag, both WOW64 subkey views together or a missing size pointer; ERROR_UNSUPPORTED_TYPE when the stored type misses the RRF_RT filter; ERROR_MORE_DATA when the buffer is short, with the required size written and the buffer zeroed under RRF_ZEROONFAILURE; ERROR_FILE_NOT_FOUND for a missing key or value; ERROR_ACCESS_DENIED without query access; invalid guest memory may fault",
+        reference: "winreg.h RegGetValueW",
+        tests: &["runtime_registry_extended::reg_get_value_w_a_filters_types_and_expands"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegGetValueA",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "subkey", kind: "ptr" }, Parameter { name: "value", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "type_out", kind: "ptr" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "size", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_INVALID_PARAMETER for an unknown flag, both WOW64 subkey views together or a missing size pointer; ERROR_UNSUPPORTED_TYPE when the stored type misses the RRF_RT filter; ERROR_MORE_DATA when the narrow buffer is short, with the required size written and the buffer zeroed under RRF_ZEROONFAILURE; ERROR_FILE_NOT_FOUND for a missing key or value; ERROR_ACCESS_DENIED without query access; invalid guest memory may fault",
+        reference: "winreg.h RegGetValueA",
+        tests: &["runtime_registry_extended::reg_get_value_w_a_filters_types_and_expands"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegDeleteValueW",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "name", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_ACCESS_DENIED for the read-only local-machine hive or without set access, ERROR_FILE_NOT_FOUND for a missing key or value, and ERROR_INVALID_HANDLE for an unknown handle; invalid guest memory may fault",
+        reference: "winreg.h RegDeleteValueW",
+        tests: &["runtime_registry_extended::reg_delete_value_w_a_removes_named_and_default_values"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegDeleteValueA",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "name", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_ACCESS_DENIED for the read-only local-machine hive or without set access, ERROR_FILE_NOT_FOUND for a missing key or value, and ERROR_INVALID_HANDLE for an unknown handle; invalid guest memory may fault",
+        reference: "winreg.h RegDeleteValueA",
+        tests: &["runtime_registry_extended::reg_delete_value_w_a_removes_named_and_default_values"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegDeleteKeyW",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "subkey", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_INVALID_PARAMETER for a null or empty subkey, ERROR_ACCESS_DENIED for the read-only local-machine hive or a subkey that still has subkeys (the parent handle's access rights do not affect the delete operation), ERROR_FILE_NOT_FOUND for a missing key, and ERROR_INVALID_HANDLE for an unknown handle; invalid guest memory may fault",
+        reference: "winreg.h RegDeleteKeyW",
+        tests: &["runtime_registry_extended::reg_delete_key_w_a_requires_a_leaf_key"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegDeleteKeyA",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "subkey", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_INVALID_PARAMETER for a null or empty subkey, ERROR_ACCESS_DENIED for the read-only local-machine hive or a subkey that still has subkeys (the parent handle's access rights do not affect the delete operation), ERROR_FILE_NOT_FOUND for a missing key, and ERROR_INVALID_HANDLE for an unknown handle; invalid guest memory may fault",
+        reference: "winreg.h RegDeleteKeyA",
+        tests: &["runtime_registry_extended::reg_delete_key_w_a_requires_a_leaf_key"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegDeleteKeyExW",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "subkey", kind: "ptr" }, Parameter { name: "sam", kind: "u32" }, Parameter { name: "reserved", kind: "u32" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_INVALID_PARAMETER for a nonzero reserved argument, both WOW64 views together, or a null or empty subkey; ERROR_ACCESS_DENIED for the read-only local-machine hive or a subkey that still has subkeys (the parent handle's access rights do not affect the delete operation); ERROR_FILE_NOT_FOUND for a missing key; invalid guest memory may fault",
+        reference: "winreg.h RegDeleteKeyExW",
+        tests: &["runtime_registry_extended::reg_delete_key_ex_w_a_validates_the_view"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegDeleteKeyExA",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "subkey", kind: "ptr" }, Parameter { name: "sam", kind: "u32" }, Parameter { name: "reserved", kind: "u32" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_INVALID_PARAMETER for a nonzero reserved argument, both WOW64 views together, or a null or empty subkey; ERROR_ACCESS_DENIED for the read-only local-machine hive or a subkey that still has subkeys (the parent handle's access rights do not affect the delete operation); ERROR_FILE_NOT_FOUND for a missing key; invalid guest memory may fault",
+        reference: "winreg.h RegDeleteKeyExA",
+        tests: &["runtime_registry_extended::reg_delete_key_ex_w_a_validates_the_view"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegDeleteTreeW",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "subkey", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_ACCESS_DENIED for the read-only local-machine hive, without DELETE, KEY_ENUMERATE_SUB_KEYS and KEY_QUERY_VALUE, or without KEY_SET_VALUE when the key itself holds values, ERROR_FILE_NOT_FOUND for a missing key or subkey, and ERROR_INVALID_HANDLE for an unknown handle; a null or empty subkey clears the handle's children and values without deleting the key; invalid guest memory may fault",
+        reference: "winreg.h RegDeleteTreeW",
+        tests: &["runtime_registry_extended::reg_delete_tree_w_a_removes_subtrees"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegDeleteTreeA",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "subkey", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_ACCESS_DENIED for the read-only local-machine hive, without DELETE, KEY_ENUMERATE_SUB_KEYS and KEY_QUERY_VALUE, or without KEY_SET_VALUE when the key itself holds values, ERROR_FILE_NOT_FOUND for a missing key or subkey, and ERROR_INVALID_HANDLE for an unknown handle; a null or empty subkey clears the handle's children and values without deleting the key; invalid guest memory may fault",
+        reference: "winreg.h RegDeleteTreeA",
+        tests: &["runtime_registry_extended::reg_delete_tree_w_a_removes_subtrees"],
+    },
+    ServiceMetadata {
+        library: "advapi32.dll",
+        symbol: "RegFlushKey",
+        parameters: &[Parameter { name: "key", kind: "handle" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "ERROR_INVALID_HANDLE for a handle that is neither a predefined root nor an open key, answered directly without modifying last error; the in-memory hive has nothing to flush",
+        reference: "winreg.h RegFlushKey",
+        tests: &["runtime_registry_extended::reg_flush_key_checks_its_handle"],
     },
     ServiceMetadata {
         library: "advapi32.dll",
@@ -15686,6 +15906,1491 @@ pub static SERVICES: [ServiceMetadata; 1423] = [
         failure: "false for inaccessible or invalid directory within the synthetic VFS",
         reference: "processenv.h SetCurrentDirectoryW",
         tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "CreateCompressor",
+        parameters: &[Parameter { name: "algorithm", kind: "u32" }, Parameter { name: "routines", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_PARAMETER for an unknown algorithm, non-null custom allocation routines or a null output pointer",
+        reference: "compressapi.h CreateCompressor",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "SetCompressorInformation",
+        parameters: &[Parameter { name: "compressor", kind: "handle" }, Parameter { name: "class", kind: "u32" }, Parameter { name: "information", kind: "ptr" }, Parameter { name: "size", kind: "u64" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE, ERROR_UNSUPPORTED_TYPE, ERROR_NOT_SUPPORTED or ERROR_INVALID_PARAMETER",
+        reference: "compressapi.h SetCompressorInformation",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "QueryCompressorInformation",
+        parameters: &[Parameter { name: "compressor", kind: "handle" }, Parameter { name: "class", kind: "u32" }, Parameter { name: "information", kind: "ptr" }, Parameter { name: "size", kind: "u64" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE, ERROR_UNSUPPORTED_TYPE, ERROR_NOT_SUPPORTED or ERROR_INSUFFICIENT_BUFFER",
+        reference: "compressapi.h QueryCompressorInformation",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "Compress",
+        parameters: &[Parameter { name: "compressor", kind: "handle" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "input_size", kind: "u64" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "output_size", kind: "u64" }, Parameter { name: "written", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE, ERROR_INSUFFICIENT_BUFFER with the exact required size, or ERROR_BAD_COMPRESSION_BUFFER",
+        reference: "compressapi.h Compress",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "ResetCompressor",
+        parameters: &[Parameter { name: "compressor", kind: "handle" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE",
+        reference: "compressapi.h ResetCompressor",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "CloseCompressor",
+        parameters: &[Parameter { name: "compressor", kind: "handle" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE",
+        reference: "compressapi.h CloseCompressor",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "CreateDecompressor",
+        parameters: &[Parameter { name: "algorithm", kind: "u32" }, Parameter { name: "routines", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_PARAMETER for an unknown algorithm, non-null custom allocation routines or a null output pointer",
+        reference: "compressapi.h CreateDecompressor",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "SetDecompressorInformation",
+        parameters: &[Parameter { name: "decompressor", kind: "handle" }, Parameter { name: "class", kind: "u32" }, Parameter { name: "information", kind: "ptr" }, Parameter { name: "size", kind: "u64" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE, ERROR_UNSUPPORTED_TYPE, ERROR_NOT_SUPPORTED or ERROR_INVALID_PARAMETER",
+        reference: "compressapi.h SetDecompressorInformation",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "QueryDecompressorInformation",
+        parameters: &[Parameter { name: "decompressor", kind: "handle" }, Parameter { name: "class", kind: "u32" }, Parameter { name: "information", kind: "ptr" }, Parameter { name: "size", kind: "u64" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE, ERROR_UNSUPPORTED_TYPE, ERROR_NOT_SUPPORTED or ERROR_INSUFFICIENT_BUFFER",
+        reference: "compressapi.h QueryDecompressorInformation",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "Decompress",
+        parameters: &[Parameter { name: "decompressor", kind: "handle" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "input_size", kind: "u64" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "output_size", kind: "u64" }, Parameter { name: "written", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE, ERROR_INSUFFICIENT_BUFFER with the advertised uncompressed size, or ERROR_BAD_COMPRESSION_BUFFER on malformed input",
+        reference: "compressapi.h Decompress",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "ResetDecompressor",
+        parameters: &[Parameter { name: "decompressor", kind: "handle" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE",
+        reference: "compressapi.h ResetDecompressor",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "CloseDecompressor",
+        parameters: &[Parameter { name: "decompressor", kind: "handle" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE",
+        reference: "compressapi.h CloseDecompressor",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "FDICreate",
+        parameters: &[Parameter { name: "alloc", kind: "ptr" }, Parameter { name: "free", kind: "ptr" }, Parameter { name: "open", kind: "ptr" }, Parameter { name: "read", kind: "ptr" }, Parameter { name: "write", kind: "ptr" }, Parameter { name: "close", kind: "ptr" }, Parameter { name: "seek", kind: "ptr" }, Parameter { name: "cpu_type", kind: "i32" }, Parameter { name: "erf", kind: "ptr" }],
+        result: "handle",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "null for an unsupported CPU selector; allocation callbacks are opaque and not invoked by the bounded reader",
+        reference: "fdi.h FDICreate",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "FDIIsCabinet",
+        parameters: &[Parameter { name: "fdi", kind: "handle" }, Parameter { name: "file", kind: "handle" }, Parameter { name: "output", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false for a non-file or malformed cabinet; only synthetic kernel file handles are inspectable",
+        reference: "fdi.h FDIIsCabinet",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "FDIDestroy",
+        parameters: &[Parameter { name: "fdi", kind: "handle" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false for an unknown or duplicate FDI handle",
+        reference: "fdi.h FDIDestroy",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "FDICopy",
+        parameters: &[Parameter { name: "fdi", kind: "handle" }, Parameter { name: "cabinet_name", kind: "ptr" }, Parameter { name: "cabinet_path", kind: "ptr" }, Parameter { name: "flags", kind: "i32" }, Parameter { name: "notify", kind: "ptr" }, Parameter { name: "decrypt", kind: "ptr" }, Parameter { name: "user", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED or ERROR_BAD_COMPRESSION_BUFFER; guest notify callbacks are not invoked in this bounded reader",
+        reference: "fdi.h FDICopy",
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "GetStockObject",
+        parameters: &[Parameter { name: "index", kind: "i32" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h GetStockObject",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "SelectObject",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "object", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile, HGDI_ERROR (-1) for a valid region with an invalid DC",
+        reference: "wingdi.h SelectObject",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "DeleteObject",
+        parameters: &[Parameter { name: "object", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h DeleteObject",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "GetObjectType",
+        parameters: &[Parameter { name: "object", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h GetObjectType",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "GetCurrentObject",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "kind", kind: "u32" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h GetCurrentObject",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "GetObjectW",
+        parameters: &[Parameter { name: "object", kind: "ptr" }, Parameter { name: "count", kind: "i32" }, Parameter { name: "output", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h GetObjectW",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "GetObjectA",
+        parameters: &[Parameter { name: "object", kind: "ptr" }, Parameter { name: "count", kind: "i32" }, Parameter { name: "output", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h GetObjectA",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "CreateCompatibleDC",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h CreateCompatibleDC",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "CreateDCW",
+        parameters: &[Parameter { name: "driver", kind: "ptr" }, Parameter { name: "device", kind: "ptr" }, Parameter { name: "port", kind: "ptr" }, Parameter { name: "devmode", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h CreateDCW",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "CreateDCA",
+        parameters: &[Parameter { name: "driver", kind: "ptr" }, Parameter { name: "device", kind: "ptr" }, Parameter { name: "port", kind: "ptr" }, Parameter { name: "devmode", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h CreateDCA",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "DeleteDC",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h DeleteDC",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "SaveDC",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h SaveDC",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "RestoreDC",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "saved", kind: "i32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h RestoreDC",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "GetDeviceCaps",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "index", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h GetDeviceCaps",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "SetBkMode",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "mode", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h SetBkMode",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "SetBkColor",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "color", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0xffffffff for an invalid handle, descriptor or unsupported profile",
+        reference: "wingdi.h SetBkColor",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "SetTextColor",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "color", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0xffffffff for an invalid handle, descriptor or unsupported profile",
+        reference: "wingdi.h SetTextColor",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "SetDCBrushColor",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "color", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0xffffffff for an invalid handle, descriptor or unsupported profile",
+        reference: "wingdi.h SetDCBrushColor",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "SetDCPenColor",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "color", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0xffffffff for an invalid handle, descriptor or unsupported profile",
+        reference: "wingdi.h SetDCPenColor",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "SetTextAlign",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "align", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0xffffffff for an invalid handle, descriptor or unsupported profile",
+        reference: "wingdi.h SetTextAlign",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "SetMapMode",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "mode", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h SetMapMode",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "SetViewportOrgEx",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "x", kind: "i32" }, Parameter { name: "y", kind: "i32" }, Parameter { name: "previous", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h SetViewportOrgEx",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "SetWindowOrgEx",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "x", kind: "i32" }, Parameter { name: "y", kind: "i32" }, Parameter { name: "previous", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h SetWindowOrgEx",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "SetViewportExtEx",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "x", kind: "i32" }, Parameter { name: "y", kind: "i32" }, Parameter { name: "previous", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h SetViewportExtEx",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "SetWindowExtEx",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "x", kind: "i32" }, Parameter { name: "y", kind: "i32" }, Parameter { name: "previous", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h SetWindowExtEx",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "CreateRectRgn",
+        parameters: &[Parameter { name: "left", kind: "i32" }, Parameter { name: "top", kind: "i32" }, Parameter { name: "right", kind: "i32" }, Parameter { name: "bottom", kind: "i32" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h CreateRectRgn",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "CreateRectRgnIndirect",
+        parameters: &[Parameter { name: "rect", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h CreateRectRgnIndirect",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "CreateEllipticRgn",
+        parameters: &[Parameter { name: "left", kind: "i32" }, Parameter { name: "top", kind: "i32" }, Parameter { name: "right", kind: "i32" }, Parameter { name: "bottom", kind: "i32" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h CreateEllipticRgn",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "CreateRoundRectRgn",
+        parameters: &[Parameter { name: "left", kind: "i32" }, Parameter { name: "top", kind: "i32" }, Parameter { name: "right", kind: "i32" }, Parameter { name: "bottom", kind: "i32" }, Parameter { name: "width", kind: "i32" }, Parameter { name: "height", kind: "i32" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h CreateRoundRectRgn",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "CreatePolygonRgn",
+        parameters: &[Parameter { name: "points", kind: "ptr" }, Parameter { name: "count", kind: "i32" }, Parameter { name: "fill", kind: "i32" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h CreatePolygonRgn",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "CombineRgn",
+        parameters: &[Parameter { name: "dest", kind: "ptr" }, Parameter { name: "first", kind: "ptr" }, Parameter { name: "second", kind: "ptr" }, Parameter { name: "mode", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h CombineRgn",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "OffsetRgn",
+        parameters: &[Parameter { name: "region", kind: "ptr" }, Parameter { name: "x", kind: "i32" }, Parameter { name: "y", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h OffsetRgn",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "EqualRgn",
+        parameters: &[Parameter { name: "first", kind: "ptr" }, Parameter { name: "second", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h EqualRgn",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "PtInRegion",
+        parameters: &[Parameter { name: "region", kind: "ptr" }, Parameter { name: "x", kind: "i32" }, Parameter { name: "y", kind: "i32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h PtInRegion",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "RectInRegion",
+        parameters: &[Parameter { name: "region", kind: "ptr" }, Parameter { name: "rect", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h RectInRegion",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "GetRgnBox",
+        parameters: &[Parameter { name: "region", kind: "ptr" }, Parameter { name: "rect", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h GetRgnBox",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "GetRegionData",
+        parameters: &[Parameter { name: "region", kind: "ptr" }, Parameter { name: "count", kind: "u32" }, Parameter { name: "data", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h GetRegionData",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "SelectClipRgn",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "region", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h SelectClipRgn",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "ExtSelectClipRgn",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "region", kind: "ptr" }, Parameter { name: "mode", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h ExtSelectClipRgn",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "IntersectClipRect",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "left", kind: "i32" }, Parameter { name: "top", kind: "i32" }, Parameter { name: "right", kind: "i32" }, Parameter { name: "bottom", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h IntersectClipRect",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "ExcludeClipRect",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "left", kind: "i32" }, Parameter { name: "top", kind: "i32" }, Parameter { name: "right", kind: "i32" }, Parameter { name: "bottom", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h ExcludeClipRect",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "GetClipBox",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "rect", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h GetClipBox",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "SetPolyFillMode",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "mode", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h SetPolyFillMode",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "BeginPath",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h BeginPath",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "EndPath",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h EndPath",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "AbortPath",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h AbortPath",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "CloseFigure",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h CloseFigure",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "MoveToEx",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "x", kind: "i32" }, Parameter { name: "y", kind: "i32" }, Parameter { name: "previous", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h MoveToEx",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "LineTo",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "x", kind: "i32" }, Parameter { name: "y", kind: "i32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h LineTo",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "Polyline",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "points", kind: "ptr" }, Parameter { name: "count", kind: "i32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h Polyline",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "PolylineTo",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "points", kind: "ptr" }, Parameter { name: "count", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h PolylineTo",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "PolyBezier",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "points", kind: "ptr" }, Parameter { name: "count", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h PolyBezier",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "PolyBezierTo",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "points", kind: "ptr" }, Parameter { name: "count", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h PolyBezierTo",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "FillPath",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h FillPath",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "StrokePath",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h StrokePath",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "StrokeAndFillPath",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h StrokeAndFillPath",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "PathToRegion",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h PathToRegion",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "CreateBitmap",
+        parameters: &[Parameter { name: "width", kind: "i32" }, Parameter { name: "height", kind: "i32" }, Parameter { name: "planes", kind: "u32" }, Parameter { name: "bits_per_pixel", kind: "u32" }, Parameter { name: "bits", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h CreateBitmap",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "CreateCompatibleBitmap",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "width", kind: "i32" }, Parameter { name: "height", kind: "i32" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h CreateCompatibleBitmap",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "CreateDIBSection",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "info", kind: "ptr" }, Parameter { name: "usage", kind: "u32" }, Parameter { name: "bits_out", kind: "ptr" }, Parameter { name: "section", kind: "ptr" }, Parameter { name: "offset", kind: "u32" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h CreateDIBSection",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "GetDIBits",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "bitmap", kind: "ptr" }, Parameter { name: "start", kind: "u32" }, Parameter { name: "lines", kind: "u32" }, Parameter { name: "bits", kind: "ptr" }, Parameter { name: "info", kind: "ptr" }, Parameter { name: "usage", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h GetDIBits",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "SetDIBits",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "bitmap", kind: "ptr" }, Parameter { name: "start", kind: "u32" }, Parameter { name: "lines", kind: "u32" }, Parameter { name: "bits", kind: "ptr" }, Parameter { name: "info", kind: "ptr" }, Parameter { name: "usage", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h SetDIBits",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "SetDIBitsToDevice",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "x", kind: "i32" }, Parameter { name: "y", kind: "i32" }, Parameter { name: "width", kind: "u32" }, Parameter { name: "height", kind: "u32" }, Parameter { name: "source_x", kind: "i32" }, Parameter { name: "source_y", kind: "i32" }, Parameter { name: "start", kind: "u32" }, Parameter { name: "lines", kind: "u32" }, Parameter { name: "bits", kind: "ptr" }, Parameter { name: "info", kind: "ptr" }, Parameter { name: "usage", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h SetDIBitsToDevice",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "StretchDIBits",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "x", kind: "i32" }, Parameter { name: "y", kind: "i32" }, Parameter { name: "width", kind: "i32" }, Parameter { name: "height", kind: "i32" }, Parameter { name: "source_x", kind: "i32" }, Parameter { name: "source_y", kind: "i32" }, Parameter { name: "source_width", kind: "i32" }, Parameter { name: "source_height", kind: "i32" }, Parameter { name: "bits", kind: "ptr" }, Parameter { name: "info", kind: "ptr" }, Parameter { name: "usage", kind: "u32" }, Parameter { name: "rop", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h StretchDIBits",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "BitBlt",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "x", kind: "i32" }, Parameter { name: "y", kind: "i32" }, Parameter { name: "width", kind: "i32" }, Parameter { name: "height", kind: "i32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "source_x", kind: "i32" }, Parameter { name: "source_y", kind: "i32" }, Parameter { name: "rop", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h BitBlt",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "PatBlt",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "x", kind: "i32" }, Parameter { name: "y", kind: "i32" }, Parameter { name: "width", kind: "i32" }, Parameter { name: "height", kind: "i32" }, Parameter { name: "rop", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h PatBlt",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "StretchBlt",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "x", kind: "i32" }, Parameter { name: "y", kind: "i32" }, Parameter { name: "width", kind: "i32" }, Parameter { name: "height", kind: "i32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "source_x", kind: "i32" }, Parameter { name: "source_y", kind: "i32" }, Parameter { name: "source_width", kind: "i32" }, Parameter { name: "source_height", kind: "i32" }, Parameter { name: "rop", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h StretchBlt",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "TransparentBlt",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "x", kind: "i32" }, Parameter { name: "y", kind: "i32" }, Parameter { name: "width", kind: "i32" }, Parameter { name: "height", kind: "i32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "source_x", kind: "i32" }, Parameter { name: "source_y", kind: "i32" }, Parameter { name: "source_width", kind: "i32" }, Parameter { name: "source_height", kind: "i32" }, Parameter { name: "transparent", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h TransparentBlt",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "msimg32.dll",
+        symbol: "TransparentBlt",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "x", kind: "i32" }, Parameter { name: "y", kind: "i32" }, Parameter { name: "width", kind: "i32" }, Parameter { name: "height", kind: "i32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "source_x", kind: "i32" }, Parameter { name: "source_y", kind: "i32" }, Parameter { name: "source_width", kind: "i32" }, Parameter { name: "source_height", kind: "i32" }, Parameter { name: "transparent", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h TransparentBlt",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "AlphaBlend",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "x", kind: "i32" }, Parameter { name: "y", kind: "i32" }, Parameter { name: "width", kind: "i32" }, Parameter { name: "height", kind: "i32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "source_x", kind: "i32" }, Parameter { name: "source_y", kind: "i32" }, Parameter { name: "source_width", kind: "i32" }, Parameter { name: "source_height", kind: "i32" }, Parameter { name: "blend", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h AlphaBlend",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "msimg32.dll",
+        symbol: "AlphaBlend",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "x", kind: "i32" }, Parameter { name: "y", kind: "i32" }, Parameter { name: "width", kind: "i32" }, Parameter { name: "height", kind: "i32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "source_x", kind: "i32" }, Parameter { name: "source_y", kind: "i32" }, Parameter { name: "source_width", kind: "i32" }, Parameter { name: "source_height", kind: "i32" }, Parameter { name: "blend", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h AlphaBlend",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "SetStretchBltMode",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "mode", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h SetStretchBltMode",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "SetPixel",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "x", kind: "i32" }, Parameter { name: "y", kind: "i32" }, Parameter { name: "color", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0xffffffff for an invalid handle, descriptor or unsupported profile",
+        reference: "wingdi.h SetPixel",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "GetPixel",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "x", kind: "i32" }, Parameter { name: "y", kind: "i32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0xffffffff for an invalid handle, descriptor or unsupported profile",
+        reference: "wingdi.h GetPixel",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "Rectangle",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "left", kind: "i32" }, Parameter { name: "top", kind: "i32" }, Parameter { name: "right", kind: "i32" }, Parameter { name: "bottom", kind: "i32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h Rectangle",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "RoundRect",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "left", kind: "i32" }, Parameter { name: "top", kind: "i32" }, Parameter { name: "right", kind: "i32" }, Parameter { name: "bottom", kind: "i32" }, Parameter { name: "width", kind: "i32" }, Parameter { name: "height", kind: "i32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h RoundRect",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "Ellipse",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "left", kind: "i32" }, Parameter { name: "top", kind: "i32" }, Parameter { name: "right", kind: "i32" }, Parameter { name: "bottom", kind: "i32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h Ellipse",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "Polygon",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "points", kind: "ptr" }, Parameter { name: "count", kind: "i32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h Polygon",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "PolyPolygon",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "points", kind: "ptr" }, Parameter { name: "counts", kind: "ptr" }, Parameter { name: "polygons", kind: "i32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h PolyPolygon",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "FillRgn",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "region", kind: "ptr" }, Parameter { name: "brush", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h FillRgn",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "FrameRgn",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "region", kind: "ptr" }, Parameter { name: "brush", kind: "ptr" }, Parameter { name: "width", kind: "i32" }, Parameter { name: "height", kind: "i32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h FrameRgn",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "InvertRgn",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "region", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h InvertRgn",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "CreateSolidBrush",
+        parameters: &[Parameter { name: "color", kind: "u32" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h CreateSolidBrush",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "CreateHatchBrush",
+        parameters: &[Parameter { name: "hatch", kind: "i32" }, Parameter { name: "color", kind: "u32" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h CreateHatchBrush",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "CreatePatternBrush",
+        parameters: &[Parameter { name: "bitmap", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h CreatePatternBrush",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "CreatePen",
+        parameters: &[Parameter { name: "style", kind: "i32" }, Parameter { name: "width", kind: "i32" }, Parameter { name: "color", kind: "u32" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h CreatePen",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "ExtCreatePen",
+        parameters: &[Parameter { name: "style", kind: "u32" }, Parameter { name: "width", kind: "u32" }, Parameter { name: "brush", kind: "ptr" }, Parameter { name: "count", kind: "u32" }, Parameter { name: "styles", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h ExtCreatePen",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "CreateFontW",
+        parameters: &[Parameter { name: "height", kind: "i32" }, Parameter { name: "width", kind: "i32" }, Parameter { name: "escapement", kind: "i32" }, Parameter { name: "orientation", kind: "i32" }, Parameter { name: "weight", kind: "i32" }, Parameter { name: "italic", kind: "u32" }, Parameter { name: "underline", kind: "u32" }, Parameter { name: "strikeout", kind: "u32" }, Parameter { name: "charset", kind: "u32" }, Parameter { name: "output_precision", kind: "u32" }, Parameter { name: "clip_precision", kind: "u32" }, Parameter { name: "quality", kind: "u32" }, Parameter { name: "pitch_family", kind: "u32" }, Parameter { name: "face", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h CreateFontW",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "CreateFontA",
+        parameters: &[Parameter { name: "height", kind: "i32" }, Parameter { name: "width", kind: "i32" }, Parameter { name: "escapement", kind: "i32" }, Parameter { name: "orientation", kind: "i32" }, Parameter { name: "weight", kind: "i32" }, Parameter { name: "italic", kind: "u32" }, Parameter { name: "underline", kind: "u32" }, Parameter { name: "strikeout", kind: "u32" }, Parameter { name: "charset", kind: "u32" }, Parameter { name: "output_precision", kind: "u32" }, Parameter { name: "clip_precision", kind: "u32" }, Parameter { name: "quality", kind: "u32" }, Parameter { name: "pitch_family", kind: "u32" }, Parameter { name: "face", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h CreateFontA",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "CreateFontIndirectW",
+        parameters: &[Parameter { name: "font", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h CreateFontIndirectW",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "CreateFontIndirectA",
+        parameters: &[Parameter { name: "font", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h CreateFontIndirectA",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "TextOutW",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "x", kind: "i32" }, Parameter { name: "y", kind: "i32" }, Parameter { name: "text", kind: "ptr" }, Parameter { name: "count", kind: "i32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h TextOutW",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "TextOutA",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "x", kind: "i32" }, Parameter { name: "y", kind: "i32" }, Parameter { name: "text", kind: "ptr" }, Parameter { name: "count", kind: "i32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h TextOutA",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "ExtTextOutW",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "x", kind: "i32" }, Parameter { name: "y", kind: "i32" }, Parameter { name: "options", kind: "u32" }, Parameter { name: "rect", kind: "ptr" }, Parameter { name: "text", kind: "ptr" }, Parameter { name: "count", kind: "u32" }, Parameter { name: "dx", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h ExtTextOutW",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "ExtTextOutA",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "x", kind: "i32" }, Parameter { name: "y", kind: "i32" }, Parameter { name: "options", kind: "u32" }, Parameter { name: "rect", kind: "ptr" }, Parameter { name: "text", kind: "ptr" }, Parameter { name: "count", kind: "u32" }, Parameter { name: "dx", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h ExtTextOutA",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "GetTextMetricsW",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "metrics", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h GetTextMetricsW",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "GetTextMetricsA",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "metrics", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h GetTextMetricsA",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "GetTextExtentPoint32W",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "text", kind: "ptr" }, Parameter { name: "count", kind: "i32" }, Parameter { name: "size", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h GetTextExtentPoint32W",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "GetTextExtentPoint32A",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "text", kind: "ptr" }, Parameter { name: "count", kind: "i32" }, Parameter { name: "size", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "wingdi.h GetTextExtentPoint32A",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "gdi32.dll",
+        symbol: "GetGlyphOutlineW",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "glyph", kind: "u32" }, Parameter { name: "format", kind: "u32" }, Parameter { name: "metrics", kind: "ptr" }, Parameter { name: "bytes", kind: "u32" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "matrix", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0xffffffff for an invalid handle, descriptor or unsupported profile",
+        reference: "wingdi.h GetGlyphOutlineW",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter", "runtime_gdi32::gdi_objects_and_dc_state", "runtime_gdi32::gdi_regions_and_dibs"],
+    },
+    ServiceMetadata {
+        library: "user32.dll",
+        symbol: "FillRect",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "rect", kind: "ptr" }, Parameter { name: "brush", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "winuser.h FillRect",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter"],
+    },
+    ServiceMetadata {
+        library: "user32.dll",
+        symbol: "FrameRect",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "rect", kind: "ptr" }, Parameter { name: "brush", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "winuser.h FrameRect",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter"],
+    },
+    ServiceMetadata {
+        library: "user32.dll",
+        symbol: "InvertRect",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "rect", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "winuser.h InvertRect",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter"],
+    },
+    ServiceMetadata {
+        library: "user32.dll",
+        symbol: "DrawTextW",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "text", kind: "ptr" }, Parameter { name: "count", kind: "i32" }, Parameter { name: "rect", kind: "ptr" }, Parameter { name: "format", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "winuser.h DrawTextW",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter"],
+    },
+    ServiceMetadata {
+        library: "user32.dll",
+        symbol: "DrawTextA",
+        parameters: &[Parameter { name: "hdc", kind: "ptr" }, Parameter { name: "text", kind: "ptr" }, Parameter { name: "count", kind: "i32" }, Parameter { name: "rect", kind: "ptr" }, Parameter { name: "format", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for an invalid handle, argument, pointer or unsupported profile",
+        reference: "winuser.h DrawTextA",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter"],
+    },
+    ServiceMetadata {
+        library: "user32.dll",
+        symbol: "InvalidateRect",
+        parameters: &[Parameter { name: "hwnd", kind: "ptr" }, Parameter { name: "rect", kind: "ptr" }, Parameter { name: "erase", kind: "bool32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid window, pointer, ownership or unsupported paint flags",
+        reference: "winuser.h InvalidateRect",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter"],
+    },
+    ServiceMetadata {
+        library: "user32.dll",
+        symbol: "InvalidateRgn",
+        parameters: &[Parameter { name: "hwnd", kind: "ptr" }, Parameter { name: "region", kind: "ptr" }, Parameter { name: "erase", kind: "bool32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid window, pointer, ownership or unsupported paint flags",
+        reference: "winuser.h InvalidateRgn",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter"],
+    },
+    ServiceMetadata {
+        library: "user32.dll",
+        symbol: "ValidateRect",
+        parameters: &[Parameter { name: "hwnd", kind: "ptr" }, Parameter { name: "rect", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid window, pointer, ownership or unsupported paint flags",
+        reference: "winuser.h ValidateRect",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter"],
+    },
+    ServiceMetadata {
+        library: "user32.dll",
+        symbol: "ValidateRgn",
+        parameters: &[Parameter { name: "hwnd", kind: "ptr" }, Parameter { name: "region", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid window, pointer, ownership or unsupported paint flags",
+        reference: "winuser.h ValidateRgn",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter"],
+    },
+    ServiceMetadata {
+        library: "user32.dll",
+        symbol: "GetUpdateRect",
+        parameters: &[Parameter { name: "hwnd", kind: "ptr" }, Parameter { name: "rect", kind: "ptr" }, Parameter { name: "erase", kind: "bool32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid window, pointer, ownership or unsupported paint flags",
+        reference: "winuser.h GetUpdateRect",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter"],
+    },
+    ServiceMetadata {
+        library: "user32.dll",
+        symbol: "GetUpdateRgn",
+        parameters: &[Parameter { name: "hwnd", kind: "ptr" }, Parameter { name: "region", kind: "ptr" }, Parameter { name: "erase", kind: "bool32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid window, pointer, ownership or unsupported paint flags",
+        reference: "winuser.h GetUpdateRgn",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter"],
+    },
+    ServiceMetadata {
+        library: "user32.dll",
+        symbol: "GetDC",
+        parameters: &[Parameter { name: "hwnd", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid window, pointer, ownership or unsupported paint flags",
+        reference: "winuser.h GetDC",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter"],
+    },
+    ServiceMetadata {
+        library: "user32.dll",
+        symbol: "GetDCEx",
+        parameters: &[Parameter { name: "hwnd", kind: "ptr" }, Parameter { name: "region", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid window, pointer, ownership or unsupported paint flags",
+        reference: "winuser.h GetDCEx",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter"],
+    },
+    ServiceMetadata {
+        library: "user32.dll",
+        symbol: "GetWindowDC",
+        parameters: &[Parameter { name: "hwnd", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid window, pointer, ownership or unsupported paint flags",
+        reference: "winuser.h GetWindowDC",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter"],
+    },
+    ServiceMetadata {
+        library: "user32.dll",
+        symbol: "ReleaseDC",
+        parameters: &[Parameter { name: "hwnd", kind: "ptr" }, Parameter { name: "dc", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid window, pointer, ownership or unsupported paint flags",
+        reference: "winuser.h ReleaseDC",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter"],
+    },
+    ServiceMetadata {
+        library: "user32.dll",
+        symbol: "BeginPaint",
+        parameters: &[Parameter { name: "hwnd", kind: "ptr" }, Parameter { name: "paint", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid window, pointer, ownership or unsupported paint flags",
+        reference: "winuser.h BeginPaint",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter"],
+    },
+    ServiceMetadata {
+        library: "user32.dll",
+        symbol: "EndPaint",
+        parameters: &[Parameter { name: "hwnd", kind: "ptr" }, Parameter { name: "paint", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid window, pointer, ownership or unsupported paint flags",
+        reference: "winuser.h EndPaint",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter"],
+    },
+    ServiceMetadata {
+        library: "user32.dll",
+        symbol: "UpdateWindow",
+        parameters: &[Parameter { name: "hwnd", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid window, pointer, ownership or unsupported paint flags",
+        reference: "winuser.h UpdateWindow",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter"],
+    },
+    ServiceMetadata {
+        library: "user32.dll",
+        symbol: "RedrawWindow",
+        parameters: &[Parameter { name: "hwnd", kind: "ptr" }, Parameter { name: "rect", kind: "ptr" }, Parameter { name: "region", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid window, pointer, ownership or unsupported paint flags",
+        reference: "winuser.h RedrawWindow",
+        tests: &["guest_gdi32_full::gdi32_full_dbt", "guest_gdi32_full::gdi32_full_interpreter"],
     },
 ];
 
@@ -24892,6 +26597,16 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         Ok(result.place(cpu))
     });
     let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegOpenKeyA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_open_key_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
     registry.register_with_status("advapi32.dll", "RegOpenKeyExW", ServiceStatus::Partial, move |args, cpu, memory| {
         let call = Call::new(args, cpu, memory);
         let a0 = call.u64(0)?;
@@ -24932,6 +26647,22 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         Ok(result.place(cpu))
     });
     let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegCreateKeyExA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_create_key_ex_a(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
     registry.register_with_status("advapi32.dll", "RegSetValueExW", ServiceStatus::Partial, move |args, cpu, memory| {
         let call = Call::new(args, cpu, memory);
         let a0 = call.u64(0)?;
@@ -24942,6 +26673,45 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a5 = call.u64(5)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: u64 = handlers::reg_set_value_ex_w(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegSetValueExA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_set_value_ex_a(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegSetKeyValueW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_set_key_value_w(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegSetKeyValueA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_set_key_value_a(&mut context, a0, a1, a2, a3, a4, a5)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
@@ -24998,6 +26768,186 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a7 = call.u64(7)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: u64 = handlers::reg_enum_key_ex_a(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegEnumValueW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_enum_value_w(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegEnumValueA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_enum_value_a(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegQueryInfoKeyW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let a9 = call.u64(9)?;
+        let a10 = call.u64(10)?;
+        let a11 = call.u64(11)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_query_info_key_w(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegQueryInfoKeyA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let a9 = call.u64(9)?;
+        let a10 = call.u64(10)?;
+        let a11 = call.u64(11)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_query_info_key_a(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegGetValueW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_get_value_w(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegGetValueA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_get_value_a(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegDeleteValueW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_delete_value_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegDeleteValueA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_delete_value_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegDeleteKeyW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_delete_key_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegDeleteKeyA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_delete_key_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegDeleteKeyExW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_delete_key_ex_w(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegDeleteKeyExA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_delete_key_ex_a(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegDeleteTreeW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_delete_tree_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegDeleteTreeA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_delete_tree_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("advapi32.dll", "RegFlushKey", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::reg_flush_key(&mut context, a0)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
@@ -28806,6 +30756,1438 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: bool = handlers::set_current_directory_w(&mut context, a0)?;
         Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "CreateCompressor", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::create_compressor(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "SetCompressorInformation", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::set_compressor_information(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "QueryCompressorInformation", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::query_compressor_information(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "Compress", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::compress(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "ResetCompressor", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::reset_compressor(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "CloseCompressor", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::close_compressor(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "CreateDecompressor", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::create_decompressor(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "SetDecompressorInformation", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::set_decompressor_information(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "QueryDecompressorInformation", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::query_decompressor_information(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "Decompress", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::decompress(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "ResetDecompressor", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::reset_decompressor(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "CloseDecompressor", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::close_decompressor(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "FDICreate", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.i32(7)?;
+        let a8 = call.u64(8)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::fdi_create(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "FDIIsCabinet", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::fdi_is_cabinet(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "FDIDestroy", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::fdi_destroy(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("cabinet.dll", "FDICopy", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::fdi_copy(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "GetStockObject", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.i32(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::gdi_getstockobject(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "SelectObject", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::gdi_selectobject(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "DeleteObject", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_deleteobject(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "GetObjectType", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::gdi_getobjecttype(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "GetCurrentObject", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::gdi_getcurrentobject(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "GetObjectW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::gdi_getobjectw(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "GetObjectA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::gdi_getobjecta(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "CreateCompatibleDC", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::gdi_createcompatibledc(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "CreateDCW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::gdi_createdcw(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "CreateDCA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::gdi_createdca(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "DeleteDC", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_deletedc(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "SaveDC", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::gdi_savedc(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "RestoreDC", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_restoredc(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "GetDeviceCaps", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::gdi_getdevicecaps(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "SetBkMode", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::gdi_setbkmode(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "SetBkColor", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::gdi_setbkcolor(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "SetTextColor", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::gdi_settextcolor(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "SetDCBrushColor", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::gdi_setdcbrushcolor(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "SetDCPenColor", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::gdi_setdcpencolor(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "SetTextAlign", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::gdi_settextalign(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "SetMapMode", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::gdi_setmapmode(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "SetViewportOrgEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_setviewportorgex(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "SetWindowOrgEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_setwindoworgex(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "SetViewportExtEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_setviewportextex(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "SetWindowExtEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_setwindowextex(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "CreateRectRgn", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.i32(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.i32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::gdi_createrectrgn(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "CreateRectRgnIndirect", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::gdi_createrectrgnindirect(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "CreateEllipticRgn", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.i32(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.i32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::gdi_createellipticrgn(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "CreateRoundRectRgn", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.i32(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.i32(4)?;
+        let a5 = call.i32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::gdi_createroundrectrgn(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "CreatePolygonRgn", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::gdi_createpolygonrgn(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "CombineRgn", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::gdi_combinergn(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "OffsetRgn", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::gdi_offsetrgn(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "EqualRgn", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_equalrgn(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "PtInRegion", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_ptinregion(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "RectInRegion", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_rectinregion(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "GetRgnBox", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::gdi_getrgnbox(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "GetRegionData", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::gdi_getregiondata(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "SelectClipRgn", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::gdi_selectcliprgn(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "ExtSelectClipRgn", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::gdi_extselectcliprgn(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "IntersectClipRect", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.i32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::gdi_intersectcliprect(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "ExcludeClipRect", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.i32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::gdi_excludecliprect(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "GetClipBox", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::gdi_getclipbox(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "SetPolyFillMode", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::gdi_setpolyfillmode(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "BeginPath", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_beginpath(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "EndPath", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_endpath(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "AbortPath", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_abortpath(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "CloseFigure", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_closefigure(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "MoveToEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_movetoex(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "LineTo", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_lineto(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "Polyline", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_polyline(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "PolylineTo", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_polylineto(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "PolyBezier", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_polybezier(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "PolyBezierTo", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_polybezierto(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "FillPath", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_fillpath(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "StrokePath", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_strokepath(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "StrokeAndFillPath", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_strokeandfillpath(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "PathToRegion", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::gdi_pathtoregion(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "CreateBitmap", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.i32(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::gdi_createbitmap(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "CreateCompatibleBitmap", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::gdi_createcompatiblebitmap(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "CreateDIBSection", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::gdi_createdibsection(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "GetDIBits", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u32(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::gdi_getdibits(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "SetDIBits", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u32(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::gdi_setdibits(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "SetDIBitsToDevice", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.i32(5)?;
+        let a6 = call.i32(6)?;
+        let a7 = call.u32(7)?;
+        let a8 = call.u32(8)?;
+        let a9 = call.u64(9)?;
+        let a10 = call.u64(10)?;
+        let a11 = call.u32(11)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::gdi_setdibitstodevice(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "StretchDIBits", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.i32(4)?;
+        let a5 = call.i32(5)?;
+        let a6 = call.i32(6)?;
+        let a7 = call.i32(7)?;
+        let a8 = call.i32(8)?;
+        let a9 = call.u64(9)?;
+        let a10 = call.u64(10)?;
+        let a11 = call.u32(11)?;
+        let a12 = call.u32(12)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::gdi_stretchdibits(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "BitBlt", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.i32(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.i32(6)?;
+        let a7 = call.i32(7)?;
+        let a8 = call.u32(8)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_bitblt(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "PatBlt", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.i32(4)?;
+        let a5 = call.u32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_patblt(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "StretchBlt", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.i32(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.i32(6)?;
+        let a7 = call.i32(7)?;
+        let a8 = call.i32(8)?;
+        let a9 = call.i32(9)?;
+        let a10 = call.u32(10)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_stretchblt(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "TransparentBlt", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.i32(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.i32(6)?;
+        let a7 = call.i32(7)?;
+        let a8 = call.i32(8)?;
+        let a9 = call.i32(9)?;
+        let a10 = call.u32(10)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_transparentblt(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("msimg32.dll", "TransparentBlt", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.i32(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.i32(6)?;
+        let a7 = call.i32(7)?;
+        let a8 = call.i32(8)?;
+        let a9 = call.i32(9)?;
+        let a10 = call.u32(10)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_transparentblt(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "AlphaBlend", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.i32(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.i32(6)?;
+        let a7 = call.i32(7)?;
+        let a8 = call.i32(8)?;
+        let a9 = call.i32(9)?;
+        let a10 = call.u32(10)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_alphablend(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("msimg32.dll", "AlphaBlend", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.i32(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.i32(6)?;
+        let a7 = call.i32(7)?;
+        let a8 = call.i32(8)?;
+        let a9 = call.i32(9)?;
+        let a10 = call.u32(10)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_alphablend(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "SetStretchBltMode", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::gdi_setstretchbltmode(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "SetPixel", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::gdi_setpixel(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "GetPixel", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::gdi_getpixel(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "Rectangle", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.i32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_rectangle(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "RoundRect", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.i32(4)?;
+        let a5 = call.i32(5)?;
+        let a6 = call.i32(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_roundrect(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "Ellipse", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.i32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_ellipse(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "Polygon", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_polygon(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "PolyPolygon", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_polypolygon(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "FillRgn", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_fillrgn(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "FrameRgn", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.i32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_framergn(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "InvertRgn", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_invertrgn(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "CreateSolidBrush", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::gdi_createsolidbrush(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "CreateHatchBrush", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.i32(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::gdi_createhatchbrush(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "CreatePatternBrush", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::gdi_createpatternbrush(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "CreatePen", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.i32(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::gdi_createpen(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "ExtCreatePen", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::gdi_extcreatepen(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "CreateFontW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.i32(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.i32(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u32(6)?;
+        let a7 = call.u32(7)?;
+        let a8 = call.u32(8)?;
+        let a9 = call.u32(9)?;
+        let a10 = call.u32(10)?;
+        let a11 = call.u32(11)?;
+        let a12 = call.u32(12)?;
+        let a13 = call.u64(13)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::gdi_createfontw(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "CreateFontA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.i32(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.i32(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u32(6)?;
+        let a7 = call.u32(7)?;
+        let a8 = call.u32(8)?;
+        let a9 = call.u32(9)?;
+        let a10 = call.u32(10)?;
+        let a11 = call.u32(11)?;
+        let a12 = call.u32(12)?;
+        let a13 = call.u64(13)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::gdi_createfonta(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "CreateFontIndirectW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::gdi_createfontindirectw(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "CreateFontIndirectA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::gdi_createfontindirecta(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "TextOutW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.i32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_textoutw(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "TextOutA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.i32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_textouta(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "ExtTextOutW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u32(6)?;
+        let a7 = call.u64(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_exttextoutw(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "ExtTextOutA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u32(6)?;
+        let a7 = call.u64(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_exttextouta(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "GetTextMetricsW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_gettextmetricsw(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "GetTextMetricsA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_gettextmetricsa(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "GetTextExtentPoint32W", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_gettextextentpoint32w(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "GetTextExtentPoint32A", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_gettextextentpoint32a(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("gdi32.dll", "GetGlyphOutlineW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::gdi_getglyphoutlinew(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("user32.dll", "FillRect", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::gdi_fillrect(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("user32.dll", "FrameRect", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::gdi_framerect(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("user32.dll", "InvertRect", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::gdi_invertrect(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("user32.dll", "DrawTextW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::gdi_drawtextw(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("user32.dll", "DrawTextA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::gdi_drawtexta(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("user32.dll", "InvalidateRect", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.bool32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::invalidate_rect(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("user32.dll", "InvalidateRgn", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.bool32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::invalidate_rgn(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("user32.dll", "ValidateRect", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::validate_rect(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("user32.dll", "ValidateRgn", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::validate_rgn(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_callback_task("user32.dll", "GetUpdateRect", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = (args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?) != 0;
+        handlers::get_update_rect(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("user32.dll", "GetUpdateRgn", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = (args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?) != 0;
+        handlers::get_update_rgn(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_with_status("user32.dll", "GetDC", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::get_dc(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("user32.dll", "GetDCEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::get_dc_ex(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("user32.dll", "GetWindowDC", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::get_window_dc(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("user32.dll", "ReleaseDC", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::release_dc(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_callback_task("user32.dll", "BeginPaint", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::begin_paint(&s, memory, teb, scratch, a0, a1)
+    });
+    let s = state.clone();
+    registry.register_with_status("user32.dll", "EndPaint", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::end_paint(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_callback_task("user32.dll", "UpdateWindow", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::update_window(&s, memory, teb, scratch, a0)
+    });
+    let s = state.clone();
+    registry.register_callback_task("user32.dll", "RedrawWindow", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::redraw_window(&s, memory, teb, scratch, a0, a1, a2, a3)
     });
     for service in &SERVICES {
         if registry.is_image_provider(service.library) { continue; }
