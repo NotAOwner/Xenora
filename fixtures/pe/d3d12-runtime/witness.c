@@ -129,6 +129,19 @@ int entry(void) {
     OK(CALL(dev, 27, &readback_heap, 0ULL, &buf, 0x400ULL, 0ULL, &iid_resource, &readback));
     CHECK(upload && target && readback);
 
+    // Shader-visible CBV_SRV_UAV descriptor heap with one slot, and a UAV
+    // view of the target written into it. The GPU handle of slot zero is
+    // the heap start itself.
+    static const struct Guid iid_heap = {0x8e2f811b, 0x4527, 0x4247, {0x9e, 0x76, 0x3d, 0x4c, 0x8b, 0xbd, 0x1e, 0x8b}};
+    struct HeapDesc { u32 type, count, flags, node_mask; } hdesc = {0, 1, 1, 0};
+    Obj *heap = 0;
+    OK(CALL(dev, 14, &hdesc, &iid_heap, &heap)); // CreateDescriptorHeap
+    CHECK(heap != 0);
+    u64 gpu_start = CALL(heap, 10, 0ULL); // GetGPUDescriptorHandleForHeapStart
+    u64 cpu_start = CALL(heap, 9, 0ULL); // GetCPUDescriptorHandleForHeapStart
+    CHECK(gpu_start != 0 && cpu_start == gpu_start);
+    CALL(dev, 19, (u64)target, 0ULL, 0ULL, cpu_start); // CreateUnorderedAccessView
+
     // Negative: mapping a DEFAULT heap resource fails.
     void *badmap = 0;
     CHECK(HR(CALL(target, 8, 0ULL, 0ULL, &badmap)) != 0);
@@ -156,8 +169,11 @@ int entry(void) {
     u64 srv_va = CALL(upload, 11, 0ULL); // GetGPUVirtualAddress
     u64 uav_va = CALL(target, 11, 0ULL);
     CHECK(srv_va != 0 && uav_va != 0 && srv_va != uav_va);
+    (void)uav_va;
     CALL(list, 39, 1ULL, srv_va); // SetComputeRootShaderResourceView
-    CALL(list, 41, 2ULL, uav_va); // SetComputeRootUnorderedAccessView
+    Obj *heaps[1] = {heap};
+    CALL(list, 28, 1ULL, heaps); // SetDescriptorHeaps
+    CALL(list, 31, 2ULL, gpu_start); // SetComputeRootDescriptorTable
     CALL(list, 14, 1ULL, 1ULL, 1ULL); // Dispatch(1,1,1)
     struct Barrier drain = {0, 0, target, 0, 8, 0x200, 0}; // UAV -> COPY_SOURCE
     CALL(list, 26, 1ULL, &drain);

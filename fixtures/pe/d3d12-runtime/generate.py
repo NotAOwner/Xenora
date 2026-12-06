@@ -13,22 +13,29 @@ HERE = Path(__file__).resolve().parent
 
 
 def rts0_payload() -> bytes:
+    # Version 1, three parameters: 32-bit constants (b0, four words), a root
+    # SRV descriptor (t0) and a descriptor table with one UAV range (u0).
     out = bytearray()
-    # Header: version, parameter count, first-header offset, zero, end, flags.
     out += struct.pack("<6I", 1, 3, 24, 0, 0, 0)
-    headers = 24
     payload = 24 + 12 * 3
     entries = []
     bodies = bytearray()
-    # Parameter 0: constants b0, space 0, four 32-bit values.
     entries.append((1, 0, payload + len(bodies)))
     bodies += struct.pack("<3I", 0, 0, 4)
-    # Parameter 1: root descriptor SRV (kind 3) at t0.
     entries.append((3, 0, payload + len(bodies)))
     bodies += struct.pack("<2I", 0, 0)
-    # Parameter 2: root descriptor UAV (kind 4) at u0.
-    entries.append((4, 0, payload + len(bodies)))
-    bodies += struct.pack("<2I", 0, 0)
+    # Descriptor table: one range — UAV (range type 2) at u0, one descriptor,
+    # offset zero from the table start. Range payload lives after the
+    # 8-byte table header. Version-1 ranges are 20 bytes.
+    table_start = payload + len(bodies)
+    range_start = table_start + 8
+    entries.append((0, 0, table_start))
+    bodies += struct.pack("<2I", 1, range_start - table_start + 0)
+    # The second word is the offset *from the blob start* per the codec:
+    # patch below once absolute positions are known.
+    bodies = bodies[:-8]
+    bodies += struct.pack("<2I", 1, range_start)
+    bodies += struct.pack("<5I", 2, 1, 0, 0, 0)
     for kind, visibility, start in entries:
         out += struct.pack("<3I", kind, visibility, start)
     end = payload + len(bodies)
