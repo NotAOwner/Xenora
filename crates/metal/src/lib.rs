@@ -3,6 +3,7 @@
 #[cfg(not(all(target_arch = "aarch64", target_os = "macos")))]
 compile_error!("Xenora's Metal backend requires ARM64 macOS");
 
+pub mod d3d9;
 pub mod dxbc;
 
 #[cfg(all(target_arch = "aarch64", target_os = "macos"))]

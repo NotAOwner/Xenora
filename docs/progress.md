@@ -38,15 +38,36 @@ reproducible tests, not by estimated game compatibility percentages.
 | guest-media-foundation-av | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-interpreter-and-metal-witness-passed | verified on Apple M1 Max | A | Public Windows interfaces and guest VFS C:/mounted P: only, 64 MiB input, 128 MiB aggregate byte-stream/decoded cache, one video and optional mono/stereo audio track. No scaling, resampling, guest IStream, asynchronous source reading, network, protected content, physical device timing, Windows/Xbox or game compatibility. Local CPU/Metal witness evidence on one Apple M1 Max; independent acceptance pending. |
 | guest-process-ipc | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable |  | Bounded synthetic session with up to 64 concurrent scheduled processes and 1,024 lifetime child launches, one job per member, and no arbitrary executable launch, cross-session global namespace, remote pipes or Windows commit-charge accounting. Original PE32+ witness passed locally at quanta 1 and 64 under both CPU engines. Independent acceptance pending. Xbox and game execution unsupported. |
 | guest-cng-aes-pbkdf2 | arm64 macOS | implemented | local-dbt-and-interpreter-witness-passed | not-applicable |  | No CFB block padding, other CFB segment sizes, CCM, chained GCM, HMAC-MD5 PBKDF2, key import/export or algorithm pseudo-handles for these paths. PBKDF2 is bounded to 2^24 iteration-blocks per call. Padding failure status, padded-decrypt size queries and updated IV bytes are not compared with Windows. Cipher round keys and HMAC states are not wiped, and no side-channel claim is made. Independent acceptance remains pending. |
+| guest-cng-ncrypt-pkcs12 | ARM64 macOS host, synthetic PE32+ x86-64 guest | implemented | local-core-dbt-and-interpreter-witness-passed | not-applicable | A | RSA 2048/3072, ECDSA/ECDH P-256/P-384 and X25519 agreement with RFC key formats. PFX/CMS profiles bounded; legacy CryptoAPI translation, generic Windows X25519 ECC blob encoding, hardware key storage, actual Windows persistence, constant-time assurance, Windows or Xbox comparison and game execution unsupported or unverified. Independent acceptance pending. |
 | guest-threadpool-callbacks | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable |  | Cooperative single-threaded callback execution only. Pool priorities and thread limits are bounded metadata, callbacks do not run in parallel or preempt guest code, wait objects poll at scheduler boundaries, and no Windows scheduling, timer-console behavior, Xbox execution or commercial-title compatibility is claimed. Independent acceptance remains pending. |
 | guest-tls-x509-sspi | ARM64 macOS, synthetic PE32+ x86-64 guest | implemented | local-core-dbt-and-interpreter-witness-passed | not-applicable | A | Bounded DER, X.509, PKCS#7, PE and SSPI profiles. Original synthetic credentials and peers. Variable-time asymmetric arithmetic, no host trust or external sockets, network revocation, general-purpose TLS library, Windows or Xbox comparison, protected content or game execution. Independent acceptance pending. |
 | guest-shell-paths | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | MAX_PATH semantics only for the shlwapi subset; the PathCch flags other than PATHCCH_ALLOW_LONG_PATHS, PATHCCH_DO_NOT_NORMALIZE_SEGMENTS, PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH and PATHCCH_ENSURE_TRAILING_SLASH are accepted and ignored; known folders are a fixed public table for the synthetic profile and no host directory is created. Case folding is ASCII-only, PathIsDirectoryEmpty is deliberately absent, and no Windows or Xbox comparison, real package mount or commercial-title compatibility is claimed. Independent acceptance remains pending. |
 | dxbc-sm5-and-guest-reflection | ARM64 macOS, SM5.0 DXBC and original PE32+ x86-64 guest | implemented | local-cpu-metal-and-guest-witness-passed | verified on Apple M1 Max | A | Original synthetic profile and one Apple M1 Max GPU. Bounded one-dimensional compute and one-triangle raster, limited resources and operators, CPU preflight of concrete inputs, partial legacy metadata and public COM operations. Compiler-specific test parts and HLSL compilation unsupported. No independent Windows, Xbox or game execution evidence. Maintainer acceptance pending. |
 | guest-peb-ntdll-abi | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | Windows 10 22H2 selected public-symbol offsets, bounded closed-world guest modules and local VM operations, synthetic clock/process/system state, UTF-8 ANSI codepage and partial native status mapping. Original multi-image and child witnesses passed at scheduler quanta 1 and 64 on both CPU engines. No Windows comparison, Xbox execution or commercial-title compatibility; independent runtime rerun and maintainer acceptance pending. |
+| guest-d3d9-sm3-metal | ARM64 macOS, admitted SM1–SM3 bytecode and original PE32+ x86-64 guest | implemented | local-cpu-metal-guest-witness-passed | verified on Apple M1 Max | A | Original synthetic shaders and one local Apple M1 Max. Limited shader profiles, solid single-sample triangle rasterization, bounded formats and resources, explicit depth quantization using Depth32Float_Stencil8 with Apple GPU family 7 capability check. No full SM1–SM3, HLSL, full Windows precision equivalence, hardware DXVA2 decoding, Xbox or commercial game execution. Independent runtime rerun and maintainer acceptance pending. |
 | guest-d3d11-dxbc | ARM64 macOS, SM5.0 DXBC and original PE32+ x86-64 guest | implemented | local-cpu-metal-guest-witness-passed | verified on Apple M1 Max | A | Original synthetic feature-level 11.0 profile with one-dimensional lane-owned UAV dispatch, bounded slots and formats, one render target, viewport/scissor and limited raster/depth/blend/sampling state. D24S8 uses depth32/stencil8 conversion; precision-sensitive results may be refused. Windows, Xbox and game execution unverified, independent maintainer acceptance pending. |
+| dxil-sm6 | ARM64 macOS, original SM6.0–6.3 DXIL shaders | partial | local-cpu-metal-witness-passed | verified on Apple M1 Max | A | Ten synthetic CPU and Metal known-answer workloads and one 1,024-triple Fma differential test on one Apple M1 Max with validation enabled. Concrete CPU preflight, uniform entry-block collectives, limited scalar types, resources and raster geometry. General double-precision arithmetic beyond Fma and bit packing, arbitrary LLVM or SM6 shaders, DXC acceptance, guest graphics integration, Windows, Xbox and game execution remain unsupported or unverified. Independent runtime rerun and maintainer acceptance pending. |
 | xbox-execution | Xbox Series X\|S | unsupported | untested | unverified | U | Game execution, proprietary guest containers and full guest execution-mask divergence are unsupported. The console launch ABI is unknown. |
+| guest-gdi32-paint | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | 4,096 objects, 64 saved states per context, 32 Mi pixels aggregate backing storage and 64 MiB mapped DIB bytes. Synthetic display, paint, edge rasterization and font model. No desktop composition, native presentation, complex shaping, section-backed DIBs, full Win32 flags, Windows or Xbox comparison or game execution. Independent maintainer acceptance pending. |
+| guest-winrt-system | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | 4,096 live system objects, 16 MiB JSON/stream buffers, 128 JSON nesting, typed collection combinations and cooperative LoadAsync/Gamepad event delivery. Legacy Buffer fixture IID compatibility profile alongside public SDK views. No Windows or Xbox runtime comparison, cross-apartment marshaling, real games or independent maintainer acceptance. |
 | guest-oleaut32-safearray | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-registry-and-witness-passed | not-applicable | A | 4096 live descriptors, 16 dimensions and 16 MiB of element storage per array; VT_RECORD, VT_UNKNOWN, VT_DISPATCH, VT_DECIMAL, VT_EMPTY and VT_NULL elements, zero-element creation, foreign descriptors and array coercion in VariantChangeType are refused with documented results. SafeArrayRedim publishes a new pvData, so a guest must re-read it. The rgIndices order follows the published reference without a Windows runtime oracle. All evidence is local synthetic guest execution on Apple Silicon: no Windows or Xbox comparison, no commercial-title compatibility, and independent acceptance remains pending. |
+| guest-ole32-cfb-storage | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable on not-applicable | A | CPU-only synthetic witness. Process-local compacting storage. OLE property sets, distributed locks, COM/RPC marshaling, stream region locking, asynchronous storage and multi-process sharing remain outside the model. Windows/Xbox comparison, games and independent acceptance are not claimed. |
+| guest-cabinet-compress | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable on not-applicable | A | CPU-only synthetic witness. LZMS is licensed vendored pure Rust rather than clean-room MS-XCA work because public MS-XCA does not specify it. FDICopy does not invoke arbitrary guest callbacks. Compression ratio, Windows/Xbox comparison, games and independent acceptance are not claimed. |
+| guest-hid-setupapi-dinput8 | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-hid-oracle-and-dual-engine-witness-passed | not-applicable | A | Synthetic GameInput snapshots, boot keyboard runtime profile and standalone NKRO descriptor, bounded HID and DirectInput contracts, process-owned handles and immediate overlapped completion, service-driven force feedback on mirrored vibration-capable slots. No physical device discovery or Windows comparison, Xbox hardware or game execution. Independent runtime and maintainer acceptance pending. |
+| guest-propsys-property-store | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-registry-and-witness-passed | not-applicable | A | 4096 properties and 16 MiB of payload per store; VT_ARRAY, VT_BYREF, interface-valued types, VT_VARIANT vectors, VT_BLOB to IStream, empty-vector conversion to SAFEARRAY, non-default PropVariantChangeType flags, GUID and blob comparison, locale collation, PSGetNameFromPropertyKey, the property schema and PSCreatePropertyStoreFromPropertySetStorage stop the guest or are absent. The serialized buffer layout, DISP_E_* codes for refused conversions, rounding and text forms are Xenora policy without a Windows oracle. All evidence is local synthetic guest execution; independent acceptance is pending. |
+| guest-psapi-toolhelp32 | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-registry-and-dual-engine-witness-passed | not-applicable | A | One guest process plus synthetic children, x64 structures only, 1024 captured threads, 256 modules and 256 heaps, a 4096-page working-set walk, and empty device-driver and page-file lists. Memory counters are derived from GuestMemory rather than host resident memory, page faults are zero, and the synthetic device paths and page size are Xenora policy. All evidence is local synthetic guest execution on Apple Silicon at scheduler quanta 1 and 64 and on the x86-64 interpreter; no Windows or Xbox comparison, commercial-title compatibility or game execution is claimed, and independent maintainer acceptance is pending. |
 <!-- status:features:end -->
+
+## Public DXIL Shader Model 6 profile
+
+The standalone [DXIL reader and compiler](shaders/dxil-sm6.md) has ten
+original synthetic workloads with exact CPU, analytic and native Metal
+readback on Apple M1 Max with validation enabled (Class A), including 32
+binary64 Fma known-answer triples. An additional native differential test
+compares 1,024 deterministic Fma triples with the CPU reference. The executable
+subset is bounded, with concrete CPU preflight and wave32 collectives.
+General Shader Model 6 compatibility, guest graphics integration, Xbox
+execution and independent runtime acceptance remain unestablished.
 
 ## Guest process sessions and named IPC
 
@@ -101,6 +122,21 @@ limits do not create host workers, wait objects poll at scheduler boundaries,
 and no Windows or Xbox scheduling fidelity is claimed. Independent acceptance
 is pending.
 
+## Guest WinRT system classes
+
+The bounded WinRT provider adds Foundation property values and observable
+collections, RFC-derived URI/form and JSON operations, application
+settings, storage folders/files over the synthetic VFS, typed streams and
+guest Gamepad objects. Async completion, weak lifetime, collection events
+and controller notifications use public Win64 interface contracts and
+the existing callback task dispatch. The pure Rust primitives are kept
+dependency-free and their five tests passed, including the independent
+Python JSON and URI oracle. The original PE32+ witness passed on both
+CPU engines at scheduler quanta 1 and 64, with real guest delegate
+invocation, VFS/stream/JSON readback and cancellation tests. Existing
+WinRT activation, HSTRING and COM extension tests also passed locally.
+See [Guest WinRT system classes](runtime/winrt-system.md).
+
 ## Guest USER32 windows and messages
 
 The deterministic USER32 model now covers Unicode classes and windows, the
@@ -108,11 +144,24 @@ The deterministic USER32 model now covers Unicode classes and windows, the
 `GWLP_WNDPROC`, bounded `cbWndExtra`, synthetic geometry and monitor queries,
 same-thread `SendMessage`, a blocking `GetMessage` loop with `PostQuitMessage`,
 and clock-driven `SetTimer`/`KillTimer` records including `TIMERPROC`
-dispatch. It remains a headless synthetic model with no host surface,
-painting, input, z-order or menu, and it has not been compared with Windows
-or Xbox. An original PE witness passes locally on Apple Silicon through both
-the ARM64 DBT and the x86-64 interpreter; independent acceptance is pending.
+dispatch. It remains a headless synthetic model with no native window
+surface, hardware input, z-order or menu. Windows and Xbox comparisons
+remain unverified. An original PE witness passes locally on Apple Silicon
+through both the ARM64 DBT and the x86-64 interpreter; independent acceptance is pending.
 See [USER32 windows, messages and timers](runtime/thread-messages.md).
+
+The guest GDI32 and USER32 painting subset adds software device contexts,
+region algebra and clipping, paths, packed and mapped device-independent
+bitmaps, raster operations, alpha blending and TrueType text. Each window
+can retain a logical RGBA8 bitmap and a client update region. The message
+retrieval path synthesizes pending `WM_PAINT` records ahead of timers and
+`UpdateWindow` invokes the owning guest window procedure synchronously.
+An original two-window PE32+ witness passed locally on native ARM64 with
+both CPU engines at scheduler quanta 1 and 64. The host harness compares all 1,600 final window pixels; the guest
+checks the rendered update regions, all mapped backbuffer pixels and
+reentrant background erasure. Independent maintainer
+acceptance and Windows raster equivalence remain unverified.
+See [Guest GDI32 device contexts and USER32 painting](runtime/gdi32.md).
 
 ## Guest Windows Imaging Component (WIC)
 
@@ -143,6 +192,20 @@ its synthetic adapter, timing and resource policies. Independent static
 review covered the corrected documented subset; formal maintainer acceptance
 and independent runtime reruns are pending. Windows comparison and Xbox hardware are unverified; game execution
 remains unsupported.
+
+## Guest Direct3D 9 and Shader Model 3
+
+The synthetic D3D9 and 9Ex stack exposes the admitted public COM
+device and resource interfaces, fixed-function and SM1–SM3 bytecode
+translation, state snapshots, bounded resource pools and DXVA2
+device-manager ownership. The original CPU reference and native Metal
+backend consume a checked draw snapshot and compare all attachments
+and occlusion counts before publishing results. On Apple M1 Max, 24
+crate tests, eight native Metal tests and the three GPU-enabled guest
+tests passed, including both guest CPU engines at quanta 1 and 64 with
+API and shader validation. Independent maintainer acceptance remains
+pending. The [guest D3D9 contract](runtime/d3d9-sm3.md) records the
+bounded profile, reproduction commands and local evidence.
 
 ## Guest Direct3D 11 and DXBC
 
@@ -208,6 +271,19 @@ host model, and the session input publish path mirrors keyboard and mouse
 state. This is synthetic host-input plumbing only: no physical HID
 interception, Windows comparison, keyboard-layout translation, raw HID report,
 haptic playback, force-feedback effect or commercial-title behavior is claimed.
+
+## Synthetic guest HID and DirectInput 8
+
+The [HID, SetupAPI and DirectInput 8 runtime](runtime/hid-setupapi-dinput8.md)
+extends the synthetic host input model with a dependency-free descriptor
+parser, virtual-device discovery, report transfers, guest HID interpretation
+and DirectInput device callbacks, custom formats, buffered events and
+clock-driven synthetic effects. The independent Python bit-packing oracle
+covers 768 vectors. The original PE32+ witness passed on the x86-64
+interpreter and native ARM64 dynamic binary translator at quanta 1 and 64.
+These are local Class A synthetic results (CLAIM-LOCAL-HID-DIRECTINPUT8).
+Windows and physical HID/force-feedback behavior, Xbox hardware and game
+execution remain unverified. Independent runtime acceptance is pending.
 
 ## Synthetic frame pipeline
 
@@ -379,6 +455,23 @@ runs on Apple Silicon. The [documented choices](interfaces.md#cng-aes-block-mode
 have not been compared with Windows or Xbox, and independent acceptance is
 pending.
 
+## Guest asymmetric cryptography, key storage and PKCS#12
+
+Issue #2976 extends the BCrypt profile with bounded asymmetric operations,
+key formats and key derivation. An explicit in-memory NCrypt software
+storage profile provides named and ephemeral keys, policy-checked
+operations and protected profile-local transport. Crypt32 imports and
+exports password-authenticated PKCS#12 archives, associates certificates
+with private keys, converts public-key information, and creates bounded
+CMS SignedData and EnvelopedData messages. All 19 CNG tests passed
+locally, including independent Python encodings and native OpenSSL
+archives. The original PE32+ witness passed on the ARM64 DBT at
+quanta 1 and 64 and the x86-64 interpreter, with two guest startups
+per mode sharing an explicit storage profile. See the
+[implementation and limits](runtime/cng-ncrypt-pkcs12.md) for the
+reproduction commands and bounded evidence. Windows and Xbox comparison
+and independent acceptance remain pending.
+
 ## Guest WinHTTP asynchronous completions
 
 Sessions opened with `WINHTTP_FLAG_ASYNC` report HTTP and WebSocket operations
@@ -436,6 +529,36 @@ guest must re-read the field after a resize. All evidence is local synthetic
 guest execution on Apple Silicon: there is no Windows comparison, no Xbox
 execution and no commercial-title compatibility, and independent acceptance is
 pending.
+
+## Guest property store and PROPVARIANT helpers
+
+`propsys.dll` now exports the text form of a `PROPERTYKEY`
+(`PSPropertyKeyFromString`, `PSStringFromPropertyKey`), an in-memory property
+store (`PSCreateMemoryPropertyStore`) with the `IPropertyStore`,
+`IPropertyStoreCapabilities`, `INamedPropertyStore` and
+`IPersistSerializedPropStorage` interfaces, `PSGetPropertyFromPropertyStorage`,
+and the `propvarutil.h` helpers: comparison, type conversion, the
+`PropVariantTo*` coercions, the vector initializers and the `VARIANT` bridge.
+`PropVariantCopy` and `SHStrDupW` are new, and `PropVariantClear` now releases
+`BSTR` values and counted vectors with the strings they own.
+
+The store keeps values on the host and hands the guest copies it owns. All four
+views share one reference count, and the last `Release` destroys every value and
+view; calling through a destroyed view stops the guest. The serialized buffer is
+a bounded `[MS-PROPSTORE]` encoder and decoder whose layout is Xenora's own,
+because Microsoft documents the buffer as opaque. Damaged, truncated or
+oversized input returns a typed error and never panics.
+
+Evidence is 16 codec unit tests, 15 PE-bound tests with hand-derived expected
+values, and an original PE32+ x86-64 witness that passes on the x86-64
+interpreter and on the ARM64 dynamic binary translator at scheduler quanta 1 and
+64. The witness declares every interface identifier and structure itself. Error
+codes the public pages do not state, rounding, the text of booleans, string
+comparison details and the serialized layout are Xenora policy and are listed in
+[the runtime document](runtime/propsys.md), together with the forms that stop
+the guest. All evidence is local synthetic guest execution on Apple Silicon:
+there is no Windows comparison, no Xbox execution and no commercial-title
+compatibility, and independent acceptance is pending.
 
 ## Remaining work
 

@@ -8,6 +8,7 @@
 //! The ECB, CBC and CFB modes and PBKDF2 are built on them here; expectations
 //! in tests are independent published known answers.
 
+pub(crate) mod asymmetric;
 mod modes;
 mod pbkdf2;
 mod secret;
@@ -84,6 +85,7 @@ pub(crate) enum CngAlgorithm {
     Sha384,
     Sha512,
     Aes,
+    Asymmetric(xenora_cng::Algorithm),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,6 +127,22 @@ impl CngAlgorithm {
             Self::Sha384 => "SHA384",
             Self::Sha512 => "SHA512",
             Self::Aes => "AES",
+            Self::Asymmetric(algorithm) => algorithm.name(),
+        }
+    }
+
+    fn marker_id(self) -> u8 {
+        // Preserve the existing caller-owned hash marker for the admitted
+        // symmetric/hash algorithms, independent of enum representation.
+        match self {
+            Self::Rng => 0,
+            Self::Md5 => 1,
+            Self::Sha1 => 2,
+            Self::Sha256 => 3,
+            Self::Sha384 => 4,
+            Self::Sha512 => 5,
+            Self::Aes => 6,
+            Self::Asymmetric(_) => 7,
         }
     }
 
@@ -135,7 +153,7 @@ impl CngAlgorithm {
             Self::Sha256 => 32,
             Self::Sha384 => 48,
             Self::Sha512 => 64,
-            Self::Rng | Self::Aes => 0,
+            Self::Rng | Self::Aes | Self::Asymmetric(_) => 0,
         }
     }
 
@@ -144,7 +162,7 @@ impl CngAlgorithm {
             Self::Md5 | Self::Sha1 | Self::Sha256 => 64,
             Self::Sha384 | Self::Sha512 => 128,
             Self::Aes => AES_BLOCK_BYTES,
-            Self::Rng => 0,
+            Self::Rng | Self::Asymmetric(_) => 0,
         }
     }
 }
@@ -184,7 +202,7 @@ impl DigestState {
                 CngAlgorithm::Sha512 => {
                     Self::HmacSha512(<hmac::Hmac<sha2::Sha512> as Mac>::new_from_slice(key).ok()?)
                 }
-                CngAlgorithm::Rng | CngAlgorithm::Aes => {
+                CngAlgorithm::Rng | CngAlgorithm::Aes | CngAlgorithm::Asymmetric(_) => {
                     unreachable!("RNG and AES have no hash digest")
                 }
             });
@@ -195,7 +213,7 @@ impl DigestState {
             CngAlgorithm::Sha256 => Self::Sha256(sha2::Sha256::new()),
             CngAlgorithm::Sha384 => Self::Sha384(sha2::Sha384::new()),
             CngAlgorithm::Sha512 => Self::Sha512(sha2::Sha512::new()),
-            CngAlgorithm::Rng | CngAlgorithm::Aes => {
+            CngAlgorithm::Rng | CngAlgorithm::Aes | CngAlgorithm::Asymmetric(_) => {
                 unreachable!("RNG and AES have no hash digest")
             }
         })
@@ -268,6 +286,8 @@ pub(crate) struct CngState {
     providers: BTreeMap<u64, Provider>,
     hashes: BTreeMap<u64, HashObject>,
     keys: BTreeMap<u64, SymmetricKey>,
+    pairs: BTreeMap<u64, asymmetric::Pair>,
+    secrets: BTreeMap<u64, asymmetric::Agreed>,
 }
 
 fn status(code: u32) -> Result<u64, ExitReason> {
@@ -303,7 +323,7 @@ fn algorithm_name(name: &str) -> Option<CngAlgorithm> {
         "SHA384" => Some(CngAlgorithm::Sha384),
         "SHA512" => Some(CngAlgorithm::Sha512),
         "AES" => Some(CngAlgorithm::Aes),
-        _ => None,
+        name => xenora_cng::Algorithm::from_name(name).map(CngAlgorithm::Asymmetric),
     }
 }
 
@@ -341,6 +361,26 @@ fn object_property(
         "AuthTagLength" if algorithm == CngAlgorithm::Aes => dword(GCM_TAG_BYTES),
         "ChainingMode" => chaining.map(|mode| wide_property(mode.name())),
         "AlgorithmName" => Some(wide_property(algorithm.name())),
+        "KeyLengths" => {
+            let CngAlgorithm::Asymmetric(algorithm) = algorithm else {
+                return None;
+            };
+            let min = algorithm.default_bits();
+            if min == 0 {
+                return None;
+            }
+            let (max, increment) = if algorithm == xenora_cng::Algorithm::Rsa {
+                (3072u32, 1024u32)
+            } else {
+                (min, 0)
+            };
+            Some(
+                [min, max, increment]
+                    .into_iter()
+                    .flat_map(u32::to_le_bytes)
+                    .collect(),
+            )
+        }
         _ => None,
     }
 }
@@ -404,7 +444,7 @@ pub(crate) fn bcrypt_open_algorithm_provider_typed(
         if algorithm == CngAlgorithm::Rng && flags != 0 {
             return Err(STATUS_NOT_SUPPORTED);
         }
-        if algorithm == CngAlgorithm::Aes && flags != 0 {
+        if matches!(algorithm, CngAlgorithm::Aes | CngAlgorithm::Asymmetric(_)) && flags != 0 {
             return Err(STATUS_NOT_SUPPORTED);
         }
         if cng.providers.len() >= MAX_PROVIDERS {
@@ -529,7 +569,7 @@ fn create_hash_locked(
     if let Some((object, _)) = object_memory {
         let mut marker = [0u8; OBJECT_LENGTH as usize];
         marker[..8].copy_from_slice(&handle.to_le_bytes());
-        marker[8] = algorithm as u8;
+        marker[8] = algorithm.marker_id();
         memory
             .write_bytes(object, &marker)
             .map_err(|_| STATUS_INVALID_PARAMETER)?;
@@ -696,7 +736,7 @@ pub(crate) fn bcrypt_duplicate_hash_typed(
         if let Some((object, _)) = object_memory {
             let mut marker = [0u8; OBJECT_LENGTH as usize];
             marker[..8].copy_from_slice(&handle.to_le_bytes());
-            marker[8] = duplicate.algorithm as u8;
+            marker[8] = duplicate.algorithm.marker_id();
             memory
                 .write_bytes(object, &marker)
                 .map_err(|_| STATUS_INVALID_PARAMETER)?;
@@ -832,8 +872,20 @@ pub(crate) fn bcrypt_get_property_typed(
             .write_u32(result_length, 0)
             .map_err(|_| STATUS_INVALID_PARAMETER)?;
         let property = provider_name(memory, property_address)?;
+        if let Some(pair) = cng.pairs.get(&object_handle) {
+            let value = match property.as_str() {
+                "KeyLength" | "KeyStrength" => pair.bits.to_le_bytes().to_vec(),
+                "AlgorithmName" => wide_property(pair.algorithm.name()),
+                _ => return Err(STATUS_NOT_SUPPORTED),
+            };
+            return asymmetric::write_result(memory, output, output_length, result_length, &value);
+        }
         let (algorithm, chaining) = if let Some(opened) = cng.providers.get(&object_handle) {
-            (opened.algorithm, Some(opened.chaining))
+            (
+                opened.algorithm,
+                (!matches!(opened.algorithm, CngAlgorithm::Asymmetric(_)))
+                    .then_some(opened.chaining),
+            )
         } else if let Some(object) = cng.hashes.get(&object_handle) {
             (object.algorithm, None)
         } else if let Some(key) = cng.keys.get(&object_handle) {
@@ -903,14 +955,17 @@ pub(crate) fn bcrypt_set_property_typed(
     }
     let mut cng = state.cng.lock().expect("CNG state");
     let result = (|| {
-        if flags as u32 != 0
-            || input == 0
-            || input_length == 0
-            || !memory.can_read(input, input_length as usize)
-        {
+        if flags as u32 != 0 {
             return Err(STATUS_INVALID_PARAMETER);
         }
-        match provider_name(memory, property_address)?.as_str() {
+        let property = provider_name(memory, property_address)?;
+        if let Some(secret) = cng.secrets.get_mut(&object_handle) {
+            return asymmetric::set_secret_property(memory, secret, &property, input, input_length);
+        }
+        if input == 0 || input_length == 0 || !memory.can_read(input, input_length as usize) {
+            return Err(STATUS_INVALID_PARAMETER);
+        }
+        match property.as_str() {
             CHAINING_MODE_PROPERTY => {
                 let mode = ChainingMode::from_name(&provider_name(memory, input)?)
                     .ok_or(STATUS_INVALID_PARAMETER)?;
@@ -1221,6 +1276,26 @@ fn crypt(
     }
     let cng = state.cng.lock().expect("CNG state");
     let result = (|| {
+        if let Some(pair) = cng.pairs.get(&key_handle) {
+            if call.iv != 0 || call.iv_length != 0 {
+                return Err(STATUS_INVALID_PARAMETER);
+            }
+            let key = pair.material.as_ref().ok_or(STATUS_INVALID_HANDLE)?;
+            return asymmetric::rsa_crypt(
+                memory,
+                key,
+                asymmetric::EncryptionCall {
+                    input: call.input,
+                    input_len: call.input_length,
+                    padding: call.padding,
+                    output: call.output,
+                    output_len: call.output_length,
+                    result: call.result,
+                    flags: call.flags,
+                },
+                matches!(direction, Direction::Decrypt),
+            );
+        }
         let key = cng.keys.get(&key_handle).ok_or(STATUS_INVALID_HANDLE)?;
         if key.algorithm != CngAlgorithm::Aes {
             return Err(STATUS_NOT_SUPPORTED);
@@ -1516,6 +1591,9 @@ pub(crate) fn bcrypt_destroy_key_typed(
         return status(STATUS_PROCESS_IS_TERMINATING);
     }
     let mut cng = state.cng.lock().expect("CNG state");
+    if cng.pairs.remove(&key_handle).is_some() {
+        return status(STATUS_SUCCESS);
+    }
     // Dropping the removed key wipes its secret.
     let Some(key) = cng.keys.remove(&key_handle) else {
         return status(STATUS_INVALID_HANDLE);

@@ -574,6 +574,22 @@ name = "xenora-block-codec"
 version = "0.1.0"
 
 [[package]]
+name = "xenora-cfb"
+version = "0.1.0"
+
+[[package]]
+name = "xenora-cng"
+version = "0.1.0"
+
+[[package]]
+name = "xenora-compress"
+version = "0.1.0"
+
+[[package]]
+name = "xenora-d3d9"
+version = "0.1.0"
+
+[[package]]
 name = "xenora-decoder"
 version = "0.1.0"
 dependencies = [
@@ -587,6 +603,16 @@ version = "0.1.0"
 dependencies = [
  "md-5",
  "xenora-metal",
+ "xenora-texture",
+]
+
+[[package]]
+name = "xenora-dxil"
+version = "0.1.0"
+dependencies = [
+ "xenora-dxbc",
+ "xenora-metal",
+ "xenora-ref",
  "xenora-texture",
 ]
 
@@ -610,6 +636,10 @@ dependencies = [
 
 [[package]]
 name = "xenora-gameinput"
+version = "0.1.0"
+
+[[package]]
+name = "xenora-hid"
 version = "0.1.0"
 
 [[package]]
@@ -647,14 +677,20 @@ dependencies = [
  "sha1",
  "sha2",
  "xenora-audio",
+ "xenora-cfb",
+ "xenora-cng",
+ "xenora-compress",
+ "xenora-d3d9",
  "xenora-dxbc",
  "xenora-frame",
  "xenora-gameinput",
+ "xenora-hid",
  "xenora-imaging",
  "xenora-import-gen",
  "xenora-media",
  "xenora-metal",
  "xenora-package-vfs",
+ "xenora-pdb",
  "xenora-profile",
  "xenora-ref",
  "xenora-render2d",
@@ -663,6 +699,7 @@ dependencies = [
  "xenora-streaming",
  "xenora-texture",
  "xenora-tls",
+ "xenora-winrt",
  "xenora-xaudio2",
 ]
 
@@ -690,6 +727,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-metal",
  "objc2-quartz-core",
+ "xenora-d3d9",
  "xenora-frame",
  "xenora-ref",
  "xenora-shader",
@@ -698,6 +736,10 @@ dependencies = [
 
 [[package]]
 name = "xenora-package-vfs"
+version = "0.1.0"
+
+[[package]]
+name = "xenora-pdb"
 version = "0.1.0"
 
 [[package]]
@@ -761,6 +803,10 @@ dependencies = [
  "hmac",
  "sha2",
 ]
+
+[[package]]
+name = "xenora-winrt"
+version = "0.1.0"
 
 [[package]]
 name = "xenora-xaudio2"

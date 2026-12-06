@@ -343,7 +343,12 @@ pub(crate) fn credential_material(
     let crypt = state.crypt32.lock().expect("crypt32 state");
     let context = crypt.contexts.get(&address).ok_or(TlsError::InvalidInput)?;
     let leaf = Certificate::parse(&context.der)?;
-    let key = context.signing_key.clone().ok_or(TlsError::InvalidKey)?;
+    let key = match &context.pfx_key {
+        Some(association) => association
+            .signing_key(state)
+            .map_err(|_| TlsError::InvalidKey)?,
+        None => context.signing_key.clone().ok_or(TlsError::InvalidKey)?,
+    };
     let intermediates = candidates(&crypt, context, 0)?;
     let roots = parse_roots(&crypt, 0)?;
     Ok((candidate_path(&leaf, &intermediates, &roots), key))

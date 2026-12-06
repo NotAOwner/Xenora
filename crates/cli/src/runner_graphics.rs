@@ -97,6 +97,8 @@ pub fn install_metal_profiled(
 
 #[path = "d3d11_metal_backend.rs"]
 mod d3d11_metal_backend;
+#[path = "d3d9_metal_backend.rs"]
+mod d3d9_metal_backend;
 
 fn install_metal_backend(
     state: &ServicesState,
@@ -106,11 +108,30 @@ fn install_metal_backend(
     let sampled_msl = compile_sampled_shader()?;
     let gpu = Arc::new(NativeCompute::new()?);
     d3d11_metal_backend::install(state, Arc::clone(&gpu));
+    d3d9_metal_backend::install(state, Arc::clone(&gpu));
+    let presenter = Arc::new(MetalGuestPresenter::new(Arc::clone(&gpu))?);
+    let d3d9_presenter = Arc::clone(&presenter);
+    use xenora_loader::services::d3d9::{self, PresentRequest};
+    d3d9::set_presenter(state, move |request| match request {
+        PresentRequest::Present {
+            device,
+            width,
+            height,
+            pixels,
+        } => d3d9_presenter
+            .present(device, width, height, pixels)
+            .map(Some)
+            .map_err(|e| e.to_string()),
+        PresentRequest::Release(device) => d3d9_presenter
+            .release(device)
+            .map(|()| None)
+            .map_err(|e| e.to_string()),
+    });
+
     let mut graphics = state
         .graphics
         .lock()
         .map_err(|_| "the hosted graphics context is poisoned")?;
-    let presenter = MetalGuestPresenter::new(Arc::clone(&gpu))?;
     graphics.set_dxgi_present_backend(move |request| match request {
         DxgiPresentRequest::Present(frame) => presenter
             .present(frame.swapchain, frame.width, frame.height, &frame.pixels)

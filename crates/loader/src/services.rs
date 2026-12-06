@@ -17,6 +17,7 @@ mod bink_container;
 mod bink_playback_fixture;
 mod bink_workers;
 mod bvh_fixture_bridge;
+mod cabinet;
 mod chad_dsp;
 mod codepages;
 mod com;
@@ -50,11 +51,13 @@ pub mod d2d1;
 pub mod d3d11;
 mod d3d12;
 mod d3d12_xs_fixture;
+pub mod d3d9;
 mod d3d_root_blob;
 mod d3dcompiler;
 mod datetime;
 mod dbghelp;
 mod delayload;
+mod dinput8;
 mod dstorage;
 pub mod dwrite;
 mod dxgi;
@@ -68,11 +71,13 @@ mod file_mapping;
 mod files;
 mod gameinput_v0;
 pub mod gaming_runtime;
+pub mod gdi32;
 mod gdk_queue;
 mod graphics;
 mod graphics_frame;
 mod graphics_raytracing;
 mod heap;
+mod hid;
 mod http_request;
 mod iocp;
 pub(crate) mod jobs;
@@ -105,17 +110,24 @@ mod msvc_xnotify;
 mod msvc_xtime;
 mod msvc_yarn;
 mod named_pipes;
+mod names;
+mod ncrypt;
 mod network;
 pub(crate) mod ntdll_abi;
+mod ole_storage;
 mod oleauto;
 mod platform_fixture;
 mod pointer;
 mod process;
+mod propsys;
+mod psapi;
 mod registry;
 mod secur32;
 mod session_namespace;
 pub(crate) mod session_schedule;
+mod setupapi;
 mod shell_paths;
+mod snapshot;
 mod startup_info;
 mod static_cxx;
 mod synch;
@@ -131,6 +143,7 @@ mod winhttp;
 mod winmm;
 mod winrt;
 mod winrt_activation;
+mod winrt_system;
 mod winsock;
 mod wintrust;
 pub mod x3daudio;
@@ -155,6 +168,7 @@ pub use files::overlay_mount::{
     MAX_PACKAGE_CACHED_BYTES, MAX_PACKAGE_CACHED_FILES, PACKAGE_DRIVE, PackageDriveConfig,
     PackageDriveError,
 };
+pub use ncrypt::NcryptProfile;
 pub use startup_info::{ProcessStartupInfo, StartupInfoError};
 pub use winmm::JoystickState;
 pub use xinput::{XInputBatteryChargeState, XInputBatteryState, XInputControllerState};
@@ -308,6 +322,7 @@ impl Clock for SystemClock {
 enum GuestObject {
     Thread(u32),
     File(files::OpenFile),
+    Hid(hid::OpenHid),
     Search(files::Search),
     Waitable {
         state: Arc<Mutex<events::Waitable>>,
@@ -331,9 +346,9 @@ enum GuestObject {
         state: Arc<Mutex<files::PipeState>>,
         write: bool,
     },
-    /// A toolhelp snapshot of the machine's one process: no data, the
-    /// enumeration reads the live state.
-    Snapshot,
+    /// A toolhelp snapshot: the lists captured when the handle was created
+    /// and the cursors that walk them.
+    Snapshot(Arc<Mutex<snapshot::Snapshot>>),
     ConsoleBuffer(Arc<Mutex<console::ScreenBuffer>>),
     /// A handle to the machine's one process, opened through OpenProcess.
     Process,
@@ -344,6 +359,9 @@ enum GuestObject {
 struct ChildProcess {
     id: u32,
     parent_id: u32,
+    /// The image name the child was launched as; empty when the launch path
+    /// did not name one, in which case the parent's name stands in.
+    image_name: String,
     status: AtomicU32,
     ended: AtomicBool,
     signal: Arc<Mutex<events::Waitable>>,
@@ -578,10 +596,12 @@ impl ObjectState {
         handle: u64,
         status: u32,
         signaled: bool,
+        image_name: String,
     ) -> Arc<ChildProcess> {
         let child = Arc::new(ChildProcess {
             id: self.next_process_id(),
             parent_id: self.active_process,
+            image_name,
             status: AtomicU32::new(status),
             ended: AtomicBool::new(signaled),
             job: Arc::new(jobs::Process::new()),
@@ -639,6 +659,10 @@ pub struct ServicesState {
     clock_origin: u64,
     pub process_id: u32,
     parent_process_id: u32,
+    /// The highest committed byte count and private byte count this process
+    /// has reported, behind PeakWorkingSetSize and PeakPagefileUsage.
+    peak_working_set: AtomicU64,
+    peak_private_usage: AtomicU64,
     break_on_termination: AtomicBool,
     main_thread_priority: AtomicI32,
     priority_boost_disabled: AtomicBool,
@@ -676,6 +700,9 @@ pub struct ServicesState {
     pub(crate) com_ext: Mutex<com_ext::ComExt>,
     dbghelp: Mutex<dbghelp::DebugHelpState>,
     pub(crate) oleauto: Mutex<oleauto::OleAuto>,
+    pub(crate) ole_storage: Mutex<ole_storage::OleStorage>,
+    /// The in-memory property stores and their guest-visible vtables.
+    propsys: Mutex<propsys::PropSys>,
     pub(crate) network: Mutex<network::Network>,
     pub(crate) eventing: Mutex<eventing::Eventing>,
     /// The process-local DirectStorage COM objects and host queue factory.
@@ -684,11 +711,14 @@ pub struct ServicesState {
     pub(crate) d2d1: Mutex<d2d1::D2D1>,
     pub(crate) d3d11: Mutex<d3d11::D3d11>,
     pub(crate) d3d12: Mutex<d3d12::D3d12>,
+    pub(crate) d3d9: Mutex<d3d9::D3d9>,
+    pub(crate) gdi32: Mutex<gdi32::GdiState>,
     pub(crate) dwrite: Mutex<dwrite::DWrite>,
     pub(crate) dxgi: Mutex<dxgi::DxgiState>,
     pub(crate) wic: Mutex<wincodec::WicState>,
     user32_windows: Arc<Mutex<user32::WindowState>>,
     pub(crate) winrt: Mutex<winrt::WinRt>,
+    winrt_system: Mutex<winrt_system::System>,
     startup: Mutex<startup_info::StartupState>,
     synch: Mutex<synch::Synch>,
     pub(crate) fibers: Mutex<fibers::FiberSet>,
@@ -734,6 +764,7 @@ pub struct ServicesState {
     pub(crate) crypt32: Mutex<crypt32::Crypt32State>,
     pub(crate) secur32: Mutex<secur32::SspiState>,
     pub(crate) wintrust: Mutex<wintrust::WinTrustState>,
+    pub(crate) cabinet: Mutex<cabinet::CabinetState>,
     /// The legacy CRT's `rand` seeds per thread, independent of the UCRT's —
     /// the two libraries are separate CRT instances on Windows.
     pub(crate) crt_rand_legacy: crt_legacy::RandState,
@@ -746,6 +777,8 @@ pub struct ServicesState {
     /// token values come from a machine-wide atomic so a handle from one
     /// process can never equal a handle in another's table.
     pub(crate) cng: Mutex<advapi::CngState>,
+    pub(crate) ncrypt: Mutex<ncrypt::NcryptState>,
+    pub(crate) ncrypt_profile: NcryptProfile,
     pub(crate) crt_strtok_position: Mutex<u64>,
     /// The scan position of `wcstok` called with a null context, which is the
     /// path the UCRT header's `_wcstok` inline takes. The secure export and
@@ -829,6 +862,8 @@ pub struct ServicesState {
     pub(crate) gameinput: xenora_gameinput::GameInputHost,
     gameinput_xinput: Mutex<[Option<xenora_gameinput::DeviceId>; 4]>,
     gameinput_virtual: Mutex<GameInputVirtual>,
+    hid: Mutex<hid::HidState>,
+    dinput8: Mutex<dinput8::Shared>,
     winsock: Mutex<winsock::Winsock>,
     task_fixture: Mutex<task_fixture::TaskFixture>,
     platform_fixture: Mutex<platform_fixture::PlatformFixture>,
@@ -865,6 +900,26 @@ struct ConsoleState {
     /// The console title as wide characters, empty until set. The narrow
     /// forms convert with the console code page, which is UTF-8.
     title: Vec<u16>,
+}
+
+/// The image name a process reports: the loaded executable's name, or the
+/// guest harness's conventional name when none was recorded. Toolhelp32,
+/// PSAPI and the module catalog must agree on this single fact.
+pub(super) fn process_handle_ok(state: &ServicesState, process: u64) -> bool {
+    if process == CURRENT_PROCESS {
+        return true;
+    }
+    let objects = state.objects.lock().expect("guest object state");
+    matches!(objects.handles.get(&process), Some(GuestObject::Process))
+}
+
+pub(super) fn image_name(state: &ServicesState) -> String {
+    let name = state.spawn_image_name();
+    if name.is_empty() {
+        "xenora-guest.exe".to_owned()
+    } else {
+        name
+    }
 }
 
 impl ServicesState {
@@ -976,6 +1031,18 @@ impl ConsoleState {
 }
 
 impl ServicesState {
+    /// Attach explicit protected profile storage before starting the guest.
+    /// Fresh processes have separate live handles even when sharing a profile.
+    pub fn with_ncrypt_profile(mut self, profile: NcryptProfile) -> Self {
+        self.ncrypt_profile = profile;
+        self
+    }
+
+    /// Return the owned synthetic key-storage profile for another startup.
+    pub fn ncrypt_profile(&self) -> NcryptProfile {
+        self.ncrypt_profile.clone()
+    }
+
     pub fn new(clock: Arc<dyn Clock>) -> Self {
         let objects_clock = Arc::clone(&clock);
         Self {
@@ -984,6 +1051,8 @@ impl ServicesState {
             priority_boost_disabled: AtomicBool::new(false),
             process_id: 0x4100, // Synthetic process ID
             parent_process_id: 0,
+            peak_working_set: AtomicU64::new(0),
+            peak_private_usage: AtomicU64::new(0),
             break_on_termination: AtomicBool::new(false),
             main_thread_priority: AtomicI32::new(0),
             thread_id: 0x4104, // Synthetic main thread ID
@@ -1011,7 +1080,10 @@ impl ServicesState {
             crypt32: Mutex::new(crypt32::Crypt32State::default()),
             secur32: Mutex::default(),
             wintrust: Mutex::default(),
+            cabinet: Mutex::default(),
             cng: Mutex::default(),
+            ncrypt: Mutex::default(),
+            ncrypt_profile: NcryptProfile::default(),
             crt_rand_legacy: crt_legacy::RandState::default(),
             crt_rand_ucrt: crt_legacy::RandState::default(),
             crt_umask: Mutex::new(0),
@@ -1047,17 +1119,22 @@ impl ServicesState {
             dbghelp: Mutex::default(),
             com_ext: Mutex::default(),
             oleauto: Mutex::default(),
+            ole_storage: Mutex::default(),
+            propsys: Mutex::default(),
             network: Mutex::default(),
             eventing: Mutex::default(),
             dstorage: Mutex::default(),
             d2d1: Mutex::default(),
             d3d11: Mutex::default(),
             d3d12: Mutex::default(),
+            d3d9: Mutex::default(),
+            gdi32: Mutex::default(),
             dwrite: Mutex::default(),
             dxgi: Mutex::default(),
             wic: Mutex::default(),
             user32_windows: Arc::default(),
             winrt: Mutex::default(),
+            winrt_system: Mutex::default(),
             threads: Mutex::default(),
             hooks: Arc::default(),
             atexit: Mutex::default(),
@@ -1083,6 +1160,8 @@ impl ServicesState {
             gameinput: xenora_gameinput::GameInputHost::new(),
             gameinput_xinput: Mutex::default(),
             gameinput_virtual: Mutex::default(),
+            hid: Mutex::default(),
+            dinput8: Mutex::default(),
             winsock: Mutex::default(),
             task_fixture: Mutex::default(),
             platform_fixture: Mutex::default(),
@@ -1234,7 +1313,7 @@ impl ServicesState {
         // At the object-table cap the fallback number keeps the CRT wait
         // working, one machine-limit over the documented count.
         let handle = objects.next_handle().unwrap_or(0x5100);
-        objects.insert_child_process(handle, status, true);
+        objects.insert_child_process(handle, status, true, String::new());
         self.spawn_children
             .lock()
             .expect("spawn children")
@@ -1365,6 +1444,7 @@ impl ServicesState {
             // binary, which is exactly the nested `sh` case.
             spawn_image: Mutex::new(self.spawn_image.lock().expect("spawn image").clone()),
             shares_object_table: true,
+            ncrypt_profile: self.ncrypt_profile.clone(),
             ..ServicesState::new(Arc::clone(&self.clock))
         })
     }
@@ -1424,6 +1504,27 @@ impl ServicesState {
 
     /// How many guest handles are open: kernel objects, WinHTTP objects,
     /// sockets and task queues, which are kept in four separate tables.
+    /// Record a working-set observation and answer the highest one seen.
+    pub(crate) fn record_working_set(&self, bytes: u64) -> u64 {
+        Self::record_peak(&self.peak_working_set, bytes)
+    }
+
+    /// Record a private-usage observation and answer the highest one seen.
+    pub(crate) fn record_private_usage(&self, bytes: u64) -> u64 {
+        Self::record_peak(&self.peak_private_usage, bytes)
+    }
+
+    fn record_peak(cell: &AtomicU64, bytes: u64) -> u64 {
+        let mut peak = cell.load(Ordering::Relaxed);
+        while bytes > peak {
+            match cell.compare_exchange_weak(peak, bytes, Ordering::Relaxed, Ordering::Relaxed) {
+                Ok(_) => return bytes,
+                Err(current) => peak = current,
+            }
+        }
+        peak
+    }
+
     pub fn open_handle_count(&self) -> usize {
         let objects = self
             .objects
@@ -1782,7 +1883,7 @@ impl ServicesState {
     }
 
     /// Record a guest error and return the documented failure value.
-    fn fail<T>(&self, teb: u64, error: u32, value: T) -> Result<T, ExitReason> {
+    pub(crate) fn fail<T>(&self, teb: u64, error: u32, value: T) -> Result<T, ExitReason> {
         self.set_last_error(teb, error);
         Ok(value)
     }
@@ -1831,6 +1932,9 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     xuser::register(registry, &state);
     xgamesave::register(registry, &state);
     com_ext::register_object_methods(registry, &state);
+    ole_storage::register_object_methods(registry, &state);
+    propsys::register_object_methods(registry, &state);
+    winrt_system::register_object_methods(registry, &state);
     xaudio2::register(registry, &state);
     wasapi::register(registry, &state);
     bink_workers::register(registry);
@@ -1840,6 +1944,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     xapu_queue::register(registry);
     audio_hal_fixture::register(registry);
     gameinput_v0::register(registry, &state);
+    dinput8::register(registry, &state);
     d3d12_xs_fixture::register(registry, &state);
     d3d_root_blob::register(registry);
     d3dcompiler::register(registry, &state);
@@ -1965,8 +2070,9 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
                 }
                 Some(
                     GuestObject::Search(_)
+                    | GuestObject::Hid(_)
                     | GuestObject::FileMapping { .. }
-                    | GuestObject::Snapshot
+                    | GuestObject::Snapshot(_)
                     | GuestObject::ConsoleBuffer(_),
                 ) => {
                     return s.fail(cpu.gs_base, ERROR_NOT_SUPPORTED, 0);
@@ -2001,8 +2107,9 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
             | GuestObject::ChildProcess(_)
             | GuestObject::CompletionPort(_) => {}
             GuestObject::Search(_)
+            | GuestObject::Hid(_)
             | GuestObject::FileMapping { .. }
-            | GuestObject::Snapshot
+            | GuestObject::Snapshot(_)
             | GuestObject::ConsoleBuffer(_)
             | GuestObject::Process => unreachable!("these handles cannot be duplicated"),
         }
@@ -2038,6 +2145,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     dxgi::register(registry, &state);
     d3d11::register(registry, &state);
     d3d12::register(registry, &state);
+    d3d9::register(registry, &state);
     dwrite::register(registry, &state);
     d2d1::register(registry, &state);
     wincodec::register(registry, &state);
@@ -2391,20 +2499,55 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
 /// Implementations behind the generated adapters. A failure the guest can
 /// observe sets its last error; `Err` stops the guest.
 pub(crate) mod handlers {
+    pub(crate) use super::advapi::asymmetric::{
+        bcrypt_derive_key, bcrypt_destroy_secret, bcrypt_export_key, bcrypt_finalize_key_pair,
+        bcrypt_generate_key_pair, bcrypt_import_key_pair, bcrypt_secret_agreement,
+        bcrypt_sign_hash, bcrypt_verify_signature,
+    };
+    pub(crate) use super::cabinet::{
+        close_compressor, close_decompressor, compress, create_compressor, create_decompressor,
+        decompress, fdi_copy, fdi_create, fdi_destroy, fdi_is_cabinet,
+        query_compressor_information, query_decompressor_information, reset_compressor,
+        reset_decompressor, set_compressor_information, set_decompressor_information,
+    };
     pub(crate) use super::crypt32::{
         cert_free_certificate_chain, cert_get_certificate_chain, cert_get_name_string_a,
         cert_get_name_string_w, cert_verify_certificate_chain_policy,
         crypt_verify_detached_message_signature, crypt_verify_message_signature,
         xenora_attach_tls_private_key,
     };
+    pub(crate) use super::crypt32::{
+        crypt_acquire_certificate_private_key, crypt_decrypt_message, crypt_encrypt_message,
+        crypt_export_public_key_info_from_bcrypt_key_handle, crypt_find_certificate_key_prov_info,
+        crypt_import_public_key_info_ex2, crypt_sign_message, pfx_export_cert_store,
+        pfx_export_cert_store_ex, pfx_import_cert_store, pfx_is_pfx_blob, pfx_verify_password,
+    };
     pub(crate) use super::d3dcompiler::{
         d3d_compile, d3d_compile2, d3d_create_blob, d3d_disassemble, d3d_get_blob_part,
         d3d_reflect, d3d_strip_shader,
+    };
+    pub(crate) use super::dinput8::direct_input8_create;
+    pub(crate) use super::hid::{
+        hid_flush_queue, hid_free_preparsed, hid_get_attributes, hid_get_buffers, hid_get_feature,
+        hid_get_guid, hid_get_indexed_string, hid_get_input_report, hid_get_manufacturer,
+        hid_get_preparsed, hid_get_product, hid_get_serial, hid_set_buffers, hid_set_feature,
+        hid_set_output_report, hidp_get_button_caps, hidp_get_caps, hidp_get_scaled_usage_value,
+        hidp_get_usage_value, hidp_get_usages, hidp_get_usages_ex, hidp_get_value_caps,
+        hidp_initialize_report, hidp_max_usage_list, hidp_set_usage_value, hidp_set_usages,
+        hidp_unset_usages,
     };
     pub(crate) use super::media_foundation::{mf_get_system_time, mf_shutdown, mf_startup};
     pub(crate) use super::mfreadwrite::{
         mf_create_aligned_memory_buffer, mf_create_file, mf_create_memory_buffer, mf_create_sample,
         mf_create_source_reader_from_byte_stream, mf_create_source_reader_from_url,
+    };
+    pub(crate) use super::ncrypt::{
+        ncrypt_create_persisted_key, ncrypt_decrypt, ncrypt_delete_key, ncrypt_derive_key,
+        ncrypt_encrypt, ncrypt_enum_algorithms, ncrypt_enum_keys, ncrypt_enum_storage_providers,
+        ncrypt_export_key, ncrypt_finalize_key, ncrypt_free_buffer, ncrypt_free_object,
+        ncrypt_get_property, ncrypt_import_key, ncrypt_is_alg_supported, ncrypt_is_key_handle,
+        ncrypt_open_key, ncrypt_open_storage_provider, ncrypt_secret_agreement,
+        ncrypt_set_property, ncrypt_sign_hash, ncrypt_translate_handle, ncrypt_verify_signature,
     };
     pub(crate) use super::ntdll_abi::rtl::{
         ldr_add_ref_dll, ldr_get_dll_handle, ldr_get_procedure_address, rtl_compare_unicode_string,
@@ -2417,11 +2560,22 @@ pub(crate) mod handlers {
         nt_query_information_process, nt_query_information_thread, nt_query_system_information,
         nt_query_virtual_memory, nt_set_information_process,
     };
+    pub(crate) use super::ole_storage::{
+        create_ilockbytes_on_hglobal, get_hglobal_from_ilockbytes, read_class_stg,
+        read_fmt_user_type_stg, stg_create_docfile, stg_create_docfile_on_ilockbytes,
+        stg_create_storage_ex, stg_is_storage_file, stg_is_storage_ilockbytes, stg_open_storage,
+        stg_open_storage_ex, stg_open_storage_on_ilockbytes, stg_set_times, write_class_stg,
+        write_fmt_user_type_stg,
+    };
     pub(crate) use super::secur32::{
         accept_security_context, acquire_credentials_handle_a, acquire_credentials_handle_w,
         apply_control_token, decrypt_message, delete_security_context, encrypt_message,
         free_context_buffer, free_credentials_handle, initialize_security_context_a,
         initialize_security_context_w, query_context_attributes_a, query_context_attributes_w,
+    };
+    pub(crate) use super::setupapi::{
+        setup_destroy_list, setup_enum_device_info, setup_enum_interfaces, setup_get_class_devs,
+        setup_get_detail_a, setup_get_detail_w, setup_get_property_a, setup_get_property_w,
     };
     pub(crate) use super::wintrust::win_verify_trust;
 
@@ -2438,6 +2592,24 @@ pub(crate) mod handlers {
         get_module_handle_a, get_module_handle_ex_a, get_module_handle_ex_w, get_module_handle_w,
         get_proc_address, k32_get_module_information, ldr_load_dll, ldr_unload_dll,
         rtl_pc_to_file_header,
+    };
+
+    pub(crate) use super::psapi::{
+        empty_working_set, enum_device_drivers, enum_page_files, enum_process_modules,
+        enum_process_modules_ex, enum_processes, get_device_driver_base_name_a,
+        get_device_driver_base_name_w, get_device_driver_file_name_a,
+        get_device_driver_file_name_w, get_mapped_file_name_a, get_mapped_file_name_w,
+        get_module_base_name_a, get_module_base_name_w, get_module_file_name_ex_a,
+        get_module_file_name_ex_w, get_performance_info, get_process_image_file_name_a,
+        get_process_image_file_name_w, get_process_memory_info, get_ws_changes, get_ws_changes_ex,
+        initialize_process_for_ws_watch, query_working_set, query_working_set_ex,
+    };
+
+    pub(crate) use super::snapshot::{
+        create_toolhelp32_snapshot, heap32_first, heap32_list_first, heap32_list_next, heap32_next,
+        module32_first, module32_first_w, module32_next, module32_next_w, process32_first,
+        process32_first_w, process32_next, process32_next_w, thread32_first, thread32_next,
+        toolhelp32_read_process_memory,
     };
 
     pub fn get_current_directory_a(
@@ -3679,13 +3851,37 @@ pub(crate) mod handlers {
     pub(crate) use super::com::{
         clsid_from_string, co_create_guid, co_create_instance, co_create_instance_ex,
         co_get_class_object, co_initialize, co_initialize_ex, co_task_mem_alloc, co_task_mem_free,
-        co_task_mem_realloc, co_uninitialize, iid_from_string, prop_variant_clear,
-        string_from_guid2,
+        co_task_mem_realloc, co_uninitialize, iid_from_string, string_from_guid2,
     };
+
+    // The property system: `PROPERTYKEY` text, `PROPVARIANT` helpers, the
+    // serialized property storage and the in-memory property store. Its
+    // `PropVariantClear` extends the COM base implementation.
     pub(crate) use super::d2d1::d2d1_create_factory_typed;
+    pub(crate) use super::d3d9::dxva2::dxva2_create_direct3d_device_manager9;
+    pub(crate) use super::d3d9::{
+        d3dperf_begin_event, d3dperf_end_event, d3dperf_get_status, d3dperf_set_marker,
+        d3dperf_set_options, direct3d_create9, direct3d_create9_ex,
+    };
     pub(crate) use super::d3d11::{d3d11_create_device, d3d11_create_device_and_swapchain};
     pub(crate) use super::d3d12::{d3d12_create_device, d3d12_get_debug_interface};
+    pub(crate) use super::gdi32::api::*;
+    pub(crate) use super::user32::paint::{
+        begin_paint, end_paint, get_dc, get_dc_ex, get_update_rect, get_update_rgn, get_window_dc,
+        invalidate_rect, invalidate_rgn, redraw_window, release_dc, update_window, validate_rect,
+        validate_rgn,
+    };
+
     pub(crate) use super::dwrite::dwrite_create_factory_typed;
+    pub(crate) use super::propsys::{
+        init_prop_variant_from_int32_vector, init_prop_variant_from_string_as_vector,
+        prop_variant_change_type, prop_variant_clear, prop_variant_compare_ex, prop_variant_copy,
+        prop_variant_to_boolean, prop_variant_to_double, prop_variant_to_int32,
+        prop_variant_to_int64, prop_variant_to_string_alloc, prop_variant_to_uint32,
+        prop_variant_to_variant, ps_create_memory_property_store,
+        ps_get_property_from_property_storage, ps_property_key_from_string,
+        ps_string_from_property_key, sh_str_dup_w, variant_to_prop_variant,
+    };
 
     pub(crate) use super::wincodec::{wic_convert_bitmap_source, wic_create_imaging_factory};
 
@@ -4766,88 +4962,6 @@ pub(crate) mod handlers {
             derived,
             derived_length,
             flags,
-        )
-    }
-
-    /// CreateToolhelp32Snapshot opens the process enumeration.
-    pub fn create_toolhelp32_snapshot(
-        context: &mut ServiceContext<'_>,
-        flags: u64,
-        pid: u64,
-    ) -> Outcome<u64> {
-        let teb = context.teb;
-        super::process::create_toolhelp32_snapshot_typed(context.state, teb, flags, pid)
-    }
-
-    /// Process32FirstW packs the one process entry in the wide width.
-    pub fn process32_first_w(
-        context: &mut ServiceContext<'_>,
-        handle: u64,
-        entry: u64,
-    ) -> Outcome<u64> {
-        let teb = context.teb;
-        super::process::process32_typed(
-            context.state,
-            context.memory,
-            teb,
-            handle,
-            entry,
-            true,
-            true,
-        )
-    }
-
-    /// Process32NextW ends the one-process enumeration in the wide width.
-    pub fn process32_next_w(
-        context: &mut ServiceContext<'_>,
-        handle: u64,
-        entry: u64,
-    ) -> Outcome<u64> {
-        let teb = context.teb;
-        super::process::process32_typed(
-            context.state,
-            context.memory,
-            teb,
-            handle,
-            entry,
-            false,
-            true,
-        )
-    }
-
-    /// Process32First packs the one process entry in the narrow width.
-    pub fn process32_first(
-        context: &mut ServiceContext<'_>,
-        handle: u64,
-        entry: u64,
-    ) -> Outcome<u64> {
-        let teb = context.teb;
-        super::process::process32_typed(
-            context.state,
-            context.memory,
-            teb,
-            handle,
-            entry,
-            true,
-            false,
-        )
-    }
-
-    /// Process32Next ends the one-process enumeration in the narrow width.
-    pub fn process32_next(
-        context: &mut ServiceContext<'_>,
-        handle: u64,
-        entry: u64,
-    ) -> Outcome<u64> {
-        let teb = context.teb;
-        super::process::process32_typed(
-            context.state,
-            context.memory,
-            teb,
-            handle,
-            entry,
-            false,
-            false,
         )
     }
 
@@ -6125,7 +6239,7 @@ pub(crate) mod handlers {
         )
     }
 
-    /// RegOpenKeyW answers the legacy wide open of the current-user hive.
+    /// RegOpenKeyW answers the legacy wide open of the registry hive.
     pub fn reg_open_key_w(
         context: &mut ServiceContext<'_>,
         key: u64,
@@ -6147,7 +6261,29 @@ pub(crate) mod handlers {
         )
     }
 
-    /// RegOpenKeyExW answers the wide open of the current-user hive.
+    /// RegOpenKeyA answers the legacy narrow open of the registry hive.
+    pub fn reg_open_key_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        subkey: u64,
+        output: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_open_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            subkey,
+            0,
+            0,
+            output,
+            true,
+            false,
+        )
+    }
+
+    /// RegOpenKeyExW answers the wide open of the registry hive.
     pub fn reg_open_key_ex_w(
         context: &mut ServiceContext<'_>,
         key: u64,
@@ -6171,7 +6307,7 @@ pub(crate) mod handlers {
         )
     }
 
-    /// RegOpenKeyExA answers the narrow open of the current-user hive.
+    /// RegOpenKeyExA answers the narrow open of the registry hive.
     pub fn reg_open_key_ex_a(
         context: &mut ServiceContext<'_>,
         key: u64,
@@ -6195,7 +6331,7 @@ pub(crate) mod handlers {
         )
     }
 
-    /// RegCreateKeyExW creates the missing keys of the path.
+    /// RegCreateKeyExW creates the missing keys of the wide path.
     #[allow(clippy::too_many_arguments)]
     pub fn reg_create_key_ex_w(
         context: &mut ServiceContext<'_>,
@@ -6223,10 +6359,44 @@ pub(crate) mod handlers {
             security,
             output,
             disposition,
+            true,
         )
     }
 
-    /// RegSetValueExW stores the dword value under the canonicalized name.
+    /// RegCreateKeyExA creates the missing keys of the narrow path.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_create_key_ex_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        subkey: u64,
+        reserved: u64,
+        class: u64,
+        options: u64,
+        access: u64,
+        security: u64,
+        output: u64,
+        disposition: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        let _ = class;
+        super::registry::reg_create_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            subkey,
+            reserved,
+            options,
+            access,
+            security,
+            output,
+            disposition,
+            false,
+        )
+    }
+
+    /// RegSetValueExW stores one wide-named value of the documented type.
+    #[allow(clippy::too_many_arguments)]
     pub fn reg_set_value_ex_w(
         context: &mut ServiceContext<'_>,
         key: u64,
@@ -6247,10 +6417,90 @@ pub(crate) mod handlers {
             value_type,
             data,
             size,
+            true,
+        )
+    }
+
+    /// RegSetValueExA stores one narrow-named value of the documented type.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_set_value_ex_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        name: u64,
+        reserved: u64,
+        value_type: u64,
+        data: u64,
+        size: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_set_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            name,
+            reserved,
+            value_type,
+            data,
+            size,
+            false,
+        )
+    }
+
+    /// RegSetKeyValueW writes a value in an existing subkey.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_set_key_value_w(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        subkey: u64,
+        name: u64,
+        value_type: u64,
+        data: u64,
+        size: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_set_key_value_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            subkey,
+            name,
+            value_type,
+            data,
+            size,
+            true,
+        )
+    }
+
+    /// RegSetKeyValueA writes a narrow value in an existing subkey.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_set_key_value_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        subkey: u64,
+        name: u64,
+        value_type: u64,
+        data: u64,
+        size: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_set_key_value_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            subkey,
+            name,
+            value_type,
+            data,
+            size,
+            false,
         )
     }
 
     /// RegQueryValueExW answers the type, size and data of the wide value.
+    #[allow(clippy::too_many_arguments)]
     pub fn reg_query_value_ex_w(
         context: &mut ServiceContext<'_>,
         key: u64,
@@ -6276,6 +6526,7 @@ pub(crate) mod handlers {
     }
 
     /// RegQueryValueExA answers the type, size and data of the narrow value.
+    #[allow(clippy::too_many_arguments)]
     pub fn reg_query_value_ex_a(
         context: &mut ServiceContext<'_>,
         key: u64,
@@ -6358,6 +6609,344 @@ pub(crate) mod handlers {
             last_write,
             false,
         )
+    }
+
+    /// RegEnumValueW enumerates one value name, type and data.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_enum_value_w(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        index: u32,
+        name: u64,
+        name_size: u64,
+        reserved: u64,
+        type_out: u64,
+        data: u64,
+        size: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_enum_value_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            index,
+            name,
+            name_size,
+            reserved,
+            type_out,
+            data,
+            size,
+            true,
+        )
+    }
+
+    /// RegEnumValueA enumerates one value through the narrow form.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_enum_value_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        index: u32,
+        name: u64,
+        name_size: u64,
+        reserved: u64,
+        type_out: u64,
+        data: u64,
+        size: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_enum_value_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            index,
+            name,
+            name_size,
+            reserved,
+            type_out,
+            data,
+            size,
+            false,
+        )
+    }
+
+    /// RegQueryInfoKeyW answers counts and longest lengths for a key.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_query_info_key_w(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        class: u64,
+        class_size: u64,
+        reserved: u64,
+        subkeys: u64,
+        max_subkey: u64,
+        max_class: u64,
+        values: u64,
+        max_value_name: u64,
+        max_value_len: u64,
+        security: u64,
+        last_write: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_query_info_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            class,
+            class_size,
+            reserved,
+            subkeys,
+            max_subkey,
+            max_class,
+            values,
+            max_value_name,
+            max_value_len,
+            security,
+            last_write,
+            true,
+        )
+    }
+
+    /// RegQueryInfoKeyA answers counts and longest lengths through the narrow form.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_query_info_key_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        class: u64,
+        class_size: u64,
+        reserved: u64,
+        subkeys: u64,
+        max_subkey: u64,
+        max_class: u64,
+        values: u64,
+        max_value_name: u64,
+        max_value_len: u64,
+        security: u64,
+        last_write: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_query_info_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            class,
+            class_size,
+            reserved,
+            subkeys,
+            max_subkey,
+            max_class,
+            values,
+            max_value_name,
+            max_value_len,
+            security,
+            last_write,
+            false,
+        )
+    }
+
+    /// RegGetValueW applies the documented type filter and expansion options.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_get_value_w(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        subkey: u64,
+        value: u64,
+        flags: u32,
+        type_out: u64,
+        data: u64,
+        size: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_get_value_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            subkey,
+            value,
+            u64::from(flags),
+            type_out,
+            data,
+            size,
+            true,
+        )
+    }
+
+    /// RegGetValueA applies the documented type filter through the narrow form.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reg_get_value_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        subkey: u64,
+        value: u64,
+        flags: u32,
+        type_out: u64,
+        data: u64,
+        size: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_get_value_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            subkey,
+            value,
+            u64::from(flags),
+            type_out,
+            data,
+            size,
+            false,
+        )
+    }
+
+    /// RegDeleteValueW removes one wide-named value.
+    pub fn reg_delete_value_w(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        name: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_delete_value_typed(context.state, teb, context.memory, key, name, true)
+    }
+
+    /// RegDeleteValueA removes one narrow-named value.
+    pub fn reg_delete_value_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        name: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_delete_value_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            name,
+            false,
+        )
+    }
+
+    /// RegDeleteKeyW removes one wide-named key without subkeys.
+    pub fn reg_delete_key_w(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        subkey: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_delete_key_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            subkey,
+            0,
+            0,
+            true,
+        )
+    }
+
+    /// RegDeleteKeyA removes one narrow-named key without subkeys.
+    pub fn reg_delete_key_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        subkey: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_delete_key_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            subkey,
+            0,
+            0,
+            false,
+        )
+    }
+
+    /// RegDeleteKeyExW removes one wide-named key and validates its view.
+    pub fn reg_delete_key_ex_w(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        subkey: u64,
+        sam: u32,
+        reserved: u32,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_delete_key_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            subkey,
+            sam,
+            reserved,
+            true,
+        )
+    }
+
+    /// RegDeleteKeyExA removes one narrow-named key and validates its view.
+    pub fn reg_delete_key_ex_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        subkey: u64,
+        sam: u32,
+        reserved: u32,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_delete_key_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            subkey,
+            sam,
+            reserved,
+            false,
+        )
+    }
+
+    /// RegDeleteTreeW removes a subkey and everything under it.
+    pub fn reg_delete_tree_w(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        subkey: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_delete_tree_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            subkey,
+            true,
+        )
+    }
+
+    /// RegDeleteTreeA removes a narrow-named subkey and everything under it.
+    pub fn reg_delete_tree_a(
+        context: &mut ServiceContext<'_>,
+        key: u64,
+        subkey: u64,
+    ) -> Outcome<u64> {
+        let teb = context.teb;
+        super::registry::reg_delete_tree_typed(
+            context.state,
+            teb,
+            context.memory,
+            key,
+            subkey,
+            false,
+        )
+    }
+
+    /// RegFlushKey answers the error directly as its return value.
+    pub fn reg_flush_key(context: &mut ServiceContext<'_>, key: u64) -> Outcome<u64> {
+        Ok(super::registry::reg_flush_typed(context.state, key))
     }
 
     /// RegCloseKey releases the handle and answers the error directly.
@@ -13436,16 +14025,18 @@ pub(crate) mod handlers {
         overlapped: u64,
     ) -> Outcome<u64> {
         let teb = context.teb;
-        let _ = (in_buffer, in_size, overlapped);
         super::files::device_io_control_typed(
             context.state,
             teb,
             context.memory,
             handle,
             code,
+            in_buffer,
+            in_size,
             out_buffer,
             out_size,
             returned,
+            overlapped,
         )
     }
 
