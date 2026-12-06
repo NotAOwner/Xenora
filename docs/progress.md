@@ -43,6 +43,7 @@ reproducible tests, not by estimated game compatibility percentages.
 | guest-shell-paths | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | MAX_PATH semantics only for the shlwapi subset; the PathCch flags other than PATHCCH_ALLOW_LONG_PATHS, PATHCCH_DO_NOT_NORMALIZE_SEGMENTS, PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH and PATHCCH_ENSURE_TRAILING_SLASH are accepted and ignored; known folders are a fixed public table for the synthetic profile and no host directory is created. Case folding is ASCII-only, PathIsDirectoryEmpty is deliberately absent, and no Windows or Xbox comparison, real package mount or commercial-title compatibility is claimed. Independent acceptance remains pending. |
 | dxbc-sm5-and-guest-reflection | ARM64 macOS, SM5.0 DXBC and original PE32+ x86-64 guest | implemented | local-cpu-metal-and-guest-witness-passed | verified on Apple M1 Max | A | Original synthetic profile and one Apple M1 Max GPU. Bounded one-dimensional compute and one-triangle raster, limited resources and operators, CPU preflight of concrete inputs, partial legacy metadata and public COM operations. Compiler-specific test parts and HLSL compilation unsupported. No independent Windows, Xbox or game execution evidence. Maintainer acceptance pending. |
 | guest-peb-ntdll-abi | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | Windows 10 22H2 selected public-symbol offsets, bounded closed-world guest modules and local VM operations, synthetic clock/process/system state, UTF-8 ANSI codepage and partial native status mapping. Original multi-image and child witnesses passed at scheduler quanta 1 and 64 on both CPU engines. No Windows comparison, Xbox execution or commercial-title compatibility; independent runtime rerun and maintainer acceptance pending. |
+| guest-d3d9-sm3-metal | ARM64 macOS, admitted SM1–SM3 bytecode and original PE32+ x86-64 guest | implemented | local-cpu-metal-guest-witness-passed | verified on Apple M1 Max | A | Original synthetic shaders and one local Apple M1 Max. Limited shader profiles, solid single-sample triangle rasterization, bounded formats and resources, explicit depth quantization using Depth32Float_Stencil8 with Apple GPU family 7 capability check. No full SM1–SM3, HLSL, full Windows precision equivalence, hardware DXVA2 decoding, Xbox or commercial game execution. Independent runtime rerun and maintainer acceptance pending. |
 | guest-d3d11-dxbc | ARM64 macOS, SM5.0 DXBC and original PE32+ x86-64 guest | implemented | local-cpu-metal-guest-witness-passed | verified on Apple M1 Max | A | Original synthetic feature-level 11.0 profile with one-dimensional lane-owned UAV dispatch, bounded slots and formats, one render target, viewport/scissor and limited raster/depth/blend/sampling state. D24S8 uses depth32/stencil8 conversion; precision-sensitive results may be refused. Windows, Xbox and game execution unverified, independent maintainer acceptance pending. |
 | dxil-sm6 | ARM64 macOS, original SM6.0–6.3 DXIL shaders | partial | local-cpu-metal-witness-passed | verified on Apple M1 Max | A | Ten synthetic CPU and Metal known-answer workloads and one 1,024-triple Fma differential test on one Apple M1 Max with validation enabled. Concrete CPU preflight, uniform entry-block collectives, limited scalar types, resources and raster geometry. General double-precision arithmetic beyond Fma and bit packing, arbitrary LLVM or SM6 shaders, DXC acceptance, guest graphics integration, Windows, Xbox and game execution remain unsupported or unverified. Independent runtime rerun and maintainer acceptance pending. |
 | xbox-execution | Xbox Series X\|S | unsupported | untested | unverified | U | Game execution, proprietary guest containers and full guest execution-mask divergence are unsupported. The console launch ABI is unknown. |
@@ -188,6 +189,20 @@ its synthetic adapter, timing and resource policies. Independent static
 review covered the corrected documented subset; formal maintainer acceptance
 and independent runtime reruns are pending. Windows comparison and Xbox hardware are unverified; game execution
 remains unsupported.
+
+## Guest Direct3D 9 and Shader Model 3
+
+The synthetic D3D9 and 9Ex stack exposes the admitted public COM
+device and resource interfaces, fixed-function and SM1–SM3 bytecode
+translation, state snapshots, bounded resource pools and DXVA2
+device-manager ownership. The original CPU reference and native Metal
+backend consume a checked draw snapshot and compare all attachments
+and occlusion counts before publishing results. On Apple M1 Max, 24
+crate tests, eight native Metal tests and the three GPU-enabled guest
+tests passed, including both guest CPU engines at quanta 1 and 64 with
+API and shader validation. Independent maintainer acceptance remains
+pending. The [guest D3D9 contract](runtime/d3d9-sm3.md) records the
+bounded profile, reproduction commands and local evidence.
 
 ## Guest Direct3D 11 and DXBC
 

@@ -707,6 +707,16 @@ test = "cargo test --locked -p xenora-loader --test guest_dbghelp_pdb"
 uncertainty = "Class A applies to these local synthetic witnesses. The parser covers the documented symbol records and C13 line tables the witness exercises; type streams, multi-extent line displacements and full wildcard grammar remain unparsed, Xbox hardware and game execution remain unverified. Independent runtime rerun and maintainer acceptance are pending."
 
 [[claim]]
+id = "CLAIM-LOCAL-D3D9-SM3"
+class = "A"
+claim = "The original D3D9 PE32+ guest exercised fixed-function lit textured draws and state-block restoration, SM3 relative addressing and REP, quad derivatives, discard, DXT1 mip sampling, indexed two-instance geometry, two simultaneous render targets, depth/stencil, occlusion, presentation, reset, resource transfers and DXVA2 manager lifetimes. It passed on both the native ARM64 dynamic binary translator and x86-64 guest interpreter at scheduler quanta 1 and 64, with the CPU reference and with native Apple M1 Max Metal API and shader validation. Each native run checked three draws against the complete CPU color/depth/stencil results and sample counts, and two presented frames against analytic expectations. All 24 D3D9 crate tests and eight separate native Metal tests passed locally."
+sources = ["crates/d3d9/tests/shader_reference.rs", "crates/d3d9/tests/ffp_raster.rs", "crates/metal/tests/d3d9.rs", "crates/loader/tests/guest_d3d9_scene.rs", "fixtures/pe/d3d9-scene/witness.c", "fixtures/pe/d3d9-scene/generate.py", "docs/runtime/d3d9-sm3.md"]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, macOS 27.2.1, native ARM64 host and original PE32+ x86-64 guest"
+test = "cargo test --locked -p xenora-d3d9; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-metal --features gpu-tests --test d3d9 -- --test-threads=1; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d3d9_scene -- --test-threads=1"
+uncertainty = "Class A applies to the bounded local synthetic cases and one GPU. The reported SM3 versions describe the admitted shader profile, with unsupported instructions and states explicitly refused. Native D24S8 is a logical quantized depth/stencil representation. General shader and raster precision equivalence, cube seam filtering, other Apple GPU generations, Windows comparison, Xbox hardware, hardware video decoding and commercial game execution remain unverified or unsupported. Independent static ABI and semantic review is distinct from independent runtime rerun and maintainer acceptance."
+
+[[claim]]
 id = "CLAIM-D3D11-DXBC-LOCAL"
 class = "A"
 claim = "The original D3D11 PE32+ guest creates a synthetic device/context and windowed DXGI swapchain, executes SM5 structured dispatch with independent constant and storage apertures, maps eight independently derived UAV words, and draws and presents two exact 8-by-8 RGBA8 frames including depth occlusion and back-buffer rotation. Both CPU guest engines at quanta 1 and 64 passed against the CPU reference and native Apple M1 Max Metal with API and shader validation. Separate original native known-answer raster tests cover D24S8 packed readback and preserved stencil, scissor, fractional alpha blending with a write mask, and point/linear clamp/wrap sampling."

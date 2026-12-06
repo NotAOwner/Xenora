@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1633] = [
+pub static SERVICES: [ServiceMetadata; 1641] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -18002,6 +18002,98 @@ pub static SERVICES: [ServiceMetadata; 1633] = [
         reference: "https://learn.microsoft.com/en-us/windows/win32/api/shlwapi/nf-shlwapi-shstrdupw",
         tests: &["runtime_propsys::sh_str_dup_w_allocates_from_the_task_heap", "guest_propsys::guest_propsys_interpreter", "guest_propsys::guest_propsys_arm64_dbt"],
     },
+    ServiceMetadata {
+        library: "d3d9.dll",
+        symbol: "Direct3DCreate9",
+        parameters: &[Parameter { name: "sdk", kind: "u32" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        // creates process-local desktop D3D9 COM adapter
+        aliases: &[],
+        failure: "NULL for unsupported SDK version or resource exhaustion",
+        reference: "d3d9.h Direct3DCreate9",
+        tests: &["guest_d3d9_scene::d3d9_scene_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "d3d9.dll",
+        symbol: "Direct3DCreate9Ex",
+        parameters: &[Parameter { name: "sdk", kind: "u32" }, Parameter { name: "out", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        // creates process-local desktop D3D9Ex COM adapter
+        aliases: &[],
+        failure: "HRESULT for unsupported SDK version, pointer or resource exhaustion",
+        reference: "d3d9.h Direct3DCreate9Ex",
+        tests: &["guest_d3d9_scene::d3d9_scene_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "d3d9.dll",
+        symbol: "D3DPERF_BeginEvent",
+        parameters: &[Parameter { name: "color", kind: "u32" }, Parameter { name: "name", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        // tracks a synthetic nested event scope
+        aliases: &[],
+        failure: "-1 for invalid marker or exhausted bounded event depth",
+        reference: "d3d9.h D3DPERF_BeginEvent",
+        tests: &["guest_d3d9_scene::d3d9_scene_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "d3d9.dll",
+        symbol: "D3DPERF_EndEvent",
+        parameters: &[],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "-1 without a live event",
+        reference: "d3d9.h D3DPERF_EndEvent",
+        tests: &["guest_d3d9_scene::d3d9_scene_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "d3d9.dll",
+        symbol: "D3DPERF_SetMarker",
+        parameters: &[Parameter { name: "color", kind: "u32" }, Parameter { name: "name", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest terminates with D3DERR_INVALIDCALL on invalid marker",
+        reference: "d3d9.h D3DPERF_SetMarker",
+        tests: &["guest_d3d9_scene::d3d9_scene_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "d3d9.dll",
+        symbol: "D3DPERF_GetStatus",
+        parameters: &[],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "returns zero because no external profiler is attached",
+        reference: "d3d9.h D3DPERF_GetStatus",
+        tests: &["guest_d3d9_scene::d3d9_scene_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "d3d9.dll",
+        symbol: "D3DPERF_SetOptions",
+        parameters: &[Parameter { name: "options", kind: "u32" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest terminates with D3DERR_INVALIDCALL on unsupported bits",
+        reference: "d3d9.h D3DPERF_SetOptions",
+        tests: &["guest_d3d9_scene::d3d9_scene_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "dxva2.dll",
+        symbol: "DXVA2CreateDirect3DDeviceManager9",
+        parameters: &[Parameter { name: "token_out", kind: "ptr" }, Parameter { name: "manager_out", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        // synthetic software device manager with generation-aware device handles
+        aliases: &[],
+        failure: "HRESULT for invalid pointers or bounded resource exhaustion",
+        reference: "dxva2api.h DXVA2CreateDirect3DDeviceManager9",
+        tests: &["guest_d3d9_scene::d3d9_scene_arm64_dbt"],
+    },
 ];
 
 /// Register every generated service and its API-set aliases.
@@ -33383,6 +33475,72 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a1 = call.u64(1)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: i32 = handlers::sh_str_dup_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3d9.dll", "Direct3DCreate9", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::direct3d_create9(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3d9.dll", "Direct3DCreate9Ex", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::direct3d_create9_ex(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3d9.dll", "D3DPERF_BeginEvent", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::d3dperf_begin_event(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3d9.dll", "D3DPERF_EndEvent", ServiceStatus::Partial, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::d3dperf_end_event(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3d9.dll", "D3DPERF_SetMarker", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::d3dperf_set_marker(&mut context, a0, a1)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("d3d9.dll", "D3DPERF_GetStatus", ServiceStatus::Partial, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::d3dperf_get_status(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3d9.dll", "D3DPERF_SetOptions", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::d3dperf_set_options(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("dxva2.dll", "DXVA2CreateDirect3DDeviceManager9", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::dxva2_create_direct3d_device_manager9(&mut context, a0, a1)?;
         Ok(result.place(cpu))
     });
     for service in &SERVICES {
