@@ -737,6 +737,16 @@ test = "cargo test --locked -p xenora-loader --test guest_peb_ntdll_abi"
 uncertainty = "Class A applies to these local synthetic witnesses. The selected layout is desktop Windows 10 22H2 from public symbols; undocumented fields, Windows native error conversion details, Xbox hardware and game execution remain unverified. Independent runtime rerun and maintainer acceptance are pending."
 
 [[claim]]
+id = "CLAIM-GUEST-WINHTTP-TLS-WINSOCK"
+class = "A"
+claim = "An original freestanding PE32+ x86-64 guest exercised session-anchored HTTPS and secure WebSocket exchanges against localhost ECDHE-ECDSA and ECDHE-RSA TLS 1.2 AES-128-GCM peers. The guest checked merged HTTP body chunks, callbacks, certificate metadata and LocalFree ownership, strict rejection of an untrusted CA, expired certificate and wrong server name, a fresh validated HTTPS redirect, and rejection of HTTPS-to-HTTP downgrade. The peer checked HTTP bytes, WebSocket payloads and masking, negotiated suites and authenticated client close notifications. A second guest scenario verified cooperative TCP loopback poll deadlines and wakeups, FIONBIO and FIONREAD, Win32 event waits, network-event masks and error slots, rearming, deferred close and invalid poll descriptors. Both scenarios passed on the native ARM64 dynamic binary translator at quanta 1 and 64 and on the x86-64 interpreter at quantum 64."
+sources = ["fixtures/pe/winhttp-https/witness.c", "fixtures/pe/winhttp-https/build.sh", "crates/loader/tests/guest_winhttp_https_winsock.rs", "docs/runtime/winhttp-tls-winsock.md"]
+retrieved = "2026-12-06"
+architecture = "ARM64 macOS 27.2.1 host, native Rust, original PE32+ x86-64 guest"
+test = "fixtures/pe/winhttp-https/build.sh --check; cargo test --locked -p xenora-loader --test guest_winhttp_https_winsock"
+uncertainty = "Original synthetic loopback peers use the same TLS engine as the client. Certificate-ignore flags are explicitly unsupported and only their refusal is witnessed. The TLS engine reports the first detected validation error and supports no online revocation. Close-notify is attempted with a bounded deadline, and delivery was observed in the local witness. No independent TLS-stack comparison, production security validation, external networking, native Windows or Xbox behavior, GPU evidence or commercial game execution. Independent static claims and semantic reviews completed; independent maintainer acceptance and independent test reruns remain pending."
+
+[[claim]]
 id = "CLAIM-GUEST-DBGHELP-PDB"
 class = "A"
 claim = "Original PE32+ witnesses exercised MSF 7.0 program database resolution in dbghelp.dll: RSDS debug-directory discovery, guid/age authentication with mismatched and truncated negatives, synthetic-drive search paths, internal S_LPROC32 resolution by name and address with exact displacements, source file and line resolution, symbol enumeration with wildcard masks, SymLoadModuleExW validation, per-frame symbol and source-line resolution across a StackWalk64 walk, and SymPdb module reporting. The checked assertions passed locally on the x86-64 interpreter and the ARM64 DBT at scheduler quanta 1 and 64."

@@ -13,8 +13,8 @@ independent acceptance or compatibility claims.
 | Measure | Count |
 | --- | --- |
 | Canonical services | 4932 |
-| Typed registry services | 1765 |
-| Manual code registrations | 3167 |
+| Typed registry services | 1770 |
+| Manual code registrations | 3162 |
 | Canonical libraries | 109 |
 | Implemented | 546 |
 | Partial | 4302 |
@@ -92,7 +92,7 @@ independent acceptance or compatibility claims.
 | <code>winmm.dll</code> | <code>other</code> | 13 | 13 | 0 | 0 | 8 | 5 | 0 | 0 |
 | <code>wintrust.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>wintypes.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
-| <code>ws2_32.dll</code> | <code>windows-networking</code> | 71 | 3 | 68 | 0 | 7 | 64 | 0 | 6 |
+| <code>ws2_32.dll</code> | <code>windows-networking</code> | 71 | 8 | 63 | 0 | 7 | 64 | 0 | 6 |
 | <code>x3daudio1_7.dll</code> | <code>other</code> | 2 | 2 | 0 | 0 | 0 | 2 | 0 | 0 |
 | <code>xapofx1_5.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>xapu.dll</code> | <code>other</code> | 5 | 0 | 5 | 0 | 0 | 5 | 0 | 0 |
