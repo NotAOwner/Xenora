@@ -67,6 +67,7 @@ retired prototype's fixture and coverage record is in
 - [OLE Automation safe arrays](runtime/oleaut32-safearray.md) — Owned `SAFEARRAY` descriptors on the private OLE heap, the Win64 layout and documented dimension order, deep `BSTR` and `VARIANT` element ownership, lock, copy and redimension rules, `VT_ARRAY` variant handling, and the element types and limits Xenora refuses.
 - [Guest threads](runtime/threads.md) — Deterministic scheduler, thread services, limits and tests.
 - [Guest process sessions and named IPC](runtime/session-ipc.md) — Session namespaces, shared sections, named waitable objects, job limits, pipe endpoint lifetime and deterministic child scheduling.
+- [Guest GDI32 device contexts and USER32 painting](runtime/gdi32.md) — Device contexts, bitmap transfers, regions, paths, text and window invalidation.
 - [USER32 windows and posted messages](runtime/thread-messages.md) — Headless guest windows, procedure callbacks, per-thread queues and lifecycle limits.
 - [DXBC shader bytecode and D3DCompiler](runtime/dxbc-sm5.md) — Bounded SM4/5 decoding, SM5 CPU and Metal execution, and guest shader reflection.
 - [Guest Direct3D 11 and DXBC execution](runtime/d3d11-dxbc.md) — Device and context COM interfaces, resources, bound SM5 execution on CPU and Metal, and DXGI presentation.
