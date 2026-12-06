@@ -3229,6 +3229,59 @@ impl super::ObjectState {
         }
     }
 
+    /// Atomically replace a CFB image inside the synthetic drive. No host paths.
+    pub(super) fn replace_cfb_file(
+        &mut self,
+        path: &str,
+        bytes: &[u8],
+        create: bool,
+    ) -> Result<(), u32> {
+        const ACCESS_DENIED: u32 = 0x80030005;
+        const NOT_FOUND: u32 = 0x80030002;
+        const MEDIUM_FULL: u32 = 0x80030070;
+        if bytes.len() > MAX_BYTES {
+            return Err(MEDIUM_FULL);
+        }
+        let mut replacement = SparsePageStorage::default();
+        replacement.write_at(0, bytes).map_err(|_| MEDIUM_FULL)?;
+        let used = self.drive_used_bytes();
+        match self.drive_entry(path) {
+            DriveEntry::File => {
+                if self.drive_is_readonly(path) {
+                    return Err(ACCESS_DENIED);
+                }
+                let canonical = self
+                    .hardlinks
+                    .get(path)
+                    .map_or(path, String::as_str)
+                    .to_owned();
+                let data = self.files.get(&canonical).ok_or(NOT_FOUND)?.clone();
+                let mut old = data.lock().expect("synthetic file");
+                if storage_used_bytes(&replacement)
+                    > MAX_BYTES.saturating_sub(used.saturating_sub(storage_used_bytes(&old)))
+                {
+                    return Err(MEDIUM_FULL);
+                }
+                *old = replacement;
+                self.touch_write_time(&canonical);
+            }
+            DriveEntry::Missing { parent: true } if create => {
+                if self.files.len() >= MAX_FILES
+                    || storage_used_bytes(&replacement) > MAX_BYTES.saturating_sub(used)
+                {
+                    return Err(MEDIUM_FULL);
+                }
+                self.files
+                    .insert(path.to_owned(), Arc::new(Mutex::new(replacement)));
+                let now = self.stamp_now();
+                self.file_times.insert(path.to_owned(), [now; 3]);
+            }
+            DriveEntry::Missing { .. } => return Err(NOT_FOUND),
+            _ => return Err(ACCESS_DENIED),
+        }
+        Ok(())
+    }
+
     /// Empty a file. False when it does not exist.
     pub(super) fn drive_truncate(&mut self, path: &str) -> bool {
         if is_package_key(path) {

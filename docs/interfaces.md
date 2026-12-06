@@ -531,6 +531,18 @@ trust-control flags are explicitly unsupported, and the two data-file flags
 cannot be combined. This bounded behavior follows the public
 [LoadLibraryEx contract](https://learn.microsoft.com/windows/win32/api/libloaderapi/nf-libloaderapi-loadlibraryexa)
 and [FreeLibrary contract](https://learn.microsoft.com/windows/win32/api/libloaderapi/nf-libloaderapi-freelibrary).
+`CreateToolhelp32Snapshot` captures the process, thread, module and public-heap
+lists the flags request at the instant of the call, and the `Process32`,
+`Thread32`, `Module32` and `Heap32List` enumerations walk that frozen copy with
+the exact x64 structure sizes. `Toolhelp32ReadProcessMemory`, `Heap32First` and
+`Heap32Next` read live state instead, as documented. The typed `psapi.dll`
+surface and its `kernel32.dll!K32` mirrors answer the same synthetic process:
+process and module enumeration, module names and information, NT device paths
+for images and live file views, derived memory and performance counters,
+per-address working-set protection and the truthful empty kernel-driver and
+page-file lists. See
+[Toolhelp32 snapshots and PSAPI process inspection](runtime/psapi-toolhelp32.md).
+
 `GetProcAddress` answers direct guest addresses for dynamic-module exports.
 Every scheduled worker reserves a static TLS pointer array, even before the
 process has loaded any TLS-bearing DLL. Runtime module preparation chooses
@@ -4364,7 +4376,7 @@ unsupported. Nothing here was compared with Windows or an Xbox console.
 
 `WSAIoctl(SIO_GET_EXTENSION_FUNCTION_POINTER)` resolves the public `WSAID_ACCEPTEX`, `WSAID_CONNECTEX` and `WSAID_GETACCEPTEXSOCKADDRS` GUIDs to guest-callable service trampolines backed by a private Xenora fixture module rather than extra public `ws2_32.dll` imports. `ConnectEx` requires a bound stream socket, performs the deterministic loopback connection synchronously when it can, and copies the optional initial send payload; as documented, a null send buffer makes both the send length and byte-count output irrelevant. `AcceptEx` adopts the caller-created unbound accept socket, writes the receive prefix followed by local and remote address blocks, and waits for first data when `dwReceiveDataLength` is nonzero, including when the connection arrived before any data; a zero receive length completes as soon as a connection arrives. `GetAcceptExSockaddrs` parses those blocks. `SO_UPDATE_ACCEPT_CONTEXT` and `SO_UPDATE_CONNECT_CONTEXT` validate the relevant connected/listener state and are compatibility no-ops because the loopback transfer already installs that state atomically.
 
-The transport remains strictly process-local loopback: there is no host socket, DNS, external route, Internet reachability or Xbox network behavior. Raw completion routines/APCs, blocking sockets, external addresses, quality-of-service, IPv6 and provider-specific extension functions other than the three named above remain unsupported. Local verification uses original freestanding PE32+ witnesses through the cooperative scheduler under both the ARM64 DBT and the x86-64 interpreter at quanta 1 and 64, and through the explicitly opt-in native parallel DBT scheduler with two workers at the same quanta. Parallel execution remains experimental and is not schedule-deterministic; this is service compatibility evidence only, not production multicore networking. Independent acceptance and Windows comparison are pending.
+The transport remains strictly process-local loopback: there is no host socket, DNS, external route, Internet reachability or Xbox network behavior. Raw completion routines/APCs, external addresses, quality-of-service, IPv6 and provider-specific extension functions other than the three named above remain unsupported. For the scheduled blocking-mode, polling and network-event subset, see [Secure WinHTTP and Winsock loopback readiness](runtime/winhttp-tls-winsock.md). Local verification uses original freestanding PE32+ witnesses through the cooperative scheduler under both the ARM64 DBT and the x86-64 interpreter at quanta 1 and 64, and through the explicitly opt-in native parallel DBT scheduler with two workers at the same quanta. Parallel execution remains experimental and is not schedule-deterministic; this is service compatibility evidence only, not production multicore networking. Independent acceptance and Windows comparison are pending.
 
 Sources: Microsoft Learn documentation for [WSARecv](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsarecv), [WSASend](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsasend), [WSAGetOverlappedResult](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsagetoverlappedresult), [CreateIoCompletionPort](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-createiocompletionport), [GetQueuedCompletionStatus](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getqueuedcompletionstatus), [GetQueuedCompletionStatusEx](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getqueuedcompletionstatusex), [CancelIo](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-cancelio), [CancelIoEx](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-cancelioex), [AcceptEx](https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nf-mswsock-acceptex), [ConnectEx](https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nc-mswsock-lpfn_connectex), [GetAcceptExSockaddrs](https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nf-mswsock-getacceptexsockaddrs), and [Winsock IOCTLs](https://learn.microsoft.com/en-us/windows/win32/winsock/winsock-ioctls).
 
@@ -4373,9 +4385,9 @@ Sources: Microsoft Learn documentation for [WSARecv](https://learn.microsoft.com
 `WinHttpOpen` accepts `WINHTTP_FLAG_ASYNC` and refuses every other flag.
 Connection, request and WebSocket handles take the asynchronous mode, the status
 callback and its mask from the handle they derive from.
-`WinHttpCheckPlatform` returns `TRUE`. The transport underneath is the existing
-cleartext HTTP/1.1 and WebSocket transport to `127.0.0.1`, `[::1]` and
-`localhost`.
+`WinHttpCheckPlatform` returns `TRUE`. HTTP/1.1 and WebSocket use the
+loopback transport to `127.0.0.1`, `[::1]` and `localhost`. The secure-request
+flag enables a validated TLS 1.2 stream behind the same protocol handlers.
 
 `WinHttpSetStatusCallback` accepts
 `WINHTTP_CALLBACK_FLAG_ALL_NOTIFICATIONS`, or any combination of the handle
@@ -4427,8 +4439,10 @@ Because a transfer holds its guest thread, a call returns only after the
 loopback I/O finishes or times out. A WebSocket receive posted before the guest
 has sent what the peer is waiting for therefore times out, a callback that waits
 for a later completion of its own thread never receives it, and a transfer in
-progress cannot be cancelled. TLS, proxies, external hosts, fragmented
-WebSocket messages and the progress notifications remain unsupported. The
+progress cannot be cancelled. Proxies, external hosts, fragmented
+WebSocket messages and the progress notifications remain unsupported. Secure
+transport and certificate options are described in
+[Secure WinHTTP and Winsock loopback readiness](runtime/winhttp-tls-winsock.md). The
 original PE32+ witness `fixtures/pe/winhttp-async/async.c` runs under the ARM64
 DBT and the x86-64 interpreter against a scripted loopback server. Nothing here
 was compared with Windows or with an Xbox console.
@@ -4597,6 +4611,33 @@ held on the stack, the temporary buffers of the GCM path, or the HMAC secret
 kept by a CNG hash object. Guest memory owned by the caller is left alone.
 
 Sources: [BCryptEncrypt](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptencrypt), [BCryptDecrypt](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptdecrypt), [BCryptDeriveKeyPBKDF2](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptderivekeypbkdf2), [CNG property identifiers](https://learn.microsoft.com/en-us/windows/win32/seccng/cng-property-identifiers), [NIST SP 800-38A](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-38a.pdf), [RFC 8018](https://www.rfc-editor.org/rfc/rfc8018), [RFC 6070](https://www.rfc-editor.org/rfc/rfc6070) and [RFC 7914](https://www.rfc-editor.org/rfc/rfc7914).
+
+## Guest asymmetric CNG, NCrypt key storage and PKCS#12
+
+The dependency-free safe-Rust `xenora-cng` crate provides bounded
+RSA 2048/3072, ECDSA and ECDH P-256/P-384, X25519, hashes, key derivation
+and DER key/container codecs. The registered BCrypt asymmetric services
+use distinct provider, unfinalized/finalized key, and agreement-secret
+handles. Public RSA and fixed-curve ECC blobs follow the documented
+Win64 layouts; X25519 uses the RFC SPKI/PKCS#8 encoding and a synthetic
+provider selector.
+
+An explicitly retained `NcryptProfile` passed through
+`ServicesState::with_ncrypt_profile` owns the synthetic NCrypt software
+key storage across guest startups. A new service instance allocates its
+own handles. Named records, enumeration buffers, export permissions and
+usage permissions are bounded and validated. The authenticated
+`OpaqueTransport` format is profile-local; no host keychain, hardware
+provider or on-disk credential store is accessed.
+
+Crypt32 PFX import authenticates the archive before decryption, validates
+certificate-to-private-key association, and creates an ephemeral or
+named NCrypt association. Private operations enforce the admitted
+certificate and live key permissions. The bounded CMS signer supports
+a single SHA-256 RSA or P-256 signer, and the encryption path supports
+one RSA recipient and AES-256-CBC. All implementation bounds,
+unsupported formats, source links and evidence are collected in
+[Guest asymmetric cryptography, key storage and PKCS#12](runtime/cng-ncrypt-pkcs12.md).
 
 ## XNetworking connectivity, statistics, configuration and preferred-port queries
 
@@ -5091,6 +5132,26 @@ and the [bounded HLSL compiler contract](runtime/hlsl-compiler.md) for the
 supported binding layouts, language profile, execution limits, evidence and
 remaining research.
 
+
+## Guest Direct3D 9, Shader Model 3 and DXVA2
+
+The dependency-free `xenora-d3d9` crate parses the admitted desktop
+D3D9 bytecode and lowers fixed-function vertex, lighting and texture
+state into the same shader instruction representation. The CPU
+reference applies quad derivatives, texture sampling, clipping,
+triangle rasterization and bounded color/depth/stencil state.
+The isolated Metal module generates native shaders and typed vertex
+descriptors, binds raw streams and runs indexed native instancing.
+Concrete CPU preflight and exact attachment/sample comparison precede
+guest publication.
+
+The typed D3D9/9Ex services expose synthetic COM adapters and
+devices, checked resource pools and guest maps, shader/declaration
+objects, state blocks, synchronous queries and USER32 back-buffer
+presentation. A separate generation-aware DXVA2 software device
+manager retains a validated device and enforces handle and lock
+lifetimes. See the [D3D9 contract](runtime/d3d9-sm3.md) for the public
+ABI, supported operations, explicit limits and local evidence.
 
 ## Guest Direct3D 11 device, context and DXBC execution
 
