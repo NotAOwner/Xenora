@@ -685,3 +685,27 @@ retrieved = "2026-12-05"
 architecture = "Native ARM64 macOS host, original PE32+ x86-64 guests"
 test = "cargo test --locked -p xenora-loader --test guest_peb_ntdll_abi"
 uncertainty = "Class A applies to these local synthetic witnesses. The selected layout is desktop Windows 10 22H2 from public symbols; undocumented fields, Windows native error conversion details, Xbox hardware and game execution remain unverified. Independent runtime rerun and maintainer acceptance are pending."
+
+[[claim]]
+id = "CLAIM-D3D11-DXBC-LOCAL"
+class = "A"
+claim = "The original D3D11 PE32+ guest creates a synthetic device/context and windowed DXGI swapchain, executes SM5 structured dispatch with independent constant and storage apertures, maps eight independently derived UAV words, and draws and presents two exact 8-by-8 RGBA8 frames including depth occlusion and back-buffer rotation. Both CPU guest engines at quanta 1 and 64 passed against the CPU reference and native Apple M1 Max Metal with API and shader validation. Separate original native known-answer raster tests cover D24S8 packed readback and preserved stencil, scissor, fractional alpha blending with a write mask, and point/linear clamp/wrap sampling."
+sources = ["fixtures/pe/d3d11-dxbc/witness.c", "fixtures/pe/d3d11-dxbc/generate.py", "crates/loader/tests/guest_d3d11_dxbc.rs", "crates/dxbc/tests/compute_bound.rs", "crates/dxbc/tests/native_bound.rs", "crates/metal/src/dxbc.rs", "docs/runtime/d3d11-dxbc.md"]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, macOS 27.2.1, native ARM64 host and original PE32+ x86-64 guest"
+test = "cargo test --locked -p xenora-loader --test guest_d3d11_dxbc --test dxgi_swapchain_present; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d3d11_dxbc --test dxgi_swapchain_present -- --test-threads=1; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-dxbc --features gpu-tests -- --test-threads=1"
+uncertainty = "Original synthetic shaders and one local GPU. The device reports a bounded 11.0 profile, with limited shader operators, stages, binding slots, formats, viewport and topology. D24S8 native conversion uses depth32/stencil8 and does not establish all precision-threshold behavior. Static independent ABI and semantic review is distinct from an independent runtime rerun. Windows, Xbox hardware, game execution and maintainer acceptance remain unverified."
+
+[[claim]]
+id = "CLAIM-OLEAUTO-SAFEARRAY-LOCAL"
+class = "A"
+claim = "The bounded SAFEARRAY implementation passed six registry-level tests and an original 118-check PE32+ x86-64 witness on the x86-64 interpreter and on the ARM64 dynamic binary translator at scheduler quanta 1 and 64."
+sources = [
+    "crates/loader/tests/runtime_safearray.rs",
+    "crates/loader/tests/guest_oleaut32_safearray.rs",
+    "fixtures/pe/oleauto-safearray/main.cpp",
+]
+retrieved = "2026-12-05"
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+test = "cargo test --locked -p xenora-loader --test runtime_safearray --test guest_oleaut32_safearray"
+uncertainty = "Local synthetic ABI evidence only. There is no Windows runtime or Xbox observation, and the documented rgIndices order is implemented from the reference pages, so agreement with a running oleaut32.dll is unverified."

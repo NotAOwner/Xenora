@@ -16,7 +16,7 @@ use super::events::{TICKS_PER_MILLI, WAIT_TIMEOUT};
 use super::{ERROR_INVALID_PARAMETER, ERROR_NOT_ENOUGH_MEMORY, ServicesState};
 use crate::cpu::{CpuState, ExitReason};
 use crate::imports::{CallbackStart, CallbackStep, CallbackTask, ImportRegistry};
-use crate::memory::GuestMemory;
+use crate::memory::{GuestMemory, MemoryError};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
@@ -61,6 +61,7 @@ struct PoolObject {
 #[derive(Clone, Copy, Debug)]
 struct CleanupGroupObject {
     closed: bool,
+    closing: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -137,6 +138,7 @@ pub(crate) struct Invocation {
     pub(crate) context: u64,
     pub(crate) wait_result: u32,
     pub(crate) long_function: bool,
+    pub(crate) cleanup_group: u64,
 }
 
 #[derive(Default)]
@@ -144,6 +146,8 @@ pub(crate) struct ThreadpoolState {
     next_id: u64,
     pools: BTreeMap<u64, PoolObject>,
     cleanup_groups: BTreeMap<u64, CleanupGroupObject>,
+    cleanup_cancellations: BTreeMap<u64, VecDeque<(u64, u64)>>,
+    cleanup_active: BTreeMap<u64, u64>,
     works: BTreeMap<u64, WorkObject>,
     queue: VecDeque<(u64, u64)>,
     simple_queue: VecDeque<SimpleObject>,
@@ -228,6 +232,10 @@ impl ThreadpoolState {
         let Some(work) = self.works.get_mut(&id) else {
             return;
         };
+        // Closing an object individually revokes cleanup-group membership even
+        // when a pending or running callback keeps the object alive temporarily.
+        work.environment.cleanup_group = 0;
+        work.environment.cleanup_cancel = 0;
         work.closed = true;
         self.maybe_remove_work(id);
     }
@@ -242,7 +250,7 @@ impl ThreadpoolState {
         }
     }
 
-    fn pop_work(&mut self, target: u64) -> Option<(u64, u64, u64, bool)> {
+    fn pop_work(&mut self, target: u64) -> Option<(u64, u64, u64, bool, u64)> {
         let index = self.queue.iter().position(|(id, _)| *id == target)?;
         let (id, count) = *self.queue.get(index)?;
         if count == 1 {
@@ -258,6 +266,7 @@ impl ThreadpoolState {
             work.callback,
             work.context,
             work.environment.long_function,
+            work.environment.cleanup_group,
         ))
     }
 
@@ -325,6 +334,10 @@ impl ThreadpoolState {
         let Some(timer) = self.timers.get_mut(&id) else {
             return;
         };
+        // Closing an object individually revokes cleanup-group membership even
+        // when a pending or running callback keeps the object alive temporarily.
+        timer.environment.cleanup_group = 0;
+        timer.environment.cleanup_cancel = 0;
         timer.closed = true;
         timer.due = None;
         timer.pending = 0;
@@ -350,7 +363,7 @@ impl ThreadpoolState {
         Some(timer.due.unwrap_or(now).max(now))
     }
 
-    fn pop_timer(&mut self, target: u64, now: u64) -> Option<(u64, u64, u64, bool)> {
+    fn pop_timer(&mut self, target: u64, now: u64) -> Option<(u64, u64, u64, bool, u64)> {
         let index = self.timer_queue.iter().position(|id| {
             *id == target
                 && self.timers.get(id).is_some_and(|timer| {
@@ -366,6 +379,7 @@ impl ThreadpoolState {
             timer.callback,
             timer.context,
             timer.environment.long_function,
+            timer.environment.cleanup_group,
         ))
     }
 
@@ -374,7 +388,12 @@ impl ThreadpoolState {
             return;
         };
         timer.running = timer.running.saturating_sub(1);
-        if !timer.closed && timer.period_ms > 0 && timer.due.is_some() {
+        let group_closing = timer.environment.cleanup_group != 0
+            && self
+                .cleanup_groups
+                .get(&timer.environment.cleanup_group)
+                .is_some_and(|group| group.closing);
+        if !timer.closed && !group_closing && timer.period_ms > 0 && timer.due.is_some() {
             let period_ticks = u64::from(timer.period_ms).saturating_mul(TICKS_PER_MILLI);
             let next_due = now.saturating_add(period_ticks.max(1));
             timer.due = Some(next_due);
@@ -445,6 +464,10 @@ impl ThreadpoolState {
         let Some(wait) = self.waits.get_mut(&id) else {
             return;
         };
+        // Closing an object individually revokes cleanup-group membership even
+        // when a pending or running callback keeps the object alive temporarily.
+        wait.environment.cleanup_group = 0;
+        wait.environment.cleanup_cancel = 0;
         wait.closed = true;
         wait.pending = 0;
         wait.wait_handle = None;
@@ -468,7 +491,7 @@ impl ThreadpoolState {
         state: &ServicesState,
         teb: u64,
         now: u64,
-    ) -> Option<(u64, u64, u64, u32, bool)> {
+    ) -> Option<(u64, u64, u64, u32, bool, u64)> {
         let index = self.wait_queue.iter().position(|id| *id == target)?;
         let id = *self.wait_queue.get(index)?;
         let wait = *self.waits.get(&id)?;
@@ -498,6 +521,7 @@ impl ThreadpoolState {
             wait_mut.context,
             wait_result as u32,
             wait_mut.environment.long_function,
+            wait_mut.environment.cleanup_group,
         ))
     }
 
@@ -543,8 +567,13 @@ impl ThreadpoolState {
         }
         let id = self.next_id.checked_add(1)?;
         self.next_id = id;
-        self.cleanup_groups
-            .insert(id, CleanupGroupObject { closed: false });
+        self.cleanup_groups.insert(
+            id,
+            CleanupGroupObject {
+                closed: false,
+                closing: false,
+            },
+        );
         Some(id)
     }
 
@@ -589,6 +618,7 @@ impl ThreadpoolState {
             context: work.context,
             wait_result: 0,
             long_function: work.environment.long_function,
+            cleanup_group: work.environment.cleanup_group,
         })
     }
 
@@ -621,6 +651,7 @@ impl ThreadpoolState {
             context: timer.context,
             wait_result: 0,
             long_function: timer.environment.long_function,
+            cleanup_group: timer.environment.cleanup_group,
         })
     }
 
@@ -657,6 +688,7 @@ impl ThreadpoolState {
                 context: wait_mut.context,
                 wait_result: wait_result as u32,
                 long_function: wait_mut.environment.long_function,
+                cleanup_group: wait_mut.environment.cleanup_group,
             });
         }
         None
@@ -707,6 +739,7 @@ impl ThreadpoolState {
                 context: simple.context,
                 wait_result: 0,
                 long_function: simple.environment.long_function,
+                cleanup_group: simple.environment.cleanup_group,
             });
         }
         self.pop_first_work()
@@ -748,10 +781,64 @@ impl ThreadpoolState {
         }
     }
 
-    /// Cancel pending members of one cleanup group. Each returned tuple is
-    /// `(cancel callback, object context)` in deterministic object order.
-    fn cancel_cleanup_group(&mut self, group: u64) -> Vec<(u64, u64)> {
-        let mut cancelled = Vec::new();
+    fn start_cleanup_activity(&mut self, group: u64) {
+        if group != 0 {
+            *self.cleanup_active.entry(group).or_insert(0) += 1;
+        }
+    }
+
+    fn finish_cleanup_activity(&mut self, group: u64) {
+        if group == 0 {
+            return;
+        }
+        if let Some(count) = self.cleanup_active.get_mut(&group) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.cleanup_active.remove(&group);
+            }
+        }
+    }
+
+    /// Snapshot the cleanup callbacks of every explicit object that is still a
+    /// member of `group`. Microsoft documents this callback as a destructor for
+    /// each current member, not merely as a cancellation notification. Simple
+    /// submissions have no exposed object and are included only when they are
+    /// canceled while still pending; once started, their implicit object has
+    /// already been automatically released by the thread pool.
+    fn cleanup_member_callbacks(&self, group: u64, include_simple: bool) -> Vec<(u64, u64)> {
+        let mut callbacks: Vec<(u64, u64)> = self
+            .works
+            .values()
+            .filter(|work| work.environment.cleanup_group == group)
+            .map(|work| (work.environment.cleanup_cancel, work.context))
+            .chain(
+                self.timers
+                    .values()
+                    .filter(|timer| timer.environment.cleanup_group == group)
+                    .map(|timer| (timer.environment.cleanup_cancel, timer.context)),
+            )
+            .chain(
+                self.waits
+                    .values()
+                    .filter(|wait| wait.environment.cleanup_group == group)
+                    .map(|wait| (wait.environment.cleanup_cancel, wait.context)),
+            )
+            .collect();
+        if include_simple {
+            callbacks.extend(
+                self.simple_queue
+                    .iter()
+                    .filter(|simple| simple.environment.cleanup_group == group)
+                    .map(|simple| (simple.environment.cleanup_cancel, simple.context)),
+            );
+        }
+        callbacks.retain(|(callback, _)| *callback != 0);
+        callbacks
+    }
+
+    /// Cancel pending members of one cleanup group. Objects already running are
+    /// left to finish; close-members blocks until they do.
+    fn cancel_cleanup_group(&mut self, group: u64) {
         let work_ids: Vec<u64> = self
             .works
             .iter()
@@ -760,9 +847,6 @@ impl ThreadpoolState {
             })
             .collect();
         for id in work_ids {
-            if let Some(work) = self.works.get(&id) {
-                cancelled.push((work.environment.cleanup_cancel, work.context));
-            }
             self.cancel_work_pending(id);
         }
         let timer_ids: Vec<u64> = self
@@ -773,9 +857,6 @@ impl ThreadpoolState {
             })
             .collect();
         for id in timer_ids {
-            if let Some(timer) = self.timers.get(&id) {
-                cancelled.push((timer.environment.cleanup_cancel, timer.context));
-            }
             self.cancel_timer_pending(id);
         }
         let wait_ids: Vec<u64> = self
@@ -786,42 +867,44 @@ impl ThreadpoolState {
             })
             .collect();
         for id in wait_ids {
-            if let Some(wait) = self.waits.get(&id) {
-                cancelled.push((wait.environment.cleanup_cancel, wait.context));
-            }
             self.cancel_wait_pending(id);
         }
-        self.simple_queue.retain(|simple| {
-            if simple.environment.cleanup_group == group {
-                cancelled.push((simple.environment.cleanup_cancel, simple.context));
-                false
-            } else {
-                true
-            }
-        });
-        cancelled.retain(|(callback, _)| *callback != 0);
-        self.detach_cleanup_group(group);
-        cancelled
+        self.simple_queue
+            .retain(|simple| simple.environment.cleanup_group != group);
     }
 
-    fn detach_cleanup_group(&mut self, group: u64) {
-        for work in self.works.values_mut() {
-            if work.environment.cleanup_group == group {
-                work.environment.cleanup_group = 0;
-                work.environment.cleanup_cancel = 0;
-            }
-        }
-        for timer in self.timers.values_mut() {
-            if timer.environment.cleanup_group == group {
-                timer.environment.cleanup_group = 0;
-                timer.environment.cleanup_cancel = 0;
-            }
-        }
-        for wait in self.waits.values_mut() {
-            if wait.environment.cleanup_group == group {
-                wait.environment.cleanup_group = 0;
-                wait.environment.cleanup_cancel = 0;
-            }
+    /// Release every object that still belongs to `group`. Close-members only
+    /// reaches this point once no pending or running callback remains, so the
+    /// handles can disappear immediately rather than leaking until the guest
+    /// closes each object individually. Membership is copied at creation;
+    /// objects not in the group are unaffected.
+    fn release_cleanup_group(&mut self, group: u64) {
+        let work_ids: Vec<u64> = self
+            .works
+            .iter()
+            .filter_map(|(&id, work)| (work.environment.cleanup_group == group).then_some(id))
+            .collect();
+        let timer_ids: Vec<u64> = self
+            .timers
+            .iter()
+            .filter_map(|(&id, timer)| (timer.environment.cleanup_group == group).then_some(id))
+            .collect();
+        let wait_ids: Vec<u64> = self
+            .waits
+            .iter()
+            .filter_map(|(&id, wait)| (wait.environment.cleanup_group == group).then_some(id))
+            .collect();
+        self.works
+            .retain(|_, work| work.environment.cleanup_group != group);
+        self.timers
+            .retain(|_, timer| timer.environment.cleanup_group != group);
+        self.waits
+            .retain(|_, wait| wait.environment.cleanup_group != group);
+        self.queue.retain(|(id, _)| !work_ids.contains(id));
+        self.timer_queue.retain(|id| !timer_ids.contains(id));
+        self.wait_queue.retain(|id| !wait_ids.contains(id));
+        if let Some(group_state) = self.cleanup_groups.get_mut(&group) {
+            group_state.closing = false;
         }
     }
 
@@ -851,8 +934,14 @@ fn read_environment_memory(
     if pcbe == 0 {
         return Ok(Environment::default());
     }
-    let read32 = |offset| memory.read_u32(pcbe + offset);
-    let read64 = |offset| memory.read_u64(pcbe + offset);
+    let read32 = |offset: u64| {
+        let address = pcbe.checked_add(offset).ok_or(MemoryError::Overflow)?;
+        memory.read_u32(address)
+    };
+    let read64 = |offset: u64| {
+        let address = pcbe.checked_add(offset).ok_or(MemoryError::Overflow)?;
+        memory.read_u64(address)
+    };
     let version = read32(0);
     let size = read32(68);
     let (version, size) = match (version, size) {
@@ -895,9 +984,11 @@ fn validate_environment(tp: &ThreadpoolState, environment: &Environment) -> bool
 /// pending or running callback work. The environment is copied at object
 /// creation, matching the Win32 cleanup-group membership rule.
 fn cleanup_group_busy(tp: &ThreadpoolState, group: u64) -> bool {
-    tp.simple_queue
-        .iter()
-        .any(|simple| simple.environment.cleanup_group == group)
+    tp.cleanup_active.contains_key(&group)
+        || tp
+            .simple_queue
+            .iter()
+            .any(|simple| simple.environment.cleanup_group == group)
         || tp.works.values().any(|work| {
             work.environment.cleanup_group == group && (work.pending > 0 || work.running > 0)
         })
@@ -937,7 +1028,7 @@ fn read_filetime_due(
     } else if raw == 0 {
         Ok(Some(now_perf))
     } else {
-        let delta = (-raw) as u64;
+        let delta = raw.unsigned_abs();
         Ok(Some(now_perf.saturating_add(delta)))
     }
 }
@@ -950,7 +1041,9 @@ enum Drain {
     Wait(u64),
 }
 
-fn work_invocation((id, callback, context, long_function): (u64, u64, u64, bool)) -> Invocation {
+fn work_invocation(
+    (id, callback, context, long_function, cleanup_group): (u64, u64, u64, bool, u64),
+) -> Invocation {
     Invocation {
         kind: InvocationKind::Work,
         object: id,
@@ -958,10 +1051,13 @@ fn work_invocation((id, callback, context, long_function): (u64, u64, u64, bool)
         context,
         wait_result: 0,
         long_function,
+        cleanup_group,
     }
 }
 
-fn timer_invocation((id, callback, context, long_function): (u64, u64, u64, bool)) -> Invocation {
+fn timer_invocation(
+    (id, callback, context, long_function, cleanup_group): (u64, u64, u64, bool, u64),
+) -> Invocation {
     Invocation {
         kind: InvocationKind::Timer,
         object: id,
@@ -969,11 +1065,19 @@ fn timer_invocation((id, callback, context, long_function): (u64, u64, u64, bool
         context,
         wait_result: 0,
         long_function,
+        cleanup_group,
     }
 }
 
 fn wait_invocation(
-    (id, callback, context, wait_result, long_function): (u64, u64, u64, u32, bool),
+    (id, callback, context, wait_result, long_function, cleanup_group): (
+        u64,
+        u64,
+        u64,
+        u32,
+        bool,
+        u64,
+    ),
 ) -> Invocation {
     Invocation {
         kind: InvocationKind::Wait,
@@ -982,6 +1086,7 @@ fn wait_invocation(
         context,
         wait_result,
         long_function,
+        cleanup_group,
     }
 }
 
@@ -1012,15 +1117,6 @@ fn start_invocation(
     drain: Drain,
     invocation: Invocation,
 ) -> Result<CallbackStart, ExitReason> {
-    start_invocation_with_finish(state, drain, invocation, None)
-}
-
-fn start_invocation_with_finish(
-    state: &Arc<ServicesState>,
-    drain: Drain,
-    invocation: Invocation,
-    finish_group: Option<u64>,
-) -> Result<CallbackStart, ExitReason> {
     let instance = {
         let mut tp = state.threadpool().lock().expect("threadpool state");
         tp.begin_instance(invocation.long_function)
@@ -1031,6 +1127,10 @@ fn start_invocation_with_finish(
         tp.finish_invocation(invocation, now);
         return Ok(CallbackStart::Return(0));
     };
+    {
+        let mut tp = state.threadpool().lock().expect("threadpool state");
+        tp.start_cleanup_activity(invocation.cleanup_group);
+    }
     let args = invocation_args(instance, invocation);
     Ok(CallbackStart::Call {
         task: Box::new(PumpTask {
@@ -1038,9 +1138,9 @@ fn start_invocation_with_finish(
             drain,
             active: Some((invocation, instance)),
             finishing: None,
+            cleanup_pending: None,
             finalizers: VecDeque::new(),
             nested: None,
-            finish_group,
         }),
         entry: invocation.callback,
         args,
@@ -1056,9 +1156,9 @@ struct PumpTask {
     drain: Drain,
     active: Option<(Invocation, u64)>,
     finishing: Option<Invocation>,
+    cleanup_pending: Option<u64>,
     finalizers: VecDeque<Finalizer>,
     nested: Option<Box<dyn CallbackTask>>,
-    finish_group: Option<u64>,
 }
 
 impl PumpTask {
@@ -1126,12 +1226,14 @@ impl PumpTask {
             };
             self.finalizers.extend(finalizers);
             if disassociated {
-                // Microsoft documents disassociation as the point at which the
-                // object no longer waits for this callback. Finalizers still
-                // belong to the callback instance and run before it returns.
+                // Object waits stop tracking the callback here, but Microsoft
+                // explicitly keeps the thread associated with the object's
+                // cleanup group until the callback returns. Keep a separate
+                // cleanup activity count for that longer lifetime.
                 let now = self.state.clock.performance_count();
                 let mut tp = self.state.threadpool().lock().expect("threadpool state");
                 tp.finish_invocation(invocation, now);
+                self.cleanup_pending = Some(invocation.cleanup_group);
             } else {
                 self.finishing = Some(invocation);
             }
@@ -1139,28 +1241,15 @@ impl PumpTask {
     }
 
     fn finish_invocation(&mut self) {
+        let mut tp = self.state.threadpool().lock().expect("threadpool state");
         if let Some(invocation) = self.finishing.take() {
             let now = self.state.clock.performance_count();
-            let mut tp = self.state.threadpool().lock().expect("threadpool state");
             tp.finish_invocation(invocation, now);
+            tp.finish_cleanup_activity(invocation.cleanup_group);
         }
-    }
-
-    /// A non-cancelling close-members call drains ready work until its group
-    /// is idle, then detaches the group from the objects. Other already-ready
-    /// callbacks may be interleaved by the cooperative pump, just as a host
-    /// thread pool may run unrelated work while close-members waits.
-    fn finish_group_if_idle(&mut self) -> bool {
-        let Some(group) = self.finish_group else {
-            return false;
-        };
-        let mut tp = self.state.threadpool().lock().expect("threadpool state");
-        if cleanup_group_busy(&tp, group) {
-            return false;
+        if let Some(group) = self.cleanup_pending.take() {
+            tp.finish_cleanup_activity(group);
         }
-        tp.detach_cleanup_group(group);
-        self.finish_group = None;
-        true
     }
 }
 
@@ -1193,9 +1282,6 @@ impl CallbackTask for PumpTask {
                 continue;
             }
             self.finish_invocation();
-            if self.finish_group_if_idle() {
-                return Ok(CallbackStep::Return(0));
-            }
             let Some(next) = pop_drain(&self.state, self.drain, teb) else {
                 return Ok(CallbackStep::Return(0));
             };
@@ -1209,6 +1295,10 @@ impl CallbackTask for PumpTask {
                 tp.finish_invocation(next, now);
                 continue;
             };
+            {
+                let mut tp = self.state.threadpool().lock().expect("threadpool state");
+                tp.start_cleanup_activity(next.cleanup_group);
+            }
             let args = invocation_args(instance, next);
             self.active = Some((next, instance));
             return Ok(CallbackStep::Call {
@@ -1399,6 +1489,8 @@ pub(crate) fn inject_ready(
 }
 
 struct CleanupTask {
+    state: Arc<ServicesState>,
+    group: u64,
     calls: VecDeque<(u64, u64)>,
     cleanup_context: u64,
 }
@@ -1411,6 +1503,8 @@ impl CallbackTask for CleanupTask {
         _memory: &mut GuestMemory,
     ) -> Result<CallbackStep, ExitReason> {
         let Some((callback, object_context)) = self.calls.pop_front() else {
+            let mut tp = self.state.threadpool().lock().expect("threadpool state");
+            tp.release_cleanup_group(self.group);
             return Ok(CallbackStep::Return(0));
         };
         Ok(CallbackStep::Call {
@@ -1418,6 +1512,32 @@ impl CallbackTask for CleanupTask {
             args: [object_context, self.cleanup_context, 0, 0],
         })
     }
+}
+
+/// Earliest deadline belonging specifically to one cleanup group. A close
+/// operation also polls once per guest millisecond so completion of callbacks
+/// already running on another guest thread is observed even when no timer or
+/// wait deadline remains armed.
+fn cleanup_group_deadline(tp: &ThreadpoolState, group: u64) -> Option<u64> {
+    let timer = tp
+        .timers
+        .values()
+        .filter(|timer| timer.environment.cleanup_group == group && timer.pending > 0)
+        .filter_map(|timer| timer.due)
+        .min();
+    let wait = tp
+        .waits
+        .values()
+        .filter(|wait| wait.environment.cleanup_group == group && wait.pending > 0)
+        .filter_map(|wait| wait.timeout_deadline)
+        .min();
+    timer.into_iter().chain(wait).min()
+}
+
+enum CloseMembersAction {
+    Complete,
+    Block { deadline: Option<u64> },
+    CancelCallbacks(VecDeque<(u64, u64)>),
 }
 
 fn start_close_cleanup_group_members(
@@ -1430,51 +1550,73 @@ fn start_close_cleanup_group_members(
     if group == 0 {
         return Ok(CallbackStart::Return(0));
     }
-    let calls = {
+    // This service is retried with RIP still on its trampoline. Consume the
+    // previous poll registration before deciding whether the group is now idle.
+    state
+        .threads
+        .lock()
+        .expect("guest thread table")
+        .waits
+        .remove(&teb);
+    let action = {
         let mut tp = state.threadpool().lock().expect("threadpool state");
         if !tp.cleanup_groups.contains_key(&group) {
-            Vec::new()
-        } else if cancel {
-            tp.cancel_cleanup_group(group)
+            CloseMembersAction::Complete
         } else {
-            // Keep membership intact until the drain completes; otherwise
-            // cleanup_group_busy would correctly report an already-detached,
-            // empty group and the pending callbacks would never run.
-            Vec::new()
+            if let Some(group_state) = tp.cleanup_groups.get_mut(&group) {
+                group_state.closing = true;
+            }
+            if !tp.cleanup_cancellations.contains_key(&group) {
+                let calls = tp.cleanup_member_callbacks(group, cancel);
+                if cancel {
+                    tp.cancel_cleanup_group(group);
+                }
+                tp.cleanup_cancellations.insert(group, calls.into());
+            }
+            if cleanup_group_busy(&tp, group) {
+                CloseMembersAction::Block {
+                    deadline: cleanup_group_deadline(&tp, group),
+                }
+            } else {
+                let calls = tp.cleanup_cancellations.remove(&group).unwrap_or_default();
+                if calls.is_empty() {
+                    tp.release_cleanup_group(group);
+                    CloseMembersAction::Complete
+                } else {
+                    CloseMembersAction::CancelCallbacks(calls)
+                }
+            }
         }
     };
-    if cancel {
-        let mut calls: VecDeque<(u64, u64)> = calls.into();
-        if let Some((callback, object_context)) = calls.pop_front() {
-            return Ok(CallbackStart::Call {
+    match action {
+        CloseMembersAction::Complete => Ok(CallbackStart::Return(0)),
+        CloseMembersAction::Block { deadline } => {
+            let now = state.clock.performance_count();
+            let deadline = deadline.or_else(|| Some(now.saturating_add(TICKS_PER_MILLI)));
+            state
+                .threads
+                .lock()
+                .expect("guest thread table")
+                .waits
+                .insert(teb, super::threads::Pending::Threadpool { deadline });
+            Err(ExitReason::GuestBlocked)
+        }
+        CloseMembersAction::CancelCallbacks(mut calls) => {
+            let Some((callback, object_context)) = calls.pop_front() else {
+                return Ok(CallbackStart::Return(0));
+            };
+            Ok(CallbackStart::Call {
                 task: Box::new(CleanupTask {
+                    state: Arc::clone(state),
+                    group,
                     calls,
                     cleanup_context,
                 }),
                 entry: callback,
                 args: [object_context, cleanup_context, 0, 0],
-            });
+            })
         }
-        return Ok(CallbackStart::Return(0));
     }
-
-    // Non-cancelling close-members waits for the group's queued callbacks to
-    // complete. Xenora cannot conjure a host worker thread, so it drives the
-    // same cooperative pump used by explicit threadpool waits and scheduler
-    // injection, then detaches the group when the last member finishes.
-    let busy = {
-        let tp = state.threadpool().lock().expect("threadpool state");
-        cleanup_group_busy(&tp, group)
-    };
-    if !busy {
-        let mut tp = state.threadpool().lock().expect("threadpool state");
-        tp.detach_cleanup_group(group);
-        return Ok(CallbackStart::Return(0));
-    }
-    let Some(next) = pop_drain(state, Drain::Any, teb) else {
-        return Ok(CallbackStart::Return(0));
-    };
-    start_invocation_with_finish(state, Drain::Any, next, Some(group))
 }
 
 // Typed-service entry points. These functions carry the same implementation

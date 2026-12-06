@@ -5,8 +5,8 @@
 
 use super::{
     DXGI_ERROR_INVALID_CALL, DXGI_ERROR_UNSUPPORTED, DxgiState, E_NOINTERFACE, E_NOTIMPL,
-    E_OUTOFMEMORY, E_POINTER, IID_OBJECT, IID_UNKNOWN, ObjectKind, S_OK, expose, guid, read_guid,
-    write_output,
+    E_OUTOFMEMORY, E_POINTER, IID_OBJECT, IID_UNKNOWN, ObjectKind, S_OK, expose,
+    finish_device_releases, guid, read_guid, write_output,
 };
 use crate::cpu::CpuState;
 use crate::graphics::{GraphicsError, GraphicsHandle};
@@ -49,6 +49,24 @@ const IID_SURFACE: [u8; 16] = guid(
     0x6ac3,
     0x4889,
     [0xbf, 0x47, 0x9e, 0x23, 0xbb, 0xd2, 0x60, 0xec],
+);
+const IID_D3D11_DEVICE_CHILD: [u8; 16] = guid(
+    0x1841e5c8,
+    0x16b0,
+    0x489b,
+    [0xbc, 0xc8, 0x44, 0xcf, 0xb0, 0xd5, 0xde, 0xae],
+);
+const IID_D3D11_RESOURCE: [u8; 16] = guid(
+    0xdc8e63f3,
+    0xd12b,
+    0x4952,
+    [0xb4, 0x7b, 0x5e, 0x45, 0x02, 0x6a, 0x86, 0x2d],
+);
+const IID_D3D11_TEXTURE2D: [u8; 16] = guid(
+    0x6f15aaf2,
+    0xd208,
+    0x4e89,
+    [0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c],
 );
 const LATENCY_WAITABLE: u32 = 64;
 const RENDER_TARGET_OUTPUT: u32 = 0x20;
@@ -174,6 +192,7 @@ impl Description {
 pub(super) struct SwapChain {
     pub(super) hwnd: u64,
     queue: GraphicsHandle,
+    device11: Option<u64>,
     desc: Description,
     buffers: Vec<GraphicsHandle>,
     surfaces: [u64; 3],
@@ -204,7 +223,7 @@ pub(super) fn supported(kind: &ObjectKind, iid: &[u8; 16]) -> bool {
     }
 }
 
-pub(super) fn release(state: &ServicesState, address: u64, kind: ObjectKind) {
+pub(super) fn release(state: &ServicesState, address: u64, kind: ObjectKind) -> Option<u64> {
     match kind {
         ObjectKind::SwapChain(chain) => {
             if let Some(latency) = chain.latency {
@@ -215,6 +234,7 @@ pub(super) fn release(state: &ServicesState, address: u64, kind: ObjectKind) {
                 &chain.buffers,
                 (!chain.buffers.is_empty()).then_some(address),
             );
+            return chain.device11;
         }
         ObjectKind::Surface(_) => state
             .graphics
@@ -223,6 +243,7 @@ pub(super) fn release(state: &ServicesState, address: u64, kind: ObjectKind) {
             .dxgi_unbind_surface_alias(address),
         _ => {}
     }
+    None
 }
 
 fn chain(d: &DxgiState, address: u64) -> Option<&SwapChain> {
@@ -319,6 +340,7 @@ pub(super) fn create_swapchain_for_hwnd(
         ObjectKind::SwapChain(SwapChain {
             hwnd: args.r8,
             queue,
+            device11: None,
             desc,
             buffers: Vec::new(),
             surfaces: [0; 3],
@@ -361,6 +383,96 @@ pub(super) fn create_swapchain_for_hwnd(
     }
 }
 
+/// Admit the windowed, two- or three-buffer flip profile through the legacy
+/// Win64 DXGI_SWAP_CHAIN_DESC layout used by D3D11CreateDeviceAndSwapChain.
+pub(super) fn create_d3d11_swapchain(
+    d: &mut DxgiState,
+    state: &ServicesState,
+    memory: &mut GuestMemory,
+    queue: GraphicsHandle,
+    desc_addr: u64,
+    device: u64,
+    factory: u64,
+) -> Result<u64, u64> {
+    if desc_addr == 0 || device == 0 {
+        return Err(DXGI_ERROR_INVALID_CALL);
+    }
+    let mut bytes = [0; 72];
+    memory
+        .read_bytes(desc_addr, &mut bytes)
+        .map_err(|_| E_POINTER)?;
+    let field = |offset| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+    let hwnd = u64::from_le_bytes(bytes[48..56].try_into().unwrap());
+    let extent = user32::dxgi_client_extent(state, hwnd).ok_or(DXGI_ERROR_INVALID_CALL)?;
+    let desc = Description {
+        width: if field(0) == 0 { extent[0] } else { field(0) },
+        height: if field(4) == 0 { extent[1] } else { field(4) },
+        format: field(16),
+        count: field(40),
+        scaling: 0,
+        effect: field(60),
+        alpha: 0,
+        flags: field(64),
+    };
+    if field(20) != 0
+        || field(24) != 0
+        || field(28) != 1
+        || field(32) != 0
+        || field(36) != RENDER_TARGET_OUTPUT
+        || field(56) != 1
+        || !matches!(desc.effect, 3 | 4)
+        || desc.flags != 0
+        || !desc.valid_buffers()
+        || d.has_swapchain_for_hwnd(hwnd)
+    {
+        return Err(DXGI_ERROR_INVALID_CALL);
+    }
+    state
+        .graphics
+        .lock()
+        .unwrap()
+        .dxgi_validate_queue(queue)
+        .map_err(graphics_error)?;
+    let result = d.create(
+        memory,
+        ObjectKind::SwapChain(SwapChain {
+            hwnd,
+            queue,
+            device11: None,
+            desc,
+            buffers: Vec::new(),
+            surfaces: [0; 3],
+            index: 0,
+            presents: 0,
+            refreshes: 0,
+            qpc: 0,
+            maximum_latency: 1,
+            latency: None,
+        }),
+        Some(factory),
+    );
+    let address = result?;
+    let buffers = state.graphics.lock().unwrap().dxgi_create_back_buffers(
+        queue,
+        desc.width,
+        desc.height,
+        desc.count,
+        desc.format,
+    );
+    match buffers {
+        Ok(buffers) => {
+            let chain = chain_mut(d, address).unwrap();
+            chain.buffers = buffers;
+            chain.device11 = Some(device);
+            Ok(address)
+        }
+        Err(error) => {
+            d.release(state, address);
+            Err(graphics_error(error))
+        }
+    }
+}
+
 fn get_buffer(
     d: &mut DxgiState,
     state: &ServicesState,
@@ -380,51 +492,165 @@ fn get_buffer(
     ) {
         return E_NOINTERFACE;
     }
-    let Some(chain) = chain(d, args.rcx) else {
-        return DXGI_ERROR_INVALID_CALL;
-    };
-    let index = args.rdx as u32 as usize;
-    let Some(&buffer) = chain.buffers.get(index) else {
-        return DXGI_ERROR_INVALID_CALL;
-    };
-    let existing = chain.surfaces[index];
-    let desc = chain.desc;
-    let address = if d.live(existing).is_some() {
-        if d.add_ref(existing).is_none() {
-            return E_OUTOFMEMORY;
-        }
-        existing
-    } else {
-        let result = if existing == 0 {
-            d.create(
-                memory,
-                ObjectKind::Surface(Surface { desc }),
-                Some(args.rcx),
-            )
-        } else {
-            d.revive_surface(existing, Surface { desc }, args.rcx)
-        };
-        let address = match result {
-            Ok(address) => address,
-            Err(error) => return error,
-        };
-        let result = state
-            .graphics
-            .lock()
-            .unwrap()
-            .dxgi_bind_surface_alias(address, buffer);
-        if let Err(error) = result {
-            d.release(state, address);
-            return graphics_error(error);
-        }
-        chain_mut(d, args.rcx).unwrap().surfaces[index] = address;
-        address
+    let address = match acquire_surface(d, state, memory, args.rcx, args.rdx as u32 as usize) {
+        Ok(address) => address,
+        Err(error) => return error,
     };
     if !write_output(memory, args.r9, address) {
         d.release(state, address);
         return E_POINTER;
     }
     S_OK
+}
+
+fn acquire_surface(
+    d: &mut DxgiState,
+    state: &ServicesState,
+    memory: &mut GuestMemory,
+    chain_address: u64,
+    index: usize,
+) -> Result<u64, u64> {
+    let chain = chain(d, chain_address).ok_or(DXGI_ERROR_INVALID_CALL)?;
+    // D3D11's logical buffer zero changes physical backing as frames flip.
+    // The legacy synthetic queue contract retains explicitly indexed backing.
+    let physical = if chain.device11.is_some() {
+        if index != 0 {
+            return Err(DXGI_ERROR_UNSUPPORTED);
+        }
+        chain.index
+    } else {
+        index
+    };
+    let &buffer = chain.buffers.get(physical).ok_or(DXGI_ERROR_INVALID_CALL)?;
+    let existing = chain.surfaces[index];
+    let desc = chain.desc;
+    if d.live(existing).is_some() {
+        d.add_ref(existing).ok_or(E_OUTOFMEMORY)?;
+        return Ok(existing);
+    }
+    let address = if existing == 0 {
+        d.create(
+            memory,
+            ObjectKind::Surface(Surface { desc }),
+            Some(chain_address),
+        )?
+    } else {
+        d.revive_surface(existing, Surface { desc }, chain_address)?
+    };
+    let result = state
+        .graphics
+        .lock()
+        .unwrap()
+        .dxgi_bind_surface_alias(address, buffer);
+    if let Err(error) = result {
+        d.release(state, address);
+        return Err(graphics_error(error));
+    }
+    chain_mut(d, chain_address).unwrap().surfaces[index] = address;
+    Ok(address)
+}
+
+fn acquire_texture_lease(
+    d: &mut DxgiState,
+    state: &ServicesState,
+    memory: &mut GuestMemory,
+    chain_address: u64,
+    index: usize,
+) -> Result<(u64, u64, Description), u64> {
+    let chain = chain(d, chain_address).ok_or(DXGI_ERROR_INVALID_CALL)?;
+    let device = chain.device11.ok_or(E_NOINTERFACE)?;
+    let desc = chain.desc;
+    let surface = acquire_surface(d, state, memory, chain_address, index)?;
+    Ok((device, surface, desc))
+}
+
+/// The D3D11 texture wrapper has a different guest vtable and keeps one
+/// DXGI surface reference for its entire lifetime. Never enter D3D11 while
+/// holding the DXGI state lock.
+fn expose_get_buffer(registry: &mut ImportRegistry, state: &std::sync::Arc<ServicesState>) -> u64 {
+    let shared = std::sync::Arc::clone(state);
+    registry.register_with_status(
+        super::INTERNAL,
+        "SwapChain_GetBuffer",
+        ServiceStatus::Partial,
+        move |args: &Win64Args, cpu: &mut CpuState, memory: &mut GuestMemory| {
+            if !write_output(memory, args.r9, 0) {
+                return Ok(E_POINTER);
+            }
+            let Some(iid) = read_guid(memory, args.r8) else {
+                return Ok(E_POINTER);
+            };
+            let (lease, released) = {
+                let mut d = shared.dxgi.lock().expect("DXGI state");
+                let lease = match chain(&d, args.rcx) {
+                    None => Err(DXGI_ERROR_INVALID_CALL),
+                    Some(chain) if chain.device11.is_some() => {
+                        // All published interfaces of the D3D11 texture share
+                        // one controlling IUnknown. Until the DXGI surface
+                        // tear-off can reciprocate QI, it is an internal lease
+                        // only, and exposing it would split COM identity.
+                        if matches!(
+                            iid,
+                            IID_UNKNOWN
+                                | IID_D3D11_DEVICE_CHILD
+                                | IID_D3D11_RESOURCE
+                                | IID_D3D11_TEXTURE2D
+                        ) {
+                            acquire_texture_lease(
+                                &mut d,
+                                &shared,
+                                memory,
+                                args.rcx,
+                                args.rdx as u32 as usize,
+                            )
+                            .map(Some)
+                        } else {
+                            Err(E_NOINTERFACE)
+                        }
+                    }
+                    Some(_) => {
+                        let status = get_buffer(&mut d, &shared, args, cpu, memory);
+                        if status == S_OK {
+                            Ok(None)
+                        } else {
+                            Err(status)
+                        }
+                    }
+                };
+                (lease, std::mem::take(&mut d.released_d3d11_devices))
+            };
+            finish_device_releases(&shared, released);
+            let (device, surface, desc) = match lease {
+                Ok(Some(value)) => value,
+                Ok(None) => return Ok(S_OK),
+                Err(error) => return Ok(error),
+            };
+            match crate::services::d3d11::back_buffer_texture(
+                &shared,
+                memory,
+                device,
+                surface,
+                desc.width,
+                desc.height,
+                desc.format,
+            ) {
+                Ok(address) => {
+                    // The null store validated this pointer and no guest can
+                    // run while the helper creates its separate allocation.
+                    assert!(write_output(memory, args.r9, address));
+                    Ok(S_OK)
+                }
+                Err(error) => {
+                    super::release_d3d11_surface(&shared, surface);
+                    Ok(error)
+                }
+            }
+        },
+    );
+    let index = registry
+        .service_index(super::INTERNAL, "SwapChain_GetBuffer")
+        .unwrap();
+    registry.dynamic_trampolines().expose(index)
 }
 
 fn present(
@@ -458,12 +684,17 @@ fn present(
     let Some(sequence) = chain.presents.checked_add(1) else {
         return DXGI_ERROR_INVALID_CALL;
     };
-    let result = state.graphics.lock().unwrap().dxgi_present(
+    let next_index = (chain.index + 1) % chain.buffers.len();
+    let rotation = chain
+        .device11
+        .map(|_| (chain.surfaces[0], chain.buffers[next_index]));
+    let result = state.graphics.lock().unwrap().dxgi_present_with_rotation(
         chain.queue,
         chain.buffers[chain.index],
         args.rcx,
         sequence,
         chain.desc.format,
+        rotation,
     );
     if let Err(error) = result {
         return graphics_error(error);
@@ -471,7 +702,7 @@ fn present(
     chain.presents = sequence;
     chain.refreshes = chain.refreshes.wrapping_add(sync.max(1));
     chain.qpc = state.clock.performance_count();
-    chain.index = (chain.index + 1) % chain.buffers.len();
+    chain.index = next_index;
     if let Some(latency) = &chain.latency {
         latency.release_credit(state);
     }
@@ -745,13 +976,70 @@ fn expose_paced_present(
                     sync * super::SYNTHETIC_REFRESH_MS,
                 )?;
             }
-            let mut d = shared.dxgi.lock().expect("DXGI state");
-            Ok(method(&mut d, &shared, args, cpu, memory))
+            let (status, presented) = {
+                let mut d = shared.dxgi.lock().expect("DXGI state");
+                let status = method(&mut d, &shared, args, cpu, memory);
+                let presented = if status == S_OK && args.r8 as u32 & PRESENT_TEST == 0 {
+                    chain(&d, args.rcx)
+                        .and_then(|chain| chain.device11.map(|device| (device, chain.surfaces[0])))
+                } else {
+                    None
+                };
+                (status, presented)
+            };
+            if let Some((device, surface)) = presented
+                && let Err(error) = crate::services::d3d11::unbind_presented_surface(
+                    &shared, memory, device, surface,
+                )
+            {
+                return Ok(error);
+            }
+            Ok(status)
         },
     );
     let index = registry
         .service_index(super::INTERNAL, name)
         .expect("registered DXGI present");
+    registry.dynamic_trampolines().expose(index)
+}
+
+/// The actual D3D11 parent device is returned through its own controlling
+/// interface. Release the DXGI lock before entering the D3D11 object model.
+fn expose_get_device(registry: &mut ImportRegistry, state: &std::sync::Arc<ServicesState>) -> u64 {
+    let shared = std::sync::Arc::clone(state);
+    registry.register_with_status(
+        super::INTERNAL,
+        "DeviceSubObject_GetDevice",
+        ServiceStatus::Partial,
+        move |args: &Win64Args, _: &mut CpuState, memory: &mut GuestMemory| {
+            if !write_output(memory, args.r8, 0) {
+                return Ok(E_POINTER);
+            }
+            let device = {
+                let d = shared.dxgi.lock().expect("DXGI state");
+                let Some(object) = d.live(args.rcx) else {
+                    return Ok(DXGI_ERROR_INVALID_CALL);
+                };
+                match &object.kind {
+                    ObjectKind::SwapChain(chain) => chain.device11,
+                    ObjectKind::Surface(_) => object
+                        .parent
+                        .and_then(|parent| chain(&d, parent))
+                        .and_then(|chain| chain.device11),
+                    _ => None,
+                }
+            };
+            let Some(device) = device else {
+                return Ok(E_NOTIMPL);
+            };
+            Ok(crate::services::d3d11::query_swapchain_device(
+                &shared, memory, device, args.rdx, args.r8,
+            ))
+        },
+    );
+    let index = registry
+        .service_index(super::INTERNAL, "DeviceSubObject_GetDevice")
+        .expect("registered DXGI device retrieval");
     registry.dynamic_trampolines().expose(index)
 }
 
@@ -764,12 +1052,13 @@ pub(super) fn register(
     let mut surface = common.to_vec();
     let paced_present = expose_paced_present(registry, state, "SwapChain_Present", present);
     let paced_present1 = expose_paced_present(registry, state, "SwapChain1_Present1", present1);
+    let buffer = expose_get_buffer(registry, state);
+    let get_device = expose_get_device(registry, state);
     let mut slot = |name, method: super::Method| expose(registry, name, state, method);
-    let get_device = slot("DeviceSubObject_GetDevice", unsupported);
     swapchain.extend([
         get_device, // IDXGIDeviceSubObject, slot 7
         paced_present,
-        slot("SwapChain_GetBuffer", get_buffer),
+        buffer,
         slot("SwapChain_SetFullscreenState", unsupported),
         slot("SwapChain_GetFullscreenState", unsupported),
         slot("SwapChain_GetDesc", get_desc),

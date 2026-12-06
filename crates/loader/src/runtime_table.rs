@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1393] = [
+pub static SERVICES: [ServiceMetadata; 1420] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -12445,7 +12445,7 @@ pub static SERVICES: [ServiceMetadata; 1393] = [
         result: "i32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "E_INVALIDARG for null or invalid by-reference input, DISP_E_BADVARTYPE for unsupported arrays/interface values, or E_OUTOFMEMORY; scalar and BSTR indirection is dereferenced recursively",
+        failure: "E_INVALIDARG for null or invalid by-reference input, DISP_E_BADVARTYPE for an unsupported interface value or an array descriptor Xenora did not create, or E_OUTOFMEMORY; scalar, BSTR and VT_ARRAY indirection is dereferenced and an array payload is copied by value; an owned array with a VT_BSTR cell holding a pointer Xenora did not allocate reports E_INVALIDARG instead of being copied",
         reference: "oleauto.h VariantCopyInd",
         tests: &["runtime_eventing_ole::oleautomation_bstr_variant_copy_clear_lifecycle"],
     },
@@ -13149,7 +13149,7 @@ pub static SERVICES: [ServiceMetadata; 1393] = [
         result: "i32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "E_INVALIDARG for null input or DISP_E_BADVARTYPE for foreign interface, array, vector, or by-reference forms whose ownership Xenora cannot prove",
+        failure: "E_INVALIDARG for null input, DISP_E_BADVARTYPE for a by-reference or vector form or for an array descriptor Xenora did not create, or DISP_E_ARRAYISLOCKED while an owned array is still locked; owned BSTR and SAFEARRAY payloads are released and Xenora interface pointers are released by reference count; an owned VT_BSTR array with a cell the guest replaced by a pointer Xenora did not allocate reports E_INVALIDARG, leaves that cell untouched and still clears the variant so it never keeps a released descriptor; a VT_VARIANT cell holding such a pointer stops the guest, as a direct VariantClear already does",
         reference: "oleauto.h VariantClear",
         tests: &["runtime_eventing_ole::oleautomation_bstr_variant_copy_clear_lifecycle"],
     },
@@ -13226,7 +13226,7 @@ pub static SERVICES: [ServiceMetadata; 1393] = [
         result: "i32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "E_INVALIDARG for null input/output or DISP_E_BADVARTYPE for foreign interface, array, vector, or by-reference forms; scalar payloads are copied bitwise, BSTRs deeply, and Xenora interfaces by reference count",
+        failure: "E_INVALIDARG for null input/output or DISP_E_BADVARTYPE for a foreign interface, vector or by-reference form, or for an array descriptor Xenora did not create; scalar payloads are copied bitwise, BSTRs and SAFEARRAYs deeply, and Xenora interfaces by reference count; an owned array with a VT_BSTR cell holding a pointer Xenora did not allocate reports E_INVALIDARG instead of being copied",
         reference: "oleauto.h VariantCopy",
         tests: &["runtime_eventing_ole::oleautomation_bstr_variant_copy_clear_lifecycle"],
     },
@@ -13240,6 +13240,281 @@ pub static SERVICES: [ServiceMetadata; 1393] = [
         failure: "never for null or owned strings; foreign non-null memory faults because ownership cannot be honored",
         reference: "oleauto.h SysReleaseString",
         tests: &["runtime_eventing_ole::oleautomation_bstr_variant_copy_clear_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayCreate",
+        parameters: &[Parameter { name: "vt", kind: "u32" }, Parameter { name: "c_dims", kind: "u32" }, Parameter { name: "bounds", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "null for VT_RECORD, VT_UNKNOWN, VT_DISPATCH, VT_DECIMAL, VT_EMPTY, VT_NULL, a zero or greater-than-16 dimension count, a zero element count in any dimension, more than 16 MiB of element storage, more than 4096 live descriptors, or allocation failure",
+        reference: "oleauto.h SafeArrayCreate and oaidl.h SAFEARRAY / SAFEARRAYBOUND",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access", "runtime_safearray::safearray_creation_limits_and_refusals"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayCreateEx",
+        parameters: &[Parameter { name: "vt", kind: "u32" }, Parameter { name: "c_dims", kind: "u32" }, Parameter { name: "bounds", kind: "ptr" }, Parameter { name: "extra", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "null on the same refusals as SafeArrayCreate; the record-information pointer is never dereferenced because VT_RECORD is refused",
+        reference: "oleauto.h SafeArrayCreateEx",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayCreateVector",
+        parameters: &[Parameter { name: "vt", kind: "u32" }, Parameter { name: "lower", kind: "i32" }, Parameter { name: "elements", kind: "u32" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "null on the same refusals as SafeArrayCreate; the descriptor is a one-dimensional array with the documented lower bound and element count",
+        reference: "oleauto.h SafeArrayCreateVector",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayCreateVectorEx",
+        parameters: &[Parameter { name: "vt", kind: "u32" }, Parameter { name: "lower", kind: "i32" }, Parameter { name: "elements", kind: "u32" }, Parameter { name: "extra", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "null on the same refusals as SafeArrayCreateVector; the extra pointer is never dereferenced because VT_RECORD is refused",
+        reference: "oleauto.h SafeArrayCreateVectorEx",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayAllocDescriptor",
+        parameters: &[Parameter { name: "c_dims", kind: "u32" }, Parameter { name: "out_array", kind: "out<8>" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_POINTER for a null output pointer or E_INVALIDARG for a zero or greater-than-16 dimension count, with E_OUTOFMEMORY when the descriptor cannot be allocated",
+        reference: "oleauto.h SafeArrayAllocDescriptor",
+        tests: &["runtime_safearray::safearray_alloc_descriptor_and_data_round_trip"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayAllocDescriptorEx",
+        parameters: &[Parameter { name: "vt", kind: "u32" }, Parameter { name: "c_dims", kind: "u32" }, Parameter { name: "out_array", kind: "out<8>" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_POINTER for a null output pointer, E_INVALIDARG for an unsupported element type or dimension count, or E_OUTOFMEMORY",
+        reference: "oleauto.h SafeArrayAllocDescriptorEx",
+        tests: &["runtime_safearray::safearray_alloc_descriptor_and_data_round_trip"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayAllocData",
+        parameters: &[Parameter { name: "array", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_INVALIDARG for a descriptor Xenora did not create, a zero cbElements or a zero element count, E_UNEXPECTED when data is already allocated, or E_OUTOFMEMORY",
+        reference: "oleauto.h SafeArrayAllocData",
+        tests: &["runtime_safearray::safearray_alloc_descriptor_and_data_round_trip"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayDestroy",
+        parameters: &[Parameter { name: "array", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_INVALIDARG for a descriptor Xenora did not create and DISP_E_ARRAYISLOCKED while cLocks is nonzero; owned BSTR and VARIANT cells are released before the buffer and descriptor; a VT_BSTR cell holding a pointer Xenora did not allocate reports E_INVALIDARG, with that cell left untouched while the buffer and descriptor are still released; a VT_VARIANT cell holding such a pointer stops the guest, as VariantClear already does outside an array",
+        reference: "oleauto.h SafeArrayDestroy",
+        tests: &["runtime_safearray::safearray_lifetime_locks_redim_and_error_codes"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayDestroyDescriptor",
+        parameters: &[Parameter { name: "array", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_INVALIDARG for a descriptor Xenora did not create and DISP_E_ARRAYISLOCKED while cLocks is nonzero; element storage the caller never freed stays allocated, as the documented split requires",
+        reference: "oleauto.h SafeArrayDestroyDescriptor",
+        tests: &["runtime_safearray::safearray_alloc_descriptor_and_data_round_trip", "runtime_safearray::safearray_lifetime_locks_redim_and_error_codes"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayDestroyData",
+        parameters: &[Parameter { name: "array", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_INVALIDARG for a descriptor Xenora did not create, DISP_E_ARRAYISLOCKED while cLocks is nonzero, or E_UNEXPECTED when no data is allocated; pvData is cleared; a VT_BSTR cell holding a pointer Xenora did not allocate reports E_INVALIDARG, with that cell left untouched while the buffer is released and pvData cleared; a VT_VARIANT cell holding such a pointer stops the guest, as VariantClear already does outside an array",
+        reference: "oleauto.h SafeArrayDestroyData",
+        tests: &["runtime_safearray::safearray_lifetime_locks_redim_and_error_codes"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayLock",
+        parameters: &[Parameter { name: "array", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_INVALIDARG for a descriptor Xenora did not create or E_UNEXPECTED when the descriptor holds no data; cLocks is mirrored into guest memory",
+        reference: "oleauto.h SafeArrayLock",
+        tests: &["runtime_safearray::safearray_lifetime_locks_redim_and_error_codes"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayUnlock",
+        parameters: &[Parameter { name: "array", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_INVALIDARG for a descriptor Xenora did not create or E_UNEXPECTED when cLocks is already zero",
+        reference: "oleauto.h SafeArrayUnlock",
+        tests: &["runtime_safearray::safearray_lifetime_locks_redim_and_error_codes"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayAccessData",
+        parameters: &[Parameter { name: "array", kind: "ptr" }, Parameter { name: "out_data", kind: "out<8>" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_POINTER for a null output pointer or the SafeArrayLock failures; the lock is taken before pvData is reported",
+        reference: "oleauto.h SafeArrayAccessData",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access", "runtime_safearray::safearray_lifetime_locks_redim_and_error_codes"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayUnaccessData",
+        parameters: &[Parameter { name: "array", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_INVALIDARG for a descriptor Xenora did not create or E_UNEXPECTED when cLocks is already zero",
+        reference: "oleauto.h SafeArrayUnaccessData",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access", "runtime_safearray::safearray_lifetime_locks_redim_and_error_codes"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayGetDim",
+        parameters: &[Parameter { name: "array", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "zero for a descriptor Xenora did not create, matching the documented answer for an invalid descriptor",
+        reference: "oleauto.h SafeArrayGetDim",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayGetElemsize",
+        parameters: &[Parameter { name: "array", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "zero for a descriptor Xenora did not create",
+        reference: "oleauto.h SafeArrayGetElemsize",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayGetVartype",
+        parameters: &[Parameter { name: "array", kind: "ptr" }, Parameter { name: "out_vt", kind: "out<2>" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_POINTER for a null output pointer, E_INVALIDARG for a descriptor Xenora did not create, or DISP_E_BADVARTYPE when FADF_HAVEVARTYPE is clear",
+        reference: "oleauto.h SafeArrayGetVartype",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayGetLBound",
+        parameters: &[Parameter { name: "array", kind: "ptr" }, Parameter { name: "dim", kind: "u32" }, Parameter { name: "out_bound", kind: "out<4>" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_POINTER for a null output pointer, E_INVALIDARG for a descriptor Xenora did not create, or DISP_E_BADINDEX for nDim outside 1..=cDims",
+        reference: "oleauto.h SafeArrayGetLBound",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayGetUBound",
+        parameters: &[Parameter { name: "array", kind: "ptr" }, Parameter { name: "dim", kind: "u32" }, Parameter { name: "out_bound", kind: "out<4>" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_POINTER for a null output pointer, E_INVALIDARG for a descriptor Xenora did not create, or DISP_E_BADINDEX for nDim outside 1..=cDims",
+        reference: "oleauto.h SafeArrayGetUBound",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayPtrOfIndex",
+        parameters: &[Parameter { name: "array", kind: "ptr" }, Parameter { name: "indices", kind: "ptr" }, Parameter { name: "out_data", kind: "out<8>" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_POINTER for a null output pointer, E_INVALIDARG for a null index vector or a descriptor Xenora did not create, DISP_E_BADINDEX for an out-of-range index and E_UNEXPECTED when no data is allocated",
+        reference: "oleauto.h SafeArrayPtrOfIndex",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayGetElement",
+        parameters: &[Parameter { name: "array", kind: "ptr" }, Parameter { name: "indices", kind: "ptr" }, Parameter { name: "value", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_POINTER for a null value pointer, E_INVALIDARG for a null index vector, a descriptor Xenora did not create or an element string Xenora does not own, DISP_E_BADINDEX for an out-of-range index, or DISP_E_BADVARTYPE from a refused VARIANT cell; BSTR and VARIANT cells are deep-copied",
+        reference: "oleauto.h SafeArrayGetElement",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access", "runtime_safearray::safearray_strings_variants_and_deep_copies"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayPutElement",
+        parameters: &[Parameter { name: "array", kind: "ptr" }, Parameter { name: "indices", kind: "ptr" }, Parameter { name: "value", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_POINTER for a null value pointer, E_INVALIDARG for a null index vector, a descriptor Xenora did not create or a foreign element string, DISP_E_BADINDEX for an out-of-range index, or DISP_E_BADVARTYPE from a refused VARIANT value; BSTR and VARIANT cells are duplicated and the replaced cell is released",
+        reference: "oleauto.h SafeArrayPutElement",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access", "runtime_safearray::safearray_strings_variants_and_deep_copies"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayCopy",
+        parameters: &[Parameter { name: "array", kind: "ptr" }, Parameter { name: "out_copy", kind: "out<8>" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_POINTER for a null output pointer, E_INVALIDARG for a descriptor Xenora did not create or E_OUTOFMEMORY; BSTR and VARIANT cells are deep-copied; a VT_BSTR source cell holding a pointer Xenora did not allocate reports E_INVALIDARG instead of being copied",
+        reference: "oleauto.h SafeArrayCopy",
+        tests: &["runtime_safearray::safearray_strings_variants_and_deep_copies"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayCopyData",
+        parameters: &[Parameter { name: "source", kind: "ptr" }, Parameter { name: "target", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_INVALIDARG for a descriptor Xenora did not create or a target whose element count, width or ownership class differs, or E_UNEXPECTED when either array holds no data; the replaced target cells are released; a VT_BSTR source cell holding a pointer Xenora did not allocate reports E_INVALIDARG instead of being copied, and one among the replaced target cells is reported as E_INVALIDARG after the new data is published",
+        reference: "oleauto.h SafeArrayCopyData",
+        tests: &["runtime_safearray::safearray_strings_variants_and_deep_copies"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayRedim",
+        parameters: &[Parameter { name: "array", kind: "ptr" }, Parameter { name: "new_bound", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_INVALIDARG for a null bound or a descriptor Xenora did not create, DISP_E_ARRAYISLOCKED while cLocks is nonzero, E_UNEXPECTED when no data is allocated, or E_OUTOFMEMORY above 16 MiB; only the right-most bound changes and truncated BSTR or VARIANT cells are released; a preserved VT_BSTR cell holding a pointer Xenora did not allocate aborts before publication with E_INVALIDARG, while one in a truncated tail is reported as E_INVALIDARG after the new storage is already published, so the caller must re-read pvData; a VT_VARIANT cell holding such a pointer stops the guest, as VariantClear already does outside an array",
+        reference: "oleauto.h SafeArrayRedim",
+        tests: &["runtime_safearray::safearray_lifetime_locks_redim_and_error_codes"],
     },
     ServiceMetadata {
         library: "crypt32.dll",
@@ -13640,6 +13915,28 @@ pub static SERVICES: [ServiceMetadata; 1393] = [
         failure: "E_INVALIDARG for an unknown factory type, E_POINTER for a null IID or out pointer, E_NOINTERFACE for a foreign IID; the out pointer is nulled first; IDWriteFactory covers system font collection enumeration, VFS-bounded font file references, font faces, text formats and text layouts",
         reference: "dwrite.h DWriteCreateFactory",
         tests: &["guest_d2d_dwrite::guest_d2d_dwrite_interpreter", "guest_d2d_dwrite::guest_d2d_dwrite_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "d3d11.dll",
+        symbol: "D3D11CreateDevice",
+        parameters: &[Parameter { name: "adapter", kind: "ptr" }, Parameter { name: "driver_type", kind: "u32" }, Parameter { name: "software", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "feature_levels", kind: "ptr" }, Parameter { name: "level_count", kind: "u32" }, Parameter { name: "sdk_version", kind: "u32" }, Parameter { name: "device", kind: "ptr" }, Parameter { name: "feature", kind: "ptr" }, Parameter { name: "immediate", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HRESULT for unsupported driver, feature level or flags; invalid SDK, descriptor or output pointers; supports synthetic hardware device and immediate context objects",
+        reference: "d3d11.h D3D11CreateDevice",
+        tests: &["guest_d3d11_dxbc::d3d11_dxbc_interpreter", "guest_d3d11_dxbc::d3d11_dxbc_dbt"],
+    },
+    ServiceMetadata {
+        library: "d3d11.dll",
+        symbol: "D3D11CreateDeviceAndSwapChain",
+        parameters: &[Parameter { name: "adapter", kind: "ptr" }, Parameter { name: "driver_type", kind: "u32" }, Parameter { name: "software", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "feature_levels", kind: "ptr" }, Parameter { name: "level_count", kind: "u32" }, Parameter { name: "sdk_version", kind: "u32" }, Parameter { name: "desc", kind: "ptr" }, Parameter { name: "swapchain", kind: "ptr" }, Parameter { name: "device", kind: "ptr" }, Parameter { name: "feature", kind: "ptr" }, Parameter { name: "immediate", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HRESULT for invalid creation arguments, unsupported swapchain profile or invalid guest output; admits the synthetic windowed DXGI flip chain",
+        reference: "d3d11.h D3D11CreateDeviceAndSwapChain",
+        tests: &["guest_d3d11_dxbc::d3d11_dxbc_interpreter", "guest_d3d11_dxbc::d3d11_dxbc_dbt"],
     },
     ServiceMetadata {
         library: "d2d1.dll",
@@ -26277,6 +26574,234 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         Ok(0)
     });
     let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayCreate", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::safe_array_create(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayCreateEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::safe_array_create_ex(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayCreateVector", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::safe_array_create_vector(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayCreateVectorEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::safe_array_create_vector_ex(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayAllocDescriptor", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.out::<8>(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_alloc_descriptor(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayAllocDescriptorEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.out::<8>(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_alloc_descriptor_ex(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayAllocData", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_alloc_data(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayDestroy", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_destroy(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayDestroyDescriptor", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_destroy_descriptor(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayDestroyData", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_destroy_data(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayLock", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_lock(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayUnlock", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_unlock(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayAccessData", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.out::<8>(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_access_data(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayUnaccessData", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_unaccess_data(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayGetDim", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::safe_array_get_dim(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayGetElemsize", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::safe_array_get_elemsize(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayGetVartype", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.out::<2>(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_get_vartype(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayGetLBound", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.out::<4>(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_get_lbound(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayGetUBound", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.out::<4>(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_get_ubound(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayPtrOfIndex", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.out::<8>(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_ptr_of_index(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayGetElement", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_get_element(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayPutElement", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_put_element(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayCopy", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.out::<8>(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_copy(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayCopyData", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_copy_data(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayRedim", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_redim(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
     registry.register_with_status("crypt32.dll", "CryptBinaryToStringA", ServiceStatus::Partial, move |args, cpu, memory| {
         let call = Call::new(args, cpu, memory);
         let a0 = call.u64(0)?;
@@ -26646,6 +27171,42 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a2 = call.u64(2)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: i32 = handlers::dwrite_create_factory_typed(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3d11.dll", "D3D11CreateDevice", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u32(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let a9 = call.u64(9)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::d3d11_create_device(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3d11.dll", "D3D11CreateDeviceAndSwapChain", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u32(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let a9 = call.u64(9)?;
+        let a10 = call.u64(10)?;
+        let a11 = call.u64(11)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::d3d11_create_device_and_swapchain(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
