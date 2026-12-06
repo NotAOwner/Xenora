@@ -280,13 +280,17 @@ and presents one frame. It also exercises typed HDR storage and mip generation,
 constant-buffer ranges, command-list replay and ownership, predication, query
 lifetimes and incompatible calls. An isolated compute dispatch samples
 mip one from t6/s3 and writes four expected words (0, 0, 0x3f800000, 0)
-through one xyzw raw store. An isolated full-screen draw binds t5–t7
-and s3 independently in both graphics stages. It uses explicit vertex mip
+through one xyzw raw store. Two isolated full-screen draws bind t5–t7
+and s3 independently in both graphics stages. The non-indexed and indexed
+indirect argument records use nonzero byte offsets. The indexed record
+selects a nonzero start index and a signed negative base vertex. Both draws use explicit vertex mip
 selection, typed/raw/structured view ranges, and a BC1 sRGB texel.
 The guest checks all 16,384 pixels against independently derived RGBA8
 (186, 121, 186, 255). Pixel UAV slots u1 and u2 write one raw index
-and one two-word structured record per covered pixel. The guest checks all
-16,384 raw words, all 32,768 structured words and the surrounding guards.
+and one two-word structured record per covered pixel. The first indirect draw adds seven to the initial structured counter of 13.
+A distinct typed view supplies an increment of eight for the second draw,
+which stores the preceding value of 20 and leaves the final record (28, 20). The guest checks
+all 16,384 raw words, 32,768 structured words and the surrounding guards.
 
 The guest checks its UAV words, attachment bytes, occlusion, event, pipeline
 statistics and synthetic-clock timestamps against analytic expectations. The

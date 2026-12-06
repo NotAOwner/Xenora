@@ -228,7 +228,7 @@ def fixtures():
         inst("store_raw", dst("u", 1, "x"), scalar("r", 3, "y"), scalar("r", 3, "x")),
         inst("mov", dst("r", 4, "x"), scalar("r", 3, "x")),
         inst("mov", dst("r", 4, "yzw"), imm(0)),
-        # Typed t5 contributes six and bufinfo reports one element.
+        # Typed t5 contributes six or seven and bufinfo reports one element.
         inst("ld", dst("r", 0, "x"), imm(0), scalar("t", 5)),
         inst("bufinfo", dst("r", 0, "y"), dst("t", 5)),
         inst("iadd", dst("r", 0, "x"), scalar("r", 0, "x"), scalar("r", 0, "y")),

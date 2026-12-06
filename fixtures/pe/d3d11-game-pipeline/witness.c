@@ -342,8 +342,9 @@ static void sampled_compute(Obj *dev,Obj *ctx,Obj *srv,Obj *sampler) {
     RELEASE(output); RELEASE(readback); RELEASE(uav); RELEASE(cs);
 }
 
-// A full-screen draw exercises the same t5/t6/t7/s3 slots independently in
-// VS and PS, including typed, raw and structured nonzero SRV first elements.
+// Two full-screen indirect draws exercise the same t5/t6/t7/s3 slots
+// independently in VS and PS, including typed, raw and structured nonzero
+// SRV first elements.
 // Each pixel owns one raw UAV word and one structured UAV record.
 // VS contributes (.25,0,1,0). PS adds (.25,.25,-.5,0) and a
 // BC1 sRGB sample: RGB565 0x8410 expands to (132,130,132).
@@ -361,6 +362,7 @@ static void stage_resources(Obj *dev,Obj *ctx) {
     static const float raw_data[5]={99,.125f,0,0,0};
     static const float vs_typed_data[2]={99,.125f};
     static const u32 ps_typed_data[2]={99,6};
+    static const u32 ps_typed_indexed_data[2]={99,7};
     static const u32 vs_typed_view[6]={41,1,1,1,0,0};
     static const u32 ps_typed_view[6]={42,1,1,1,0,0};
     static const float structured_data[10]={99,99,99,99,99,88,.25f,.25f,-.5f,0};
@@ -387,13 +389,23 @@ static void stage_resources(Obj *dev,Obj *ctx) {
     Obj *structured=buffer(dev,(struct BufferDesc){40,1,8,0,0x40,20},structured_data);
     Obj *vs_typed=buffer(dev,(struct BufferDesc){8,1,8,0,0,0},vs_typed_data);
     Obj *ps_typed=buffer(dev,(struct BufferDesc){8,1,8,0,0,0},ps_typed_data);
+    Obj *ps_typed_indexed=buffer(dev,(struct BufferDesc){8,1,8,0,0,0},ps_typed_indexed_data);
     Obj *vs_srvs[3]={0,view(dev,7,vs_tex),0},*ps_srvs[3]={0,view(dev,7,ps_tex),0};
     OK(CALL(dev,7,vs_typed,vs_typed_view,&vs_srvs[0]));
     OK(CALL(dev,7,ps_typed,ps_typed_view,&ps_srvs[0]));
+    Obj *indexed_srv=0;
+    OK(CALL(dev,7,ps_typed_indexed,ps_typed_view,&indexed_srv));
     OK(CALL(dev,7,raw,raw_view,&vs_srvs[2]));
     OK(CALL(dev,7,structured,structured_view,&ps_srvs[2]));
     sampled_compute(dev,ctx,vs_srvs[1],vs_sampler);
     Obj *screen=buffer(dev,(struct BufferDesc){48,1,1,0,0,0},fullscreen);
+    // Nonzero byte offsets select a non-indexed and an indexed argument
+    // record. StartIndex=1 and signed BaseVertex=-1 map indices 1,2,3
+    // back to the same fullscreen triangle, excluding the guard index.
+    static const u32 arguments[11]={0xdeadbeef,3,1,0,0,0xdeadbeef,3,1,1,0xffffffffu,0};
+    static const u16 indices[4]={99,1,2,3};
+    Obj *args=buffer(dev,(struct BufferDesc){sizeof(arguments),0,0,0,0x10,0},arguments);
+    Obj *ib=buffer(dev,(struct BufferDesc){sizeof(indices),1,2,0,0,0},indices);
     Obj *vs=shader(dev,12,stage_vertex_dxbc,sizeof(stage_vertex_dxbc));
     Obj *ps=shader(dev,15,stage_pixel_dxbc,sizeof(stage_pixel_dxbc));
     Obj *il=layout(dev,&post_input,1,stage_vertex_dxbc,sizeof(stage_vertex_dxbc));
@@ -421,7 +433,12 @@ static void stage_resources(Obj *dev,Obj *ctx) {
     CALL(ctx,43,rs);
     CALL(ctx,44,1ULL,&viewport);
     CALL(ctx,50,rtv,black);
-    CALL(ctx,13,3ULL,0ULL);
+    CALL(ctx,40,args,4ULL); // DrawInstancedIndirect
+    // A distinct typed value changes the second increment from seven to
+    // eight without changing the output color or the raw pixel index.
+    CALL(ctx,8,5ULL,1ULL,&indexed_srv);
+    CALL(ctx,19,ib,57ULL,0ULL);
+    CALL(ctx,39,args,24ULL); // DrawIndexedInstancedIndirect
     CALL(ctx,110,0ULL);
     Obj *staging=texture(dev,28,3,0,0x20000);
     CALL(ctx,47,staging,target);
@@ -446,15 +463,18 @@ static void stage_resources(Obj *dev,Obj *ctx) {
     CHECK(structured_words[0]==13 && structured_words[1]==99);
     CHECK(structured_words[2*(SIDE*SIDE+1)]==13 && structured_words[2*(SIDE*SIDE+1)+1]==99);
     for (u32 i=0;i<SIDE*SIDE;++i)
-        CHECK(structured_words[2*(i+1)]==20 && structured_words[2*(i+1)+1]==13);
+        // The first draw adds seven and the second adds eight. The
+        // second stores the first draw's result, distinguishing the two
+        // ordered executions from duplicated or skipped draws.
+        CHECK(structured_words[2*(i+1)]==28 && structured_words[2*(i+1)+1]==20);
     CALL(ctx,15,structured_readback,0ULL);
     RELEASE(raw_readback); RELEASE(structured_readback);
     RELEASE(raw_uav_buffer); RELEASE(structured_uav_buffer);
     RELEASE(uavs[0]); RELEASE(uavs[1]);
     RELEASE(staging); RELEASE(target); RELEASE(rtv); RELEASE(rs); RELEASE(ds);
-    RELEASE(screen); RELEASE(vs); RELEASE(ps); RELEASE(il);
+    RELEASE(args); RELEASE(ib); RELEASE(screen); RELEASE(vs); RELEASE(ps); RELEASE(il);
     for (u32 i=0;i<3;++i) { RELEASE(vs_srvs[i]); RELEASE(ps_srvs[i]); }
-    RELEASE(vs_typed); RELEASE(ps_typed);
+    RELEASE(indexed_srv); RELEASE(ps_typed_indexed); RELEASE(vs_typed); RELEASE(ps_typed);
     RELEASE(vs_sampler); RELEASE(ps_sampler); RELEASE(vs_tex); RELEASE(ps_tex);
     RELEASE(raw); RELEASE(structured);
 }
