@@ -9,6 +9,8 @@
 mod support;
 
 use support::{Guest, SCRATCH};
+use xenora_loader::ExitReason;
+use xenora_loader::memory::MemoryPermissions;
 
 const ADVAPI32: &str = "advapi32.dll";
 const KERNEL32: &str = "kernel32.dll";
@@ -31,6 +33,7 @@ const REG_MULTI_SZ: u64 = 7;
 const REG_QWORD: u64 = 11;
 
 const RRF_RT_REG_SZ: u64 = 0x0000_0002;
+const RRF_RT_REG_EXPAND_SZ: u64 = 0x0000_0004;
 const RRF_NOEXPAND: u64 = 0x1000_0000;
 const RRF_ZEROONFAILURE: u64 = 0x2000_0000;
 
@@ -426,6 +429,7 @@ fn reg_set_value_ex_a_round_trips_narrow_values() {
         (ADVAPI32, "RegCreateKeyExW"),
         (ADVAPI32, "RegSetValueExA"),
         (ADVAPI32, "RegQueryValueExW"),
+        (ADVAPI32, "RegQueryValueExA"),
         (ADVAPI32, "RegCloseKey"),
         (KERNEL32, "GetLastError"),
     ];
@@ -457,6 +461,47 @@ fn reg_set_value_ex_a_round_trips_narrow_values() {
     assert_eq!(query_w(&mut guest, key, "ACCENT", 32), 0);
     assert_eq!(guest.u32_at(SIZE), 10);
     assert_eq!(read_wide(&guest, DATA), "caf\u{e9}");
+
+    // Every remaining type is written and read through the narrow API too.
+    for (name, kind, bytes) in [
+        ("None", REG_NONE, &b""[..]),
+        ("Binary", REG_BINARY, &[0x00u8, 0x7f, 0xff][..]),
+        ("Dword", REG_DWORD, &0x0a0b_0c0du32.to_le_bytes()[..]),
+        (
+            "Qword",
+            REG_QWORD,
+            &0xfedc_ba98_7654_3210u64.to_le_bytes()[..],
+        ),
+        ("Multi", REG_MULTI_SZ, &b"one\0two\0\0"[..]),
+        ("Expand", REG_EXPAND_SZ, &b"%XENORA_REG_TEST%\\tail\0"[..]),
+    ] {
+        let encoded = format!("{name}\0");
+        narrow(&mut guest, NAME, encoded.as_bytes());
+        narrow(&mut guest, DATA, bytes);
+        assert_eq!(
+            guest.call(
+                "RegSetValueExA",
+                &[key, NAME, 0, kind, DATA, bytes.len() as u64]
+            ),
+            0,
+            "set {name}"
+        );
+        narrow(&mut guest, NAME, encoded.as_bytes());
+        guest.memory.write_u32(SIZE, 64).unwrap();
+        assert_eq!(
+            guest.call("RegQueryValueExA", &[key, NAME, 0, TYPE, DATA, SIZE]),
+            0,
+            "query {name}"
+        );
+        assert_eq!(guest.u32_at(TYPE) as u64, kind, "type {name}");
+        assert_eq!(guest.u32_at(SIZE) as usize, bytes.len(), "size {name}");
+        let mut readback = vec![0xaau8; bytes.len().max(1)];
+        guest
+            .memory
+            .read_bytes(DATA, &mut readback[..bytes.len()])
+            .unwrap();
+        assert_eq!(&readback[..bytes.len()], bytes, "data {name}");
+    }
 
     // Invalid UTF-8 and a missing terminator are rejected.
     narrow(&mut guest, NAME, b"Bad\0");
@@ -1157,7 +1202,67 @@ fn reg_get_value_w_a_filters_types_and_expands() {
         0
     );
     assert_eq!(read_wide(&guest, DATA), "expanded-value\\tail");
+    assert_eq!(guest.u32_at(TYPE) as u64, REG_SZ);
+
+    // RRF_RT_REG_SZ accepts an expandable string, expands it and reports REG_SZ.
+    guest.memory.write_u32(SIZE, 64).unwrap();
+    assert_eq!(
+        guest.call(
+            "RegGetValueW",
+            &[key, 0, NAME, RRF_RT_REG_SZ, TYPE, DATA, SIZE]
+        ),
+        0
+    );
+    assert_eq!(guest.u32_at(TYPE) as u64, REG_SZ);
+    assert_eq!(read_wide(&guest, DATA), "expanded-value\\tail");
+
+    // An explicit EXPAND_SZ filter requires RRF_NOEXPAND.
+    guest.memory.write_u32(SIZE, 64).unwrap();
+    assert_eq!(
+        guest.call(
+            "RegGetValueW",
+            &[key, 0, NAME, RRF_RT_REG_EXPAND_SZ, TYPE, DATA, SIZE]
+        ),
+        ERROR_INVALID_PARAMETER
+    );
+    guest.memory.write_u32(SIZE, 64).unwrap();
+    assert_eq!(
+        guest.call(
+            "RegGetValueW",
+            &[
+                key,
+                0,
+                NAME,
+                RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
+                TYPE,
+                DATA,
+                SIZE
+            ]
+        ),
+        0
+    );
     assert_eq!(guest.u32_at(TYPE) as u64, REG_EXPAND_SZ);
+    assert_eq!(read_wide(&guest, DATA), expand);
+
+    // Combining the EXPAND_SZ bit with REG_SZ uses the SZ coercion.
+    guest.memory.write_u32(SIZE, 64).unwrap();
+    assert_eq!(
+        guest.call(
+            "RegGetValueW",
+            &[
+                key,
+                0,
+                NAME,
+                RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
+                TYPE,
+                DATA,
+                SIZE
+            ]
+        ),
+        0
+    );
+    assert_eq!(guest.u32_at(TYPE) as u64, REG_SZ);
+    assert_eq!(read_wide(&guest, DATA), "expanded-value\\tail");
 
     // RRF_NOEXPAND returns the stored spelling.
     guest.memory.write_u32(SIZE, 64).unwrap();
@@ -1192,6 +1297,50 @@ fn reg_get_value_w_a_filters_types_and_expands() {
         ERROR_UNSUPPORTED_TYPE
     );
     assert_eq!(guest.error(), ERROR_UNSUPPORTED_TYPE);
+    assert_eq!(guest.u32_at(SIZE), 4);
+    assert_eq!(guest.u32_at(TYPE) as u64, REG_DWORD);
+
+    // A failed filter writes the size and type even without a data buffer.
+    guest.memory.write_u32(SIZE, 8).unwrap();
+    assert_eq!(
+        guest.call(
+            "RegGetValueW",
+            &[key, 0, NAME2, RRF_RT_REG_SZ, TYPE, 0, SIZE]
+        ),
+        ERROR_UNSUPPORTED_TYPE
+    );
+    assert_eq!(guest.u32_at(SIZE), 4);
+    assert_eq!(guest.u32_at(TYPE) as u64, REG_DWORD);
+
+    // A failed filter zeroes the declared buffer, across a chunk boundary.
+    const ZERO_REGION: u64 = 0x6_0000;
+    guest
+        .memory
+        .map_region(ZERO_REGION, 4097, MemoryPermissions::READ_WRITE)
+        .unwrap();
+    guest
+        .memory
+        .write_bytes(ZERO_REGION, &vec![0xaau8; 4097])
+        .unwrap();
+    guest.memory.write_u32(SIZE, 4097).unwrap();
+    assert_eq!(
+        guest.call(
+            "RegGetValueW",
+            &[
+                key,
+                0,
+                NAME2,
+                RRF_RT_REG_SZ | RRF_ZEROONFAILURE,
+                TYPE,
+                ZERO_REGION,
+                SIZE
+            ]
+        ),
+        ERROR_UNSUPPORTED_TYPE
+    );
+    assert_eq!(guest.u32_at(SIZE), 4);
+    assert_eq!(guest.u32_at(TYPE) as u64, REG_DWORD);
+    assert_eq!(guest.memory.read_u8(ZERO_REGION + 4096).unwrap(), 0);
 
     // RRF_ZEROONFAILURE zeroes a short buffer and reports the required size.
     set_w(
@@ -1214,6 +1363,7 @@ fn reg_get_value_w_a_filters_types_and_expands() {
     let mut zeroed = [0xaau8; 8];
     guest.memory.read_bytes(DATA, &mut zeroed).unwrap();
     assert_eq!(zeroed, [0u8; 8]);
+    assert_eq!(guest.u32_at(TYPE) as u64, REG_SZ);
 
     // The subkey form resolves relative to the handle; a missing key fails.
     wide(&mut guest, NAME, "Expand");
@@ -1247,14 +1397,95 @@ fn reg_get_value_w_a_filters_types_and_expands() {
     let mut expanded = [0u8; 21];
     guest.memory.read_bytes(DATA, &mut expanded).unwrap();
     assert_eq!(&expanded[..20], b"expanded-value\\tail\0");
-    guest.memory.write_u32(SIZE, 64).unwrap();
+    assert_eq!(guest.u32_at(TYPE) as u64, REG_SZ);
+    narrow(&mut guest, DATA, &[0xaau8; 8]);
+    guest.memory.write_u32(SIZE, 8).unwrap();
     assert_eq!(
         guest.call(
             "RegGetValueW",
-            &[key, 0, NAME, 0x4000_0000, TYPE, DATA, SIZE]
+            &[
+                key,
+                0,
+                NAME,
+                0x4000_0000 | RRF_ZEROONFAILURE,
+                TYPE,
+                DATA,
+                SIZE
+            ]
         ),
         ERROR_INVALID_PARAMETER
     );
+    let mut failed = [0xaau8; 8];
+    guest.memory.read_bytes(DATA, &mut failed).unwrap();
+    assert_eq!(failed, [0u8; 8]);
+
+    // The same zeroing applies when the handle lacks query access.
+    let limited = create_w(
+        &mut guest,
+        CURRENT_USER,
+        "Software\\XenoraRegistry\\GetLimited",
+        KEY_SET_VALUE,
+    );
+    narrow(&mut guest, DATA, &[0xaau8; 8]);
+    guest.memory.write_u32(SIZE, 8).unwrap();
+    assert_eq!(
+        guest.call(
+            "RegGetValueW",
+            &[limited, 0, NAME, RRF_ZEROONFAILURE, TYPE, DATA, SIZE]
+        ),
+        ERROR_ACCESS_DENIED
+    );
+    let mut denied_buffer = [0xaau8; 8];
+    guest.memory.read_bytes(DATA, &mut denied_buffer).unwrap();
+    assert_eq!(denied_buffer, [0u8; 8]);
+    assert_eq!(guest.call("RegCloseKey", &[limited]), 0);
+
+    // Invalid path and name inputs also zero the failed buffer.
+    wide(&mut guest, NAME2, "Bad\\");
+    narrow(&mut guest, DATA, &[0xaau8; 8]);
+    guest.memory.write_u32(SIZE, 8).unwrap();
+    assert_eq!(
+        guest.call(
+            "RegGetValueW",
+            &[key, NAME2, NAME, RRF_ZEROONFAILURE, TYPE, DATA, SIZE]
+        ),
+        ERROR_INVALID_PARAMETER
+    );
+    let mut bad_path = [0xaau8; 8];
+    guest.memory.read_bytes(DATA, &mut bad_path).unwrap();
+    assert_eq!(bad_path, [0u8; 8]);
+
+    // A lone surrogate is an invalid UTF-16 value name.
+    wide(&mut guest, NAME2, "X");
+    guest.memory.write_u16(NAME2, 0xd800).unwrap();
+    narrow(&mut guest, DATA, &[0xaau8; 8]);
+    guest.memory.write_u32(SIZE, 8).unwrap();
+    assert_eq!(
+        guest.call(
+            "RegGetValueW",
+            &[key, 0, NAME2, RRF_ZEROONFAILURE, TYPE, DATA, SIZE]
+        ),
+        ERROR_INVALID_PARAMETER
+    );
+    let mut bad_name = [0xaau8; 8];
+    guest.memory.read_bytes(DATA, &mut bad_name).unwrap();
+    assert_eq!(bad_name, [0u8; 8]);
+
+    // A guest-declared 4 GiB capacity faults before any host allocation.
+    guest.memory.write_u32(SIZE, u32::MAX).unwrap();
+    let (_, exit) = guest.run(
+        "RegGetValueW",
+        &[
+            key,
+            0,
+            NAME,
+            0x4000_0000 | RRF_ZEROONFAILURE,
+            TYPE,
+            DATA,
+            SIZE,
+        ],
+    );
+    assert!(matches!(exit, ExitReason::MemoryFault(_)), "{exit:?}");
 
     // RegQueryValueEx does not expand the stored string.
     assert_eq!(query_w(&mut guest, key, "Expand", 64), 0);
@@ -1390,6 +1621,31 @@ fn local_machine_hive_is_read_only_and_coherent() {
     assert_eq!(query_w(&mut guest, processor, "ProcessorNameString", 64), 0);
     assert_eq!(read_wide(&guest, DATA), "Xenora Synthetic Processor");
     assert_eq!(guest.call("RegCloseKey", &[processor]), 0);
+
+    // The machine root itself enumerates its two top-level keys.
+    guest.memory.write_u32(TMP, 0).unwrap();
+    guest.memory.write_u32(TMP + 4, 0).unwrap();
+    assert_eq!(
+        guest.call(
+            "RegQueryInfoKeyW",
+            &[HKLM, 0, 0, 0, TMP, TMP + 4, 0, 0, 0, 0, 0, 0]
+        ),
+        0
+    );
+    assert_eq!(guest.u32_at(TMP), 2);
+    assert_eq!(guest.u32_at(TMP + 4), 8);
+    guest.memory.write_u32(TMP, 64).unwrap();
+    assert_eq!(
+        guest.call("RegEnumKeyExW", &[HKLM, 0, NAME, TMP, 0, 0, 0, 0]),
+        0
+    );
+    assert_eq!(read_wide(&guest, NAME), "HARDWARE");
+    guest.memory.write_u32(TMP, 64).unwrap();
+    assert_eq!(
+        guest.call("RegEnumKeyExW", &[HKLM, 1, NAME, TMP, 0, 0, 0, 0]),
+        0
+    );
+    assert_eq!(read_wide(&guest, NAME), "SOFTWARE");
 
     wide(&mut guest, NAME, "SOFTWARE");
     assert_eq!(
