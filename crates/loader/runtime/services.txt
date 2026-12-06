@@ -11958,7 +11958,9 @@ service cabinet.dll FDICopy(fdi: handle, cabinet_name: ptr, cabinet_path: ptr, f
     fails false with ERROR_INVALID_HANDLE, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED or ERROR_BAD_COMPRESSION_BUFFER; guest notify callbacks are not invoked in this bounded reader
     ref fdi.h FDICopy
     test guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract
-    test guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contractservice gdi32.dll GetStockObject(index: i32) -> ptr
+    test guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract
+
+service gdi32.dll GetStockObject(index: i32) -> ptr
     handler gdi_getstockobject
     status partial
     fails 0 for an invalid handle, argument, pointer or unsupported profile
