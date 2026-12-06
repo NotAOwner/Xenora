@@ -12,12 +12,12 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 3198 |
-| Typed registry services | 1393 |
-| Manual code registrations | 1805 |
-| Canonical libraries | 88 |
-| Implemented | 526 |
-| Partial | 2589 |
+| Canonical services | 3656 |
+| Typed registry services | 1562 |
+| Manual code registrations | 2094 |
+| Canonical libraries | 94 |
+| Implemented | 546 |
+| Partial | 3027 |
 | Stub | 83 |
 | Data-import services | 24 |
 | Aliases of every kind | 1362 |
@@ -32,7 +32,7 @@ independent acceptance or compatibility claims.
 | Library | Family | Total | Typed | Manual | Data | Implemented | Partial | Stub | Implicit status |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | <code>acphal.dll</code> | <code>other</code> | 9 | 0 | 9 | 0 | 0 | 9 | 0 | 0 |
-| <code>advapi32.dll</code> | <code>windows-system</code> | 35 | 35 | 0 | 0 | 3 | 32 | 0 | 0 |
+| <code>advapi32.dll</code> | <code>windows-system</code> | 55 | 55 | 0 | 0 | 3 | 52 | 0 | 0 |
 | <code>amd_fidelityfx_loader_xbox.dll</code> | <code>other</code> | 4 | 0 | 4 | 0 | 0 | 4 | 0 | 0 |
 | <code>api-ms-win-core-psm-appnotify-l1-1-0.dll</code> | <code>windows-system</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>api-ms-win-core-psm-appnotify-l1-1-1.dll</code> | <code>windows-system</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
@@ -43,14 +43,16 @@ independent acceptance or compatibility claims.
 | <code>combase.dll</code> | <code>other</code> | 57 | 57 | 0 | 0 | 24 | 33 | 0 | 0 |
 | <code>crypt32.dll</code> | <code>other</code> | 22 | 22 | 0 | 0 | 0 | 22 | 0 | 0 |
 | <code>d2d1.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
+| <code>d3d11.dll</code> | <code>other</code> | 2 | 2 | 0 | 0 | 0 | 2 | 0 | 0 |
 | <code>d3d12.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>d3d12_xs.dll</code> | <code>other</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>d3dcompiler_47.dll</code> | <code>other</code> | 7 | 7 | 0 | 0 | 0 | 5 | 2 | 0 |
-| <code>dbghelp.dll</code> | <code>other</code> | 32 | 0 | 32 | 0 | 0 | 32 | 0 | 0 |
+| <code>dbghelp.dll</code> | <code>other</code> | 33 | 0 | 33 | 0 | 0 | 33 | 0 | 0 |
 | <code>dstorage.dll</code> | <code>other</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>dwrite.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>dxgi.dll</code> | <code>other</code> | 3 | 0 | 3 | 0 | 0 | 3 | 0 | 0 |
 | <code>gameinput.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
+| <code>gdi32.dll</code> | <code>other</code> | 98 | 98 | 0 | 0 | 0 | 98 | 0 | 0 |
 | <code>iphlpapi.dll</code> | <code>other</code> | 27 | 27 | 0 | 0 | 20 | 7 | 0 | 0 |
 | <code>kernel32.dll</code> | <code>windows-system</code> | 452 | 394 | 58 | 0 | 35 | 411 | 6 | 4 |
 | <code>libgcc_s_seh-1.dll</code> | <code>c++-support</code> | 1 | 0 | 1 | 0 | 1 | 0 | 0 | 0 |
@@ -59,20 +61,21 @@ independent acceptance or compatibility claims.
 | <code>libwinpthread-1.dll</code> | <code>c++-support</code> | 8 | 7 | 1 | 0 | 4 | 4 | 0 | 0 |
 | <code>mfplat.dll</code> | <code>other</code> | 11 | 7 | 4 | 0 | 0 | 10 | 1 | 0 |
 | <code>mfreadwrite.dll</code> | <code>other</code> | 3 | 2 | 1 | 0 | 0 | 3 | 0 | 0 |
+| <code>msimg32.dll</code> | <code>other</code> | 2 | 2 | 0 | 0 | 0 | 2 | 0 | 0 |
 | <code>msvcp140.dll</code> | <code>other</code> | 309 | 217 | 92 | 13 | 51 | 258 | 0 | 0 |
 | <code>msvcp140_2.dll</code> | <code>other</code> | 12 | 2 | 10 | 0 | 2 | 10 | 0 | 0 |
 | <code>msvcp140_atomic_wait.dll</code> | <code>other</code> | 12 | 12 | 0 | 0 | 3 | 9 | 0 | 0 |
 | <code>msvcp140_codecvt_ids.dll</code> | <code>other</code> | 4 | 4 | 0 | 4 | 0 | 4 | 0 | 0 |
 | <code>msvcrt.dll</code> | <code>c-runtime</code> | 39 | 30 | 9 | 7 | 13 | 26 | 0 | 7 |
 | <code>ntdll.dll</code> | <code>other</code> | 49 | 45 | 4 | 0 | 16 | 33 | 0 | 0 |
-| <code>oleaut32.dll</code> | <code>other</code> | 20 | 20 | 0 | 0 | 10 | 10 | 0 | 0 |
+| <code>oleaut32.dll</code> | <code>other</code> | 45 | 45 | 0 | 0 | 30 | 15 | 0 | 0 |
 | <code>psapi.dll</code> | <code>windows-system</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>rpcrt4.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
 | <code>secur32.dll</code> | <code>other</code> | 13 | 13 | 0 | 0 | 0 | 13 | 0 | 0 |
 | <code>shell32.dll</code> | <code>other</code> | 6 | 6 | 0 | 0 | 1 | 5 | 0 | 0 |
 | <code>shlwapi.dll</code> | <code>other</code> | 50 | 50 | 0 | 0 | 34 | 16 | 0 | 0 |
 | <code>ucrtbase.dll</code> | <code>c-runtime</code> | 359 | 331 | 28 | 0 | 117 | 242 | 0 | 2 |
-| <code>user32.dll</code> | <code>other</code> | 48 | 0 | 48 | 0 | 0 | 48 | 0 | 0 |
+| <code>user32.dll</code> | <code>other</code> | 67 | 19 | 48 | 0 | 0 | 67 | 0 | 0 |
 | <code>vcruntime140.dll</code> | <code>other</code> | 17 | 1 | 16 | 0 | 0 | 17 | 0 | 0 |
 | <code>vcruntime140_1.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>windowscodecs.dll</code> | <code>other</code> | 2 | 2 | 0 | 0 | 0 | 2 | 0 | 0 |
@@ -81,6 +84,8 @@ independent acceptance or compatibility claims.
 | <code>wintrust.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>wintypes.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>ws2_32.dll</code> | <code>windows-networking</code> | 71 | 3 | 68 | 0 | 7 | 64 | 0 | 6 |
+| <code>x3daudio1_7.dll</code> | <code>other</code> | 2 | 2 | 0 | 0 | 0 | 2 | 0 | 0 |
+| <code>xapofx1_5.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>xapu.dll</code> | <code>other</code> | 5 | 0 | 5 | 0 | 0 | 5 | 0 | 0 |
 | <code>xaudio2_9.dll</code> | <code>other</code> | 4 | 4 | 0 | 0 | 0 | 4 | 0 | 0 |
 | <code>xboxbvhbuilder.dll</code> | <code>other</code> | 7 | 0 | 7 | 0 | 0 | 7 | 0 | 0 |
@@ -90,6 +95,7 @@ independent acceptance or compatibility claims.
 | <code>xenora_bvh_fixture.dll</code> | <code>xenora-fixture</code> | 5 | 0 | 5 | 0 | 0 | 5 | 0 | 0 |
 | <code>xenora_com_objects.dll</code> | <code>xenora-fixture</code> | 23 | 0 | 23 | 0 | 0 | 23 | 0 | 0 |
 | <code>xenora_d2d1_internal.dll</code> | <code>xenora-fixture</code> | 109 | 0 | 109 | 0 | 0 | 109 | 0 | 0 |
+| <code>xenora_d3d11_internal.dll</code> | <code>xenora-fixture</code> | 288 | 0 | 288 | 0 | 0 | 288 | 0 | 0 |
 | <code>xenora_d3d12_xs_fixture.dll</code> | <code>xenora-fixture</code> | 10 | 0 | 10 | 0 | 0 | 10 | 0 | 0 |
 | <code>xenora_d3d_blob.dll</code> | <code>xenora-fixture</code> | 5 | 0 | 5 | 0 | 0 | 5 | 0 | 0 |
 | <code>xenora_d3dcompiler_internal.dll</code> | <code>xenora-fixture</code> | 45 | 0 | 45 | 0 | 0 | 45 | 0 | 0 |

@@ -924,6 +924,7 @@ impl NativeCompute {
                 color_surfaces,
                 depth_surface,
                 strict_texture_types: true,
+                dxbc_viewport: None,
             },
         )?;
         let colors = output

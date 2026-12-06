@@ -114,10 +114,13 @@ OLE Automation BSTRs are guest allocations with byte-count prefixes, exact
 length semantics, embedded-NUL storage, byte-oriented binary allocation,
 reallocation and deterministic free.
 `VariantInit`, `VariantClear`, `VariantCopy` and `VariantCopyInd` support scalar
-layouts and deep-copy BSTR payloads; `VariantCopyInd` recursively removes
-supported VT_BYREF indirection. Xenora-owned interface-valued variants use COM reference counting; foreign
-interface values, arrays, vectors and by-reference variants return explicit
-bad-type failures because Xenora cannot prove their ownership.
+layouts, deep-copy BSTR payloads and own `SAFEARRAY` variants; `VariantCopyInd`
+recursively removes supported VT_BYREF indirection and copies an array payload by
+value. Xenora-owned interface-valued variants use COM reference counting; foreign
+interface values, vectors, by-reference variants and array descriptors Xenora did
+not create return explicit bad-type failures because Xenora cannot prove their
+ownership. Safe arrays have their own bounded descriptor model, documented in
+[OLE Automation safe arrays](oleaut32-safearray.md).
 `VariantChangeType` implements bounded scalar numeric and boolean coercion,
 including range validation, round-half-even floating-point conversion, in-place
 conversion and invariant boolean strings. OLE date conversion implements Gregorian calendar arithmetic, documented day repair, negative-date fractional semantics and second-resolution round trips. MS-DOS packed date/time conversion supports the documented 1980-2099 range, day repair and two-second granularity. Locale-sensitive string, date,

@@ -72,7 +72,11 @@ alias in the synthetic graphics command path. The alias is valid while its
 COM reference count is positive. Both admitted formats use tightly packed
 logical RGBA8 resource bytes. The declared DXGI format survives in descriptors
 and capture metadata. The BGRA format does not imply native BGRA guest byte
-layout, and the alias implements no Direct3D resource interface.
+layout, and this standalone synthetic surface alias implements the DXGI
+surface interface. A swapchain created through `D3D11CreateDeviceAndSwapChain`
+has a separate logical texture identity and internal surface lease, with
+D3D11 back-buffer rotation and render-target unbinding. See the
+[guest D3D11 runtime contract](d3d11-dxbc.md).
 
 The guest records and executes its drawing commands in the associated direct
 queue, then calls `Present` or `Present1`. `Present1` accepts a readable

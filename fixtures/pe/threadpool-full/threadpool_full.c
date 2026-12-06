@@ -70,6 +70,7 @@ IMPORT void EnterCriticalSection(void *);
 IMPORT void LeaveCriticalSection(void *);
 IMPORT void DeleteCriticalSection(void *);
 IMPORT u32 WaitForSingleObject(void *, u32);
+IMPORT void *CreateThread(void *, u64, u32 (*)(void *), void *, u32, void *);
 IMPORT void Sleep(u32);
 IMPORT void *LoadLibraryA(const char *);
 IMPORT u32 FreeLibrary(void *);
@@ -155,6 +156,10 @@ static volatile u64 wait_seen;
 static volatile u64 cancel_seen;
 static volatile u64 cancel_context_sum;
 static volatile u64 unload_cancel_seen;
+static volatile u64 active_started;
+static volatile u64 active_finished;
+static volatile void *active_never;
+static volatile void *worker_release;
 static volatile void *event_simple;
 static volatile void *event_timer_done;
 static volatile void *event_wait_done;
@@ -167,6 +172,9 @@ static void cleanup_cancel_callback(void *object_context, void *cleanup_context)
     cancel_seen++;
     cancel_context_sum += (u64)object_context;
     cancel_context_sum += (u64)cleanup_context;
+    if (object_context == (void *)0xac71) {
+        need(active_finished == 1, 143);
+    }
     note(0xc1ea4000u + cancel_seen);
 }
 
@@ -234,6 +242,33 @@ static void drain_once_callback(void *instance, void *context, void *work) {
     need(work != 0, 126);
     need(context == (void *)0xd4a1, 127);
     simple_seen++;
+}
+
+static void drain_timer_callback(void *instance, void *context, void *timer) {
+    (void)instance;
+    need(timer != 0, 134);
+    need(context == (void *)0xd4a2, 135);
+    simple_seen++;
+}
+
+static void active_group_callback(void *instance, void *context, void *work) {
+    need(instance != 0, 144);
+    need(context == (void *)0xac71, 145);
+    need(work != 0, 146);
+    /* Object-level waits may be released here, but the cleanup group must keep
+       this running callback associated until it returns. */
+    DisassociateCurrentThreadFromCallback(instance);
+    active_started = 1;
+    need(WaitForSingleObject((void *)active_never, 20) == WAIT_TIMEOUT, 147);
+    active_finished = 1;
+}
+
+static u32 active_worker(void *parameter) {
+    need(parameter == (void *)0xac70, 148);
+    /* Reaching this object wait gives the cooperative scheduler a service
+       boundary on the worker thread, where the submitted callback is injected. */
+    WaitForSingleObject((void *)worker_release, 2000);
+    return 0;
 }
 
 static void unload_callback(void *instance, void *context) {
@@ -390,12 +425,62 @@ void entry(void) {
     void *drain_work = CreateThreadpoolWork(drain_once_callback, (void *)0xd4a1, &environment);
     need(drain_work != 0, 131);
     u64 drain_before = simple_seen;
+    u64 cleanup_before = cancel_seen;
     SubmitThreadpoolWork(drain_work);
     CloseThreadpoolCleanupGroupMembers(drain_group, 0, 0);
     need(simple_seen == drain_before + 1, 132);
-    need(cancel_seen == 0, 133);
-    CloseThreadpoolWork(drain_work);
+    /* Even though the work callback executed, the explicit work object is
+       still a current member and receives its cleanup destructor callback. */
+    need(cancel_seen == cleanup_before + 1, 133);
     CloseThreadpoolCleanupGroup(drain_group);
+
+    /* The same non-cancelling close waits for a member timer whose deadline
+       has not matured yet. The service must remain blocked until the timer is
+       injected and completes; returning early makes this count check fail. */
+    void *drain_timer_group = CreateThreadpoolCleanupGroup();
+    need(drain_timer_group != 0, 136);
+    SetThreadpoolCallbackCleanupGroup(&environment, drain_timer_group, cleanup_cancel_callback);
+    void *drain_timer = CreateThreadpoolTimer(drain_timer_callback, (void *)0xd4a2, &environment);
+    need(drain_timer != 0, 137);
+    put_filetime_relative_100ns(&due, TICKS_PER_MILLI);
+    need(SetThreadpoolTimerEx(drain_timer, &due, 0, 0) == 0, 138);
+    drain_before = simple_seen;
+    cleanup_before = cancel_seen;
+    CloseThreadpoolCleanupGroupMembers(drain_timer_group, 0, 0);
+    need(simple_seen == drain_before + 1, 139);
+    need(cancel_seen == cleanup_before + 1, 140);
+    /* This probe is intentionally invalid Windows usage after member release:
+       Xenora must fail the stale handle cleanly rather than retain it. */
+    SetLastError(0);
+    need(IsThreadpoolTimerSet(drain_timer) == 0, 141);
+    need(GetLastError() == ERROR_INVALID_PARAMETER, 142);
+    CloseThreadpoolCleanupGroup(drain_timer_group);
+
+    /* A running disassociated callback remains cleanup-group work until it
+       returns. The main thread spins without a service boundary, so the worker
+       thread is the one that reaches a wait and receives the injected callback. */
+    void *active_group = CreateThreadpoolCleanupGroup();
+    need(active_group != 0, 149);
+    SetThreadpoolCallbackCleanupGroup(&environment, active_group, cleanup_cancel_callback);
+    active_never = CreateEventA(0, 1, 0, 0);
+    worker_release = CreateEventA(0, 1, 0, 0);
+    void *active_work = CreateThreadpoolWork(active_group_callback, (void *)0xac71, &environment);
+    need(active_never != 0 && worker_release != 0 && active_work != 0, 150);
+    active_started = 0;
+    active_finished = 0;
+    SubmitThreadpoolWork(active_work);
+    void *worker = CreateThread(0, 0, active_worker, (void *)0xac70, 0, 0);
+    need(worker != 0, 151);
+    while (active_started == 0) {
+    }
+    CloseThreadpoolCleanupGroupMembers(active_group, 0, 0);
+    need(active_finished == 1, 152);
+    CloseThreadpoolCleanupGroup(active_group);
+    need(SetEvent((void *)worker_release) != 0, 153);
+    need(WaitForSingleObject(worker, 5000) == WAIT_OBJECT_0, 154);
+    CloseHandle(worker);
+    CloseHandle((void *)worker_release);
+    CloseHandle((void *)active_never);
 
     /* Cleanup-group cancellation is deterministic and invokes the cancel callback. */
     initialize_environment(&cancel_environment);
@@ -410,7 +495,6 @@ void entry(void) {
     CloseThreadpoolCleanupGroupMembers(cancel_group, 1, (void *)0x3000);
     need(cancel_seen == before + 2, 83);
     need(cancel_context_sum != 0, 84);
-    CloseThreadpoolWork(cancel_work);
     CloseThreadpoolCleanupGroup(cancel_group);
 
     /* Negative and idempotence-adjacent cases must not fault the guest. */

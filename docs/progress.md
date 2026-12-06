@@ -43,7 +43,10 @@ reproducible tests, not by estimated game compatibility percentages.
 | guest-shell-paths | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | MAX_PATH semantics only for the shlwapi subset; the PathCch flags other than PATHCCH_ALLOW_LONG_PATHS, PATHCCH_DO_NOT_NORMALIZE_SEGMENTS, PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH and PATHCCH_ENSURE_TRAILING_SLASH are accepted and ignored; known folders are a fixed public table for the synthetic profile and no host directory is created. Case folding is ASCII-only, PathIsDirectoryEmpty is deliberately absent, and no Windows or Xbox comparison, real package mount or commercial-title compatibility is claimed. Independent acceptance remains pending. |
 | dxbc-sm5-and-guest-reflection | ARM64 macOS, SM5.0 DXBC and original PE32+ x86-64 guest | implemented | local-cpu-metal-and-guest-witness-passed | verified on Apple M1 Max | A | Original synthetic profile and one Apple M1 Max GPU. Bounded one-dimensional compute and one-triangle raster, limited resources and operators, CPU preflight of concrete inputs, partial legacy metadata and public COM operations. Compiler-specific test parts and HLSL compilation unsupported. No independent Windows, Xbox or game execution evidence. Maintainer acceptance pending. |
 | guest-peb-ntdll-abi | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | Windows 10 22H2 selected public-symbol offsets, bounded closed-world guest modules and local VM operations, synthetic clock/process/system state, UTF-8 ANSI codepage and partial native status mapping. Original multi-image and child witnesses passed at scheduler quanta 1 and 64 on both CPU engines. No Windows comparison, Xbox execution or commercial-title compatibility; independent runtime rerun and maintainer acceptance pending. |
+| guest-d3d11-dxbc | ARM64 macOS, SM5.0 DXBC and original PE32+ x86-64 guest | implemented | local-cpu-metal-guest-witness-passed | verified on Apple M1 Max | A | Original synthetic feature-level 11.0 profile with one-dimensional lane-owned UAV dispatch, bounded slots and formats, one render target, viewport/scissor and limited raster/depth/blend/sampling state. D24S8 uses depth32/stencil8 conversion; precision-sensitive results may be refused. Windows, Xbox and game execution unverified, independent maintainer acceptance pending. |
 | xbox-execution | Xbox Series X\|S | unsupported | untested | unverified | U | Game execution, proprietary guest containers and full guest execution-mask divergence are unsupported. The console launch ABI is unknown. |
+| guest-gdi32-paint | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | 4,096 objects, 64 saved states per context, 32 Mi pixels aggregate backing storage and 64 MiB mapped DIB bytes. Synthetic display, paint, edge rasterization and font model. No desktop composition, native presentation, complex shaping, section-backed DIBs, full Win32 flags, Windows or Xbox comparison or game execution. Independent maintainer acceptance pending. |
+| guest-oleaut32-safearray | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-registry-and-witness-passed | not-applicable | A | 4096 live descriptors, 16 dimensions and 16 MiB of element storage per array; VT_RECORD, VT_UNKNOWN, VT_DISPATCH, VT_DECIMAL, VT_EMPTY and VT_NULL elements, zero-element creation, foreign descriptors and array coercion in VariantChangeType are refused with documented results. SafeArrayRedim publishes a new pvData, so a guest must re-read it. The rgIndices order follows the published reference without a Windows runtime oracle. All evidence is local synthetic guest execution on Apple Silicon: no Windows or Xbox comparison, no commercial-title compatibility, and independent acceptance remains pending. |
 <!-- status:features:end -->
 
 ## Guest process sessions and named IPC
@@ -82,9 +85,13 @@ The Win32 threadpool model now includes bounded pool handles and metadata,
 strict `TP_CALLBACK_ENVIRON_V3` memory validation, cleanup groups, simple
 submissions, timer and wait extension forms, transient callback instances and
 return finalizers for events, mutexes, semaphores, critical sections and
-runtime-loaded libraries. Cleanup-group close can drain queued members or
-cancel them deterministically with their cancellation callbacks; the `Ex` forms
-report documented pending-callback recall results. Ready callbacks
+runtime-loaded libraries. Cleanup-group close waits for running or outstanding
+members, optionally cancels callbacks that have not started, invokes cleanup
+destructor callbacks for current explicit members and canceled pending simple
+submissions, and releases member objects before returning; the `Ex` forms
+report documented pending-callback recall results. Disassociation releases
+object-level waits without ending the callback's cleanup-group association.
+Ready callbacks
 advance at explicit threadpool waits and at cooperative service wait/yield
 boundaries, so a callback can signal an event that the submitting thread is
 already waiting on; timer and finite wait deadlines participate in scheduler
@@ -102,11 +109,24 @@ The deterministic USER32 model now covers Unicode classes and windows, the
 `GWLP_WNDPROC`, bounded `cbWndExtra`, synthetic geometry and monitor queries,
 same-thread `SendMessage`, a blocking `GetMessage` loop with `PostQuitMessage`,
 and clock-driven `SetTimer`/`KillTimer` records including `TIMERPROC`
-dispatch. It remains a headless synthetic model with no host surface,
-painting, input, z-order or menu, and it has not been compared with Windows
-or Xbox. An original PE witness passes locally on Apple Silicon through both
-the ARM64 DBT and the x86-64 interpreter; independent acceptance is pending.
+dispatch. It remains a headless synthetic model with no native window
+surface, hardware input, z-order or menu. Windows and Xbox comparisons
+remain unverified. An original PE witness passes locally on Apple Silicon
+through both the ARM64 DBT and the x86-64 interpreter; independent acceptance is pending.
 See [USER32 windows, messages and timers](runtime/thread-messages.md).
+
+The guest GDI32 and USER32 painting subset adds software device contexts,
+region algebra and clipping, paths, packed and mapped device-independent
+bitmaps, raster operations, alpha blending and TrueType text. Each window
+can retain a logical RGBA8 bitmap and a client update region. The message
+retrieval path synthesizes pending `WM_PAINT` records ahead of timers and
+`UpdateWindow` invokes the owning guest window procedure synchronously.
+An original two-window PE32+ witness passed locally on native ARM64 with
+both CPU engines at scheduler quanta 1 and 64. The host harness compares all 1,600 final window pixels; the guest
+checks the rendered update regions, all mapped backbuffer pixels and
+reentrant background erasure. Independent maintainer
+acceptance and Windows raster equivalence remain unverified.
+See [Guest GDI32 device contexts and USER32 painting](runtime/gdi32.md).
 
 ## Guest Windows Imaging Component (WIC)
 
@@ -137,6 +157,16 @@ its synthetic adapter, timing and resource policies. Independent static
 review covered the corrected documented subset; formal maintainer acceptance
 and independent runtime reruns are pending. Windows comparison and Xbox hardware are unverified; game execution
 remains unsupported.
+
+## Guest Direct3D 11 and DXBC
+
+The synthetic D3D11 device and immediate context connect checksummed SM5
+bytecode to independent CPU and native Metal execution. The guest resources
+support explicit buffer maps, copies, structured dispatch, indexed and
+non-indexed draws, and bounded color/depth and sampling state. Logical DXGI
+back-buffer zero rotates across successful presentations. See the
+[guest Direct3D 11 contract](runtime/d3d11-dxbc.md) for the exact admitted
+profile, evidence and unsupported operations.
 
 ## Reproduce
 
@@ -388,6 +418,38 @@ Both CPU engines passed the original tests at scheduler quanta 1 and 64 on
 Apple Silicon (class A, `CLAIM-GUEST-PEB-NTDLL-ABI`). See the [supported ABI and
 limits](runtime/peb-ntdll-abi.md). Independent acceptance, Windows comparison
 and Xbox launch behavior remain unestablished.
+
+## Guest OLE Automation safe arrays
+
+`oleaut32.dll` now exports the documented `SAFEARRAY` surface: creation from
+bounds and vectors, descriptor and data allocation, destruction, locking and
+access, dimension, element-size, variable-type and bound queries, pointer and
+element access, deep copy, copy-into-target and redimension. Descriptors and
+element buffers live on the private OLE Automation heap and are tracked by
+descriptor address, so a foreign descriptor is refused instead of interpreted.
+
+`VT_BSTR` and `VT_VARIANT` elements are deep-owned: storing duplicates the
+caller's payload and reading returns a fresh string or a copied variant.
+`VariantClear`, `VariantCopy` and `VariantCopyInd` now handle `VT_ARRAY`,
+including the `VT_BYREF | VT_ARRAY` indirection, and still refuse a descriptor
+Xenora did not create.
+
+The Win64 layout (24 bytes plus eight per dimension, `pvData` at `0x10`,
+`rgsabound` at `0x18`) and the documented dimension order — `rgsabound[0]` is
+left-most while `rgIndices[0]` is right-most, so the right-most dimension is
+contiguous — are covered by a registry-level suite and an original 118-check
+PE32+ witness that reads the descriptor fields itself. The witness runs on the
+x86-64 interpreter and on the ARM64 dynamic binary translator at scheduler
+quanta 1 and 64.
+
+Limits are 4096 live descriptors, 16 dimensions and 16 MiB of element storage
+per array. `VT_RECORD`, `VT_UNKNOWN`, `VT_DISPATCH`, `VT_DECIMAL`, `VT_EMPTY`
+and `VT_NULL` elements and zero-element creation are refused with documented
+results rather than guessed. `SafeArrayRedim` publishes a new `pvData`, so a
+guest must re-read the field after a resize. All evidence is local synthetic
+guest execution on Apple Silicon: there is no Windows comparison, no Xbox
+execution and no commercial-title compatibility, and independent acceptance is
+pending.
 
 ## Remaining work
 

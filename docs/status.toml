@@ -300,7 +300,7 @@ correctness = "local-dbt-and-interpreter-witness-passed"
 hardware_verification = "not-applicable"
 claims = []
 architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
-semantics = "Bounded process-local Win32 threadpool pools, TP_CALLBACK_ENVIRON_V3 memory validation, cleanup groups, simple/work/timer/wait callbacks, transient callback instances, return finalizers and cooperative scheduler injection"
+semantics = "Bounded process-local Win32 threadpool pools, TP_CALLBACK_ENVIRON_V3 memory validation, cleanup-group drain/cancellation with cleanup destructor callbacks and member release, simple/work/timer/wait callbacks, transient callback instances, return finalizers and cooperative scheduler injection"
 metal_mapping = "Not applicable; guest CPU runtime services"
 limitations = "Cooperative single-threaded callback execution only. Pool priorities and thread limits are bounded metadata, callbacks do not run in parallel or preempt guest code, wait objects poll at scheduler boundaries, and no Windows scheduling, timer-console behavior, Xbox execution or commercial-title compatibility is claimed. Independent acceptance remains pending."
 test = "cargo test --locked -p xenora-loader --test runtime_threadpool --test guest_msvc_threadpool_work --test guest_threadpool_full"
@@ -355,6 +355,19 @@ limitations = "Windows 10 22H2 selected public-symbol offsets, bounded closed-wo
 test = "cargo test --locked -p xenora-loader --test guest_peb_ntdll_abi"
 
 [[feature]]
+id = "guest-d3d11-dxbc"
+implementation = "implemented"
+correctness = "local-cpu-metal-guest-witness-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-D3D11-DXBC-LOCAL"]
+architecture = "ARM64 macOS, SM5.0 DXBC and original PE32+ x86-64 guest"
+semantics = "Bounded D3D11 device/context COM ABI, checked resources and bindings, independent compute apertures, indexed/non-indexed triangle-list rasterization and logical DXGI back-buffer presentation"
+metal_mapping = "Native validated MSL compute and render passes with separate bindings, checked color/depth readback and MetalGuestPresenter"
+limitations = "Original synthetic feature-level 11.0 profile with one-dimensional lane-owned UAV dispatch, bounded slots and formats, one render target, viewport/scissor and limited raster/depth/blend/sampling state. D24S8 uses depth32/stencil8 conversion; precision-sensitive results may be refused. Windows, Xbox and game execution unverified, independent maintainer acceptance pending."
+test = "cargo test --locked -p xenora-loader --test guest_d3d11_dxbc --test dxgi_swapchain_present; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d3d11_dxbc --test dxgi_swapchain_present -- --test-threads=1; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-dxbc --features gpu-tests -- --test-threads=1"
+
+[[feature]]
 id = "xbox-execution"
 implementation = "unsupported"
 correctness = "untested"
@@ -364,6 +377,18 @@ architecture = "Xbox Series X|S"
 semantics = "Console-specific GPU and guest execution contracts remain unknown"
 metal_mapping = "Unresolved"
 limitations = "Game execution, proprietary guest containers and full guest execution-mask divergence are unsupported. The console launch ABI is unknown."
+
+[[feature]]
+id = "guest-gdi32-paint"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-GDI32-PAINT"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "Bounded GDI objects, software device contexts, scanline region algebra and clipping, paths, mapped and packed DIBs, raster operations, alpha blending, TrueType text, and USER32 update regions with guest paint callbacks"
+metal_mapping = "Not applicable; software rasterization into headless logical RGBA8 window surfaces"
+limitations = "4,096 objects, 64 saved states per context, 32 Mi pixels aggregate backing storage and 64 MiB mapped DIB bytes. Synthetic display, paint, edge rasterization and font model. No desktop composition, native presentation, complex shaping, section-backed DIBs, full Win32 flags, Windows or Xbox comparison or game execution. Independent maintainer acceptance pending."
+test = "cargo test --locked -p xenora-loader --test guest_gdi32_full --test runtime_gdi32"
 
 [[instruction]]
 form = "flat_load_dword"
@@ -6972,3 +6997,15 @@ gpu = "fixture verified"
 recognized = true
 decoded = true
 llvm = "three-way passed"
+
+[[feature]]
+id = "guest-oleaut32-safearray"
+implementation = "implemented"
+correctness = "local-registry-and-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-OLEAUTO-SAFEARRAY-LOCAL"]
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Bounded oleaut32.dll SAFEARRAY descriptors on the private OLE Automation heap with the Win64 layout, the documented left-most rgsabound and right-most rgIndices order, deep BSTR and VARIANT element ownership, lock, copy, copy-into-target and redimension contracts, and VT_ARRAY handling in VariantClear, VariantCopy and VariantCopyInd"
+metal_mapping = "Not applicable; guest CPU runtime services"
+limitations = "4096 live descriptors, 16 dimensions and 16 MiB of element storage per array; VT_RECORD, VT_UNKNOWN, VT_DISPATCH, VT_DECIMAL, VT_EMPTY and VT_NULL elements, zero-element creation, foreign descriptors and array coercion in VariantChangeType are refused with documented results. SafeArrayRedim publishes a new pvData, so a guest must re-read it. The rgIndices order follows the published reference without a Windows runtime oracle. All evidence is local synthetic guest execution on Apple Silicon: no Windows or Xbox comparison, no commercial-title compatibility, and independent acceptance remains pending."
+test = "cargo test --locked -p xenora-loader --test runtime_safearray --test guest_oleaut32_safearray --test runtime_eventing_ole"
