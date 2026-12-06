@@ -144,7 +144,8 @@ pub(crate) enum RunState {
 }
 
 pub(crate) struct GuestThread {
-    teb: u64,
+    pub(super) teb: u64,
+    pub(super) start_address: u64,
     static_tls_array: Option<u64>,
     /// Taken by the scheduler while the thread runs.
     pub(crate) cpu: Option<CpuState>,
@@ -312,6 +313,10 @@ pub(super) enum Pending {
         timeout_deadline: Option<u64>,
         deadline: Option<u64>,
     },
+    /// A local named pipe server instance to become available.
+    NamedPipe {
+        deadline: Option<u64>,
+    },
     /// A threadpool timer/wait callback wait. The scheduler retries when the
     /// deadline passes or another thread signals progress.
     Threadpool {
@@ -327,7 +332,7 @@ impl Pending {
             Self::Condition(sleep) if sleep.phase == SleepPhase::Asleep => sleep.deadline,
             Self::Address(wait) if !wait.woken => wait.deadline,
             Self::Sleep(deadline) => *deadline,
-            Self::TaskQueue { deadline, .. } => *deadline,
+            Self::TaskQueue { deadline, .. } | Self::NamedPipe { deadline } => *deadline,
             Self::Threadpool { deadline } => *deadline,
             Self::Srw { deadline, .. } => *deadline,
             Self::Condition(_) | Self::Address(_) => None,
@@ -578,6 +583,7 @@ impl ServicesState {
             self.thread_id,
             GuestThread {
                 teb: main.gs_base,
+                start_address: main.rip,
                 static_tls_array: main
                     .gs_base
                     .checked_add(crate::startup::TEB_TLS_POINTER)
@@ -590,6 +596,7 @@ impl ServicesState {
                 object: Arc::new(Mutex::new(Waitable::Thread {
                     id: self.thread_id,
                     exit_code: None,
+                    start_address: main.rip,
                 })),
                 slot: None,
                 allocations: Vec::new(),
@@ -653,7 +660,7 @@ impl ServicesState {
             .has_thread_fls_callbacks(teb)
     }
 
-    fn start_thread_exit(
+    pub(super) fn start_thread_exit(
         self: &Arc<Self>,
         teb: u64,
         code: u32,
@@ -676,11 +683,12 @@ impl ServicesState {
             thread.fls_cleanup_started = true;
             id
         };
+        let owner = self.fls_owner_key(teb);
         let mut callbacks = self
             .synch
             .lock()
             .expect("guest synchronization state")
-            .take_thread_fls_callbacks(teb)
+            .take_owner_fls_callbacks(owner)
             .into_iter();
         let Some((entry, value)) = callbacks.next() else {
             return Err(self.finish_thread_exit(id, code));
@@ -772,16 +780,31 @@ impl ServicesState {
             .lock()
             .expect("pthread state")
             .retire_once_owner(thread.teb);
+        self.security_tokens
+            .lock()
+            .expect("guest tokens")
+            .retire_thread(id);
         self.retire_thread_last_error(thread.teb);
         self.com().retire_thread(thread.teb);
         self.wasapi
             .lock()
             .expect("WASAPI state")
             .retire_thread(memory, thread.teb);
-        self.synch
+        let (fiber_owners, fiber_reservations) = self
+            .fibers
             .lock()
-            .expect("guest synchronization state")
+            .expect("guest fiber state")
             .retire_thread(thread.teb);
+        {
+            let mut synch = self.synch.lock().expect("guest synchronization state");
+            for owner in fiber_owners {
+                synch.retire_fls_owner(owner);
+            }
+            synch.retire_thread(thread.teb);
+        }
+        for (base, size) in fiber_reservations {
+            let _ = memory.virtual_release(base, size);
+        }
         memory
             .callback_frames
             .retain(|&(teb, _), _| teb != thread.teb);
@@ -970,6 +993,14 @@ impl ServicesState {
                 .and_then(|()| memory.write_u64(rsp, THREAD_RETURN))
                 .and_then(|()| {
                     prepare_worker_static_tls(memory, base, &tls_templates, &mut allocations)
+                })
+                .and_then(|()| {
+                    crate::peb::write_thread_identity(
+                        memory,
+                        base + TEB_OFFSET,
+                        self.process_id,
+                        id,
+                    )
                 });
             if mapped.is_ok() {
                 prepared = Some((slot, base, rsp, allocations));
@@ -996,6 +1027,7 @@ impl ServicesState {
         let object = Arc::new(Mutex::new(Waitable::Thread {
             id,
             exit_code: None,
+            start_address: request.start,
         }));
         objects.insert_handle(
             handle,
@@ -1014,6 +1046,7 @@ impl ServicesState {
             id,
             GuestThread {
                 teb: base + TEB_OFFSET,
+                start_address: request.start,
                 static_tls_array: Some(base + TEB_OFFSET + TEB_SIZE),
                 cpu: Some(cpu),
                 run: RunState::Ready,

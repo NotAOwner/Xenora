@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Build the original V4 application, its engine DLL, a variant that imports an
-# unsupported graphics call and one that reads its input with ReadFile. `--check` compares every image.
+# Build the original V4 application, its engine DLL, a variant that imports a
+# Gaming Runtime call no service provides and one that reads its input with
+# ReadFile. `--check` compares every image.
 set -eu
 
 case $# in
@@ -37,16 +38,21 @@ compile -c "$here/engine.c" -o engine.obj
 
 names=$(sed -n 's/^IMPORT .*[ *]\([A-Za-z][A-Za-z0-9]*\)(.*/\1/p' "$here/app.c" "$here/engine.c" \
     | sort -u | grep -v '^EngineLog$')
+link() {
+    case ${linker##*/} in
+        rust-lld) arch -arm64 "$linker" -flavor link "$@" /nodefaultlib /timestamp:0 /machine:x64 ;;
+        *) arch -arm64 "$linker" "$@" /nodefaultlib /timestamp:0 /machine:x64 ;;
+    esac
+}
 library() {
     { echo "LIBRARY $1"; echo EXPORTS; sed 's/^/    /'; } > "$2.def"
-    arch -arm64 "$linker" /lib /machine:x64 /def:"$2.def" /out:"$2.lib"
+    link /lib /def:"$2.def" /out:"$2.lib"
 }
 echo "$names" | grep '^X[GT]' | library xgameruntime.dll xgame
 echo "$names" | grep '^Xenora' | library xenora_graphics.dll graphics
 echo "$names" | grep -v '^X' | library kernel32.dll kernel32
 echo EngineLog | library engine.dll engine
 
-link() { arch -arm64 "$linker" /nodefaultlib /timestamp:0 /machine:x64 "$@"; }
 link /dll /entry:DllMain /out:engine.dll engine.obj kernel32.lib
 for variant in app app_unsupported app_readfile; do
     link /entry:entry /subsystem:console /out:"$variant.exe" "$variant.obj" \

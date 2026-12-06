@@ -5,7 +5,9 @@ Xenora's original audio implementation combines the safe Rust XAudio2 model
 native Apple Silicon PCM output crate (`crates/audio`). The scheduled guest
 runtime renders audio independently of voice state queries. It produces signed
 float stereo at 48 kHz from validated original guest buffers. XAudio2 and the
-bounded Windows Audio Session API (WASAPI) render client share the output.
+bounded Windows Audio Session API (WASAPI) render streams share the output, and
+[WASAPI capture streams](#wasapi-shared-streams) record it or a synthetic
+signal.
 
 By default the output is headless. It keeps the most recent two seconds of
 interleaved stereo PCM, accessible to the harness through
@@ -245,17 +247,187 @@ its complete per-channel header. The decoder reads only submitted bytes,
 decodes complete payload bytes and pads the remaining decoded frames with
 silence. Compressed play and loop lengths still select whole decoded blocks.
 The decoder checks predictor indexes, delta, block and sample counts before
-producing finite normalized PCM. Custom coefficients, WMA and other codecs
-are outside this implementation. XMA1 is unsupported. The XMA2 extension is read only at its fixed public size and
-checked for structural allocation and range bounds before explicit refusal.
-No XMA codec or proprietary DSP is implemented.
+producing finite normalized PCM. Custom coefficients, XMA1 and other
+unmodeled wave-format encodings are refused. The XMA2 source format and
+standalone WMA Pro frame decoder described below support a bounded additional
+codec profile.
+
+## XMA2 source format and packet decoding
+
+`WAVE_FORMAT_XMA2` (`0x0166`) uses the packed 52-byte
+`XMA2WAVEFORMATEX` structure. The loader first reads the base header and
+requires `cbSize == 34`, then reads the complete extension through checked
+guest memory. The public fixed layout is as follows.
+
+| Field | Offset | Size |
+| --- | ---: | ---: |
+| WAVEFORMATEX | 0 | 18 |
+| NumStreams | 18 | 2 |
+| ChannelMask | 20 | 4 |
+| SamplesEncoded | 24 | 4 |
+| BytesPerBlock | 28 | 4 |
+| PlayBegin | 32 | 4 |
+| PlayLength | 36 | 4 |
+| LoopBegin | 40 | 4 |
+| LoopLength | 44 | 4 |
+| LoopCount | 48 | 1 |
+| EncoderVersion | 49 | 1 |
+| BlockCount | 50 | 2 |
+
+The fixed structure has no trailing seek table or stream descriptors. The
+speaker order follows the canonical channel mask. The voice model accepts version 4,
+16-bit source depth, `nBlockAlign == 2 * nChannels`, rates 24, 32, 44.1 and
+48 kHz, and mono, stereo, quad (FL, FR, BL, BR) or 5.1 with an unspecified or
+canonical speaker mask. Each stream has two channels except the last stream
+of an odd-channel configuration. The packet reader bounds the number of
+streams to eight. The voice graph currently admits at most three for 5.1.
+The average compressed byte rate is metadata. Block sizes must be nonzero
+multiples of 2,048 bytes, block and sample counts must be consistent, and the
+declared extent is limited to 64 MiB. Invalid structures or ranges report
+`E_INVALIDARG`. Structurally valid unmodeled configurations report
+`E_NOTIMPL`.
+
+Public layout and buffer sources: [DirectXTK Wave Formats](https://github.com/microsoft/DirectXTK/wiki/Wave-Formats),
+[XAUDIO2_BUFFER](https://learn.microsoft.com/en-us/windows/win32/api/xaudio2/ns-xaudio2-xaudio2_buffer),
+[SubmitSourceBuffer](https://learn.microsoft.com/en-us/windows/win32/api/xaudio2/nf-xaudio2-ixaudio2sourcevoice-submitsourcebuffer).
+
+The `xma` module reads fixed 2,048-byte packets. Each has a 32-bit
+most-significant-bit-first header containing a six-bit frame-start count, a
+15-bit continued-frame bit count, three bits required to be zero under this
+bounded profile and an eight-bit file-order packet skip count. Stream `s`
+starts at packet `s`. Frames begin with a 15-bit length that includes the
+prefix itself and can cross packets, including across a length-prefix split.
+Packet-local zero fill is checked once the declared frame starts are consumed.
+
+`XmaPacketReader` retains the current packet and at most one lookahead per
+stream, plus bounded ownership metadata and one exact frame. It reads on
+demand and validates continuation lengths, frame-start counts, zero padding,
+frame lengths and overlapping packet ownership as it advances. Complete
+traversal also detects unowned packets. `Xma2Data::parse` uses the same reader
+and validates the complete extent before returning any frame.
+
+## WMA Pro spectral decoder
+
+`xma_decoder::XmaDecoder` consumes reassembled `XmaFrame` values. Its XMA2
+profile uses 512 samples per channel per frame and up to four subframes of
+128, 256 or 512 samples. A standalone `WmaProDecoder` accepts explicitly
+configured WMA Pro frames, separate from container/packet extraction. Public
+compression-flag and sample-rate rules select transform lengths from 64 to
+8,192 and up to 32 subframes, with one to eight channels. It supports common
+and independent channel partitions, variable-length coefficient codes with
+scalar/vector and run-level escapes, critical-band scale factors with DPCM,
+resampling and differential reuse, stereo sum/difference and per-band
+multichannel decorrelation with explicit rotations or published default
+matrices through six channels. The generic LFE channel applies the cutoff
+formula described by the public decoder reading to the spectrum. That cutoff
+is a Xenora interpretation of the public reading. The pinned implementation's
+subsequent inverse-scaling writes leave its exact LFE output uncertain.
+
+The inverse type-IV cosine transform uses a radix-two FFT with f64
+intermediate values and sine windows adapted to adjacent block sizes.
+Overlap history is retained across frames. The first raw output is the
+priming interval and `finish` emits retained half-frame history followed by
+zeros. Frame parsing, inverse scaling and overlap are transactional on
+failure. The bit reader, codebook depth, subframe count, compressed-frame
+storage, escape and quantizer ranges are bounded. Unsupported frame-level
+postprocessing, reserved transform flags and unknown generic compression
+flags return explicit errors. The optional DRC byte is consumed as metadata,
+and raw trim metadata is exposed by `last_trim`.
+
+The format interpretation was re-derived from public FFmpeg n7.1 at commit
+`b08d7969c550a804a59511c7b83f2dd8cc0499b8`:
+[`wmaprodec.c`](https://github.com/FFmpeg/FFmpeg/blob/b08d7969c550a804a59511c7b83f2dd8cc0499b8/libavcodec/wmaprodec.c),
+[`wma.c`](https://github.com/FFmpeg/FFmpeg/blob/b08d7969c550a804a59511c7b83f2dd8cc0499b8/libavcodec/wma.c) and
+[`wma_common.c`](https://github.com/FFmpeg/FFmpeg/blob/b08d7969c550a804a59511c7b83f2dd8cc0499b8/libavcodec/wma_common.c).
+The original Rust implementation uses attributed numerical codebooks, critical
+frequencies and default decorrelation matrices derived from
+[`libavcodec/wmaprodata.h`](https://github.com/FFmpeg/FFmpeg/blob/b08d7969c550a804a59511c7b83f2dd8cc0499b8/libavcodec/wmaprodata.h)
+under LGPL-2.1-or-later. The table module preserves its original copyright
+notice and describes the prefix-tree representation. See
+[dependency license decisions](../licenses.md).
+
+## XMA2 playback and fragmented submissions
+
+The voice renderer discards the first priming output of each stream and joins
+subsequent 512-sample blocks and the final overlap tail in stream order.
+Declared sample coordinates determine play and loop regions. A submission
+with all region fields zero uses the format's defaults. A nonzero explicit
+region overrides those defaults, with 128-sample alignment in the explicit
+buffer descriptors as described for Xbox XMA buffers in public Microsoft
+XAudio2 documentation. Metadata defaults retain exact sample coordinates.
+Finite repeats and infinite repeats (255), `ExitLoop`, `GetState` and
+end-of-stream use the existing source clock. The model preserves authored
+loop sample positions; continuity depends on the authored signal at the
+loop endpoints. Nonzero bitstream trim is refused by source voices until
+its relationship to the XMA2 container timeline is established. The raw
+frame decoder exposes the data without applying the public FFmpeg file
+reader's separate start and end trimming conventions.
+
+Packet-aligned submissions can form a fragmented logical extent. The first
+fragment supplies the optional play and loop region. Subsequent fragments
+carry zero region fields. The extent becomes ready at its nominal block
+count and size, or when an end-of-stream submission identifies a shorter
+final block. Pending extents count towards the 64 physical-buffer limit and
+are silent until complete. All fragment contexts receive `OnBufferStart` in
+submission order before the extent is read. The first context remains the
+current context during playback and looping. Processing-pass byte estimates
+account for pending explicit regions before estimating nominal extents. All fragments remain owned until
+retirement and then receive `OnBufferEnd` in order. A final end-of-stream
+flag generates the stream-end event. This grouped ownership convention is
+Xenora's bounded policy for packet chains that span guest buffers; individual
+fragment completion timing has no Windows or Xbox comparison.
+
+The renderer reads packets directly from validated guest ranges, including
+noncontiguous fragments and a codec frame crossing a fragment boundary. It
+allocates decoder state only when audio is first read. Each active extent
+caches three decoded frames and one loop checkpoint. A discontinuous seek
+requiring at least 4,096 new frame decodes is refused. No full decompressed
+asset is retained. Malformed traversed packets or frames fail without
+committing the failed render segment, and the guest pump delivers
+`OnVoiceError`. Physical packet read faults identify the fragment context;
+codec syntax faults identify the fragment where the frame begins. Selected
+play regions can finish before the whole extent is traversed, so an unused
+suffix is not certified. The memoryless clock APIs refuse active compressed
+playback. Rate changes through `SetSourceSampleRate` are explicitly refused
+for XMA2.
+
+Decoded samples pass through the existing frequency-ratio resampler,
+spatialization matrix, voice/channel gain, filters, submix, effects and
+mastering graph. The quad default routing adds rear channels to the
+corresponding fronts during stereo fold-down and maps them to back channels
+in a 5.1 destination. This is a bounded CPU and headless audio model, with
+no hardware decoder or real-device timing claim.
+
+Independent synthetic PCM references are generated with Python's standard
+library. Tests compare original compressed frames with analytical full-window
+PCM, including variable-size transitions, spectral band energy, peak frequency
+bin, temporal error and correlation, coefficient escapes and multistream
+alignment. The sustained 997 Hz sine and a 350–6,800 Hz sweep combined with
+a 2,140 Hz tone are generated by direct forward MDCT and quantization, and
+the reconstructed targets measure 73.68 dB and 72.34 dB signal-to-noise
+ratio respectively in the local synthetic test. Deterministic mutation tests exercise compressed packet and frame
+inputs and malformed format headers. The original PE32+ witness covers
+stereo and fragmented 5.1 playback, callbacks, loops, exact capture and
+corrupt-input refusal under the ARM64 translator and x86-64 interpreter.
+The evidence is limited to public format reading and locally executed
+synthetic data; no proprietary Xbox encoder, Windows/Xbox audio output or
+commercial game has been used. Independent maintainer acceptance is pending.
+
+Reproduce the codec vectors and PE witnesses with:
+
+```sh
+python3 crates/xaudio2/tests/xma_decode_oracle.py --check
+fixtures/pe/xaudio2-xma2/build.sh --check
+cargo test --locked -p xenora-xaudio2
+cargo test --locked -p xenora-loader --test guest_xaudio2_xma2 --test xaudio2_services
+```
 
 The model checks buffer lengths, alignment, offset overflow, play/loop
 regions, flags and the 64-buffer queue limit. Compressed-buffer regions are
 translated from aligned blocks to decoded frame positions. The guest owns
-audio payload bytes until the buffer completes or the voice stops or is
-destroyed. The loader validates the entire readable range on submission;
-the mixer obtains the required bytes through `GuestMemory` during rendering.
+audio payload bytes until the buffer completes, is flushed, or the voice is
+destroyed. Stopping alone retains the queued buffer. The loader validates the
+entire readable range on submission. The mixer obtains the required bytes through `GuestMemory` during rendering.
 The model stores guest addresses and lengths. Malformed or stale bytes
 produce explicit faults and source callback errors. A failed source does
 not commit its failed render segment.
@@ -296,7 +468,8 @@ uses the monotonic ten-millisecond deadline to schedule a guest-owned
 processing worker. It also considers that deadline when guest threads are
 waiting. After a host stall, the scheduler advances to the next deadline
 on the original timeline and records the skipped periods in `missed_quanta`.
-This bounds catch-up work and avoids a burst of overdue renders. The worker dispatches callbacks through the existing Windows x64
+This bounds catch-up work and avoids a burst of overdue renders. WASAPI capture
+streams mark the skipped periods as lost data. The worker dispatches callbacks through the existing Windows x64
 callback task ABI. The CoreAudio pull callback touches only the lock-free
 PCM ring. It never executes guest code or accesses guest memory. For older
 unscheduled test entry points, a valid `GetState` renders one quantum; in a
@@ -341,31 +514,139 @@ Public sources: [sample-rate conversions](https://learn.microsoft.com/en-us/wind
 [AudioUnit render callback](https://developer.apple.com/documentation/audiotoolbox/aurendercallback),
 [Apple Audio Unit programming guide](https://developer.apple.com/library/archive/documentation/MusicAudio/Conceptual/AudioUnitProgrammingGuide/TheAudioUnit/TheAudioUnit.html).
 
-## WASAPI shared render client
+## WASAPI shared streams
 
 `CoCreateInstance` accepts local activation of `MMDeviceEnumerator` after
-COM apartment initialization. The enumerator returns the synthetic default
-render endpoint for the console, multimedia and communications roles.
-`IMMDevice::Activate` supplies `IAudioClient`. The supported shared-mode
-format is 48 kHz mono or stereo PCM16 or float32, including corresponding
-extensible descriptions. The client allocates a bounded render buffer,
-reports padding and buffer size, and exposes `IAudioRenderClient` through
-`GetService`. `GetBuffer` and `ReleaseBuffer` validate the packet range,
-frame count, outstanding request and calling guest thread. Thread retirement
+COM apartment initialization. `GetDefaultAudioEndpoint` returns a synthetic
+default device for `eRender` or `eCapture` and for the console, multimedia and
+communications roles; other values return `E_INVALIDARG`. `IMMDevice::Activate`
+supplies `IAudioClient`. The supported shared-mode format is 48 kHz mono or
+stereo PCM16 or float32, including corresponding extensible descriptions. The
+endpoint buffer holds at least one 10 ms period of 480 frames and at most one
+second.
+
+| Device | Stream flag | Service | Stream behaviour |
+|---|---|---|---|
+| render | none | `IAudioRenderClient` | queued frames join the shared mix |
+| render | `AUDCLNT_STREAMFLAGS_LOOPBACK` | `IAudioCaptureClient` | records the final shared mix |
+| capture | none | `IAudioCaptureClient` | records the synthetic capture signal |
+
+`AUDCLNT_STREAMFLAGS_EVENTCALLBACK` combines with each of the three. `LOOPBACK`
+on the capture device returns `AUDCLNT_E_WRONG_ENDPOINT_TYPE`, and in exclusive
+mode returns `E_INVALIDARG`. Exclusive mode and every other stream flag return
+`E_NOTIMPL`. `GetService` returns `AUDCLNT_E_WRONG_ENDPOINT_TYPE` for the render
+or capture service which does not match the stream.
+
+### Buffers and stream control
+
+A render client reports padding and buffer size. `GetBuffer` and
+`ReleaseBuffer` validate the packet range, frame count, outstanding request and
+calling guest thread, and silent packets are supported. Thread retirement
 reclaims an outstanding uncommitted packet and its zero-frame ownership before
-the guest thread environment block may be reused; committed frames remain queued. Silence packets
-are supported. `Start`, `Stop` and `Reset` control queued consumption.
+the guest thread environment block may be reused; committed frames remain
+queued.
 
-The WASAPI endpoint feeds the same 48 kHz stereo mixer and scheduled output
-as XAudio2. The implementation does not enumerate physical devices or
-support capture, exclusive mode, event-driven WASAPI, session controls,
-endpoint properties, or cross-apartment marshaling. See [COM services](com.md)
-for the wider activation boundary.
+`Start` on a started stream returns `AUDCLNT_E_NOT_STOPPED` and `Stop` on a
+stopped stream returns `S_FALSE`. `Reset` requires a stopped stream with no
+outstanding buffer (`AUDCLNT_E_NOT_STOPPED`,
+`AUDCLNT_E_BUFFER_OPERATION_PENDING`), discards queued frames and captured
+packets and returns the clock to zero. Xenora returns `S_OK` from a repeated
+`Reset`, where Microsoft documents `S_FALSE`.
 
-Public sources: [shared initialization](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-initialize),
+### Event-driven buffering
+
+An `EVENTCALLBACK` stream needs `SetEventHandle` before `Start`, which
+otherwise returns `AUDCLNT_E_EVENTHANDLE_NOT_SET`. `SetEventHandle` takes an
+event handle with `EVENT_MODIFY_STATE` access. A null, closed or non-event
+handle returns `E_INVALIDARG`, and a polled stream returns
+`AUDCLNT_E_EVENTHANDLE_NOT_EXPECTED`. A later call replaces the event. The
+stream keeps the event object, so closing the handle afterwards does not change
+which event it sets.
+
+After the scheduled audio worker completes a 10 ms period, it sets the event of
+every started stream with a buffer ready: a render stream with free space, or a
+capture stream with a queued packet. A guest thread blocked in
+`WaitForSingleObject` wakes through the ordinary cooperative scheduler. `Start`
+sets no event. If the audio output fails, the streams stop and their events are
+set once so that a blocked thread wakes. The parallel scheduler does not drive
+the audio device.
+
+### Capture and loopback
+
+Each completed period appends one packet of up to 480 frames to every started
+capture stream. A loopback stream records the final clipped device mix, which
+includes XAudio2 voices and every WASAPI render stream. A capture-device stream
+records a synthetic signal: silence by default, or finite interleaved stereo
+samples of at most ten seconds which a host harness loads with
+`ServicesState::set_wasapi_capture_signal`. The signal advances only while a
+capture-device stream is started. **The host microphone is never opened.** A
+mono client receives the mean of the two channels, and PCM16 saturates.
+
+`GetBuffer` returns the oldest packet with its device position and timestamp.
+With nothing queued it reports zero frames and returns
+`AUDCLNT_S_BUFFER_EMPTY`. A second `GetBuffer` returns
+`AUDCLNT_E_OUT_OF_ORDER`. `ReleaseBuffer` accepts the whole packet, which
+removes it, or zero, which keeps it for the next call; another count returns
+`AUDCLNT_E_INVALID_SIZE`. Both calls must come from the same thread.
+`GetNextPacketSize` and `GetCurrentPadding` report the size of the oldest
+packet.
+
+`AUDCLNT_BUFFERFLAGS_SILENT` marks a packet whose samples are all zero.
+`AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY` marks the first packet after data was
+lost: a full capture buffer drops the newest packet, a stop and restart
+interrupts the stream, and a scheduled period which the device missed is not
+recorded.
+
+### Stream clock
+
+`IAudioClock` is available from `GetService`, as documented, and also from
+`QueryInterface` on the audio client; the clock reports the client as its
+`IUnknown` identity. `GetCharacteristics` returns
+`AUDIOCLOCK_CHARACTERISTIC_FIXED_FREQ`. Microsoft defines position units only
+relative to the frequency. Xenora uses bytes: `GetFrequency` returns 48,000
+times the bytes per frame, and `GetPosition` returns a byte offset in the stream
+format.
+
+The position counts frames the device has moved: frames consumed from a render
+queue, and frames produced for a capture stream, including lost ones. It is
+monotonic until `Reset`, and `Stop` freezes it. A render underrun does not
+advance it, which differs from the uniform rate Microsoft describes. The
+timestamp is in 100 ns units of the guest performance counter. While a stream is
+running it is the reading taken at the last device period; after `Start` or
+`Stop` and before the next period it is the time of the call.
+
+### Not supported
+
+Physical device enumeration, `EnumAudioEndpoints` and device collections,
+exclusive mode, other stream flags such as `NOPERSIST` or
+`AUTOCONVERTPCM`, session controls, endpoint properties and cross-apartment
+marshaling are not implemented. No WASAPI behaviour here has been compared with
+Windows or Xbox. See [COM services](com.md) for the wider activation boundary.
+
+The original program `fixtures/pe/wasapi-capture` runs under the interpreter
+and under the ARM64 translator. A dedicated guest thread feeds a ramp from the
+render event while loopback and capture streams run, and the program checks the
+captured packets bit for bit, the clock and the refused calls. The test then
+requires the same device PCM from both engines. This is a local headless result
+with a deterministic clock; independent acceptance is pending.
+
+Public sources:
+[shared initialization](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-initialize),
+[stream flags](https://learn.microsoft.com/en-us/windows/win32/coreaudio/audclnt-streamflags-xxx-constants),
 [mix format](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-getmixformat),
+[default endpoint](https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nf-mmdeviceapi-immdeviceenumerator-getdefaultaudioendpoint),
+[event handle](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-seteventhandle),
+[service access](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-getservice),
+[reset](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-reset),
 [render buffer](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudiorenderclient-getbuffer),
-[release buffer](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudiorenderclient-releasebuffer).
+[release buffer](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudiorenderclient-releasebuffer),
+[loopback recording](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording),
+[capture buffer](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudiocaptureclient-getbuffer),
+[capture release](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudiocaptureclient-releasebuffer),
+[next packet size](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudiocaptureclient-getnextpacketsize),
+[clock position](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclock-getposition),
+[clock frequency](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclock-getfrequency),
+[clock characteristics](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclock-getcharacteristics).
 
 ## Verification and limits
 
@@ -398,16 +679,18 @@ Reproduce the focused tests with:
 
 ```sh
 cargo test --locked -j 4 -p xenora-xaudio2 -p xenora-audio
-cargo test --locked -j 4 -p xenora-loader --test guest_xaudio2 --test guest_xaudio2_effects --test guest_xaudio2_callbacks --test guest_xaudio2_fractional_clock --test guest_xaudio2_pcm_prefix --test xaudio2_services --test guest_wasapi --test wasapi_services --test guest_audio_stream
+cargo test --locked -j 4 -p xenora-loader --test guest_xaudio2 --test guest_xaudio2_effects --test guest_xaudio2_callbacks --test guest_xaudio2_fractional_clock --test guest_xaudio2_pcm_prefix --test xaudio2_services --test guest_wasapi --test guest_wasapi_capture --test wasapi_services --test guest_audio_stream
+cargo test --locked -j 4 -p xenora-loader --lib wasapi
+fixtures/pe/wasapi-capture/build.sh --check
 XENORA_AUDIO_OUTPUT=coreaudio cargo test --locked -j 4 -p xenora-loader --test guest_xaudio2_callbacks guest_xaudio2_samples_reach_native_output -- --ignored
 XENORA_AUDIO_OUTPUT=coreaudio cargo test --locked -j 4 -p xenora-loader --test guest_audio_stream guest_sustains_both_audio_apis_on_native_output -- --ignored
 cargo test --locked -j 4 -p xenora-audio --test output native_finish_drains_a_paused_queue_and_disposes_the_owner -- --ignored
 ```
 
 Engine flags, XAPOs implemented by a guest, other effect libraries such as
-FXAPO or HRTF, `xaudio2_8.dll`, WMA, XMA decoding, engine callback
-registration, spatial audio, capture and commercial Xbox execution remain
-unsupported. No filter or reverb output has been compared with Windows or Xbox
+FXAPO or HRTF, `xaudio2_8.dll`, guest WMA Pro containers, XMA1 decoding, engine callback
+registration, host microphone capture and commercial Xbox
+execution remain unsupported. No filter or reverb output has been compared with Windows or Xbox
 audio, and independent acceptance of the filters and effects is pending.
 The real-time path has bounded processing and buffering, and the reported
 underrun and reject counters describe the actual output. No general latency

@@ -320,6 +320,8 @@ const FRONT_SCAN: usize = 4;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AllocationKind {
     ImageOrStatic,
+    /// Process-lifetime metadata maintained by the loader.
+    ProcessMetadata,
     Virtual,
     /// Memory returned by `xmem.dll!XMemAlloc`; it shares the virtual-memory
     /// budget but has a distinct ownership domain from `VirtualAlloc`.
@@ -672,6 +674,21 @@ pub(crate) struct MemoryQueryInfo {
     pub(crate) kind: u32,
 }
 
+impl MemoryQueryInfo {
+    /// Win64 MEMORY_BASIC_INFORMATION, including PartitionId and padding.
+    pub(crate) fn to_win64_bytes(self) -> [u8; 48] {
+        let mut bytes = [0u8; 48];
+        bytes[0..8].copy_from_slice(&self.base.to_le_bytes());
+        bytes[8..16].copy_from_slice(&self.allocation_base.to_le_bytes());
+        bytes[16..20].copy_from_slice(&self.allocation_protect.to_le_bytes());
+        bytes[24..32].copy_from_slice(&self.region_size.to_le_bytes());
+        bytes[32..36].copy_from_slice(&self.state.to_le_bytes());
+        bytes[36..40].copy_from_slice(&self.protect.to_le_bytes());
+        bytes[40..44].copy_from_slice(&self.kind.to_le_bytes());
+        bytes
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct VirtualReservation {
     base: u64,
@@ -743,6 +760,16 @@ struct RuntimeTlsSlot {
     storage: Option<u64>,
 }
 
+/// PE metadata retained for explicitly mapped package images. Their lifetime
+/// belongs to the package startup path, independently of runtime DLL handles.
+#[derive(Clone)]
+pub(crate) struct DebugImage {
+    pub(crate) name: String,
+    pub(crate) base: u64,
+    pub(crate) size: u32,
+    pub(crate) exports: Option<Arc<crate::export_table::ExportTable>>,
+}
+
 /// Guest virtual memory address space.
 #[derive(Default, Clone)]
 pub struct GuestMemory {
@@ -750,6 +777,7 @@ pub struct GuestMemory {
     /// Address-space mutation epoch shared with every engine executing this
     /// memory; see [`MutationEpoch`].
     pub(crate) mutation_epoch: Arc<MutationEpoch>,
+    job_process: Option<Arc<crate::services::jobs::Process>>,
     /// Exact requested size of each live heap allocation, keyed by owning
     /// heap and base. Heap commits are page granular (see
     /// `map_heap_allocation`), so the region length is the commit, not the
@@ -776,6 +804,11 @@ pub struct GuestMemory {
         std::collections::BTreeMap<(u64, u64), crate::imports::CallbackFrame>,
     /// The program's image, for module services.
     pub(crate) main_image: Option<MainImage>,
+    pub(crate) process_environment: Option<crate::peb::ProcessEnvironment>,
+    /// Original explicit-package images for guest diagnostic services.
+    pub(crate) package_debug_images: Vec<DebugImage>,
+    /// Explicit package inputs retained for later imports from resident images.
+    pub(crate) package_module_inputs: Vec<(String, Arc<[u8]>)>,
     /// Function tables of the mapped images, for exception dispatch.
     pub(crate) function_tables: Vec<crate::exceptions::FunctionTable>,
     /// Exception dispatches waiting for a guest handler, by TEB and stack slot.
@@ -801,6 +834,16 @@ pub struct GuestMemory {
     /// The filter `SetUnhandledExceptionFilter` stored, or 0 for none. One
     /// filter serves every guest thread of the process.
     pub(crate) unhandled_filter: u64,
+    /// Process-wide vectored exception and continue chains in dispatch order.
+    /// They live in the address space because fault dispatch has access to the
+    /// memory but not to the services object.
+    pub(crate) vectored_exception_handlers: Vec<crate::exceptions::VectoredHandler>,
+    pub(crate) vectored_continue_handlers: Vec<crate::exceptions::VectoredHandler>,
+    pub(crate) next_vectored_handle: u64,
+    /// Vectored handler invocations waiting for their sentinel return, by TEB
+    /// and stack slot.
+    pub(crate) vectored_frames:
+        std::collections::BTreeMap<(u64, u64), crate::exceptions::VectoredDispatch>,
     /// The guest time-stamp counter: the value the next RDTSC/RDTSCP reads. One
     /// counter serves every guest thread of the process. It lives here, not in
     /// `CpuState`, because exception dispatch restores earlier register
@@ -861,6 +904,20 @@ impl GuestMemory {
         )
     }
 
+    pub(crate) fn map_process_metadata(
+        &mut self,
+        base: u64,
+        size: usize,
+    ) -> Result<(), MemoryError> {
+        self.insert_region(
+            base,
+            size,
+            MemoryPermissions::READ_WRITE,
+            &[],
+            AllocationKind::ProcessMetadata,
+        )
+    }
+
     fn insert_region(
         &mut self,
         base: u64,
@@ -897,6 +954,9 @@ impl GuestMemory {
             });
         }
 
+        if !self.job_allows_growth(size_u64) {
+            return Err(MemoryError::AllocationFailed);
+        }
         let data = if allocation == AllocationKind::Wave49Committed {
             if !initial_data.is_empty() {
                 return Err(MemoryError::AllocationFailed);
@@ -933,6 +993,7 @@ impl GuestMemory {
                 allocation_protect: 0,
             },
         );
+        self.record_job_usage();
         Ok(())
     }
 
@@ -1013,6 +1074,7 @@ impl GuestMemory {
             .retain(|region| !(base <= region.base && region.base < end));
         self.function_tables
             .retain(|table| table.image_base() != base);
+        self.record_job_usage();
         true
     }
 
@@ -1245,6 +1307,33 @@ impl GuestMemory {
         self.map_dynamic_allocation(requested_base, size, permissions, AllocationKind::Xmem)
     }
 
+    /// Associate the live address space with its process's optional job
+    /// quotas. Account logical committed bytes rather than host RSS.
+    pub(crate) fn attach_job_process(
+        &mut self,
+        process: Arc<crate::services::jobs::Process>,
+    ) -> bool {
+        let current = self.usage().0;
+        let admitted = process.allows_memory_growth(current, 0);
+        if admitted {
+            process.record_memory_usage(current);
+        }
+        self.job_process = Some(process);
+        admitted
+    }
+
+    fn job_allows_growth(&self, additional: u64) -> bool {
+        self.job_process
+            .as_ref()
+            .is_none_or(|process| process.allows_memory_growth(self.usage().0, additional))
+    }
+
+    fn record_job_usage(&self) {
+        if let Some(process) = &self.job_process {
+            process.record_memory_usage(self.usage().0);
+        }
+    }
+
     /// Bytes mapped in total, held by virtual allocations, and held by heap
     /// blocks. Each of the last two kinds is bounded by [`DYNAMIC_BUDGET`].
     pub(crate) fn usage(&self) -> (u64, u64, u64) {
@@ -1256,6 +1345,28 @@ impl GuestMemory {
         let virtual_bytes = self.dynamic_bytes(AllocationKind::Virtual);
         let heap_bytes = self.dynamic_bytes(AllocationKind::Heap(PROCESS_HEAP));
         (mapped as u64, virtual_bytes as u64, heap_bytes as u64)
+    }
+
+    /// Committed guest bytes as `(total, private)` for the PSAPI counters.
+    /// Total is every committed byte of the address space. Private excludes
+    /// memory backed by a file: mapped images and every `MapViewOfFile`
+    /// section view, including pagefile-backed ones, are shared commit. All
+    /// heaps (the process heap and `HeapCreate` heaps), thread stacks, virtual
+    /// allocations, module-data views and graphics buffers count as private.
+    pub(crate) fn commitment(&self) -> (u64, u64) {
+        let mut total = 0u64;
+        let mut file_backed = 0u64;
+        for region in &self.regions {
+            let bytes = region.data.len() as u64;
+            total += bytes;
+            if bytes != 0
+                && (self.image_allocation_base(region).is_some()
+                    || region.allocation == AllocationKind::MappedView)
+            {
+                file_backed += bytes;
+            }
+        }
+        (total, total.saturating_sub(file_backed))
     }
 
     pub(crate) fn crt_errno_address(&mut self, teb: u64) -> Result<u64, MemoryError> {
@@ -1288,6 +1399,27 @@ impl GuestMemory {
         heap == PROCESS_HEAP || self.private_heaps.contains(&heap)
     }
 
+    /// Declare the image a fixture has already mapped, without running the
+    /// loader pipeline. Startup, package loading and the PE loader set this
+    /// field themselves; registry tests that drive module services directly
+    /// need the same fact without executing an entry point.
+    #[doc(hidden)]
+    pub fn set_main_image(&mut self, base: u64, size: u32, entry_point: u64) {
+        self.main_image = Some(MainImage {
+            base,
+            size,
+            entry_point,
+        });
+    }
+
+    /// Every live heap handle: the process heap first, then the private
+    /// heaps in creation order.
+    pub(crate) fn heap_handles(&self) -> Vec<u64> {
+        let mut heaps = vec![PROCESS_HEAP];
+        heaps.extend(self.private_heaps.iter().rev().copied());
+        heaps
+    }
+
     pub(crate) fn destroy_private_heap(&mut self, heap: u64) -> bool {
         if !self.private_heaps.remove(&heap) {
             return false;
@@ -1295,6 +1427,7 @@ impl GuestMemory {
         self.regions
             .retain(|region| region.allocation != AllocationKind::Heap(heap));
         self.heap_exact_bytes.retain(|&(owner, _), _| owner != heap);
+        self.record_job_usage();
         true
     }
 
@@ -1453,7 +1586,9 @@ impl GuestMemory {
         let previous = self.regions[index].data.len();
         let commit = heap_commit(size);
         let other_bytes = self.dynamic_bytes(AllocationKind::Heap(heap)) - previous;
-        if commit > MAX_DYNAMIC_BYTES - other_bytes {
+        if commit > MAX_DYNAMIC_BYTES - other_bytes
+            || !self.job_allows_growth(commit.saturating_sub(previous) as u64)
+        {
             return Err(MemoryError::AllocationFailed);
         }
 
@@ -1508,6 +1643,7 @@ impl GuestMemory {
         }
         self.heap_exact_bytes.remove(&(heap, base));
         self.heap_exact_bytes.insert((heap, destination), size);
+        self.record_job_usage();
         Ok(destination)
     }
 
@@ -1794,7 +1930,11 @@ impl GuestMemory {
             self.regions.retain(|region| {
                 !(region.allocation == allocation && region.allocation_base == base)
             });
-            return self.regions.len() != before;
+            let removed = self.regions.len() != before;
+            if removed {
+                self.record_job_usage();
+            }
+            return removed;
         }
         // Equal-base empty heap markers can form a small cluster, but the
         // sorted table lets the search skip every unrelated region.
@@ -1816,6 +1956,7 @@ impl GuestMemory {
         {
             self.heap_exact_bytes.remove(&(heap, base));
         }
+        self.record_job_usage();
         true
     }
 
@@ -2084,8 +2225,13 @@ impl GuestMemory {
             return Ok(());
         }
         let result = self.write_checked(address, src, Some("write"));
-        if let Err(MemoryError::UnmappedAddress(at)) = result {
-            self.write_fault = Some(at);
+        match result {
+            Err(MemoryError::UnmappedAddress(at))
+            | Err(MemoryError::PermissionViolation {
+                address: at,
+                required: "guard",
+            }) => self.write_fault = Some(at),
+            _ => {}
         }
         result
     }
@@ -2510,7 +2656,7 @@ impl GuestMemory {
 
         let new_bytes: u64 = gaps.iter().map(|&(a, b)| b - a).sum();
         let remaining = (MAX_DYNAMIC_BYTES - self.dynamic_bytes(AllocationKind::Virtual)) as u64;
-        if new_bytes > remaining {
+        if new_bytes > remaining || !self.job_allows_growth(new_bytes) {
             return Err(VirtualError::OutOfMemory);
         }
 
@@ -2601,6 +2747,7 @@ impl GuestMemory {
                 },
             );
         }
+        self.record_job_usage();
         Ok(start)
     }
 
@@ -2730,7 +2877,15 @@ impl GuestMemory {
             }
         }
         self.regions = rebuilt;
+        self.record_job_usage();
         Ok(())
+    }
+
+    pub(crate) fn virtual_reservation_size(&self, base: u64) -> Option<u64> {
+        self.virtual_reservations
+            .iter()
+            .find(|reservation| reservation.base == base)
+            .map(|reservation| reservation.end - reservation.base)
     }
 
     pub(crate) fn virtual_release(&mut self, address: u64, size: u64) -> Result<(), VirtualError> {
@@ -2751,6 +2906,7 @@ impl GuestMemory {
         self.regions.retain(|region| {
             !(region.allocation == AllocationKind::Virtual && region.allocation_base == address)
         });
+        self.record_job_usage();
         Ok(())
     }
 
@@ -2772,6 +2928,7 @@ impl GuestMemory {
                 (false, false, false) => 0x01,
                 (true, false, false) => 0x02,
                 (true, true, false) => 0x04,
+                (false, false, true) => 0x10,
                 (true, false, true) => 0x20,
                 (true, true, true) => 0x40,
                 _ => 0,
@@ -2949,6 +3106,9 @@ impl GuestMemory {
                 ALLOCATION_GRANULARITY,
             )?
         };
+        if !self.job_allows_growth(mapped_len as u64) {
+            return Err(MemoryError::AllocationFailed);
+        }
         let pos = self.regions.partition_point(|r| r.base <= base);
         self.regions.insert(
             pos,
@@ -2968,6 +3128,7 @@ impl GuestMemory {
                 allocation_protect,
             },
         );
+        self.record_job_usage();
         Ok(base)
     }
 
@@ -2979,7 +3140,11 @@ impl GuestMemory {
         self.regions.retain(|region| {
             !(region.base == base && region.allocation == AllocationKind::MappedView)
         });
-        self.regions.len() != before
+        let removed = self.regions.len() != before;
+        if removed {
+            self.record_job_usage();
+        }
+        removed
     }
 
     pub(crate) fn view_logical_len(&self, base: u64) -> Option<usize> {

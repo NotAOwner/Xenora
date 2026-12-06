@@ -49,9 +49,22 @@ cargo test --locked -p xenora-metal --features gpu-tests --test heap_resources -
 timeout 30s cargo test --locked -p xenora-metal --features gpu-tests --test heap_resources -- \
     --nocapture --test-threads=1
 
+# Original multi-group compute dispatch on native Metal and through guest services (#2898).
+cargo test --locked -p xenora-metal --features gpu-tests --test guest_compute_dispatch --no-run
+timeout 120s cargo test --locked -p xenora-metal --features gpu-tests --test guest_compute_dispatch -- \
+    --nocapture --test-threads=1
+cargo test --locked -p xenora-loader --features gpu-tests --test guest_compute_dispatch --no-run
+timeout 120s cargo test --locked -p xenora-loader --features gpu-tests --test guest_compute_dispatch -- \
+    --nocapture --test-threads=1
+
 # Metal ray tracing builds and traces against an independent CPU reference (#2868).
 cargo test --locked -p xenora-metal --features gpu-tests --test raytracing --no-run
 timeout 120s cargo test --locked -p xenora-metal --features gpu-tests --test raytracing -- \
+    --nocapture --test-threads=1
+
+# Original guest BLAS/TLAS witness, including CPU and Metal parity (#2888).
+cargo test --locked -p xenora-loader --features gpu-tests --test guest_raytracing --no-run
+timeout 120s cargo test --locked -p xenora-loader --features gpu-tests --test guest_raytracing -- \
     --nocapture --test-threads=1
 
 cargo test --locked -p xenora-loader --features gpu-tests --test dbt_render --no-run

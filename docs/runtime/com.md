@@ -3,7 +3,7 @@
 Xenora's Component Object Model (COM) compatibility is partial. Import
 resolution does not mean a COM class or interface is implemented. The normal
 runtime supports local activation of `MMDeviceEnumerator` for the bounded
-[WASAPI render client](xaudio2.md#wasapi-shared-render-client). An opt-in
+[WASAPI shared streams](xaudio2.md#wasapi-shared-streams). An opt-in
 fixture registry supplies two original synthetic classes with class-specific
 interfaces and factories. The same opt-in extension supplies bounded Windows
 Runtime and OLE Automation fixtures in private import namespaces. General guest class registration, system
@@ -51,10 +51,14 @@ not supported. The task allocator uses a separate bounded guest heap.
 strings, GUIDs (`VT_CLSID`), and binary blobs (`VT_BLOB`). It releases the
 owned task allocation and zeros the Win64 descriptor. Xenora rejects a
 descriptor that overlaps its own allocation with `E_INVALIDARG`, before
-changing either. Arrays, vectors, by-reference values, BSTRs and interface
-references remain unsupported.
+changing either. It also releases `VT_BSTR` values and the counted vectors of
+`propidl.h` (including the strings and `BSTR`s they own), described in
+[Guest property store and PROPVARIANT helpers](propsys.md); arrays,
+by-reference values and interface references remain unsupported.
 The ordinary registry supplies bounded WinRT activation, HSTRING, BSTR and
 scalar VARIANT operations as described in [Windows platform infrastructure](windows-platform-infrastructure.md).
+The [WinRT system class provider](winrt-system.md) adds Foundation,
+Storage, Streams, JSON and Gamepad objects to the ordinary registry.
 The explicit fixture registration supplies independent synthetic implementations
 including one-dimensional SAFEARRAY operations. General COM cross-apartment
 dispatch remains tracked in #2385.

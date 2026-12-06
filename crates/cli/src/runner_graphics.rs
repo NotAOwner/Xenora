@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use crate::frame_profile::MetalRenderProfile;
 
 use xenora_loader::ServicesState;
+use xenora_loader::graphics::dxgi::DxgiPresentRequest;
 use xenora_loader::graphics::{
     D3D12_TEXTURE_ADDRESS_MODE_BORDER, D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
     D3D12_TEXTURE_ADDRESS_MODE_MIRROR, D3D12_TEXTURE_ADDRESS_MODE_MIRROR_ONCE,
@@ -16,6 +17,7 @@ use xenora_loader::graphics::{
     SamplerDesc as GuestSamplerDesc, TextureFormat, TexturedDraw, TranslatedDraw,
 };
 use xenora_metal::frame::MetalFrameBackend;
+use xenora_metal::presentation::MetalGuestPresenter;
 use xenora_metal::sampler::MetalSampler;
 use xenora_metal::texture_pipeline::{MetalRgba8Texture, Rgba8MipLevel, Rgba8TextureDesc};
 use xenora_metal::{
@@ -93,6 +95,11 @@ pub fn install_metal_profiled(
     install_metal_backend(state, Some(profile))
 }
 
+#[path = "d3d11_metal_backend.rs"]
+mod d3d11_metal_backend;
+#[path = "d3d9_metal_backend.rs"]
+mod d3d9_metal_backend;
+
 fn install_metal_backend(
     state: &ServicesState,
     profile: Option<Arc<MetalRenderProfile>>,
@@ -100,10 +107,41 @@ fn install_metal_backend(
     let flat_msl = compile_rgba_shader()?;
     let sampled_msl = compile_sampled_shader()?;
     let gpu = Arc::new(NativeCompute::new()?);
+    d3d11_metal_backend::install(state, Arc::clone(&gpu));
+    d3d9_metal_backend::install(state, Arc::clone(&gpu));
+    let presenter = Arc::new(MetalGuestPresenter::new(Arc::clone(&gpu))?);
+    let d3d9_presenter = Arc::clone(&presenter);
+    use xenora_loader::services::d3d9::{self, PresentRequest};
+    d3d9::set_presenter(state, move |request| match request {
+        PresentRequest::Present {
+            device,
+            width,
+            height,
+            pixels,
+        } => d3d9_presenter
+            .present(device, width, height, pixels)
+            .map(Some)
+            .map_err(|e| e.to_string()),
+        PresentRequest::Release(device) => d3d9_presenter
+            .release(device)
+            .map(|()| None)
+            .map_err(|e| e.to_string()),
+    });
+
     let mut graphics = state
         .graphics
         .lock()
         .map_err(|_| "the hosted graphics context is poisoned")?;
+    graphics.set_dxgi_present_backend(move |request| match request {
+        DxgiPresentRequest::Present(frame) => presenter
+            .present(frame.swapchain, frame.width, frame.height, &frame.pixels)
+            .map(Some)
+            .map_err(backend_error),
+        DxgiPresentRequest::Release(swapchain) => presenter
+            .release(swapchain)
+            .map(|()| None)
+            .map_err(backend_error),
+    });
     let fence_gpu = Arc::clone(&gpu);
     graphics.set_native_fence_factory(move |initial| {
         let fence = fence_gpu.new_render_fence(initial).map_err(backend_error)?;
@@ -119,6 +157,12 @@ fn install_metal_backend(
         Ok(adapter)
     })?;
     graphics.set_frame_backend(MetalFrameBackend::new(&gpu)?)?;
+    let compute_gpu = Arc::clone(&gpu);
+    graphics.set_metal_compute_backend(move |source, dispatch| {
+        compute_gpu
+            .run_guest_dispatch(source, dispatch)
+            .map_err(backend_error)
+    });
     let flat_gpu = Arc::clone(&gpu);
     let flat_profile = profile.clone();
     graphics.set_metal_backend(move |vertices, (width, height), clear| {
@@ -144,6 +188,33 @@ fn install_metal_backend(
     });
     let translated_gpu = Arc::clone(&gpu);
     graphics.set_metal_translated_backend(move |draw| render_translated(&translated_gpu, draw));
+    if gpu.supports_raytracing() {
+        graphics.set_raytracing_backend(
+            xenora_metal::raytracing::PersistentRaytracingBackend::new(&gpu)?,
+        )?;
+    }
+    let cache = std::sync::Mutex::new(xenora_metal::TranslatedSurfaceCache::new());
+    graphics.set_metal_translated_pass_backend(move |pass| {
+        cache
+            .lock()
+            .map_err(|_| GraphicsError::BackendError("translated surface cache poisoned".into()))?
+            .render(
+                &gpu,
+                pass.msl,
+                [VERTEX_ENTRY_POINT, PIXEL_ENTRY_POINT],
+                &pass.draw,
+                pass.vertex_constant_buffer_bytes,
+                pass.fragment_constant_buffer_bytes,
+                pass.writes_depth,
+                xenora_metal::TranslatedSurfaceBindings {
+                    colors: pass.color_resources,
+                    depth: pass.depth_resource,
+                    fragment_textures: pass.fragment_resources,
+                    vertex_textures: pass.vertex_resources,
+                },
+            )
+            .map_err(backend_error)
+    });
     Ok(())
 }
 
@@ -234,6 +305,9 @@ fn render_sampled(
             )
             .map_err(backend_error)
         }
+        _ => Err(GraphicsError::Unsupported(
+            "texture format on legacy authored draw",
+        )),
     }
 }
 
@@ -285,6 +359,10 @@ fn render_translated(
             start_index: draw.start_index,
             index_count: draw.index_count,
             base_vertex: draw.base_vertex,
+            instance_count: 1,
+            start_instance_location: 0,
+            instances: None,
+            sampled_textures: &[],
             texture: texture_binding,
             vertex_constants,
             fragment_constants,
@@ -338,6 +416,21 @@ pub fn trace(state: &ServicesState) {
     let Ok(graphics) = state.graphics.lock() else {
         return;
     };
+    if let Some(frame) = graphics.dxgi_presented_frames().back() {
+        let backend = match frame.backend {
+            GraphicsBackendId::SoftwareReference => Backend::Reference.name(),
+            GraphicsBackendId::MetalNative => Backend::Metal.name(),
+        };
+        eprintln!(
+            "trace dxgi backend={backend} frames={} last_sequence={} swapchain={} width={} height={} format={}",
+            graphics.dxgi_total_presented_frames(),
+            frame.sequence,
+            frame.swapchain,
+            frame.width,
+            frame.height,
+            frame.format,
+        );
+    }
     let presentation = Arc::clone(&graphics.last_presentation);
     drop(graphics);
     let Ok(frame) = presentation.lock() else {

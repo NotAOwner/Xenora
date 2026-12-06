@@ -54,6 +54,12 @@ pub enum Compression {
     Deflate,
     Lz4Block,
     Lz4Frame,
+    /// The public tiled GDeflate stream format, decoded by the bounded
+    /// clean-room scalar decoder in [`crate::gdeflate`].
+    GDeflate,
+    /// RFC 8878 Zstandard frames, decoded by the bounded clean-room
+    /// implementation in `xenora-compress`.
+    Zstd,
 }
 
 /// Source kind a queue accepts.
@@ -73,6 +79,14 @@ impl StorageFile {
     pub fn from_file(file: std::fs::File) -> Result<Self, AssetReadError> {
         Ok(Self {
             file: Arc::new(AssetFile::from_file(file)?),
+        })
+    }
+
+    /// Open an immutable snapshot supplied by a caller that already owns the
+    /// bytes. No host path is resolved or opened.
+    pub fn from_bytes(bytes: Arc<[u8]>) -> Result<Self, AssetReadError> {
+        Ok(Self {
+            file: Arc::new(AssetFile::from_bytes(bytes)?),
         })
     }
 
@@ -224,6 +238,8 @@ pub enum StorageFailure {
     ZlibOrDeflate,
     Lz4Block,
     Lz4Frame(Lz4FrameError),
+    GDeflate(crate::gdeflate::GDeflateError),
+    Zstd(xenora_compress::zstd::ZstdError),
     SizeMismatch,
     Allocation,
 }
@@ -235,6 +251,8 @@ impl fmt::Display for StorageFailure {
             Self::ZlibOrDeflate => f.write_str("zlib or DEFLATE stream did not decode exactly"),
             Self::Lz4Block => f.write_str("LZ4 block did not decode exactly"),
             Self::Lz4Frame(error) => error.fmt(f),
+            Self::GDeflate(error) => error.fmt(f),
+            Self::Zstd(error) => error.fmt(f),
             Self::SizeMismatch => {
                 f.write_str("decoded size differs from the request destination size")
             }
@@ -947,6 +965,23 @@ impl StorageFactory {
             }
             Compression::Lz4Frame => {
                 let output = decode_lz4_frame(&encoded).map_err(StorageFailure::Lz4Frame)?;
+                if output.len() != request.uncompressed_size {
+                    return Err(StorageFailure::SizeMismatch);
+                }
+                Ok(output)
+            }
+            Compression::GDeflate => {
+                let output =
+                    crate::gdeflate::decode_gdeflate(&encoded).map_err(StorageFailure::GDeflate)?;
+                if output.len() != request.uncompressed_size {
+                    return Err(StorageFailure::SizeMismatch);
+                }
+                Ok(output)
+            }
+            Compression::Zstd => {
+                let output =
+                    xenora_compress::zstd::decode_bounded(&encoded, request.uncompressed_size + 1)
+                        .map_err(StorageFailure::Zstd)?;
                 if output.len() != request.uncompressed_size {
                     return Err(StorageFailure::SizeMismatch);
                 }

@@ -36,6 +36,8 @@ pub struct Service {
     /// handler receives the services state, guest memory, TEB, scratch
     /// address and typed parameters, answering a `CallbackStart`.
     pub callback: bool,
+    /// A callback interprets a descriptor-defined variadic Win64 call frame.
+    pub variadic: bool,
     /// Ordinary module query carrying the owning registry’s module handles.
     pub module_service: bool,
     pub before: Option<String>,
@@ -148,9 +150,18 @@ pub fn parse_with_test_suites(
             seen_fields.clear();
             continue;
         }
-        if keyword == "callback" {
-            let mut service = parse_signature(rest).map_err(|message| at(&message))?;
+        if matches!(keyword, "callback" | "callback_variadic") {
+            // A callback task may also carry the registry-local module
+            // catalog, for services that both call guest code and resolve
+            // modules. The combined `callback module_service` prefix opts in.
+            let (module_service, signature) = match rest.split_once(char::is_whitespace) {
+                Some(("module_service", signature)) => (true, signature.trim_start()),
+                _ => (false, rest),
+            };
+            let mut service = parse_signature(signature).map_err(|message| at(&message))?;
             service.callback = true;
+            service.variadic = keyword == "callback_variadic";
+            service.module_service = module_service;
             services.push(service);
             seen_fields.clear();
             continue;
@@ -218,6 +229,7 @@ fn parse_signature(text: &str) -> Result<Service, String> {
         handler: String::new(),
         provider: None,
         callback: false,
+        variadic: false,
         module_service: false,
         notes: Vec::new(),
         before: None,
@@ -245,6 +257,7 @@ fn parse_data_signature(text: &str) -> Result<Service, String> {
         handler: String::new(),
         provider: None,
         callback: false,
+        variadic: false,
         module_service: false,
         notes: Vec::new(),
         before: None,
@@ -480,7 +493,16 @@ pub fn generate_rust(services: &[Service]) -> String {
             // receives the pieces the task machinery works with. Parameters
             // extract straight from the argument positions, since the task
             // path carries no CPU for the XMM-reading Call adapter.
-            let args_name = if count == 0 { "_args" } else { "args" };
+            let args_name = if count == 0 && !service.variadic {
+                "_args"
+            } else {
+                "args"
+            };
+            if service.module_service {
+                out.push_str(
+                    "    let module_context = crate::services::modules::ModuleServiceContext::new(registry);\n",
+                );
+            }
             let _ = writeln!(
                 out,
                 "    let s = state.clone();\n    registry.register_callback_task({:?}, {:?}, ServiceStatus::{}, move |{args_name}, teb, memory, scratch| {{",
@@ -488,23 +510,41 @@ pub fn generate_rust(services: &[Service]) -> String {
                 service.symbol,
                 status_variant(&service.status),
             );
-            for (index, parameter) in service.parameters.iter().enumerate() {
-                let read = format!(
-                    "args.get({index}, memory).map_err(crate::cpu::ExitReason::MemoryFault)?"
-                );
-                let read = match parameter.kind.as_str() {
-                    "u32" => format!("{read} as u32"),
-                    "i32" => format!("{read} as i32"),
-                    "bool32" => format!("({read}) != 0"),
-                    _ => read,
+            if service.variadic {
+                let module_argument = if service.module_service {
+                    ", &module_context"
+                } else {
+                    ""
                 };
-                let _ = writeln!(out, "        let a{index} = {read};");
+                let _ = writeln!(
+                    out,
+                    "        handlers::{}(&s{module_argument}, memory, teb, scratch, args)\n    }});",
+                    service.handler
+                );
+            } else {
+                for (index, parameter) in service.parameters.iter().enumerate() {
+                    let read = format!(
+                        "args.get({index}, memory).map_err(crate::cpu::ExitReason::MemoryFault)?"
+                    );
+                    let read = match parameter.kind.as_str() {
+                        "u32" => format!("{read} as u32"),
+                        "i32" => format!("{read} as i32"),
+                        "bool32" => format!("({read}) != 0"),
+                        _ => read,
+                    };
+                    let _ = writeln!(out, "        let a{index} = {read};");
+                }
+                let module_argument = if service.module_service {
+                    ", &module_context"
+                } else {
+                    ""
+                };
+                let _ = writeln!(
+                    out,
+                    "        handlers::{}(&s{module_argument}, memory, teb, scratch{names})\n    }});",
+                    service.handler
+                );
             }
-            let _ = writeln!(
-                out,
-                "        handlers::{}(&s, memory, teb, scratch{names})\n    }});",
-                service.handler
-            );
             if let Some((ordinal, _)) = &service.ordinal {
                 let _ = writeln!(
                     out,
@@ -637,11 +677,14 @@ pub fn generate_report(services: &[Service]) -> String {
     }
     out.push_str("\n| Service | Signature | Status | Failure |\n| --- | --- | --- | --- |\n");
     for service in services {
-        let parameters: Vec<String> = service
+        let mut parameters: Vec<String> = service
             .parameters
             .iter()
             .map(|p| format!("{}: {}", p.name, p.kind))
             .collect();
+        if service.variadic {
+            parameters.push("...".into());
+        }
         let signature = if service.result == "data" {
             "variable".to_owned()
         } else {
@@ -923,6 +966,38 @@ mod tests {
         assert!(
             generated.contains("args.get(0, memory)"),
             "parameters extract from the argument positions:\n{generated}"
+        );
+    }
+
+    #[test]
+    fn variadic_callback_tasks_receive_the_original_argument_frame() {
+        let text = "callback_variadic rpcrt4.dll NdrClientCall2(stub: ptr, format: ptr) -> u64\nhandler ndr_client_call2\nstatus partial\nfails guest SEH\nref rpcndr.h\ntest works\n";
+        let services = parse(text, "fn works()").expect("variadic callback task parses");
+        assert!(services[0].callback && services[0].variadic);
+        let rust = generate_rust(&services);
+        assert!(rust.contains("handlers::ndr_client_call2(&s, memory, teb, scratch, args)"));
+        assert!(!rust.contains("args.get("));
+        let docs = generate_report(&services);
+        assert!(docs.contains("(stub: ptr, format: ptr, ...) -> u64"));
+    }
+
+    #[test]
+    fn callback_tasks_can_capture_the_module_registry() {
+        let text = entry("kernel32.dll F(a: u64) -> u64", "").replacen(
+            "service ",
+            "callback module_service ",
+            1,
+        );
+        let services = parse(&text, TESTS).expect("a combined prefix parses");
+        assert!(services[0].callback && services[0].module_service);
+        let generated = generate_rust(&services);
+        assert!(
+            generated.contains("ModuleServiceContext::new(registry)"),
+            "the task captures the registry's catalog:\n{generated}"
+        );
+        assert!(
+            generated.contains("handlers::h(&s, &module_context, memory, teb, scratch, a0)"),
+            "the handler receives the catalog before the task pieces:\n{generated}"
         );
     }
 

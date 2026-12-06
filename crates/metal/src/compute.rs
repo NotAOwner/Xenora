@@ -34,6 +34,12 @@ use xenora_texture::{
 mod graphics_pass;
 #[path = "render.rs"]
 mod render;
+pub(crate) use render::DxbcStageBindings;
+#[path = "translated_adapter.rs"]
+mod translated_adapter;
+pub use translated_adapter::{
+    TranslatedSurfaceBindings, TranslatedSurfaceCache, TranslatedSurfaceCacheStats,
+};
 
 pub use graphics_pass::{
     ConstantBufferBinding, GraphicsColorFormat, GraphicsColorTarget, GraphicsPass,
@@ -41,10 +47,12 @@ pub use graphics_pass::{
 };
 pub use render::{
     BlendDraw, BlendFactor, BlendOperation, BlendPass, BlendState, ColorWriteMask, DepthCompare,
-    DepthDraw, DepthFill, DepthOutput, DepthPass, DepthState, IndexBuffer, IndexedDraw,
-    IndexedPass, MAX_TRANSLATED_CONSTANT_BUFFER_BYTES, MAX_TRANSLATED_SCENE_HEIGHT,
-    MAX_TRANSLATED_SCENE_WIDTH, TranslatedConstantBuffer, TranslatedDepth, TranslatedIndexedOutput,
-    TranslatedIndexedScene,
+    DepthDraw, DepthFill, DepthOutput, DepthPass, DepthState, DxbcCullMode, IndexBuffer,
+    IndexedDraw, IndexedPass, MAX_TRANSLATED_CONSTANT_BUFFER_BYTES, MAX_TRANSLATED_SCENE_HEIGHT,
+    MAX_TRANSLATED_SCENE_WIDTH, TranslatedColorAttachment, TranslatedConstantBuffer,
+    TranslatedDepth, TranslatedDepthAttachment, TranslatedIndexedOutput, TranslatedIndexedPass,
+    TranslatedIndexedPassOutput, TranslatedIndexedScene, TranslatedLoad, TranslatedSampledTexture,
+    TranslatedStencilAttachment, TranslatedStencilFace, TranslatedStencilOperation,
 };
 
 const MAX_THREADS_PER_GROUP: usize = 64;
@@ -1349,6 +1357,355 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
         autoreleasepool(|_| {
             self.run_sized(source, entry, ComputeInput::FlatWords(input), None)
                 .map(|profile| profile.output)
+        })
+    }
+
+    /// Execute a compiled synthetic guest compute shader over a complete 3D
+    /// grid of threadgroups. The caller supplies the verified MSL entry
+    /// `xenora_compute` and immutable snapshots of all bound word ranges.
+    /// Each UAV starts with its supplied contents, and no result is exposed
+    /// until Metal has completed and the shader's checked-access flag is clear.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an out-of-contract dispatch, unsupported device or
+    /// pipeline dimensions, compilation, allocation, encoding or completion,
+    /// or a guest access outside a declared buffer/LDS range.
+    pub fn run_guest_dispatch(
+        &self,
+        source: &str,
+        dispatch: &xenora_ref::guest_compute::Dispatch,
+    ) -> Result<[Vec<u32>; 4], MetalError> {
+        const ENTRY: &str = "xenora_compute";
+        const SLOT_COUNT: usize = 11;
+        dispatch
+            .validate()
+            .map_err(|error| MetalError::new("guest compute dispatch", error.to_string()))?;
+        validate_source(source, &[ENTRY])?;
+        autoreleasepool(|_| {
+            let mut layout = BindingLayout::empty();
+            for slot in 0..SLOT_COUNT {
+                layout = layout.with_buffer(slot)?;
+            }
+            let (pipeline, _, _) = self.prepare_compute_pipeline(source, ENTRY, layout)?;
+            let width = dispatch.group_width as usize;
+            let limit = self.pipeline_group_width_limit(&pipeline);
+            if width > limit {
+                return Err(MetalError::new(
+                    "guest compute threadgroup width",
+                    format!("requested {width} threads, device/pipeline limit {limit}"),
+                ));
+            }
+
+            let [gx, gy, gz] = dispatch.thread_group_count;
+            let mut parameters = [0u32; 13];
+            parameters[..4].copy_from_slice(&[gx, gy, gz, dispatch.group_width]);
+            let ranges = std::iter::once(dispatch.cbv.as_slice())
+                .chain(dispatch.srv.iter().map(Vec::as_slice))
+                .chain(dispatch.uav.iter().map(Vec::as_slice));
+            let mut buffers = Vec::with_capacity(SLOT_COUNT);
+            for (slot, words) in ranges.enumerate() {
+                // The logical length of an unbound slot is zero. Metal still
+                // receives a real four-byte allocation so no nil binding can
+                // be dereferenced, even when compiling an unused argument.
+                parameters[4 + slot] = words.len() as u32;
+                let contents = if words.is_empty() { &[0][..] } else { words };
+                if size_of_val(contents) > self.device.maxBufferLength() {
+                    return Err(MetalError::new(
+                        "guest compute buffer",
+                        "view exceeds maxBufferLength",
+                    ));
+                }
+                buffers.push(self.new_buffer(contents)?);
+            }
+            buffers.push(self.new_buffer(&parameters)?);
+            buffers.push(self.new_buffer(&[0])?);
+
+            let command = self.queue.commandBuffer().ok_or_else(|| {
+                MetalError::new(
+                    "commandBuffer",
+                    "guest compute command buffer creation failed",
+                )
+            })?;
+            let encoder = command.computeCommandEncoder().ok_or_else(|| {
+                MetalError::new(
+                    "computeCommandEncoder",
+                    "guest compute encoder creation failed",
+                )
+            })?;
+            encoder.setComputePipelineState(&pipeline);
+            // SAFETY: Each distinct retained buffer has exactly the
+            // allocated extent, or one dummy word for a logical zero extent.
+            // The verified shader binds indices 0..10 and guards guest
+            // indices against the supplied logical lengths. All resources
+            // remain live through synchronous completion.
+            unsafe {
+                for (slot, buffer) in buffers.iter().enumerate() {
+                    encoder.setBuffer_offset_atIndex(Some(buffer), 0, slot);
+                }
+            }
+            encoder.dispatchThreadgroups_threadsPerThreadgroup(
+                MTLSize {
+                    width: gx as usize,
+                    height: gy as usize,
+                    depth: gz as usize,
+                },
+                size(width),
+            );
+            encoder.endEncoding();
+            complete_command(&command)?;
+
+            // SAFETY: Slot 10 contains one initialized word and the command
+            // has completed. A nonzero flag discards all staged UAV results.
+            let fault = unsafe { buffers[10].contents().cast::<u32>().as_ptr().read() };
+            if fault != 0 {
+                return Err(MetalError::new(
+                    "guest compute shader",
+                    format!("checked shader access or loop refused (flags {fault:#x})"),
+                ));
+            }
+            Ok(std::array::from_fn(|slot| {
+                let mut words = vec![0; dispatch.uav[slot].len()];
+                // SAFETY: Slot 5 + slot holds the entire initialized UAV
+                // copy, with no alias to the host vector. Completion above
+                // synchronizes its writes. A zero-length copy is valid.
+                unsafe {
+                    copy_nonoverlapping(
+                        buffers[5 + slot].contents().cast::<u32>().as_ptr(),
+                        words.as_mut_ptr(),
+                        words.len(),
+                    );
+                }
+                words
+            }))
+        })
+    }
+
+    /// Run a trusted preflighted DXBC compute translation with independent
+    /// constant, structured input and writable output apertures. Buffer slots
+    /// 0, 1 and 2 carry those ranges respectively. The output starts from its
+    /// supplied contents; exactly the requested full one-dimensional groups
+    /// execute. CPU callers must verify bounds and compare all output words.
+    ///
+    /// # Errors
+    /// Refuses invalid sizes, unsupported device limits, shader compilation,
+    /// allocation, dispatch or completion failures.
+    pub fn run_dxbc_compute(
+        &self,
+        source: &str,
+        constants: &[u32],
+        input: &[u32],
+        output: &[u32],
+        group_width: usize,
+        groups: usize,
+    ) -> Result<Vec<u32>, MetalError> {
+        self.run_dxbc_compute_3d(
+            source,
+            constants,
+            input,
+            output,
+            [group_width, 1, 1],
+            [groups, 1, 1],
+        )
+    }
+
+    /// Run a CPU-preflighted DXBC compute translation with three-dimensional
+    /// threadgroup and dispatch geometry. Uses the same three buffer binding
+    /// contract as the one-dimensional adapter.
+    pub fn run_dxbc_compute_3d(
+        &self,
+        source: &str,
+        constants: &[u32],
+        input: &[u32],
+        output: &[u32],
+        group: [usize; 3],
+        groups: [usize; 3],
+    ) -> Result<Vec<u32>, MetalError> {
+        self.run_dxbc_compute_apertures(source, &[constants, input], &[output], group, groups, None)
+            .map(|mut outputs| outputs.remove(0))
+    }
+
+    /// Execute a CPU-preflighted multi-slot compute translation. Metal
+    /// buffers 0..7, 8..15 and 16..23 carry the eight independent CBVs,
+    /// SRVs and initialized UAVs respectively. Read back every UAV.
+    pub fn run_dxbc_compute_slots(
+        &self,
+        source: &str,
+        constants: [&[u32]; 8],
+        structured: [&[u32]; 8],
+        outputs: [&[u32]; 8],
+        group: [usize; 3],
+        groups: [usize; 3],
+    ) -> Result<[Vec<u32>; 8], MetalError> {
+        let inputs: Vec<_> = constants.into_iter().chain(structured).collect();
+        self.run_dxbc_compute_apertures(source, &inputs, &outputs, group, groups, None)?
+            .try_into()
+            .map_err(|_| MetalError::new("DXBC compute", "unexpected output slot count"))
+    }
+
+    /// Execute a CPU-preflighted multi-slot DXBC compute translation with
+    /// independent native texture and sampler apertures at t0..t7 and s0..s7.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_dxbc_compute_slots_sampled(
+        &self,
+        source: &str,
+        constants: [&[u32]; 8],
+        structured: [&[u32]; 8],
+        outputs: [&[u32]; 8],
+        group: [usize; 3],
+        groups: [usize; 3],
+        sampling: &crate::dxbc::GraphicsStageSamplingInput<'_>,
+    ) -> Result<[Vec<u32>; 8], MetalError> {
+        let inputs: Vec<_> = constants.into_iter().chain(structured).collect();
+        self.run_dxbc_compute_apertures(source, &inputs, &outputs, group, groups, Some(sampling))?
+            .try_into()
+            .map_err(|_| MetalError::new("DXBC compute", "unexpected output slot count"))
+    }
+
+    fn run_dxbc_compute_apertures(
+        &self,
+        source: &str,
+        inputs: &[&[u32]],
+        outputs: &[&[u32]],
+        group: [usize; 3],
+        groups: [usize; 3],
+        sampling: Option<&crate::dxbc::GraphicsStageSamplingInput<'_>>,
+    ) -> Result<Vec<Vec<u32>>, MetalError> {
+        const ENTRY: &str = "dxbc_compute";
+        const MAX_WORDS: usize = 65536;
+        let product =
+            |dimensions: [usize; 3]| dimensions.into_iter().try_fold(1usize, usize::checked_mul);
+        let group_threads = product(group).filter(|threads| (1..=256).contains(threads));
+        if group_threads.is_none()
+            || groups.contains(&0)
+            || groups.iter().any(|&count| count > 65535)
+            || group_threads
+                .zip(product(groups))
+                .and_then(|(threads, count)| threads.checked_mul(count))
+                .is_none_or(|lanes| outputs.iter().all(|words| words.len() < lanes))
+            || inputs
+                .iter()
+                .chain(outputs)
+                .any(|words| words.len() > MAX_WORDS)
+        {
+            return Err(MetalError::new(
+                "DXBC compute",
+                "dispatch or buffer extent outside profile",
+            ));
+        }
+        validate_source(source, &[ENTRY])?;
+        autoreleasepool(|_| {
+            let mut layout = (0..inputs.len() + outputs.len())
+                .try_fold(BindingLayout::empty(), |layout, slot| {
+                    layout.with_buffer(slot)
+                })?;
+            let textures = sampling
+                .map(|sampling| crate::dxbc::upload_stage_textures(self, sampling))
+                .transpose()?;
+            let samplers = sampling
+                .map(|sampling| crate::dxbc::upload_stage_samplers(self, sampling))
+                .transpose()?;
+            if let Some(textures) = &textures {
+                for (slot, texture) in textures.iter().enumerate() {
+                    if texture.is_some() {
+                        layout = layout.with_texture(slot)?;
+                    }
+                }
+            }
+            if let Some(samplers) = &samplers {
+                for (slot, sampler) in samplers.iter().enumerate() {
+                    if sampler.is_some() {
+                        layout = layout.with_sampler(slot)?;
+                    }
+                }
+            }
+            let (pipeline, _, _) = self.prepare_compute_pipeline(source, ENTRY, layout)?;
+            let limit = self.device.maxThreadsPerThreadgroup();
+            if group[0] > limit.width
+                || group[1] > limit.height
+                || group[2] > limit.depth
+                || group_threads
+                    .is_none_or(|threads| threads > pipeline.maxTotalThreadsPerThreadgroup())
+            {
+                return Err(MetalError::new(
+                    "DXBC compute",
+                    "device or pipeline threadgroup geometry unavailable",
+                ));
+            }
+            let mut buffers = Vec::with_capacity(inputs.len() + outputs.len());
+            for &words in inputs.iter().chain(outputs) {
+                let words = if words.is_empty() { &[0][..] } else { words };
+                if size_of_val(words) > self.device.maxBufferLength() {
+                    return Err(MetalError::new(
+                        "DXBC compute",
+                        "buffer exceeds maxBufferLength",
+                    ));
+                }
+                buffers.push(self.new_buffer(words)?);
+            }
+            let command = self.queue.commandBuffer().ok_or_else(|| {
+                MetalError::new("DXBC compute", "command buffer allocation failed")
+            })?;
+            let encoder = command
+                .computeCommandEncoder()
+                .ok_or_else(|| MetalError::new("DXBC compute", "encoder allocation failed"))?;
+            encoder.setComputePipelineState(&pipeline);
+            // SAFETY: Each retained buffer matches the generated binding
+            // contract and sizes checked by the CPU preflight. An unused
+            // aperture still has a live dummy word. Work is synchronous.
+            unsafe {
+                for (slot, buffer) in buffers.iter().enumerate() {
+                    encoder.setBuffer_offset_atIndex(Some(buffer), 0, slot);
+                }
+            }
+            // SAFETY: Every uploaded sampled resource is owned by this
+            // device, has the generated slot, and remains alive until
+            // this synchronous dispatch completes.
+            unsafe {
+                if let Some(textures) = &textures {
+                    for (slot, texture) in textures.iter().enumerate() {
+                        if let Some(texture) = texture {
+                            encoder.setTexture_atIndex(Some(texture), slot);
+                        }
+                    }
+                }
+                if let Some(samplers) = &samplers {
+                    for (slot, sampler) in samplers.iter().enumerate() {
+                        if let Some(sampler) = sampler {
+                            encoder.setSamplerState_atIndex(Some(sampler.raw()), slot);
+                        }
+                    }
+                }
+            }
+            let geometry = |[width, height, depth]: [usize; 3]| MTLSize {
+                width,
+                height,
+                depth,
+            };
+            encoder.dispatchThreadgroups_threadsPerThreadgroup(geometry(groups), geometry(group));
+            encoder.endEncoding();
+            complete_command(&command)?;
+            Ok(outputs
+                .iter()
+                .enumerate()
+                .map(|(slot, words)| {
+                    let mut result = vec![0u32; words.len()];
+                    // SAFETY: The command completed. The corresponding retained
+                    // allocation contains exactly the caller's output word range
+                    // (one dummy word for a logically empty range).
+                    unsafe {
+                        copy_nonoverlapping(
+                            buffers[inputs.len() + slot]
+                                .contents()
+                                .cast::<u32>()
+                                .as_ptr(),
+                            result.as_mut_ptr(),
+                            result.len(),
+                        );
+                    }
+                    result
+                })
+                .collect())
         })
     }
 

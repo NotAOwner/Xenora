@@ -6,11 +6,15 @@ use super::{ERROR_INVALID_PARAMETER, ServicesState};
 use crate::cpu::ExitReason;
 use crate::imports::{ImportRegistry, ServiceStatus};
 use crate::memory::GuestMemory;
+use crate::runtime::ServiceContext;
+type Outcome<T> = Result<T, ExitReason>;
+use super::threads::Pending;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const MODULE: &str = "ws2_32.dll";
+const EXTENSION_MODULE: &str = "xenora_winsock_extensions.dll";
 const VERSION: u16 = 0x0202;
 const WSADATA_SIZE: usize = 408;
 pub(super) const MAX_DATAGRAM: usize = 65_507;
@@ -27,6 +31,7 @@ const WSAEWOULDBLOCK: u32 = 10035;
 const WSAEMSGSIZE: u32 = 10040;
 const WSAEADDRINUSE: u32 = 10048;
 const WSAENOBUFS: u32 = 10055;
+const WSAEISCONN: u32 = 10056;
 const WSAENOTCONN: u32 = 10057;
 const WSAEFAULT: u32 = 10014;
 const WSAEMFILE: u32 = 10024;
@@ -36,14 +41,26 @@ const WSAESOCKTNOSUPPORT: u32 = 10044;
 const WSAEOPNOTSUPP: u32 = 10045;
 const WSAENOPROTOOPT: u32 = 10042;
 const WSAESHUTDOWN: u32 = 10058;
+const WSAECONNRESET: u32 = 10054;
 const WSAECONNREFUSED: u32 = 10061;
 const WSAEAFNOSUPPORT: u32 = 10047;
 const WSASYSNOTREADY: u32 = 10091;
 const WSAVERNOTSUPPORTED: u32 = 10092;
 const WSANOTINITIALISED: u32 = 10093;
 const WSA_INVALID_HANDLE: u32 = 6;
+const WSA_INVALID_PARAMETER: u32 = 87;
 const WSA_NOT_ENOUGH_MEMORY: u32 = 8;
 const WSA_INVALID_EVENT: u64 = 0;
+const WSA_IO_INCOMPLETE: u32 = 996;
+const WSA_IO_PENDING: u32 = 997;
+const WSA_OPERATION_ABORTED: u32 = 995;
+const OVERLAPPED_STATUS_PENDING: u64 = 0x103;
+const MAX_PENDING_WSA_IO: usize = 128;
+const MAX_PENDING_WSA_IO_PER_SOCKET: usize = 8;
+const WSA_FLAG_OVERLAPPED: u32 = 1;
+const SIO_GET_EXTENSION_FUNCTION_POINTER: u32 = 0xC800_0006;
+const SO_UPDATE_ACCEPT_CONTEXT: u32 = 0x700B;
+const SO_UPDATE_CONNECT_CONTEXT: u32 = 0x7010;
 
 const PROTOCOLS: [(&[u8], u16); 2] = [(b"tcp\0", 6), (b"udp\0", 17)];
 
@@ -65,6 +82,12 @@ pub(crate) struct Winsock {
     refs: u32,
     serial: u32,
     sockets: BTreeMap<u64, Socket>,
+    pending_io: BTreeMap<u64, PendingWsaIo>,
+    completed_io: BTreeMap<u64, CompletedWsaIo>,
+    next_io_sequence: u64,
+    accept_ex_trampoline: u64,
+    connect_ex_trampoline: u64,
+    accept_sockaddrs_trampoline: u64,
     #[cfg(test)]
     poll_waiters: usize,
 }
@@ -93,6 +116,54 @@ struct Socket {
     /// the occurred-event bits EnumNetworkEvents reports and clears.
     event_select: Option<(u64, u32)>,
     events_occurred: u32,
+    events_disabled: u32,
+    event_errors: [u32; 10],
+    socket_error: u32,
+    blocking: bool,
+    /// Whether overlapped operations are permitted on this endpoint.
+    overlapped: bool,
+    /// IOCP association installed by CreateIoCompletionPort.
+    completion: Option<super::iocp::FileCompletion>,
+    skip_completion_port_on_success: bool,
+}
+
+#[derive(Clone)]
+enum PendingIoKind {
+    Receive {
+        buffers: Vec<(u64, u32)>,
+        flags_ptr: u64,
+        source_address: u64,
+        source_length: u64,
+    },
+    Send {
+        data: Vec<u8>,
+        completed: usize,
+    },
+    Accept {
+        accept_socket: u64,
+        output_buffer: u64,
+        receive_len: u32,
+        local_len: u32,
+        remote_len: u32,
+    },
+}
+
+#[derive(Clone)]
+struct PendingWsaIo {
+    socket: u64,
+    overlapped: u64,
+    event: u64,
+    kind: PendingIoKind,
+    completion_reserved: bool,
+    owner_teb: u64,
+    sequence: u64,
+}
+
+#[derive(Clone, Copy)]
+struct CompletedWsaIo {
+    status: u32,
+    bytes: u32,
+    flags: u32,
 }
 
 /// The C runtime `errno` the descriptor path reports for a Winsock failure.
@@ -139,10 +210,12 @@ fn fire_event(state: &Arc<ServicesState>, net: &mut Winsock, socket: u64, bit: u
     let Some((event, mask)) = endpoint.event_select else {
         return;
     };
-    if mask & bit == 0 {
+    let bit = bit & mask & !endpoint.events_disabled;
+    if bit == 0 {
         return;
     }
     endpoint.events_occurred |= bit;
+    endpoint.events_disabled |= bit;
     let objects = state.objects.lock().expect("guest object state");
     if let Some(GuestObject::Waitable {
         state: waitable, ..
@@ -156,6 +229,72 @@ fn fire_event(state: &Arc<ServicesState>, net: &mut Winsock, socket: u64, bit: u
     state.hooks.signal();
 }
 
+/// Read and accept notifications are re-enabled by the corresponding
+/// operation. If input remains, a new notification is recorded immediately.
+fn rearm_read(state: &Arc<ServicesState>, net: &mut Winsock, handle: u64) {
+    let Some(socket) = net.sockets.get_mut(&handle) else {
+        return;
+    };
+    socket.events_disabled &= !FD_READ;
+    if !socket.shutdown_receive && (!socket.pending.is_empty() || !socket.stream_read.is_empty()) {
+        fire_event(state, net, handle, FD_READ);
+    }
+    notify_closed(state, net, handle);
+}
+
+fn notify_closed(state: &Arc<ServicesState>, net: &mut Winsock, handle: u64) {
+    if net
+        .sockets
+        .get(&handle)
+        .is_some_and(|socket| socket.stream && socket.stream_eof && socket.stream_read.is_empty())
+    {
+        fire_event(state, net, handle, FD_CLOSE);
+    }
+}
+
+fn rearm_accept(state: &Arc<ServicesState>, net: &mut Winsock, handle: u64) {
+    let Some(socket) = net.sockets.get_mut(&handle) else {
+        return;
+    };
+    socket.events_disabled &= !FD_ACCEPT;
+    if !socket.backlog.is_empty() {
+        fire_event(state, net, handle, FD_ACCEPT);
+    }
+}
+
+fn rearm_write(net: &mut Winsock, handle: u64) {
+    if let Some(socket) = net.sockets.get_mut(&handle) {
+        socket.events_disabled &= !FD_WRITE;
+    }
+}
+
+fn notify_writable(state: &Arc<ServicesState>, net: &mut Winsock, handle: u64) {
+    if socket_writable(net, handle) {
+        fire_event(state, net, handle, FD_WRITE);
+    }
+}
+
+fn signal_progress(state: &ServicesState) {
+    state.winsock_changed.notify_all();
+    state.hooks.signal();
+}
+
+/// Blocking guest socket operations park cooperatively after a would-block
+/// result. The original service is retried on another socket's progress.
+fn park_socket<T>(
+    state: &Arc<ServicesState>,
+    net: &Winsock,
+    handle: u64,
+    result: &Result<T, u32>,
+) -> bool {
+    matches!(result, Err(WSAEWOULDBLOCK))
+        && state.hooks.is_attached()
+        && net
+            .sockets
+            .get(&handle)
+            .is_some_and(|socket| socket.blocking)
+}
+
 impl Winsock {
     /// Sockets the guest has open.
     pub(super) fn open_count(&self) -> usize {
@@ -164,7 +303,12 @@ impl Winsock {
 
     /// Process exit: every socket is closed.
     pub(super) fn close_all(&mut self) {
+        for operation in self.pending_io.values() {
+            release_completion_reservation(self, operation);
+        }
         self.sockets.clear();
+        self.pending_io.clear();
+        self.completed_io.clear();
     }
 
     /// Bound UDP ports in ascending handle order for the IP Helper table.
@@ -191,6 +335,76 @@ impl Winsock {
         self.refs != 0 && self.sockets.contains_key(&handle)
     }
 
+    /// Install the permanent completion-port association on a socket created
+    /// for overlapped I/O. The returned Win32 constants match the file-object
+    /// association path in `iocp.rs`.
+    pub(super) fn associate_completion(
+        &mut self,
+        handle: u64,
+        port: std::sync::Arc<std::sync::Mutex<super::iocp::CompletionPort>>,
+        key: u64,
+    ) -> Result<(), u32> {
+        let socket = self.sockets.get_mut(&handle).ok_or(WSAENOTSOCK)?;
+        if !socket.overlapped || socket.completion.is_some() {
+            return Err(1); // ERROR_INVALID_PARAMETER
+        }
+        socket.completion = Some(super::iocp::FileCompletion { port, key });
+        Ok(())
+    }
+
+    pub(super) fn set_skip_completion_port_on_success(
+        &mut self,
+        handle: u64,
+        skip: bool,
+    ) -> Result<(), u32> {
+        let socket = self.sockets.get_mut(&handle).ok_or(WSAENOTSOCK)?;
+        socket.skip_completion_port_on_success = skip;
+        Ok(())
+    }
+
+    /// Cancel pending overlapped socket operations. The loopback machine has
+    /// no host thread race: removal and completion publication are one
+    /// deterministic service-call transaction.
+    pub(super) fn cancel_overlapped(
+        &mut self,
+        state: &Arc<ServicesState>,
+        memory: &mut GuestMemory,
+        handle: u64,
+        overlapped: Option<u64>,
+        owner_teb: Option<u64>,
+    ) -> Result<u32, u32> {
+        self.socket(handle)?;
+        let keys: Vec<u64> = self
+            .pending_io
+            .iter()
+            .filter_map(|(key, operation)| {
+                (operation.socket == handle
+                    && overlapped.is_none_or(|wanted| wanted == operation.overlapped)
+                    && owner_teb.is_none_or(|owner| owner == operation.owner_teb))
+                .then_some(*key)
+            })
+            .collect();
+        let count = keys.len() as u32;
+        for key in keys {
+            if let Some(operation) = self.pending_io.remove(&key) {
+                finish_overlapped_operation(
+                    state,
+                    self,
+                    memory,
+                    handle,
+                    operation.overlapped,
+                    operation.event,
+                    WSA_OPERATION_ABORTED,
+                    0,
+                    0,
+                    false,
+                    operation.completion_reserved,
+                );
+            }
+        }
+        Ok(count)
+    }
+
     /// Whether the socket is a byte stream rather than a datagram endpoint.
     /// The CRT write path needs it to choose between chunked transfer and a
     /// single datagram, which must never be split.
@@ -207,21 +421,71 @@ impl Winsock {
         &mut self,
         state: &Arc<ServicesState>,
         handle: u64,
+        memory: Option<&mut GuestMemory>,
     ) -> Result<(), u32> {
+        let mut memory = memory;
         if self.refs == 0 {
             return Err(WSANOTINITIALISED);
         }
-        let Some(removed) = self.sockets.remove(&handle) else {
+        if !self.sockets.contains_key(&handle) {
             return Err(WSAENOTSOCK);
-        };
+        }
+        // Cancel while the endpoint and its IOCP association still exist:
+        // closing must publish the same bounded completion state rather than
+        // silently dropping either the overlapped result or its reserved
+        // completion-port slot.
+        if let Some(memory) = memory.as_deref_mut() {
+            let cancelled: Vec<u64> = self
+                .pending_io
+                .iter()
+                .filter_map(|(key, operation)| (operation.socket == handle).then_some(*key))
+                .collect();
+            for key in cancelled {
+                if let Some(operation) = self.pending_io.remove(&key) {
+                    finish_overlapped_operation(
+                        state,
+                        self,
+                        memory,
+                        handle,
+                        operation.overlapped,
+                        operation.event,
+                        WSA_OPERATION_ABORTED,
+                        0,
+                        0,
+                        false,
+                        operation.completion_reserved,
+                    );
+                }
+            }
+        } else {
+            let cancelled: Vec<u64> = self
+                .pending_io
+                .iter()
+                .filter_map(|(key, operation)| (operation.socket == handle).then_some(*key))
+                .collect();
+            for key in cancelled {
+                if let Some(operation) = self.pending_io.remove(&key) {
+                    release_completion_reservation(self, &operation);
+                }
+            }
+        }
+        let removed = self.sockets.remove(&handle).expect("validated socket");
+        for pending in removed.backlog {
+            if self.sockets.contains_key(&pending) {
+                self.close_socket(state, pending, memory.as_deref_mut())?;
+            }
+        }
         if let Some(peer) = removed.stream_peer {
             if let Some(endpoint) = self.sockets.get_mut(&peer) {
                 endpoint.stream_eof = true;
                 endpoint.stream_peer = None;
             }
-            fire_event(state, self, peer, FD_CLOSE);
+            notify_closed(state, self, peer);
         }
-        state.winsock_changed.notify_all();
+        signal_progress(state);
+        if let Some(memory) = memory {
+            pump_pending_wsa_io(state, self, memory);
+        }
         Ok(())
     }
 
@@ -255,12 +519,15 @@ impl Winsock {
             let Some(target) = self.sockets.get_mut(&peer) else {
                 return Err(WSAECONNREFUSED);
             };
+            if target.shutdown_receive {
+                return Err(WSAECONNRESET);
+            }
             let room = STREAM_WINDOW.saturating_sub(target.stream_read.len());
             let accepted = room.min(data.len());
             target.stream_read.extend(data[..accepted].iter().copied());
             if accepted != 0 {
                 fire_event(state, self, peer, FD_READ);
-                state.winsock_changed.notify_all();
+                signal_progress(state);
             }
             return Ok(accepted);
         }
@@ -305,34 +572,44 @@ impl Winsock {
         }
         if stream {
             let socket = self.sockets.get_mut(&handle).expect("validated socket");
+            socket.events_disabled &= !FD_READ;
             if socket.stream_read.is_empty() {
                 if socket.stream_eof {
+                    notify_closed(state, self, handle);
                     return Ok(Received::default());
                 }
                 return Err(WSAEWOULDBLOCK);
             }
             let copied = limit.min(socket.stream_read.len());
-            let data: Vec<u8> = socket.stream_read.drain(..copied).collect();
-            if copied != 0 {
-                memory.write_bytes(buffer, &data).map_err(|_| WSAEFAULT)?;
+            let data: Vec<u8> = socket.stream_read.iter().take(copied).copied().collect();
+            if copied != 0 && memory.write_bytes(buffer, &data).is_err() {
+                rearm_read(state, self, handle);
+                return Err(WSAEFAULT);
             }
-            state.winsock_changed.notify_all();
+            socket.stream_read.drain(..copied);
+            let peer = socket.stream_peer;
+            rearm_read(state, self, handle);
+            if let Some(peer) = peer {
+                notify_writable(state, self, peer);
+            }
+            signal_progress(state);
             return Ok(Received {
                 copied,
                 truncated: false,
             });
         }
         let socket = self.sockets.get_mut(&handle).expect("validated socket");
+        socket.events_disabled &= !FD_READ;
         let (_, data) = socket.pending.front().ok_or(WSAEWOULDBLOCK)?;
         let copied = limit.min(data.len());
-        if copied != 0 {
-            memory
-                .write_bytes(buffer, &data[..copied])
-                .map_err(|_| WSAEFAULT)?;
+        if copied != 0 && memory.write_bytes(buffer, &data[..copied]).is_err() {
+            rearm_read(state, self, handle);
+            return Err(WSAEFAULT);
         }
         let truncated = copied < data.len();
         socket.pending.pop_front();
-        state.winsock_changed.notify_all();
+        rearm_read(state, self, handle);
+        signal_progress(state);
         Ok(Received { copied, truncated })
     }
 
@@ -375,8 +652,10 @@ fn queue_loopback_datagram(
     data: Vec<u8>,
 ) -> Result<(), u32> {
     let target_handle = net.sockets.iter().find_map(|(handle, socket)| {
-        (socket.port == Some(peer) && socket.peer.is_none_or(|port| port == source))
-            .then_some(*handle)
+        (!socket.stream
+            && socket.port == Some(peer)
+            && socket.peer.is_none_or(|port| port == source))
+        .then_some(*handle)
     });
     if let Some(handle) = target_handle {
         let target = net.sockets.get_mut(&handle).expect("target socket");
@@ -385,7 +664,7 @@ fn queue_loopback_datagram(
         }
         target.pending.push_back((source, data));
         fire_event(state, net, handle, FD_READ);
-        state.winsock_changed.notify_all();
+        signal_progress(state);
     }
     Ok(())
 }
@@ -415,6 +694,605 @@ fn write_loopback_source(
         .map_err(|_| WSAEFAULT)?;
     memory.write_u32(source_length, 16).map_err(|_| WSAEFAULT)?;
     Ok(())
+}
+
+fn overlapped_event_valid(state: &Arc<ServicesState>, event: u64) -> bool {
+    use super::GuestObject;
+    use super::events::Waitable;
+    if event == 0 {
+        return true;
+    }
+    let objects = state.objects.lock().expect("guest object state");
+    let event = event & !1;
+    matches!(
+        objects.handles.get(&event),
+        Some(GuestObject::Waitable { state: waitable, .. })
+            if matches!(*waitable.lock().expect("guest waitable state"), Waitable::Event { .. })
+    )
+}
+
+fn signal_overlapped_event(state: &Arc<ServicesState>, event: u64, signaled: bool) {
+    let event = event & !1;
+    use super::GuestObject;
+    use super::events::Waitable;
+    if event == 0 {
+        return;
+    }
+    let objects = state.objects.lock().expect("guest object state");
+    if let Some(GuestObject::Waitable {
+        state: waitable, ..
+    }) = objects.handles.get(&event)
+        && let Ok(mut inner) = waitable.lock()
+        && let Waitable::Event {
+            signaled: current, ..
+        } = &mut *inner
+    {
+        *current = signaled;
+    }
+    drop(objects);
+    if signaled {
+        state.hooks.signal();
+    }
+}
+
+fn release_completion_reservation(net: &Winsock, operation: &PendingWsaIo) {
+    if !operation.completion_reserved {
+        return;
+    }
+    if let Some(completion) = net
+        .sockets
+        .get(&operation.socket)
+        .and_then(|socket| socket.completion.as_ref())
+    {
+        super::iocp::release_completion_packet(&completion.port);
+    }
+}
+
+fn completion_capacity_available(net: &Winsock, handle: u64) -> bool {
+    net.sockets
+        .get(&handle)
+        .and_then(|socket| socket.completion.as_ref())
+        .is_none_or(|completion| super::iocp::completion_has_capacity(&completion.port))
+}
+
+/// Validate the operation structure and the per-machine queue bounds before
+/// an overlapped operation either finishes synchronously or becomes pending.
+fn validate_overlapped_operation(
+    state: &Arc<ServicesState>,
+    net: &Winsock,
+    memory: &GuestMemory,
+    handle: u64,
+    overlapped: u64,
+) -> Result<u64, u32> {
+    if overlapped == 0 || memory.check_write(overlapped, 32).is_err() {
+        return Err(WSAEFAULT);
+    }
+    if net.pending_io.contains_key(&overlapped) {
+        return Err(WSAEINVAL);
+    }
+    if net.pending_io.len() == MAX_PENDING_WSA_IO
+        || net
+            .pending_io
+            .values()
+            .filter(|operation| operation.socket == handle)
+            .count()
+            == MAX_PENDING_WSA_IO_PER_SOCKET
+    {
+        return Err(WSAENOBUFS);
+    }
+    let event = memory.read_u64(overlapped + 24).map_err(|_| WSAEFAULT)?;
+    if !overlapped_event_valid(state, event) {
+        return Err(WSAEINVAL);
+    }
+    // A completion-port slot is needed only when this operation can post a
+    // packet. The documented low bit of hEvent suppresses port notification,
+    // and an unassociated socket has no port to fill.
+    let needs_packet = event & 1 == 0
+        && net
+            .sockets
+            .get(&handle)
+            .is_some_and(|socket| socket.completion.is_some());
+    if needs_packet && !completion_capacity_available(net, handle) {
+        return Err(WSAENOBUFS);
+    }
+    Ok(event)
+}
+
+fn record_completed(net: &mut Winsock, overlapped: u64, status: u32, bytes: u32, flags: u32) {
+    if net.completed_io.len() == MAX_PENDING_WSA_IO
+        && let Some(oldest) = net.completed_io.keys().next().copied()
+    {
+        net.completed_io.remove(&oldest);
+    }
+    net.completed_io.insert(
+        overlapped,
+        CompletedWsaIo {
+            status,
+            bytes,
+            flags,
+        },
+    );
+}
+
+/// Publish one overlapped completion in guest memory, signal its optional
+/// event and queue the associated completion-port packet. `Internal` is an
+/// OS-dependent status field; this loopback machine stores the operation's
+/// Win32 error there, with zero for success, because no NTSTATUS surface is
+/// otherwise exposed to the guest.
+#[allow(clippy::too_many_arguments)]
+fn finish_overlapped_operation(
+    state: &Arc<ServicesState>,
+    net: &mut Winsock,
+    memory: &mut GuestMemory,
+    handle: u64,
+    overlapped: u64,
+    event: u64,
+    status: u32,
+    bytes: u32,
+    flags: u32,
+    synchronous: bool,
+    completion_reserved: bool,
+) {
+    let _ = memory.write_u64(overlapped, u64::from(status));
+    let _ = memory.write_u64(overlapped + 8, u64::from(bytes));
+    signal_overlapped_event(state, event, true);
+    let completion = net
+        .sockets
+        .get(&handle)
+        .and_then(|socket| socket.completion.clone());
+    if let Some(completion) = completion {
+        let skip = synchronous
+            && status == 0
+            && net
+                .sockets
+                .get(&handle)
+                .is_some_and(|socket| socket.skip_completion_port_on_success);
+        if !skip && event & 1 == 0 {
+            if completion_reserved {
+                let _ = super::iocp::queue_reserved_socket_completion(
+                    state,
+                    &completion.port,
+                    bytes,
+                    completion.key,
+                    overlapped,
+                    status,
+                );
+            } else {
+                let _ = super::iocp::queue_socket_completion(
+                    state,
+                    &completion.port,
+                    bytes,
+                    completion.key,
+                    overlapped,
+                    status,
+                );
+            }
+        }
+    }
+    record_completed(net, overlapped, status, bytes, flags);
+    signal_progress(state);
+}
+
+fn arm_overlapped_operation(
+    state: &Arc<ServicesState>,
+    net: &mut Winsock,
+    memory: &mut GuestMemory,
+    handle: u64,
+    overlapped: u64,
+    kind: PendingIoKind,
+    owner_teb: u64,
+) -> Result<(), u32> {
+    let event = validate_overlapped_operation(state, net, memory, handle, overlapped)?;
+    // Reserve the asynchronous packet slot before publishing any pending
+    // state. If a parallel poster wins the bounded queue race, the operation
+    // must remain completely unstarted rather than leaving a half-initialized
+    // OVERLAPPED behind.
+    let completion_reserved = net
+        .sockets
+        .get(&handle)
+        .and_then(|socket| socket.completion.as_ref())
+        .is_some_and(|completion| {
+            event & 1 == 0 && super::iocp::reserve_completion_packet(&completion.port)
+        });
+    if event & 1 == 0
+        && net
+            .sockets
+            .get(&handle)
+            .is_some_and(|socket| socket.completion.is_some())
+        && !completion_reserved
+    {
+        return Err(WSAENOBUFS);
+    }
+    memory
+        .write_u64(overlapped, OVERLAPPED_STATUS_PENDING)
+        .map_err(|_| WSAEFAULT)?;
+    memory.write_u64(overlapped + 8, 0).map_err(|_| WSAEFAULT)?;
+    signal_overlapped_event(state, event, false);
+    net.completed_io.remove(&overlapped);
+    let sequence = net.next_io_sequence;
+    net.next_io_sequence = net.next_io_sequence.wrapping_add(1);
+    net.pending_io.insert(
+        overlapped,
+        PendingWsaIo {
+            socket: handle,
+            overlapped,
+            event,
+            kind,
+            completion_reserved,
+            owner_teb,
+            sequence,
+        },
+    );
+    Ok(())
+}
+
+fn pending_ready(net: &Winsock, operation: &PendingWsaIo) -> bool {
+    let Some(socket) = net.sockets.get(&operation.socket) else {
+        return true;
+    };
+    match &operation.kind {
+        PendingIoKind::Receive { .. } => {
+            if socket.shutdown_receive {
+                return true;
+            }
+            if socket.stream {
+                !socket.stream_read.is_empty() || socket.stream_eof || socket.stream_peer.is_none()
+            } else {
+                !socket.pending.is_empty()
+            }
+        }
+        PendingIoKind::Send { data, .. } => {
+            if socket.shutdown_send {
+                return true;
+            }
+            if !socket.stream {
+                return true;
+            }
+            let Some(peer) = socket.stream_peer else {
+                return true;
+            };
+            net.sockets.get(&peer).is_none_or(|target| {
+                data.is_empty() || STREAM_WINDOW.saturating_sub(target.stream_read.len()) != 0
+            })
+        }
+        PendingIoKind::Accept { receive_len, .. } => {
+            let Some(server) = socket.backlog.front() else {
+                return false;
+            };
+            if *receive_len == 0 {
+                return true;
+            }
+            net.sockets
+                .get(server)
+                .is_none_or(|server| !server.stream_read.is_empty() || server.stream_eof)
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn receive_scatter(
+    state: &Arc<ServicesState>,
+    net: &mut Winsock,
+    memory: &mut GuestMemory,
+    handle: u64,
+    buffers: &[(u64, u32)],
+    total: u64,
+    source_address: u64,
+    source_length: u64,
+) -> Result<(usize, u32), u32> {
+    if net.socket(handle)?.port.is_none() {
+        return Err(WSAEINVAL);
+    }
+    if net.socket(handle)?.shutdown_receive {
+        return Err(WSAESHUTDOWN);
+    }
+    if net.socket(handle)?.stream {
+        let socket = net.sockets.get_mut(&handle).expect("validated socket");
+        socket.events_disabled &= !FD_READ;
+        if socket.stream_read.is_empty() {
+            if socket.stream_eof {
+                notify_closed(state, net, handle);
+                return Ok((0, 0));
+            }
+            return Err(WSAEWOULDBLOCK);
+        }
+        let copied = (total as usize).min(socket.stream_read.len());
+        let data: Vec<u8> = socket.stream_read.iter().take(copied).copied().collect();
+        scatter_wsabufs(memory, buffers, &data)?;
+        socket.stream_read.drain(..copied);
+        let peer = socket.stream_peer;
+        rearm_read(state, net, handle);
+        if let Some(peer) = peer {
+            notify_writable(state, net, peer);
+        }
+        signal_progress(state);
+        return Ok((copied, 0));
+    }
+    let socket = net.sockets.get_mut(&handle).expect("validated socket");
+    socket.events_disabled &= !FD_READ;
+    let Some((source, data)) = socket.pending.front() else {
+        return Err(WSAEWOULDBLOCK);
+    };
+    let source = *source;
+    let copied = (total as usize).min(data.len());
+    let data = data.clone();
+    scatter_wsabufs(memory, buffers, &data[..copied])?;
+    write_loopback_source(memory, source_address, source_length, source)?;
+    let truncated = copied < data.len();
+    socket.pending.pop_front();
+    rearm_read(state, net, handle);
+    signal_progress(state);
+    if truncated {
+        return Err(WSAEMSGSIZE);
+    }
+    Ok((copied, 0))
+}
+
+fn write_loopback_sockaddr(memory: &mut GuestMemory, at: u64, port: u16) -> Result<(), u32> {
+    let mut address = [0; 16];
+    address[..2].copy_from_slice(&2_u16.to_le_bytes());
+    address[2..4].copy_from_slice(&port.to_be_bytes());
+    address[4..8].copy_from_slice(&[127, 0, 0, 1]);
+    memory.write_bytes(at, &address).map_err(|_| WSAEFAULT)
+}
+
+/// Move the loopback server's half of one queued connection onto the socket
+/// supplied to AcceptEx. Plain `accept` returns Xenora's synthetic server
+/// endpoint directly; AcceptEx instead adopts the caller-created socket, so
+/// the hidden endpoint is removed after its peer link and queued bytes move.
+#[allow(clippy::too_many_arguments)]
+fn accept_ex_transfer(
+    state: &Arc<ServicesState>,
+    net: &mut Winsock,
+    memory: &mut GuestMemory,
+    listen_socket: u64,
+    accept_socket: u64,
+    output_buffer: u64,
+    receive_len: u32,
+    local_len: u32,
+    remote_len: u32,
+) -> Result<u32, u32> {
+    if local_len < 32 || remote_len < 32 || output_buffer == 0 {
+        return Err(WSAEFAULT);
+    }
+    let total = u64::from(receive_len) + u64::from(local_len) + u64::from(remote_len);
+    if total > u64::from(u32::MAX) || memory.check_write(output_buffer, total as usize).is_err() {
+        return Err(WSAEFAULT);
+    }
+    if net.socket(listen_socket)?.listening.is_none() {
+        return Err(WSAEINVAL);
+    }
+    {
+        let accept = net.socket(accept_socket)?;
+        if !accept.stream
+            || accept.port.is_some()
+            || accept.stream_peer.is_some()
+            || accept.listening.is_some()
+        {
+            return Err(WSAEINVAL);
+        }
+    }
+    let server = {
+        let listener = net.sockets.get(&listen_socket).expect("validated listener");
+        let server = *listener.backlog.front().ok_or(WSAEWOULDBLOCK)?;
+        if receive_len != 0 {
+            let first_data_ready = net
+                .sockets
+                .get(&server)
+                .is_none_or(|server| !server.stream_read.is_empty() || server.stream_eof);
+            if !first_data_ready {
+                return Err(WSAEWOULDBLOCK);
+            }
+        }
+        server
+    };
+    net.sockets
+        .get_mut(&listen_socket)
+        .expect("validated listener")
+        .backlog
+        .pop_front();
+    rearm_accept(state, net, listen_socket);
+    let Some(hidden) = net.sockets.remove(&server) else {
+        return Err(WSAECONNRESET);
+    };
+    let client = hidden.stream_peer.ok_or(WSAECONNRESET)?;
+    let client_port = net
+        .sockets
+        .get(&client)
+        .and_then(|client| client.port)
+        .ok_or(WSAECONNRESET)?;
+    let listener_port = net.socket(listen_socket)?.port.ok_or(WSAEINVAL)?;
+    let queued = hidden.stream_read;
+    let eof = hidden.stream_eof;
+    {
+        let accept = net
+            .sockets
+            .get_mut(&accept_socket)
+            .expect("validated accept socket");
+        accept.port = hidden.port;
+        accept.stream_peer = Some(client);
+        accept.stream_read = queued;
+        accept.stream_eof = eof;
+    }
+    if let Some(client_socket) = net.sockets.get_mut(&client) {
+        client_socket.stream_peer = Some(accept_socket);
+    }
+    write_loopback_sockaddr(
+        memory,
+        output_buffer + u64::from(receive_len),
+        listener_port,
+    )?;
+    write_loopback_sockaddr(
+        memory,
+        output_buffer + u64::from(receive_len) + u64::from(local_len),
+        client_port,
+    )?;
+    let copied = {
+        let accept = net
+            .sockets
+            .get_mut(&accept_socket)
+            .expect("validated accept socket");
+        let copied = (receive_len as usize).min(accept.stream_read.len());
+        let data: Vec<u8> = accept.stream_read.iter().take(copied).copied().collect();
+        if copied != 0 {
+            memory
+                .write_bytes(output_buffer, &data)
+                .map_err(|_| WSAEFAULT)?;
+        }
+        accept.stream_read.drain(..copied);
+        copied
+    };
+    rearm_read(state, net, accept_socket);
+    notify_writable(state, net, accept_socket);
+    notify_writable(state, net, client);
+    signal_progress(state);
+    Ok(copied as u32)
+}
+
+/// Run the deterministic completion pump after a CRT socket-descriptor
+/// transfer. The CRT owns no Winsock import call of its own, but its reads
+/// and writes are the same loopback state transition as `recv` and `send`.
+pub(super) fn pump_pending_operations(
+    state: &Arc<ServicesState>,
+    net: &mut Winsock,
+    memory: &mut GuestMemory,
+) {
+    pump_pending_wsa_io(state, net, memory);
+}
+
+fn pump_pending_wsa_io(state: &Arc<ServicesState>, net: &mut Winsock, memory: &mut GuestMemory) {
+    // Every pass can make another operation ready (a receive frees stream
+    // space; a send supplies a peer receive). The operation count is bounded,
+    // so a fixed number of passes is both deterministic and sufficient.
+    for _ in 0..MAX_PENDING_WSA_IO {
+        let Some(key) = net
+            .pending_io
+            .iter()
+            .filter(|(_, operation)| pending_ready(net, operation))
+            .min_by_key(|(_, operation)| operation.sequence)
+            .map(|(key, _)| *key)
+        else {
+            break;
+        };
+        let Some(operation) = net.pending_io.remove(&key) else {
+            continue;
+        };
+        let handle = operation.socket;
+        let overlapped = operation.overlapped;
+        let event = operation.event;
+        let mut requeue = false;
+        let mut updated_kind = None;
+        let (status, bytes, flags) = match operation.kind.clone() {
+            PendingIoKind::Receive {
+                buffers,
+                flags_ptr,
+                source_address,
+                source_length,
+            } => {
+                let _ = flags_ptr;
+                if !net.sockets.contains_key(&handle) {
+                    (WSA_OPERATION_ABORTED, 0, 0)
+                } else {
+                    let total = buffers
+                        .iter()
+                        .fold(0u64, |sum, (_, length)| sum + u64::from(*length));
+                    match receive_scatter(
+                        state,
+                        net,
+                        memory,
+                        handle,
+                        &buffers,
+                        total,
+                        source_address,
+                        source_length,
+                    ) {
+                        Ok((bytes, flags)) => (0, bytes as u32, flags),
+                        Err(WSAEWOULDBLOCK) => {
+                            requeue = true;
+                            (0, 0, 0)
+                        }
+                        Err(error) => (error, 0, 0),
+                    }
+                }
+            }
+            PendingIoKind::Send { data, completed } => {
+                if !net.sockets.contains_key(&handle) {
+                    (WSA_OPERATION_ABORTED, 0, 0)
+                } else {
+                    match net.send_bytes(state, handle, &data) {
+                        Ok(copied) if copied < data.len() => {
+                            // Overlapped send completion means the guest buffers
+                            // have been consumed. Consume newly opened window
+                            // space incrementally, but keep the operation pending
+                            // and preserve the supplied byte order until the whole
+                            // gather image has moved.
+                            let mut remaining = data;
+                            remaining.drain(..copied);
+                            updated_kind = Some(PendingIoKind::Send {
+                                data: remaining,
+                                completed: completed + copied,
+                            });
+                            requeue = true;
+                            (0, 0, 0)
+                        }
+                        Ok(copied) => (0, (completed + copied) as u32, 0),
+                        Err(error) => (error, 0, 0),
+                    }
+                }
+            }
+            PendingIoKind::Accept {
+                accept_socket,
+                output_buffer,
+                receive_len,
+                local_len,
+                remote_len,
+            } => {
+                if !net.sockets.contains_key(&handle) {
+                    (WSA_OPERATION_ABORTED, 0, 0)
+                } else {
+                    match accept_ex_transfer(
+                        state,
+                        net,
+                        memory,
+                        handle,
+                        accept_socket,
+                        output_buffer,
+                        receive_len,
+                        local_len,
+                        remote_len,
+                    ) {
+                        Ok(bytes) => (0, bytes, 0),
+                        Err(WSAEWOULDBLOCK) => {
+                            requeue = true;
+                            (0, 0, 0)
+                        }
+                        Err(error) => (error, 0, 0),
+                    }
+                }
+            }
+        };
+        if requeue {
+            let mut operation = operation;
+            if let Some(kind) = updated_kind {
+                operation.kind = kind;
+            }
+            net.pending_io.insert(key, operation);
+            continue;
+        }
+        finish_overlapped_operation(
+            state,
+            net,
+            memory,
+            handle,
+            overlapped,
+            event,
+            status,
+            bytes,
+            flags,
+            false,
+            operation.completion_reserved,
+        );
+    }
 }
 
 fn read_wsabufs(
@@ -520,6 +1398,8 @@ fn create_loopback_socket(
     af: u64,
     kind: u64,
     protocol: u64,
+    overlapped: bool,
+    blocking: bool,
 ) -> Result<u64, u32> {
     if net.refs == 0 {
         return Err(WSANOTINITIALISED);
@@ -545,6 +1425,8 @@ fn create_loopback_socket(
         socket,
         Socket {
             stream,
+            overlapped,
+            blocking,
             ..Socket::default()
         },
     );
@@ -583,8 +1465,8 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
         }
         net.refs -= 1;
         if net.refs == 0 {
-            net.sockets.clear();
-            cleanup.winsock_changed.notify_all();
+            net.close_all();
+            signal_progress(&cleanup);
         }
         Ok(0)
     });
@@ -592,16 +1474,23 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
     let open = Arc::clone(state);
     registry.register(MODULE, "socket", move |args, cpu, _| {
         let mut net = open.winsock.lock().expect("guest Winsock state");
-        match create_loopback_socket(&mut net, args.rcx, args.rdx, args.r8) {
+        match create_loopback_socket(
+            &mut net,
+            args.rcx,
+            args.rdx,
+            args.r8,
+            true,
+            open.hooks.is_attached(),
+        ) {
             Ok(socket) => Ok(socket),
             Err(error) => open.fail(cpu.gs_base, error, INVALID_SOCKET),
         }
     });
 
     let close = Arc::clone(state);
-    registry.register(MODULE, "closesocket", move |args, cpu, _| {
+    registry.register(MODULE, "closesocket", move |args, cpu, memory| {
         let mut net = close.winsock.lock().expect("guest Winsock state");
-        match net.close_socket(&close, args.rcx) {
+        match net.close_socket(&close, args.rcx, Some(memory)) {
             Ok(()) => Ok(0),
             Err(error) => close.fail(cpu.gs_base, error, SOCKET_ERROR),
         }
@@ -610,11 +1499,11 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
     register_address_conversion(registry, state);
     register_loopback(registry, state);
     register_wsa_io(registry, state);
+    register_extension_functions(registry, state);
     register_socket_names(registry, state);
     register_service_lookup(registry, state);
     register_socket_options(registry, state);
     register_wsa_events(registry, state);
-    register_event_select(registry, state);
     register_ioctl_and_reverse(registry, state);
     register_streams(registry, state);
     register_datagrams(registry, state);
@@ -623,7 +1512,6 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
     register_adapters(registry, state);
     register_resolution(registry, state);
     register_select(registry, state);
-    register_poll(registry, state);
 
     let get = Arc::clone(state);
     registry.register(MODULE, "WSAGetLastError", move |_, cpu, _| {
@@ -888,6 +1776,20 @@ fn register_address_conversion(registry: &mut ImportRegistry, state: &Arc<Servic
     }
 }
 
+fn record_connect_error(state: &Arc<ServicesState>, net: &mut Winsock, handle: u64, error: u32) {
+    let socket = net.sockets.get_mut(&handle).expect("validated socket");
+    socket.socket_error = error;
+    if socket
+        .event_select
+        .is_some_and(|(_, mask)| mask & FD_CONNECT != 0)
+        && socket.events_disabled & FD_CONNECT == 0
+    {
+        socket.event_errors[FD_CONNECT.trailing_zeros() as usize] = error;
+        fire_event(state, net, handle, FD_CONNECT);
+    }
+    signal_progress(state);
+}
+
 fn connect_loopback(
     state: &Arc<ServicesState>,
     net: &mut Winsock,
@@ -902,6 +1804,9 @@ fn connect_loopback(
     let requested = loopback_port(memory, address, address_len)?;
     if is_stream {
         if socket.stream_peer.is_some() {
+            return Err(WSAEISCONN);
+        }
+        if socket.listening.is_some() {
             return Err(WSAEINVAL);
         }
         let listener = net
@@ -909,6 +1814,7 @@ fn connect_loopback(
             .values()
             .any(|socket| socket.listening.is_some() && socket.port == Some(requested));
         if !listener {
+            record_connect_error(state, net, handle, WSAECONNREFUSED);
             return Err(WSAECONNREFUSED);
         }
         let backlog_full = net.sockets.values().any(|socket| {
@@ -917,6 +1823,7 @@ fn connect_loopback(
                 && socket.backlog.len() >= socket.listening.unwrap_or(1)
         });
         if backlog_full {
+            record_connect_error(state, net, handle, WSAECONNREFUSED);
             return Err(WSAECONNREFUSED);
         }
         if net.sockets.len() + 1 >= MAX_SOCKETS {
@@ -928,17 +1835,29 @@ fn connect_loopback(
         };
         net.serial += 1;
         let server = 0x5300_0000_0000_0000 | u64::from(net.serial);
+        let listener_socket = net
+            .sockets
+            .values()
+            .find(|socket| socket.listening.is_some() && socket.port == Some(requested))
+            .expect("validated listener");
+        let listener_overlapped = listener_socket.overlapped;
+        let listener_blocking = listener_socket.blocking;
         net.sockets.insert(
             server,
             Socket {
                 stream: true,
                 port: Some(requested),
                 stream_peer: Some(handle),
+                peer: Some(local),
+                overlapped: listener_overlapped,
+                blocking: listener_blocking,
                 ..Socket::default()
             },
         );
         let client = net.sockets.get_mut(&handle).expect("validated socket");
         client.port = Some(local);
+        client.peer = Some(requested);
+        client.socket_error = 0;
         client.stream_peer = Some(server);
         let listener_handle = net.sockets.iter().find_map(|(candidate, socket)| {
             (socket.listening.is_some() && socket.port == Some(requested)).then_some(*candidate)
@@ -954,7 +1873,7 @@ fn connect_loopback(
             fire_event(state, net, listener, FD_ACCEPT);
         }
         fire_event(state, net, handle, FD_CONNECT | FD_WRITE);
-        state.winsock_changed.notify_all();
+        signal_progress(state);
         return Ok(());
     }
     if socket.stream_peer.is_some() || requested == 0 {
@@ -968,7 +1887,8 @@ fn connect_loopback(
     socket.port = Some(local);
     socket.peer = Some(requested);
     socket.pending.retain(|(source, _)| *source == requested);
-    state.winsock_changed.notify_all();
+    fire_event(state, net, handle, FD_CONNECT | FD_WRITE);
+    signal_progress(state);
     Ok(())
 }
 
@@ -991,6 +1911,7 @@ fn register_loopback(registry: &mut ImportRegistry, state: &Arc<ServicesState>) 
                             args.rdx,
                             args.r8 as u32,
                         )?;
+                        pump_pending_wsa_io(&state, &mut net, memory);
                         return Ok(0);
                     }
                     let socket = net.socket(args.rcx)?;
@@ -1002,7 +1923,7 @@ fn register_loopback(registry: &mut ImportRegistry, state: &Arc<ServicesState>) 
                     let local = net.port(requested)?;
                     let socket = net.sockets.get_mut(&args.rcx).expect("validated socket");
                     socket.port = Some(local);
-                    state.winsock_changed.notify_all();
+                    signal_progress(&state);
                     Ok(0)
                 })();
                 socket_result(&state, cpu.gs_base, result)
@@ -1032,8 +1953,9 @@ fn register_loopback(registry: &mut ImportRegistry, state: &Arc<ServicesState>) 
                     args.rcx,
                     args.rdx,
                     args.r8 as u32,
-                )
-                .map(|_| 0)
+                )?;
+                pump_pending_wsa_io(&wsa_connect, &mut net, memory);
+                Ok(0)
             })();
             socket_result(&wsa_connect, cpu.gs_base, result)
         },
@@ -1071,9 +1993,19 @@ fn register_loopback(registry: &mut ImportRegistry, state: &Arc<ServicesState>) 
                         .read_bytes(args.rdx, &mut data)
                         .map_err(|_| WSAEFAULT)?;
                 }
-                net.send_bytes(&send, args.rcx, &data)
-                    .map(|accepted| accepted as u64)
+                let mut sent = net.send_bytes(&send, args.rcx, &data);
+                if stream && length != 0 && sent == Ok(0) {
+                    rearm_write(&mut net, args.rcx);
+                    sent = Err(WSAEWOULDBLOCK);
+                }
+                if sent.is_ok() {
+                    pump_pending_wsa_io(&send, &mut net, memory);
+                }
+                sent.map(|accepted| accepted as u64)
             })();
+            if park_socket(&send, &net, args.rcx, &result) {
+                return Err(ExitReason::GuestBlocked);
+            }
             socket_result(&send, cpu.gs_base, result)
         },
     );
@@ -1092,20 +2024,299 @@ fn register_loopback(registry: &mut ImportRegistry, state: &Arc<ServicesState>) 
                 }
                 let received =
                     net.receive_bytes(&recv, args.rcx, memory, args.rdx, length as usize)?;
+                pump_pending_wsa_io(&recv, &mut net, memory);
                 if received.truncated {
                     return Err(WSAEMSGSIZE);
                 }
                 Ok(received.copied as u64)
             })();
+            if result.is_err() {
+                rearm_read(&recv, &mut net, args.rcx);
+            }
+            if park_socket(&recv, &net, args.rcx, &result) {
+                return Err(ExitReason::GuestBlocked);
+            }
             socket_result(&recv, cpu.gs_base, result)
         },
     );
 }
 
+#[allow(clippy::too_many_arguments)]
+fn wsa_send_operation(
+    state: &Arc<ServicesState>,
+    teb: u64,
+    memory: &mut GuestMemory,
+    handle: u64,
+    buffers_address: u64,
+    buffer_count: u32,
+    bytes_out: u64,
+    flags: u32,
+    overlapped: u64,
+    completion: u64,
+    destination: u64,
+    destination_len: u32,
+) -> Result<u64, u32> {
+    if completion != 0 {
+        return Err(WSAEOPNOTSUPP);
+    }
+    if flags != 0 {
+        return Err(WSAEOPNOTSUPP);
+    }
+    if bytes_out == 0 && overlapped == 0 {
+        return Err(WSAEFAULT);
+    }
+    if bytes_out != 0 {
+        memory.check_write(bytes_out, 4).map_err(|_| WSAEFAULT)?;
+    }
+    let (buffers, total) = read_wsabufs(memory, buffers_address, buffer_count)?;
+    let mut net = state.winsock.lock().expect("guest Winsock state");
+    let (stream, shutdown_send, connected_peer, bound_port) = {
+        let socket = net.socket(handle)?;
+        (
+            socket.stream,
+            socket.shutdown_send,
+            socket.peer,
+            socket.port,
+        )
+    };
+    if shutdown_send {
+        return Err(WSAESHUTDOWN);
+    }
+    if overlapped != 0 {
+        if !net.socket(handle)?.overlapped {
+            return Err(WSAEINVAL);
+        }
+        validate_overlapped_operation(state, &net, memory, handle, overlapped)?;
+    }
+    let event = if overlapped != 0 {
+        memory.read_u64(overlapped + 24).map_err(|_| WSAEFAULT)?
+    } else {
+        0
+    };
+    let accepted;
+    if stream {
+        if destination != 0 {
+            return Err(WSAEOPNOTSUPP);
+        }
+        let limit = (total as usize).min(STREAM_WINDOW);
+        let data = gather_wsabufs(memory, &buffers, limit)?;
+        let peer_handle = net.socket(handle)?.stream_peer.ok_or(WSAENOTCONN)?;
+        let room = net
+            .sockets
+            .get(&peer_handle)
+            .map(|target| STREAM_WINDOW.saturating_sub(target.stream_read.len()))
+            .ok_or(WSAECONNREFUSED)?;
+        if room == 0 && !data.is_empty() && overlapped != 0 {
+            arm_overlapped_operation(
+                state,
+                &mut net,
+                memory,
+                handle,
+                overlapped,
+                PendingIoKind::Send { data, completed: 0 },
+                teb,
+            )?;
+            return Err(WSA_IO_PENDING);
+        }
+        if room == 0 && !data.is_empty() {
+            rearm_write(&mut net, handle);
+            return Err(WSAEWOULDBLOCK);
+        }
+        let Some(target) = net.sockets.get_mut(&peer_handle) else {
+            return Err(WSAECONNREFUSED);
+        };
+        if target.shutdown_receive {
+            return Err(WSAECONNRESET);
+        }
+        accepted = room.min(data.len());
+        target.stream_read.extend(data[..accepted].iter().copied());
+        if accepted != 0 {
+            fire_event(state, &mut net, peer_handle, FD_READ);
+            signal_progress(state);
+        }
+    } else {
+        if total > MAX_DATAGRAM as u64 {
+            return Err(WSAEMSGSIZE);
+        }
+        let data = gather_wsabufs(memory, &buffers, total as usize)?;
+        let peer = if destination != 0 {
+            loopback_port(memory, destination, destination_len)?
+        } else {
+            connected_peer.ok_or(WSAENOTCONN)?
+        };
+        let source = match bound_port {
+            Some(port) => port,
+            None => {
+                let port = net.port(0)?;
+                net.sockets.get_mut(&handle).expect("validated socket").port = Some(port);
+                port
+            }
+        };
+        queue_loopback_datagram(state, &mut net, source, peer, data)?;
+        accepted = total as usize;
+    }
+    if bytes_out != 0 {
+        memory
+            .write_u32(bytes_out, accepted as u32)
+            .map_err(|_| WSAEFAULT)?;
+    }
+    if overlapped != 0 {
+        finish_overlapped_operation(
+            state,
+            &mut net,
+            memory,
+            handle,
+            overlapped,
+            event,
+            0,
+            accepted as u32,
+            0,
+            true,
+            false,
+        );
+    }
+    pump_pending_wsa_io(state, &mut net, memory);
+    Ok(0)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wsa_recv_operation(
+    state: &Arc<ServicesState>,
+    teb: u64,
+    memory: &mut GuestMemory,
+    handle: u64,
+    buffers_address: u64,
+    buffer_count: u32,
+    bytes_out: u64,
+    flags_ptr: u64,
+    overlapped: u64,
+    completion: u64,
+    source_address: u64,
+    source_length: u64,
+    stream_allowed: bool,
+) -> Result<u64, u32> {
+    if completion != 0 {
+        return Err(WSAEOPNOTSUPP);
+    }
+    if flags_ptr == 0 || (bytes_out == 0 && overlapped == 0) {
+        return Err(WSAEFAULT);
+    }
+    if bytes_out != 0 {
+        memory.check_write(bytes_out, 4).map_err(|_| WSAEFAULT)?;
+    }
+    memory.check_write(flags_ptr, 4).map_err(|_| WSAEFAULT)?;
+    let flags = memory.read_u32(flags_ptr).map_err(|_| WSAEFAULT)?;
+    if flags != 0 {
+        return Err(WSAEOPNOTSUPP);
+    }
+    if source_address != 0 {
+        if source_length == 0 {
+            return Err(WSAEFAULT);
+        }
+        let capacity = memory.read_u32(source_length).map_err(|_| WSAEFAULT)? as i32;
+        if capacity < 16 {
+            return Err(WSAEFAULT);
+        }
+        memory
+            .check_write(source_address, 16)
+            .map_err(|_| WSAEFAULT)?;
+        memory
+            .check_write(source_length, 4)
+            .map_err(|_| WSAEFAULT)?;
+    }
+    let (buffers, total) = read_wsabufs(memory, buffers_address, buffer_count)?;
+    for &(pointer, length) in &buffers {
+        if length != 0 {
+            memory
+                .check_write(pointer, length as usize)
+                .map_err(|_| WSAEFAULT)?;
+        }
+    }
+    let mut net = state.winsock.lock().expect("guest Winsock state");
+    if !net.socket(handle)?.stream && source_address == 0 && source_length != 0 {
+        return Err(WSAEFAULT);
+    }
+    if net.socket(handle)?.stream && (!stream_allowed || source_address != 0 || source_length != 0)
+    {
+        return Err(WSAEOPNOTSUPP);
+    }
+    if overlapped != 0 {
+        if !net.socket(handle)?.overlapped {
+            return Err(WSAEINVAL);
+        }
+        validate_overlapped_operation(state, &net, memory, handle, overlapped)?;
+    }
+    let event = if overlapped != 0 {
+        memory.read_u64(overlapped + 24).map_err(|_| WSAEFAULT)?
+    } else {
+        0
+    };
+    match receive_scatter(
+        state,
+        &mut net,
+        memory,
+        handle,
+        &buffers,
+        total,
+        source_address,
+        source_length,
+    ) {
+        Ok((bytes, out_flags)) => {
+            if bytes_out != 0 {
+                memory
+                    .write_u32(bytes_out, bytes as u32)
+                    .map_err(|_| WSAEFAULT)?;
+            }
+            memory
+                .write_u32(flags_ptr, out_flags)
+                .map_err(|_| WSAEFAULT)?;
+            if overlapped != 0 {
+                finish_overlapped_operation(
+                    state,
+                    &mut net,
+                    memory,
+                    handle,
+                    overlapped,
+                    event,
+                    0,
+                    bytes as u32,
+                    out_flags,
+                    true,
+                    false,
+                );
+            }
+            pump_pending_wsa_io(state, &mut net, memory);
+            Ok(0)
+        }
+        Err(WSAEWOULDBLOCK) if overlapped != 0 => {
+            arm_overlapped_operation(
+                state,
+                &mut net,
+                memory,
+                handle,
+                overlapped,
+                PendingIoKind::Receive {
+                    buffers,
+                    flags_ptr,
+                    source_address,
+                    source_length,
+                },
+                teb,
+            )?;
+            Err(WSA_IO_PENDING)
+        }
+        Err(error) => {
+            if overlapped != 0 && error != WSAEWOULDBLOCK {
+                finish_overlapped_operation(
+                    state, &mut net, memory, handle, overlapped, event, error, 0, 0, true, false,
+                );
+            }
+            Err(error)
+        }
+    }
+}
+
 fn register_wsa_io(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
-    // The synchronous non-overlapped gather form. The sockets of this
-    // machine are nonblocking by construction; stream sends therefore keep
-    // the existing partial-flow-control result in the byte-count output.
     let send = Arc::clone(state);
     registry.register_with_status(
         MODULE,
@@ -1116,55 +2327,33 @@ fn register_wsa_io(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
                 let flags = args.get(4, memory).map_err(|_| WSAEFAULT)? as u32;
                 let overlapped = args.get(5, memory).map_err(|_| WSAEFAULT)?;
                 let completion = args.get(6, memory).map_err(|_| WSAEFAULT)?;
-                if flags != 0 || overlapped != 0 || completion != 0 {
-                    return Err(WSAEOPNOTSUPP);
-                }
-                if args.r9 == 0 {
-                    return Err(WSAEFAULT);
-                }
-                memory.check_write(args.r9, 4).map_err(|_| WSAEFAULT)?;
-                let (buffers, total) = read_wsabufs(memory, args.rdx, args.r8 as u32)?;
-                let limit = (total as usize).min(STREAM_WINDOW);
-                let data = gather_wsabufs(memory, &buffers, limit)?;
-                let mut net = send.winsock.lock().expect("guest Winsock state");
-                let socket = net.socket(args.rcx)?;
-                if socket.shutdown_send {
-                    return Err(WSAESHUTDOWN);
-                }
-                if socket.stream {
-                    let peer_handle = socket.stream_peer.ok_or(WSAENOTCONN)?;
-                    let Some(target) = net.sockets.get_mut(&peer_handle) else {
-                        return Err(WSAECONNREFUSED);
-                    };
-                    let room = STREAM_WINDOW.saturating_sub(target.stream_read.len());
-                    let accepted = room.min(data.len());
-                    target.stream_read.extend(data[..accepted].iter().copied());
-                    if accepted != 0 {
-                        fire_event(&send, &mut net, peer_handle, FD_READ);
-                        send.winsock_changed.notify_all();
-                    }
-                    memory
-                        .write_u32(args.r9, accepted as u32)
-                        .map_err(|_| WSAEFAULT)?;
-                    return Ok(0);
-                }
-                if total > MAX_DATAGRAM as u64 {
-                    return Err(WSAEMSGSIZE);
-                }
-                let peer = socket.peer.ok_or(WSAENOTCONN)?;
-                let source = socket.port.expect("connected socket is bound");
-                queue_loopback_datagram(&send, &mut net, source, peer, data)?;
-                memory
-                    .write_u32(args.r9, total as u32)
-                    .map_err(|_| WSAEFAULT)?;
-                Ok(0)
+                wsa_send_operation(
+                    &send,
+                    cpu.gs_base,
+                    memory,
+                    args.rcx,
+                    args.rdx,
+                    args.r8 as u32,
+                    args.r9,
+                    flags,
+                    overlapped,
+                    completion,
+                    0,
+                    0,
+                )
             })();
+            if park_socket(
+                &send,
+                &send.winsock.lock().expect("guest Winsock state"),
+                args.rcx,
+                &result,
+            ) {
+                return Err(ExitReason::GuestBlocked);
+            }
             socket_result(&send, cpu.gs_base, result)
         },
     );
 
-    // Scatter receive. Datagram truncation follows the documented unreliable
-    // protocol rule: the excess is discarded and WSAEMSGSIZE is reported.
     let recv = Arc::clone(state);
     registry.register_with_status(
         MODULE,
@@ -1175,79 +2364,41 @@ fn register_wsa_io(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
                 let flags_ptr = args.get(4, memory).map_err(|_| WSAEFAULT)?;
                 let overlapped = args.get(5, memory).map_err(|_| WSAEFAULT)?;
                 let completion = args.get(6, memory).map_err(|_| WSAEFAULT)?;
-                if overlapped != 0 || completion != 0 {
-                    return Err(WSAEOPNOTSUPP);
-                }
-                if args.r9 == 0 || flags_ptr == 0 {
-                    return Err(WSAEFAULT);
-                }
-                memory.check_write(args.r9, 4).map_err(|_| WSAEFAULT)?;
-                memory.check_write(flags_ptr, 4).map_err(|_| WSAEFAULT)?;
-                let flags = memory.read_u32(flags_ptr).map_err(|_| WSAEFAULT)?;
-                if flags != 0 {
-                    return Err(WSAEOPNOTSUPP);
-                }
-                let (buffers, total) = read_wsabufs(memory, args.rdx, args.r8 as u32)?;
-                for &(pointer, length) in &buffers {
-                    if length != 0 {
-                        memory
-                            .check_write(pointer, length as usize)
-                            .map_err(|_| WSAEFAULT)?;
-                    }
-                }
-                let mut net = recv.winsock.lock().expect("guest Winsock state");
-                if net.socket(args.rcx)?.port.is_none() {
-                    return Err(WSAEINVAL);
-                }
-                if net.socket(args.rcx)?.shutdown_receive {
-                    return Err(WSAESHUTDOWN);
-                }
-                if net.socket(args.rcx)?.stream {
-                    let socket = net.sockets.get_mut(&args.rcx).expect("validated socket");
-                    if socket.stream_read.is_empty() {
-                        if socket.stream_eof {
-                            memory.write_u32(args.r9, 0).map_err(|_| WSAEFAULT)?;
-                            memory.write_u32(flags_ptr, 0).map_err(|_| WSAEFAULT)?;
-                            return Ok(0);
-                        }
-                        return Err(WSAEWOULDBLOCK);
-                    }
-                    let copied = (total as usize).min(socket.stream_read.len());
-                    let data: Vec<u8> = socket.stream_read.drain(..copied).collect();
-                    scatter_wsabufs(memory, &buffers, &data)?;
-                    memory
-                        .write_u32(args.r9, copied as u32)
-                        .map_err(|_| WSAEFAULT)?;
-                    memory.write_u32(flags_ptr, 0).map_err(|_| WSAEFAULT)?;
-                    recv.winsock_changed.notify_all();
-                    return Ok(0);
-                }
-                let socket = net.sockets.get_mut(&args.rcx).expect("validated socket");
-                let Some((_, data)) = socket.pending.front() else {
-                    return Err(WSAEWOULDBLOCK);
-                };
-                let copied = (total as usize).min(data.len());
-                let data = data.clone();
-                scatter_wsabufs(memory, &buffers, &data[..copied])?;
-                let truncated = copied < data.len();
-                socket.pending.pop_front();
-                recv.winsock_changed.notify_all();
-                if truncated {
-                    return Err(WSAEMSGSIZE);
-                }
-                memory
-                    .write_u32(args.r9, copied as u32)
-                    .map_err(|_| WSAEFAULT)?;
-                memory.write_u32(flags_ptr, 0).map_err(|_| WSAEFAULT)?;
-                Ok(0)
+                wsa_recv_operation(
+                    &recv,
+                    cpu.gs_base,
+                    memory,
+                    args.rcx,
+                    args.rdx,
+                    args.r8 as u32,
+                    args.r9,
+                    flags_ptr,
+                    overlapped,
+                    completion,
+                    0,
+                    0,
+                    true,
+                )
             })();
+            if result.is_err() {
+                rearm_read(
+                    &recv,
+                    &mut recv.winsock.lock().expect("guest Winsock state"),
+                    args.rcx,
+                );
+            }
+            if park_socket(
+                &recv,
+                &recv.winsock.lock().expect("guest Winsock state"),
+                args.rcx,
+                &result,
+            ) {
+                return Err(ExitReason::GuestBlocked);
+            }
             socket_result(&recv, cpu.gs_base, result)
         },
     );
 
-    // Addressed datagram gather send. A null destination is the connected
-    // datagram form; an explicit destination uses the same loopback-only
-    // sockaddr validation as sendto.
     let send_to = Arc::clone(state);
     registry.register_with_status(
         MODULE,
@@ -1260,63 +2411,33 @@ fn register_wsa_io(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
                 let destination_len = args.get(6, memory).map_err(|_| WSAEFAULT)? as u32;
                 let overlapped = args.get(7, memory).map_err(|_| WSAEFAULT)?;
                 let completion = args.get(8, memory).map_err(|_| WSAEFAULT)?;
-                if flags != 0 || overlapped != 0 || completion != 0 {
-                    return Err(WSAEOPNOTSUPP);
-                }
-                if args.r9 == 0 {
-                    return Err(WSAEFAULT);
-                }
-                memory.check_write(args.r9, 4).map_err(|_| WSAEFAULT)?;
-                let (buffers, total) = read_wsabufs(memory, args.rdx, args.r8 as u32)?;
-                if total > MAX_DATAGRAM as u64 {
-                    return Err(WSAEMSGSIZE);
-                }
-                let data = gather_wsabufs(memory, &buffers, total as usize)?;
-                let mut net = send_to.winsock.lock().expect("guest Winsock state");
-                let (stream, shutdown_send, connected_peer, bound_port) = {
-                    let socket = net.socket(args.rcx)?;
-                    (
-                        socket.stream,
-                        socket.shutdown_send,
-                        socket.peer,
-                        socket.port,
-                    )
-                };
-                if shutdown_send {
-                    return Err(WSAESHUTDOWN);
-                }
-                if stream {
-                    return Err(WSAEOPNOTSUPP);
-                }
-                let peer = if destination != 0 {
-                    loopback_port(memory, destination, destination_len)?
-                } else {
-                    connected_peer.ok_or(WSAENOTCONN)?
-                };
-                let source = match bound_port {
-                    Some(port) => port,
-                    None => {
-                        let port = net.port(0)?;
-                        net.sockets
-                            .get_mut(&args.rcx)
-                            .expect("validated socket")
-                            .port = Some(port);
-                        port
-                    }
-                };
-                queue_loopback_datagram(&send_to, &mut net, source, peer, data)?;
-                memory
-                    .write_u32(args.r9, total as u32)
-                    .map_err(|_| WSAEFAULT)?;
-                Ok(0)
+                wsa_send_operation(
+                    &send_to,
+                    cpu.gs_base,
+                    memory,
+                    args.rcx,
+                    args.rdx,
+                    args.r8 as u32,
+                    args.r9,
+                    flags,
+                    overlapped,
+                    completion,
+                    destination,
+                    destination_len,
+                )
             })();
+            if park_socket(
+                &send_to,
+                &send_to.winsock.lock().expect("guest Winsock state"),
+                args.rcx,
+                &result,
+            ) {
+                return Err(ExitReason::GuestBlocked);
+            }
             socket_result(&send_to, cpu.gs_base, result)
         },
     );
 
-    // Addressed datagram scatter receive. The complete output shape is
-    // validated before the datagram is consumed, so a bad source-address
-    // pointer cannot lose a pending message.
     let recv_from = Arc::clone(state);
     registry.register_with_status(
         MODULE,
@@ -1329,84 +2450,310 @@ fn register_wsa_io(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
                 let source_length = args.get(6, memory).map_err(|_| WSAEFAULT)?;
                 let overlapped = args.get(7, memory).map_err(|_| WSAEFAULT)?;
                 let completion = args.get(8, memory).map_err(|_| WSAEFAULT)?;
-                if overlapped != 0 || completion != 0 {
-                    return Err(WSAEOPNOTSUPP);
-                }
-                if args.r9 == 0 || flags_ptr == 0 {
+                wsa_recv_operation(
+                    &recv_from,
+                    cpu.gs_base,
+                    memory,
+                    args.rcx,
+                    args.rdx,
+                    args.r8 as u32,
+                    args.r9,
+                    flags_ptr,
+                    overlapped,
+                    completion,
+                    source_address,
+                    source_length,
+                    false,
+                )
+            })();
+            if result.is_err() {
+                rearm_read(
+                    &recv_from,
+                    &mut recv_from.winsock.lock().expect("guest Winsock state"),
+                    args.rcx,
+                );
+            }
+            if park_socket(
+                &recv_from,
+                &recv_from.winsock.lock().expect("guest Winsock state"),
+                args.rcx,
+                &result,
+            ) {
+                return Err(ExitReason::GuestBlocked);
+            }
+            socket_result(&recv_from, cpu.gs_base, result)
+        },
+    );
+
+    // WSAGetOverlappedResult reports the completion recorded in the
+    // WSAOVERLAPPED storage. A nonblocking inquiry distinguishes a still
+    // pending operation with WSA_IO_INCOMPLETE; a blocking inquiry parks in
+    // the cooperative scheduler and is retried when socket progress signals.
+    let overlapped_result = Arc::clone(state);
+    registry.register_with_status(
+        MODULE,
+        "WSAGetOverlappedResult",
+        ServiceStatus::Partial,
+        move |args, cpu, memory| {
+            let flags_ptr = args.get(4, memory).unwrap_or(0);
+            let result = (|| {
+                if args.r8 == 0 || args.rdx == 0 {
                     return Err(WSAEFAULT);
                 }
-                memory.check_write(args.r9, 4).map_err(|_| WSAEFAULT)?;
-                memory.check_write(flags_ptr, 4).map_err(|_| WSAEFAULT)?;
-                let flags = memory.read_u32(flags_ptr).map_err(|_| WSAEFAULT)?;
-                if flags != 0 {
-                    return Err(WSAEOPNOTSUPP);
+                memory.check_write(args.r8, 4).map_err(|_| WSAEFAULT)?;
+                if flags_ptr != 0 {
+                    memory.check_write(flags_ptr, 4).map_err(|_| WSAEFAULT)?;
                 }
-                if source_address != 0 {
-                    if source_length == 0 {
-                        return Err(WSAEFAULT);
+                let net = overlapped_result
+                    .winsock
+                    .lock()
+                    .expect("guest Winsock state");
+                net.socket(args.rcx)?;
+                if net.pending_io.contains_key(&args.rdx) {
+                    if args.r9 != 0 && overlapped_result.hooks.is_attached() {
+                        return Err(WSA_IO_INCOMPLETE);
                     }
-                    let capacity = memory.read_u32(source_length).map_err(|_| WSAEFAULT)? as i32;
-                    if capacity < 16 {
-                        return Err(WSAEFAULT);
-                    }
-                    memory
-                        .check_write(source_address, 16)
-                        .map_err(|_| WSAEFAULT)?;
-                    memory
-                        .check_write(source_length, 4)
-                        .map_err(|_| WSAEFAULT)?;
+                    return Err(WSA_IO_INCOMPLETE);
                 }
-                let (buffers, total) = read_wsabufs(memory, args.rdx, args.r8 as u32)?;
-                for &(pointer, length) in &buffers {
-                    if length != 0 {
-                        memory
-                            .check_write(pointer, length as usize)
-                            .map_err(|_| WSAEFAULT)?;
-                    }
-                }
-                let mut net = recv_from.winsock.lock().expect("guest Winsock state");
-                let (stream, port, shutdown_receive) = {
-                    let socket = net.socket(args.rcx)?;
-                    (socket.stream, socket.port, socket.shutdown_receive)
-                };
-                if stream {
-                    return Err(WSAEOPNOTSUPP);
-                }
-                if port.is_none() {
+                let Some(completed) = net.completed_io.get(&args.rdx).copied() else {
                     return Err(WSAEINVAL);
-                }
-                if shutdown_receive {
-                    return Err(WSAESHUTDOWN);
-                }
-                let socket = net.sockets.get_mut(&args.rcx).expect("validated socket");
-                let Some((source, data)) = socket.pending.front() else {
-                    return Err(WSAEWOULDBLOCK);
                 };
-                let source = *source;
-                let copied = (total as usize).min(data.len());
-                let data = data.clone();
-                scatter_wsabufs(memory, &buffers, &data[..copied])?;
-                let truncated = copied < data.len();
-                write_loopback_source(memory, source_address, source_length, source)?;
-                socket.pending.pop_front();
-                recv_from.winsock_changed.notify_all();
-                if truncated {
-                    return Err(WSAEMSGSIZE);
-                }
                 memory
-                    .write_u32(args.r9, copied as u32)
+                    .write_u32(args.r8, completed.bytes)
                     .map_err(|_| WSAEFAULT)?;
-                memory.write_u32(flags_ptr, 0).map_err(|_| WSAEFAULT)?;
-                Ok(0)
+                if flags_ptr != 0 {
+                    memory
+                        .write_u32(flags_ptr, completed.flags)
+                        .map_err(|_| WSAEFAULT)?;
+                }
+                if completed.status == 0 {
+                    Ok(1)
+                } else {
+                    Err(completed.status)
+                }
             })();
-            socket_result(&recv_from, cpu.gs_base, result)
+            if result == Err(WSA_IO_INCOMPLETE)
+                && args.r9 != 0
+                && overlapped_result.hooks.is_attached()
+                && overlapped_result
+                    .winsock
+                    .lock()
+                    .expect("guest Winsock state")
+                    .pending_io
+                    .contains_key(&args.rdx)
+            {
+                return Err(ExitReason::GuestBlocked);
+            }
+            bool_socket_result(&overlapped_result, cpu.gs_base, result)
         },
     );
 }
 
+fn register_extension_functions(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
+    let accept = Arc::clone(state);
+    registry.register_with_status(
+        EXTENSION_MODULE,
+        "XenoraAcceptEx",
+        ServiceStatus::Partial,
+        move |args, cpu, memory| {
+            let result = (|| {
+                let output_buffer = args.r8;
+                let receive_len = args.r9 as u32;
+                let local_len = args.get(4, memory).map_err(|_| WSAEFAULT)? as u32;
+                let remote_len = args.get(5, memory).map_err(|_| WSAEFAULT)? as u32;
+                let bytes_out = args.get(6, memory).map_err(|_| WSAEFAULT)?;
+                let overlapped = args.get(7, memory).map_err(|_| WSAEFAULT)?;
+                if bytes_out == 0 || overlapped == 0 {
+                    return Err(WSAEFAULT);
+                }
+                memory.check_write(bytes_out, 4).map_err(|_| WSAEFAULT)?;
+                let mut net = accept.winsock.lock().expect("guest Winsock state");
+                if !net.socket(args.rcx)?.overlapped {
+                    return Err(WSAEINVAL);
+                }
+                validate_overlapped_operation(&accept, &net, memory, args.rcx, overlapped)?;
+                let event = memory.read_u64(overlapped + 24).map_err(|_| WSAEFAULT)?;
+                match accept_ex_transfer(
+                    &accept,
+                    &mut net,
+                    memory,
+                    args.rcx,
+                    args.rdx,
+                    output_buffer,
+                    receive_len,
+                    local_len,
+                    remote_len,
+                ) {
+                    Ok(bytes) => {
+                        memory.write_u32(bytes_out, bytes).map_err(|_| WSAEFAULT)?;
+                        finish_overlapped_operation(
+                            &accept, &mut net, memory, args.rcx, overlapped, event, 0, bytes, 0,
+                            true, false,
+                        );
+                        Ok(1)
+                    }
+                    Err(WSAEWOULDBLOCK) => {
+                        arm_overlapped_operation(
+                            &accept,
+                            &mut net,
+                            memory,
+                            args.rcx,
+                            overlapped,
+                            PendingIoKind::Accept {
+                                accept_socket: args.rdx,
+                                output_buffer,
+                                receive_len,
+                                local_len,
+                                remote_len,
+                            },
+                            cpu.gs_base,
+                        )?;
+                        Err(WSA_IO_PENDING)
+                    }
+                    Err(error) => Err(error),
+                }
+            })();
+            if result.is_err() {
+                rearm_accept(
+                    &accept,
+                    &mut accept.winsock.lock().expect("guest Winsock state"),
+                    args.rcx,
+                );
+            }
+            bool_socket_result(&accept, cpu.gs_base, result)
+        },
+    );
+
+    let connect = Arc::clone(state);
+    registry.register_with_status(
+        EXTENSION_MODULE,
+        "XenoraConnectEx",
+        ServiceStatus::Partial,
+        move |args, cpu, memory| {
+            let result = (|| {
+                let send_buffer = args.r9;
+                let send_len = args.get(4, memory).map_err(|_| WSAEFAULT)? as u32;
+                let bytes_out = args.get(5, memory).map_err(|_| WSAEFAULT)?;
+                let overlapped = args.get(6, memory).map_err(|_| WSAEFAULT)?;
+                if overlapped == 0 {
+                    return Err(WSAEFAULT);
+                }
+                // Microsoft documents both the send length and lpdwBytesSent
+                // as ignored when lpSendBuffer is null.
+                let send_len = if send_buffer == 0 { 0 } else { send_len };
+                if send_len as usize > STREAM_WINDOW {
+                    return Err(WSAENOBUFS);
+                }
+                if send_buffer != 0 {
+                    if bytes_out == 0 {
+                        return Err(WSAEFAULT);
+                    }
+                    memory.check_write(bytes_out, 4).map_err(|_| WSAEFAULT)?;
+                }
+                let mut data = vec![0; send_len as usize];
+                if send_len != 0 {
+                    memory
+                        .read_bytes(send_buffer, &mut data)
+                        .map_err(|_| WSAEFAULT)?;
+                }
+                let mut net = connect.winsock.lock().expect("guest Winsock state");
+                let socket = net.socket(args.rcx)?;
+                if !socket.stream || socket.port.is_none() || !socket.overlapped {
+                    return Err(WSAEINVAL);
+                }
+                validate_overlapped_operation(&connect, &net, memory, args.rcx, overlapped)?;
+                let event = memory.read_u64(overlapped + 24).map_err(|_| WSAEFAULT)?;
+                connect_loopback(
+                    &connect,
+                    &mut net,
+                    memory,
+                    args.rcx,
+                    args.rdx,
+                    args.r8 as u32,
+                )?;
+                let sent = if data.is_empty() {
+                    0
+                } else {
+                    net.send_bytes(&connect, args.rcx, &data)?
+                };
+                if send_buffer != 0 {
+                    memory
+                        .write_u32(bytes_out, sent as u32)
+                        .map_err(|_| WSAEFAULT)?;
+                }
+                finish_overlapped_operation(
+                    &connect,
+                    &mut net,
+                    memory,
+                    args.rcx,
+                    overlapped,
+                    event,
+                    0,
+                    sent as u32,
+                    0,
+                    true,
+                    false,
+                );
+                pump_pending_wsa_io(&connect, &mut net, memory);
+                Ok(1)
+            })();
+            bool_socket_result(&connect, cpu.gs_base, result)
+        },
+    );
+
+    let parse = Arc::clone(state);
+    registry.register_with_status(
+        EXTENSION_MODULE,
+        "XenoraGetAcceptExSockaddrs",
+        ServiceStatus::Partial,
+        move |args, _, memory| {
+            let local_ptr = args.get(4, memory).map_err(ExitReason::MemoryFault)?;
+            let local_len = args.get(5, memory).map_err(ExitReason::MemoryFault)?;
+            let remote_ptr = args.get(6, memory).map_err(ExitReason::MemoryFault)?;
+            let remote_len = args.get(7, memory).map_err(ExitReason::MemoryFault)?;
+            if local_ptr == 0 || local_len == 0 || remote_ptr == 0 || remote_len == 0 {
+                return Ok(0);
+            }
+            let local = args.rcx + args.rdx;
+            let remote = local + args.r8;
+            memory
+                .write_u64(local_ptr, local)
+                .map_err(ExitReason::MemoryFault)?;
+            memory
+                .write_u32(local_len, 16)
+                .map_err(ExitReason::MemoryFault)?;
+            memory
+                .write_u64(remote_ptr, remote)
+                .map_err(ExitReason::MemoryFault)?;
+            memory
+                .write_u32(remote_len, 16)
+                .map_err(ExitReason::MemoryFault)?;
+            let _ = &parse;
+            Ok(0)
+        },
+    );
+
+    let accept_index = registry
+        .service_index(EXTENSION_MODULE, "XenoraAcceptEx")
+        .expect("AcceptEx extension service");
+    let connect_index = registry
+        .service_index(EXTENSION_MODULE, "XenoraConnectEx")
+        .expect("ConnectEx extension service");
+    let parse_index = registry
+        .service_index(EXTENSION_MODULE, "XenoraGetAcceptExSockaddrs")
+        .expect("GetAcceptExSockaddrs extension service");
+    let accept_ptr = registry.dynamic_trampolines().expose(accept_index);
+    let connect_ptr = registry.dynamic_trampolines().expose(connect_index);
+    let parse_ptr = registry.dynamic_trampolines().expose(parse_index);
+    let mut net = state.winsock.lock().expect("guest Winsock state");
+    net.accept_ex_trampoline = accept_ptr;
+    net.connect_ex_trampoline = connect_ptr;
+    net.accept_sockaddrs_trampoline = parse_ptr;
+}
+
 fn register_wsa_events(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
     use super::GuestObject;
-    use super::events::{EVENT_ALL_ACCESS, EVENT_MODIFY_STATE, SYNCHRONIZE, Waitable};
+    use super::events::{EVENT_ALL_ACCESS, EVENT_MODIFY_STATE, Waitable};
 
     let create = Arc::clone(state);
     registry.register_with_status(
@@ -1490,7 +2837,8 @@ fn register_wsa_events(registry: &mut ImportRegistry, state: &Arc<ServicesState>
         ServiceStatus::Partial,
         move |args, cpu, _| {
             let result = (|| {
-                if close.winsock.lock().expect("guest Winsock state").refs == 0 {
+                let mut net = close.winsock.lock().expect("guest Winsock state");
+                if net.refs == 0 {
                     return Err(WSANOTINITIALISED);
                 }
                 let mut objects = close.objects.lock().expect("guest object state");
@@ -1503,204 +2851,213 @@ fn register_wsa_events(registry: &mut ImportRegistry, state: &Arc<ServicesState>
                     return Err(WSA_INVALID_HANDLE);
                 }
                 objects.handles.remove(&args.rcx);
+                for socket in net.sockets.values_mut() {
+                    if socket.event_select.is_some_and(|(event, _)| event == args.rcx) {
+                        socket.event_select = None;
+                        socket.events_disabled = 0;
+                        socket.events_occurred = 0;
+                        socket.event_errors = [0; 10];
+                    }
+                }
                 Ok(1)
             })();
             bool_socket_result(&close, cpu.gs_base, result)
         },
     );
-
-    let wait = Arc::clone(state);
-    registry.register_with_status(
-        MODULE,
-        "WSAWaitForMultipleEvents",
-        ServiceStatus::Partial,
-        move |args, cpu, memory| {
-            if let Some(result) = super::events::resume_wait(&wait, cpu.gs_base) {
-                return result;
-            }
-            let result = (|| {
-                if wait.winsock.lock().expect("guest Winsock state").refs == 0 {
-                    return Err(WSANOTINITIALISED);
-                }
-                let count = args.rcx as u32;
-                let all = args.r8 as u32 != 0;
-                let timeout = args.r9 as u32;
-                let alertable = args.get(4, memory).map_err(|_| WSAEFAULT)? as u32 != 0;
-                if alertable || !(1..=64).contains(&count) || args.rdx == 0 {
-                    return Err(WSAEINVAL);
-                }
-                let mut handles = [0; 64];
-                let handles = &mut handles[..count as usize];
-                for (index, handle) in handles.iter_mut().enumerate() {
-                    *handle = memory
-                        .read_u64(args.rdx + index as u64 * 8)
-                        .map_err(|_| WSAEFAULT)?;
-                }
-                {
-                    let objects = wait.objects.lock().expect("guest object state");
-                    for (index, handle) in handles.iter().enumerate() {
-                        if all && handles[..index].contains(handle) {
-                            return Err(WSAEINVAL);
-                        }
-                        let valid = matches!(
-                            objects.handles.get(handle),
-                            Some(GuestObject::Waitable { state: waitable, access })
-                                if *access & SYNCHRONIZE != 0
-                                    && matches!(
-                                        *waitable.lock().expect("guest waitable state"),
-                                        Waitable::Event { .. }
-                                    )
-                        );
-                        if !valid {
-                            return Err(WSA_INVALID_HANDLE);
-                        }
-                    }
-                }
-                if timeout != 0 && !wait.hooks.is_attached() {
-                    return Err(WSAEOPNOTSUPP);
-                }
-                Ok(handles.to_vec())
-            })();
-            let handles = match result {
-                Ok(handles) => handles,
-                Err(error) => return socket_result(&wait, cpu.gs_base, Err(error)),
-            };
-            super::events::wait_for_objects(
-                &wait,
-                cpu.gs_base,
-                &handles,
-                args.r8 as u32 != 0,
-                args.r9 as u32,
-            )
-        },
-    );
 }
 
-fn register_event_select(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
+pub(crate) fn wsa_wait_for_multiple_events(
+    ctx: &mut ServiceContext<'_>,
+    count: u32,
+    address: u64,
+    all: u32,
+    timeout: u32,
+    alertable: u32,
+) -> Outcome<u32> {
     use super::GuestObject;
+    use super::events::{SYNCHRONIZE, Waitable};
+    let state = ctx.state;
+    if let Some(result) = super::events::resume_wait(state, ctx.teb) {
+        return result.map(|value| value as u32);
+    }
+    let result = (|| {
+        if state.winsock.lock().expect("guest Winsock state").refs == 0 {
+            return Err(WSANOTINITIALISED);
+        }
+        if !(1..=64).contains(&count) {
+            return Err(WSA_INVALID_PARAMETER);
+        }
+        if alertable != 0 {
+            return Err(WSAEOPNOTSUPP);
+        }
+        if address == 0 {
+            return Err(WSAEINVAL);
+        }
+        let mut handles = Vec::with_capacity(count as usize);
+        let objects = state.objects.lock().expect("guest object state");
+        for index in 0..u64::from(count) {
+            let handle = ctx
+                .memory
+                .read_u64(address.checked_add(index * 8).ok_or(WSAEFAULT)?)
+                .map_err(|_| WSAEFAULT)?;
+            if handles.contains(&handle) {
+                return Err(WSAEINVAL);
+            }
+            let valid = matches!(
+                objects.handles.get(&handle),
+                Some(GuestObject::Waitable { state: waitable, access })
+                    if *access & SYNCHRONIZE != 0
+                        && matches!(*waitable.lock().expect("guest waitable state"), Waitable::Event { .. })
+            );
+            if !valid {
+                return Err(WSA_INVALID_HANDLE);
+            }
+            handles.push(handle);
+        }
+        if timeout != 0 && !state.hooks.is_attached() {
+            return Err(WSAEOPNOTSUPP);
+        }
+        Ok(handles)
+    })();
+    match result {
+        Ok(handles) => super::events::wait_for_objects(state, ctx.teb, &handles, all != 0, timeout)
+            .map(|value| value as u32),
+        Err(error) => state.fail(ctx.teb, error, u32::MAX),
+    }
+}
+
+fn event_object(
+    state: &ServicesState,
+    handle: u64,
+) -> Result<Arc<std::sync::Mutex<super::events::Waitable>>, u32> {
+    use super::GuestObject;
+    use super::events::{EVENT_MODIFY_STATE, Waitable};
+    let objects = state.objects.lock().expect("guest object state");
+    match objects.handles.get(&handle) {
+        Some(GuestObject::Waitable {
+            state: waitable,
+            access,
+        }) if *access & EVENT_MODIFY_STATE != 0
+            && matches!(
+                *waitable.lock().expect("guest waitable state"),
+                Waitable::Event { .. }
+            ) =>
+        {
+            Ok(Arc::clone(waitable))
+        }
+        _ => Err(WSA_INVALID_HANDLE),
+    }
+}
+
+pub(crate) fn wsa_event_select(
+    ctx: &mut ServiceContext<'_>,
+    handle: u64,
+    event: u64,
+    mask: i32,
+) -> Outcome<i32> {
+    let state = ctx.state;
+    let result = (|| {
+        let mut net = state.winsock.lock().expect("guest Winsock state");
+        net.socket(handle)?;
+        let mask = mask as u32;
+        let known = FD_READ | FD_WRITE | FD_ACCEPT | FD_CONNECT | FD_CLOSE;
+        if mask & !known != 0 {
+            return Err(WSAEINVAL);
+        }
+        if mask != 0 {
+            event_object(state, event)?;
+        }
+        let writable = socket_writable(&net, handle);
+        let socket = net.sockets.get_mut(&handle).expect("validated socket");
+        socket.event_select = (mask != 0).then_some((event, mask));
+        socket.blocking = false;
+        socket.events_occurred = 0;
+        socket.events_disabled = 0;
+        socket.event_errors = [0; 10];
+        let mut post = 0;
+        if !socket.shutdown_receive
+            && (!socket.stream_read.is_empty() || !socket.pending.is_empty())
+        {
+            post |= FD_READ;
+        }
+        if writable {
+            post |= FD_WRITE;
+        }
+        if !socket.backlog.is_empty() {
+            post |= FD_ACCEPT;
+        }
+        if socket.stream_eof && socket.stream_read.is_empty() {
+            post |= FD_CLOSE;
+        }
+        fire_event(state, &mut net, handle, post);
+        Ok(0)
+    })();
+    match result {
+        Ok(value) => Ok(value),
+        Err(error) => state.fail(ctx.teb, error, -1),
+    }
+}
+
+pub(crate) fn wsa_enum_network_events(
+    ctx: &mut ServiceContext<'_>,
+    handle: u64,
+    event: u64,
+    output: u64,
+) -> Outcome<i32> {
     use super::events::Waitable;
-
-    // WSAEventSelect associates a socket with an event object and a mask.
-    // Registering re-evaluates the current state - a connected stream is
-    // writable now, pending bytes are readable now - posting those events
-    // immediately, exactly the level the guest's first wait observes.
-    let select = Arc::clone(state);
-    registry.register_with_status(
-        MODULE,
-        "WSAEventSelect",
-        ServiceStatus::Partial,
-        move |args, cpu, memory| {
-            let result = (|| {
-                let _ = memory;
-                let mut net = select.winsock.lock().expect("guest Winsock state");
-                if net.socket(args.rcx).is_err() {
-                    return Err(WSAENOTSOCK);
-                }
-                let known = FD_READ | FD_WRITE | FD_ACCEPT | FD_CONNECT | FD_CLOSE;
-                let mask = args.r8 as u32;
-                if mask & !known != 0 {
-                    return Err(WSAEINVAL);
-                }
-                if mask == 0 {
-                    // Zero mask cancels the association.
-                    let socket = net.sockets.get_mut(&args.rcx).expect("validated socket");
-                    socket.event_select = None;
-                    return Ok(0);
-                }
-                {
-                    let objects = select.objects.lock().expect("guest object state");
-                    let valid = matches!(
-                        objects.handles.get(&args.rdx),
-                        Some(GuestObject::Waitable { state: waitable, .. })
-                            if matches!(*waitable.lock().expect("waitable"), Waitable::Event { .. })
-                    );
-                    if !valid {
-                        return Err(WSAENOTSOCK);
-                    }
-                }
-                let socket = net.sockets.get_mut(&args.rcx).expect("validated socket");
-                socket.event_select = Some((args.rdx, mask));
-                socket.events_occurred = 0;
-                // Level evaluation at registration: post what is already true.
-                let mut post = 0;
-                if !socket.stream_read.is_empty() || !socket.pending.is_empty() {
-                    post |= FD_READ;
-                }
-                if socket.stream_peer.is_some() {
-                    post |= FD_WRITE;
-                }
-                if !socket.backlog.is_empty() {
-                    post |= FD_ACCEPT;
-                }
-                if socket.stream_eof {
-                    post |= FD_CLOSE;
-                }
-                let bits: Vec<u32> = [FD_READ, FD_WRITE, FD_ACCEPT, FD_CLOSE]
-                    .into_iter()
-                    .filter(|bit| post & bit != 0)
-                    .collect();
-                for bit in bits {
-                    fire_event(&select, &mut net, args.rcx, bit);
-                }
-                Ok(0)
-            })();
-            socket_result(&select, cpu.gs_base, result)
-        },
-    );
-
-    // WSAEnumNetworkEvents reports the occurred bits through the network
-    // events structure, clears them, and resets the event object - the
-    // report-and-drain contract of the form.
-    let enumerate = Arc::clone(state);
-    registry.register_with_status(
-        MODULE,
-        "WSAEnumNetworkEvents",
-        ServiceStatus::Partial,
-        move |args, cpu, memory| {
-            let result = (|| {
-                let mut net = enumerate.winsock.lock().expect("guest Winsock state");
-                if net.socket(args.rcx).is_err() {
-                    return Err(WSAENOTSOCK);
-                }
-                if args.r8 == 0 {
-                    return Err(WSAEFAULT);
-                }
-                let socket = net.sockets.get_mut(&args.rcx).expect("validated socket");
-                let occurred = socket.events_occurred;
-                socket.events_occurred = 0;
-                // Structure: i32 events bitmask then ten i32 error codes.
-                memory.write_u32(args.r8, occurred).map_err(|_| WSAEFAULT)?;
-                for index in 0..10 {
-                    memory
-                        .write_u32(args.r8 + 4 + index * 4, 0)
-                        .map_err(|_| WSAEFAULT)?;
-                }
-                // The form resets the event object it reports against.
-                if args.rdx != 0 {
-                    let objects = enumerate.objects.lock().expect("guest object state");
-                    if let Some(GuestObject::Waitable {
-                        state: waitable, ..
-                    }) = objects.handles.get(&args.rdx)
-                        && let Ok(mut inner) = waitable.lock()
-                        && let Waitable::Event { signaled, .. } = &mut *inner
-                    {
-                        *signaled = false;
-                    }
-                }
-                enumerate.winsock_changed.notify_all();
-                Ok(0)
-            })();
-            socket_result(&enumerate, cpu.gs_base, result)
-        },
-    );
+    let state = ctx.state;
+    let result = (|| {
+        let mut net = state.winsock.lock().expect("guest Winsock state");
+        let socket = net.socket(handle)?;
+        if output == 0 {
+            return Err(WSAEFAULT);
+        }
+        ctx.memory.check_write(output, 44).map_err(|_| WSAEFAULT)?;
+        let object = if event == 0 {
+            None
+        } else {
+            if !socket
+                .event_select
+                .is_some_and(|(associated, _)| associated == event)
+            {
+                return Err(WSAEINVAL);
+            }
+            Some(event_object(state, event).map_err(|_| WSAEINVAL)?)
+        };
+        // All writes have been prevalidated. Preserve inactive error slots.
+        ctx.memory
+            .write_u32(output, socket.events_occurred)
+            .map_err(|_| WSAEFAULT)?;
+        for (index, error) in socket.event_errors.iter().enumerate() {
+            if socket.events_occurred & (1 << index) != 0 {
+                ctx.memory
+                    .write_u32(output + 4 + index as u64 * 4, *error)
+                    .map_err(|_| WSAEFAULT)?;
+            }
+        }
+        let socket = net.sockets.get_mut(&handle).expect("validated socket");
+        socket.events_occurred = 0;
+        socket.event_errors = [0; 10];
+        if let Some(object) = object
+            && let Waitable::Event { signaled, .. } = &mut *object.lock().expect("guest waitable")
+        {
+            *signaled = false;
+        }
+        Ok(0)
+    })();
+    match result {
+        Ok(value) => Ok(value),
+        Err(error) => state.fail(ctx.teb, error, -1),
+    }
 }
 
 fn ioctl_socket_memory(
     memory: &mut GuestMemory,
-    socket: &Socket,
+    socket: &mut Socket,
     command: u32,
     input: u64,
     output: u64,
+    attached: bool,
 ) -> Result<u64, u32> {
     const FIONREAD: u32 = 0x4004_667F;
     const FIONBIO: u32 = 0x8004_667E;
@@ -1714,8 +3071,9 @@ fn ioctl_socket_memory(
             } else {
                 socket
                     .pending
-                    .front()
-                    .map_or(0, |(_, data)| data.len() as u32)
+                    .iter()
+                    .map(|(_, data)| data.len() as u32)
+                    .sum()
             };
             memory.write_u32(output, bytes).map_err(|_| WSAEFAULT)?;
             Ok(0)
@@ -1725,20 +3083,44 @@ fn ioctl_socket_memory(
                 return Err(WSAEFAULT);
             }
             let enable = memory.read_u32(input).map_err(|_| WSAEFAULT)? != 0;
-            // Every socket of the machine is nonblocking by construction:
-            // enabling is the truth, disabling cannot be served.
-            if enable { Ok(0) } else { Err(WSAEINVAL) }
+            if !enable && (socket.event_select.is_some() || !attached) {
+                return Err(WSAEINVAL);
+            }
+            socket.blocking = !enable;
+            Ok(0)
         }
         _ => Err(WSAEINVAL),
     }
 }
 
+pub(crate) fn ioctl_socket(
+    ctx: &mut ServiceContext<'_>,
+    handle: u64,
+    command: i32,
+    argument: u64,
+) -> Outcome<i32> {
+    let state = ctx.state;
+    let result = (|| {
+        let mut net = state.winsock.lock().expect("guest Winsock state");
+        net.socket(handle)?;
+        let socket = net.sockets.get_mut(&handle).expect("validated socket");
+        ioctl_socket_memory(
+            ctx.memory,
+            socket,
+            command as u32,
+            argument,
+            argument,
+            state.hooks.is_attached(),
+        )
+    })();
+    match result {
+        Ok(value) => Ok(value as i32),
+        Err(error) => state.fail(ctx.teb, error, -1),
+    }
+}
+
 fn register_ioctl_and_reverse(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
-    // WSAIoctl serves the queries with real answers in this model: FIONREAD
-    // reports the bytes a recv could return now - the stream fifo length or
-    // the first pending datagram's size. FIONBIO is vacuous: every socket
-    // of the machine is already nonblocking, so enabling is success and
-    // disabling is honestly impossible. Everything else refuses.
+    // WSAIoctl shares the legacy FIONREAD and FIONBIO operations.
     let ioctl = Arc::clone(state);
     registry.register_with_status(
         MODULE,
@@ -1746,29 +3128,62 @@ fn register_ioctl_and_reverse(registry: &mut ImportRegistry, state: &Arc<Service
         ServiceStatus::Partial,
         move |args, cpu, memory| {
             let result = (|| {
-                let net = ioctl.winsock.lock().expect("guest Winsock state");
-                let socket = net.socket(args.rcx)?;
                 let output = args.get(4, memory).map_err(|_| WSAEFAULT)?;
-                ioctl_socket_memory(memory, socket, args.rdx as u32, args.r8, output)
+                let output_len = args.get(5, memory).map_err(|_| WSAEFAULT)? as u32;
+                let bytes_returned = args.get(6, memory).map_err(|_| WSAEFAULT)?;
+                let overlapped = args.get(7, memory).map_err(|_| WSAEFAULT)?;
+                let completion = args.get(8, memory).map_err(|_| WSAEFAULT)?;
+                if overlapped != 0 || completion != 0 {
+                    return Err(WSAEOPNOTSUPP);
+                }
+                let mut net = ioctl.winsock.lock().expect("guest Winsock state");
+                net.socket(args.rcx)?;
+                if args.rdx as u32 == SIO_GET_EXTENSION_FUNCTION_POINTER {
+                    const ACCEPTEX: [u8; 16] = [
+                        0xf1, 0x7d, 0x36, 0xb5, 0xac, 0xcb, 0xcf, 0x11, 0x95, 0xca, 0x00, 0x80,
+                        0x5f, 0x48, 0xa1, 0x92,
+                    ];
+                    const GETADDRESSES: [u8; 16] = [
+                        0xf2, 0x7d, 0x36, 0xb5, 0xac, 0xcb, 0xcf, 0x11, 0x95, 0xca, 0x00, 0x80,
+                        0x5f, 0x48, 0xa1, 0x92,
+                    ];
+                    const CONNECTEX: [u8; 16] = [
+                        0xb9, 0x07, 0xa2, 0x25, 0xf3, 0xdd, 0x60, 0x46, 0x8e, 0xe9, 0x76, 0xe5,
+                        0x8c, 0x74, 0x06, 0x3e,
+                    ];
+                    if args.r8 == 0 || args.r9 as u32 != 16 || output == 0 || output_len < 8 {
+                        return Err(WSAEFAULT);
+                    }
+                    let mut guid = [0; 16];
+                    memory
+                        .read_bytes(args.r8, &mut guid)
+                        .map_err(|_| WSAEFAULT)?;
+                    let pointer = if guid == ACCEPTEX {
+                        net.accept_ex_trampoline
+                    } else if guid == CONNECTEX {
+                        net.connect_ex_trampoline
+                    } else if guid == GETADDRESSES {
+                        net.accept_sockaddrs_trampoline
+                    } else {
+                        return Err(WSAEINVAL);
+                    };
+                    memory.write_u64(output, pointer).map_err(|_| WSAEFAULT)?;
+                    if bytes_returned != 0 {
+                        memory.write_u32(bytes_returned, 8).map_err(|_| WSAEFAULT)?;
+                    }
+                    return Ok(0);
+                }
+                let socket = net.sockets.get_mut(&args.rcx).expect("validated socket");
+                ioctl_socket_memory(
+                    memory,
+                    socket,
+                    args.rdx as u32,
+                    args.r8,
+                    output,
+                    ioctl.hooks.is_attached(),
+                )
             })();
             socket_result(&ioctl, cpu.gs_base, result)
-        },
-    );
-
-    // ioctlsocket is the legacy three-argument form of the same bounded
-    // socket ioctl surface: socket, command and one argument pointer.
-    let legacy_ioctl = Arc::clone(state);
-    registry.register_with_status(
-        MODULE,
-        "ioctlsocket",
-        ServiceStatus::Partial,
-        move |args, cpu, memory| {
-            let result = (|| {
-                let net = legacy_ioctl.winsock.lock().expect("guest Winsock state");
-                let socket = net.socket(args.rcx)?;
-                ioctl_socket_memory(memory, socket, args.rdx as u32, args.r8, args.r8)
-            })();
-            socket_result(&legacy_ioctl, cpu.gs_base, result)
         },
     );
 
@@ -2003,8 +3418,23 @@ fn accept_loopback(
         memory.check_write(address_len, 4).map_err(|_| WSAEFAULT)?;
     }
     let socket = net.sockets.get_mut(&handle).expect("validated socket");
+    socket.events_disabled &= !FD_ACCEPT;
     let server = socket.backlog.pop_front().ok_or(WSAEWOULDBLOCK)?;
-    state.winsock_changed.notify_all();
+    let (selection, blocking) = (socket.event_select, socket.blocking);
+    let endpoint = net.sockets.get_mut(&server).expect("queued endpoint");
+    endpoint.event_select = selection;
+    endpoint.blocking = blocking;
+    let has_data = !endpoint.stream_read.is_empty();
+    let eof = endpoint.stream_eof;
+    rearm_accept(state, &mut net, handle);
+    notify_writable(state, &mut net, server);
+    if has_data {
+        fire_event(state, &mut net, server, FD_READ);
+    }
+    if eof {
+        notify_closed(state, &mut net, server);
+    }
+    signal_progress(state);
     if address != 0 {
         let client_port = net
             .sockets
@@ -2048,7 +3478,7 @@ fn register_streams(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
                 let backlog = (args.rdx as i32).clamp(1, 16) as usize;
                 let socket = net.sockets.get_mut(&args.rcx).expect("validated socket");
                 socket.listening = Some(backlog);
-                listen.winsock_changed.notify_all();
+                signal_progress(&listen);
                 Ok(0)
             })();
             socket_result(&listen, cpu.gs_base, result)
@@ -2062,10 +3492,27 @@ fn register_streams(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         MODULE,
         "accept",
         ServiceStatus::Partial,
-        move |args, cpu, memory| match accept_loopback(&accept, memory, args.rcx, args.rdx, args.r8)
-        {
-            Ok(value) => Ok(value),
-            Err(error) => accept.fail(cpu.gs_base, error, INVALID_SOCKET),
+        move |args, cpu, memory| {
+            let result = accept_loopback(&accept, memory, args.rcx, args.rdx, args.r8);
+            if result.is_err() {
+                rearm_accept(
+                    &accept,
+                    &mut accept.winsock.lock().expect("guest Winsock state"),
+                    args.rcx,
+                );
+            }
+            if park_socket(
+                &accept,
+                &accept.winsock.lock().expect("guest Winsock state"),
+                args.rcx,
+                &result,
+            ) {
+                return Err(ExitReason::GuestBlocked);
+            }
+            match result {
+                Ok(value) => Ok(value),
+                Err(error) => accept.fail(cpu.gs_base, error, INVALID_SOCKET),
+            }
         },
     );
 
@@ -2081,6 +3528,21 @@ fn register_streams(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
                 }
                 accept_loopback(&wsa_accept, memory, args.rcx, args.rdx, args.r8)
             })();
+            if result.is_err() {
+                rearm_accept(
+                    &wsa_accept,
+                    &mut wsa_accept.winsock.lock().expect("guest Winsock state"),
+                    args.rcx,
+                );
+            }
+            if park_socket(
+                &wsa_accept,
+                &wsa_accept.winsock.lock().expect("guest Winsock state"),
+                args.rcx,
+                &result,
+            ) {
+                return Err(ExitReason::GuestBlocked);
+            }
             match result {
                 Ok(value) => Ok(value),
                 Err(error) => wsa_accept.fail(cpu.gs_base, error, INVALID_SOCKET),
@@ -2134,6 +3596,7 @@ fn register_datagrams(registry: &mut ImportRegistry, state: &Arc<ServicesState>)
                         .map_err(|_| WSAEFAULT)?;
                 }
                 queue_loopback_datagram(&sendto, &mut net, source, peer, data)?;
+                pump_pending_wsa_io(&sendto, &mut net, memory);
                 Ok(length as u64)
             })();
             socket_result(&sendto, cpu.gs_base, result)
@@ -2148,8 +3611,12 @@ fn register_datagrams(registry: &mut ImportRegistry, state: &Arc<ServicesState>)
         move |args, cpu, memory| {
             let mut net = recvfrom.winsock.lock().expect("guest Winsock state");
             let result = (|| {
-                if net.socket(args.rcx)?.port.is_none() {
+                let socket = net.socket(args.rcx)?;
+                if socket.port.is_none() {
                     return Err(WSAEINVAL);
+                }
+                if socket.shutdown_receive {
+                    return Err(WSAESHUTDOWN);
                 }
                 let length = args.r8 as i32;
                 if length < 0 || args.r9 as u32 != 0 {
@@ -2173,6 +3640,7 @@ fn register_datagrams(registry: &mut ImportRegistry, state: &Arc<ServicesState>)
                         .map_err(|_| WSAEFAULT)?;
                 }
                 let socket = net.sockets.get_mut(&args.rcx).expect("validated socket");
+                socket.events_disabled &= !FD_READ;
                 let (source, data) = socket.pending.front().ok_or(WSAEWOULDBLOCK)?;
                 let (source, copied) = (*source, (length as usize).min(data.len()));
                 if copied != 0 {
@@ -2182,7 +3650,9 @@ fn register_datagrams(registry: &mut ImportRegistry, state: &Arc<ServicesState>)
                 }
                 let truncated = copied < data.len();
                 socket.pending.pop_front();
-                recvfrom.winsock_changed.notify_all();
+                rearm_read(&recvfrom, &mut net, args.rcx);
+                signal_progress(&recvfrom);
+                pump_pending_wsa_io(&recvfrom, &mut net, memory);
                 // The source address reports where the datagram came from
                 // when the caller asked for it.
                 write_loopback_source(memory, source_address, source_length, source)?;
@@ -2191,6 +3661,12 @@ fn register_datagrams(registry: &mut ImportRegistry, state: &Arc<ServicesState>)
                 }
                 Ok(copied as u64)
             })();
+            if result.is_err() {
+                rearm_read(&recvfrom, &mut net, args.rcx);
+            }
+            if park_socket(&recvfrom, &net, args.rcx, &result) {
+                return Err(ExitReason::GuestBlocked);
+            }
             socket_result(&recvfrom, cpu.gs_base, result)
         },
     );
@@ -2257,10 +3733,10 @@ fn register_lifecycle(registry: &mut ImportRegistry, state: &Arc<ServicesState>)
         "shutdown",
         ServiceStatus::Partial,
         move |args, cpu, memory| {
-            let _ = memory;
             let result = (|| {
                 let mut net = shutdown.winsock.lock().expect("guest Winsock state");
-                if net.socket(args.rcx)?.peer.is_none() {
+                let endpoint = net.socket(args.rcx)?;
+                if endpoint.peer.is_none() && endpoint.stream_peer.is_none() {
                     return Err(WSAENOTCONN);
                 }
                 let socket = net.sockets.get_mut(&args.rcx).expect("validated socket");
@@ -2273,7 +3749,15 @@ fn register_lifecycle(registry: &mut ImportRegistry, state: &Arc<ServicesState>)
                     }
                     _ => return Err(WSAEINVAL),
                 }
-                shutdown.winsock_changed.notify_all();
+                let peer = socket.shutdown_send.then_some(socket.stream_peer).flatten();
+                if let Some(peer) = peer {
+                    if let Some(endpoint) = net.sockets.get_mut(&peer) {
+                        endpoint.stream_eof = true;
+                    }
+                    notify_closed(&shutdown, &mut net, peer);
+                }
+                signal_progress(&shutdown);
+                pump_pending_wsa_io(&shutdown, &mut net, memory);
                 Ok(0)
             })();
             socket_result(&shutdown, cpu.gs_base, result)
@@ -2299,12 +3783,32 @@ fn register_lifecycle(registry: &mut ImportRegistry, state: &Arc<ServicesState>)
                     return Err(WSAENOPROTOOPT);
                 }
                 let length = args.get(4, memory).map_err(|_| WSAEFAULT)? as i32;
+                let option = args.r8 as u32;
+                if option == SO_UPDATE_ACCEPT_CONTEXT || option == SO_UPDATE_CONNECT_CONTEXT {
+                    let socket = net.socket(args.rcx)?;
+                    if !socket.stream || socket.stream_peer.is_none() {
+                        return Err(WSAEINVAL);
+                    }
+                    if option == SO_UPDATE_ACCEPT_CONTEXT {
+                        if args.r9 == 0 || length < 8 {
+                            return Err(WSAEFAULT);
+                        }
+                        let listener = memory.read_u64(args.r9).map_err(|_| WSAEFAULT)?;
+                        if net.socket(listener)?.listening.is_none() {
+                            return Err(WSAEINVAL);
+                        }
+                    }
+                    // The loopback transfer already installs the accepted or
+                    // connected endpoint state atomically; these options are
+                    // therefore validating compatibility no-ops, not drops.
+                    return Ok(0);
+                }
                 if args.r9 == 0 || length < 4 {
                     return Err(WSAEFAULT);
                 }
                 let value = memory.read_u32(args.r9).map_err(|_| WSAEFAULT)? != 0;
                 let socket = net.sockets.get_mut(&args.rcx).expect("validated socket");
-                match args.r8 as u32 {
+                match option {
                     SO_REUSEADDR => socket.reuse_address = value,
                     SO_BROADCAST => socket.broadcast = value,
                     _ => return Err(WSAENOPROTOOPT),
@@ -2317,9 +3821,9 @@ fn register_lifecycle(registry: &mut ImportRegistry, state: &Arc<ServicesState>)
 }
 
 fn register_adapters(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
-    // WSASocketA is the overlapped-capable creation form. The machine has
-    // no completion machinery, so the flags must be zero - anything else is
-    // honest refusal - and a zero-flag creation is exactly socket().
+    // WSASocketA/W is the explicit creation form for overlapped-capable
+    // sockets. The machine supports the documented WSA_FLAG_OVERLAPPED bit
+    // and honestly refuses every other flag bit.
     for symbol in ["WSASocketA", "WSASocketW"] {
         let wsasocket = Arc::clone(state);
         registry.register_with_status(
@@ -2335,11 +3839,19 @@ fn register_adapters(registry: &mut ImportRegistry, state: &Arc<ServicesState>) 
                     {
                         return Err(WSAEINVAL);
                     }
-                    if args.get(5, memory).map_err(|_| WSAEFAULT)? as u32 != 0 {
+                    let flags = args.get(5, memory).map_err(|_| WSAEFAULT)? as u32;
+                    if flags & !WSA_FLAG_OVERLAPPED != 0 {
                         return Err(WSAEOPNOTSUPP);
                     }
                     let mut net = wsasocket.winsock.lock().expect("guest Winsock state");
-                    create_loopback_socket(&mut net, args.rcx, args.rdx, args.r8)
+                    create_loopback_socket(
+                        &mut net,
+                        args.rcx,
+                        args.rdx,
+                        args.r8,
+                        flags & WSA_FLAG_OVERLAPPED != 0,
+                        wsasocket.hooks.is_attached(),
+                    )
                 })();
                 match result {
                     Ok(value) => Ok(value),
@@ -3047,6 +4559,7 @@ fn register_socket_names(registry: &mut ImportRegistry, state: &Arc<ServicesStat
 fn register_socket_options(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
     const SOL_SOCKET: u32 = 0xffff;
     const SO_TYPE: u32 = 0x1008;
+    const SO_ERROR: u32 = 0x1007;
     const SO_MAX_MSG_SIZE: u32 = 0x2003;
     const SOCK_DGRAM: u32 = 2;
 
@@ -3057,10 +4570,12 @@ fn register_socket_options(registry: &mut ImportRegistry, state: &Arc<ServicesSt
         ServiceStatus::Partial,
         move |args, cpu, memory| {
             let result = (|| {
-                let net = state.winsock.lock().expect("guest Winsock state");
-                net.socket(args.rcx)?;
-                let value = match (args.rdx as u32, args.r8 as u32) {
+                let mut net = state.winsock.lock().expect("guest Winsock state");
+                let socket = net.socket(args.rcx)?;
+                let option = (args.rdx as u32, args.r8 as u32);
+                let value = match option {
                     (SOL_SOCKET, SO_TYPE) => SOCK_DGRAM,
+                    (SOL_SOCKET, SO_ERROR) => socket.socket_error,
                     (SOL_SOCKET, SO_MAX_MSG_SIZE) => MAX_DATAGRAM as u32,
                     _ => return Err(WSAENOPROTOOPT),
                 };
@@ -3075,6 +4590,12 @@ fn register_socket_options(registry: &mut ImportRegistry, state: &Arc<ServicesSt
                 memory.check_write(length, 4).map_err(|_| WSAEFAULT)?;
                 memory.write_u32(args.r9, value).map_err(|_| WSAEFAULT)?;
                 memory.write_u32(length, 4).map_err(|_| WSAEFAULT)?;
+                if option == (SOL_SOCKET, SO_ERROR) {
+                    net.sockets
+                        .get_mut(&args.rcx)
+                        .expect("validated socket")
+                        .socket_error = 0;
+                }
                 Ok(0)
             })();
             socket_result(&state, cpu.gs_base, result)
@@ -3082,100 +4603,178 @@ fn register_socket_options(registry: &mut ImportRegistry, state: &Arc<ServicesSt
     );
 }
 
-fn register_poll(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
-    const MAX_POLL_MS: i32 = 1_000;
-    const POLLFD_SIZE: usize = 16;
-    const POLLNVAL: u16 = 0x0004;
-    const POLLWRNORM: u16 = 0x0010;
-    const POLLRDNORM: u16 = 0x0100;
-    const POLLRDBAND: u16 = 0x0200;
+const POLLFD_SIZE: usize = 16;
+const POLLERR: u16 = 0x0001;
+const POLLHUP: u16 = 0x0002;
+const POLLNVAL: u16 = 0x0004;
+const POLLWRNORM: u16 = 0x0010;
+const POLLRDNORM: u16 = 0x0100;
+const POLLRDBAND: u16 = 0x0200;
 
-    let state = Arc::clone(state);
-    registry.register_with_status(
-        MODULE,
-        "WSAPoll",
-        ServiceStatus::Partial,
-        move |args, cpu, memory| {
-            let result = (|| {
-                let mut net = state.winsock.lock().expect("guest Winsock state");
+fn socket_writable(net: &Winsock, handle: u64) -> bool {
+    let Some(socket) = net.sockets.get(&handle) else {
+        return false;
+    };
+    if socket.shutdown_send || socket.listening.is_some() {
+        return false;
+    }
+    if socket.stream {
+        return socket
+            .stream_peer
+            .and_then(|peer| net.sockets.get(&peer))
+            .is_some_and(|peer| !peer.shutdown_receive && peer.stream_read.len() < STREAM_WINDOW);
+    }
+    socket.peer.is_none_or(|peer| {
+        !net.sockets.values().any(|target| {
+            !target.stream
+                && target.port == Some(peer)
+                && target.peer.is_none_or(|port| Some(port) == socket.port)
+                && target.pending.len() == MAX_PENDING_DATAGRAMS
+        })
+    })
+}
+
+fn poll_ready(net: &Winsock, descriptors: &mut [u8]) -> u64 {
+    let mut ready = 0;
+    for fd in descriptors.as_chunks_mut::<POLLFD_SIZE>().0 {
+        let handle = u64::from_le_bytes(fd[..8].try_into().expect("socket handle"));
+        let events = u16::from_le_bytes([fd[8], fd[9]]);
+        let result = if let Some(socket) = net.sockets.get(&handle) {
+            let mut result = 0;
+            if !socket.shutdown_receive
+                && (!socket.pending.is_empty()
+                    || !socket.stream_read.is_empty()
+                    || !socket.backlog.is_empty()
+                    || socket.stream_eof)
+            {
+                result |= events & POLLRDNORM;
+            }
+            if socket_writable(net, handle) {
+                result |= events & POLLWRNORM;
+            }
+            if socket.stream_eof {
+                result |= POLLHUP;
+            }
+            if socket.socket_error != 0 {
+                result |= POLLERR | POLLHUP | (events & POLLWRNORM);
+            }
+            result
+        } else {
+            POLLNVAL
+        };
+        fd[10..12].copy_from_slice(&result.to_le_bytes());
+        ready += u64::from(result != 0);
+    }
+    ready
+}
+
+pub(crate) fn wsa_poll(
+    ctx: &mut ServiceContext<'_>,
+    address: u64,
+    count: u32,
+    timeout: i32,
+) -> Outcome<i32> {
+    let state = ctx.state;
+    let attached = state.hooks.is_attached();
+    let result = (|| {
+        let mut net = state.winsock.lock().expect("guest Winsock state");
+        if net.refs == 0 {
+            return Err(WSANOTINITIALISED);
+        }
+        let count = count as usize;
+        if !(1..=MAX_SOCKETS).contains(&count) || address == 0 {
+            return Err(WSAEINVAL);
+        }
+        if !attached && !(0..=1000).contains(&timeout) {
+            return Err(WSAEOPNOTSUPP);
+        }
+        let mut storage = [0; MAX_SOCKETS * POLLFD_SIZE];
+        let descriptors = &mut storage[..count * POLLFD_SIZE];
+        ctx.memory
+            .read_bytes(address, descriptors)
+            .map_err(|_| WSAEFAULT)?;
+        ctx.memory
+            .check_write(address, descriptors.len())
+            .map_err(|_| WSAEFAULT)?;
+        if descriptors.as_chunks::<POLLFD_SIZE>().0.iter().any(|fd| {
+            u16::from_le_bytes([fd[8], fd[9]]) & !(POLLWRNORM | POLLRDNORM | POLLRDBAND) != 0
+        }) {
+            return Err(WSAEINVAL);
+        }
+        if descriptors.as_chunks::<POLLFD_SIZE>().0.iter().all(|fd| {
+            let handle = u64::from_le_bytes(fd[..8].try_into().expect("socket handle"));
+            !net.sockets.contains_key(&handle)
+        }) {
+            return Err(WSAEINVAL);
+        }
+        let ready = if attached {
+            poll_ready(&net, descriptors)
+        } else {
+            // Direct service invocations lack a guest scheduler. Retain the
+            // existing bounded synchronous interface for that harness.
+            let deadline = Instant::now() + Duration::from_millis(timeout as u64);
+            loop {
+                let ready = poll_ready(&net, descriptors);
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if ready != 0 || remaining.is_zero() {
+                    break ready;
+                }
+                #[cfg(test)]
+                {
+                    net.poll_waiters += 1;
+                }
+                (net, _) = state
+                    .winsock_changed
+                    .wait_timeout(net, remaining)
+                    .expect("guest Winsock state");
+                #[cfg(test)]
+                {
+                    net.poll_waiters -= 1;
+                }
                 if net.refs == 0 {
                     return Err(WSANOTINITIALISED);
                 }
-                let count = args.rdx as u32 as usize;
-                if !(1..=MAX_SOCKETS).contains(&count) {
-                    return Err(WSAEINVAL);
-                }
-                let timeout = args.r8 as i32;
-                if !(0..=MAX_POLL_MS).contains(&timeout) {
-                    return Err(WSAEOPNOTSUPP);
-                }
-                if args.rcx == 0 {
-                    return Err(WSAEFAULT);
-                }
-                let mut storage = [0; MAX_SOCKETS * POLLFD_SIZE];
-                let descriptors = &mut storage[..count * POLLFD_SIZE];
-                memory
-                    .read_bytes(args.rcx, descriptors)
-                    .map_err(|_| WSAEFAULT)?;
-                memory
-                    .check_write(args.rcx, descriptors.len())
-                    .map_err(|_| WSAEFAULT)?;
-                let deadline = Instant::now() + Duration::from_millis(timeout as u64);
-                let ready = loop {
-                    if net.refs == 0 {
-                        return Err(WSANOTINITIALISED);
-                    }
-                    let mut ready = 0;
-                    for fd in descriptors.as_chunks_mut::<POLLFD_SIZE>().0 {
-                        let handle = u64::from_le_bytes(fd[..8].try_into().expect("socket handle"));
-                        let events = u16::from_le_bytes([fd[8], fd[9]]);
-                        if events & !(POLLWRNORM | POLLRDNORM | POLLRDBAND) != 0 {
-                            return Err(WSAEINVAL);
-                        }
-                        let mut result = POLLNVAL;
-                        if let Some(socket) = net.sockets.get(&handle) {
-                            result = 0;
-                            if !socket.pending.is_empty() {
-                                result |= events & POLLRDNORM;
-                            }
-                            if let Some(peer) = socket.peer
-                                && !net.sockets.values().any(|target| {
-                                    target.port == Some(peer)
-                                        && target.peer.is_none_or(|port| Some(port) == socket.port)
-                                        && target.pending.len() == MAX_PENDING_DATAGRAMS
-                                })
-                            {
-                                result |= events & POLLWRNORM;
-                            }
-                        }
-                        fd[10..12].copy_from_slice(&result.to_le_bytes());
-                        ready += u64::from(result != 0);
-                    }
-                    let remaining = deadline.saturating_duration_since(Instant::now());
-                    if ready != 0 || remaining.is_zero() {
-                        break ready;
-                    }
-                    #[cfg(test)]
-                    {
-                        net.poll_waiters += 1;
-                    }
-                    (net, _) = state
-                        .winsock_changed
-                        .wait_timeout(net, remaining)
-                        .expect("guest Winsock state");
-                    #[cfg(test)]
-                    {
-                        net.poll_waiters -= 1;
-                    }
-                };
-                memory
-                    .write_bytes(args.rcx, descriptors)
-                    .map_err(|_| WSAEFAULT)?;
-                Ok(ready)
-            })();
-            socket_result(&state, cpu.gs_base, result)
-        },
-    );
+            }
+        };
+        drop(net);
+        if attached {
+            let mut table = state.threads.lock().expect("guest thread table");
+            let deadline = match table.waits.get(&ctx.teb) {
+                Some(Pending::Sleep(deadline)) => *deadline,
+                _ => state.deadline(if timeout < 0 {
+                    u32::MAX
+                } else {
+                    timeout as u32
+                }),
+            };
+            let expired =
+                deadline.is_some_and(|deadline| state.clock.performance_count() >= deadline);
+            if ready == 0 && timeout != 0 && !expired {
+                table.waits.insert(ctx.teb, Pending::Sleep(deadline));
+                return Ok(None);
+            }
+            table.waits.remove(&ctx.teb);
+        }
+        ctx.memory
+            .write_bytes(address, descriptors)
+            .map_err(|_| WSAEFAULT)?;
+        Ok(Some(ready as i32))
+    })();
+    match result {
+        Ok(Some(value)) => Ok(value),
+        Ok(None) => Err(ExitReason::GuestBlocked),
+        Err(error) => {
+            if attached {
+                state
+                    .threads
+                    .lock()
+                    .expect("guest thread table")
+                    .waits
+                    .remove(&ctx.teb);
+            }
+            state.fail(ctx.teb, error, -1)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -3189,6 +4788,7 @@ fn loopback_datagrams_preserve_boundaries_and_reject_external_addresses() {
 
     let mut registry = ImportRegistry::new();
     let state = Arc::new(ServicesState::new(Arc::new(MockClock::new(0))));
+    crate::runtime_table::register(&mut registry, &state);
     register(&mut registry, &state);
     let mut memory = GuestMemory::new();
     memory
@@ -3300,6 +4900,7 @@ fn sendto_recvfrom_hostname_and_inet_addr() {
 
     let mut registry = ImportRegistry::new();
     let state = Arc::new(ServicesState::new(Arc::new(MockClock::new(0))));
+    crate::runtime_table::register(&mut registry, &state);
     register(&mut registry, &state);
     let mut memory = GuestMemory::new();
     memory
@@ -3340,13 +4941,18 @@ fn sendto_recvfrom_hostname_and_inet_addr() {
         call(&mut memory, "sendto", &[client, 0x1300, 4, 0, 0x1200, 16]),
         4
     );
-    // The legacy ioctl reports the first pending datagram's size.
+    // FIONREAD reports the sum of distinct queued messages.
+    memory.write_bytes(0x1300, b"second").unwrap();
+    assert_eq!(
+        call(&mut memory, "sendto", &[client, 0x1300, 6, 0, 0x1200, 16]),
+        6
+    );
     const FIONREAD: u64 = 0x4004_667F;
     assert_eq!(
         call(&mut memory, "ioctlsocket", &[server, FIONREAD, 0x1504]),
         0
     );
-    assert_eq!(memory.read_u32(0x1504).unwrap(), 4);
+    assert_eq!(memory.read_u32(0x1504).unwrap(), 10);
     // recvfrom reports the source address of the datagram.
     // A too-small source output is rejected before the pending datagram is
     // consumed; correcting the capacity receives the same message.
@@ -3382,6 +4988,20 @@ fn sendto_recvfrom_hostname_and_inet_addr() {
     // The auto-bound client port is ephemeral.
     let source_port = u16::from_be_bytes([source[2], source[3]]);
     assert!(source_port >= 49152);
+    assert_eq!(
+        call(&mut memory, "ioctlsocket", &[server, FIONREAD, 0x1504]),
+        0
+    );
+    assert_eq!(memory.read_u32(0x1504).unwrap(), 6);
+    assert_eq!(call(&mut memory, "recv", &[server, 0x1400, 6, 0]), 6);
+    let mut second = [0; 6];
+    memory.read_bytes(0x1400, &mut second).unwrap();
+    assert_eq!(&second, b"second");
+    assert_eq!(
+        call(&mut memory, "ioctlsocket", &[server, FIONREAD, 0x1504]),
+        0
+    );
+    assert_eq!(memory.read_u32(0x1504).unwrap(), 0);
     // gethostname writes the fixed machine name.
     assert_eq!(call(&mut memory, "gethostname", &[0x1700, 32]), 0);
     let mut name = [0; 7];
@@ -3493,6 +5113,7 @@ fn select_readiness_shutdown_and_socket_options() {
 
     let mut registry = ImportRegistry::new();
     let state = Arc::new(ServicesState::new(Arc::new(MockClock::new(0))));
+    crate::runtime_table::register(&mut registry, &state);
     register(&mut registry, &state);
     let mut memory = GuestMemory::new();
     memory
@@ -3601,6 +5222,7 @@ fn wsasocket_adapter_fdisset_and_address_formatting() {
 
     let mut registry = ImportRegistry::new();
     let state = Arc::new(ServicesState::new(Arc::new(MockClock::new(0))));
+    crate::runtime_table::register(&mut registry, &state);
     register(&mut registry, &state);
     let mut memory = GuestMemory::new();
     memory
@@ -3785,6 +5407,7 @@ fn loopback_name_resolution_round_trips() {
 
     let mut registry = ImportRegistry::new();
     let state = Arc::new(ServicesState::new(Arc::new(MockClock::new(0))));
+    crate::runtime_table::register(&mut registry, &state);
     register(&mut registry, &state);
     let mut memory = GuestMemory::new();
     memory
@@ -3871,6 +5494,7 @@ fn loopback_streams_connect_accept_exchange_and_close() {
 
     let mut registry = ImportRegistry::new();
     let state = Arc::new(ServicesState::new(Arc::new(MockClock::new(0))));
+    crate::runtime_table::register(&mut registry, &state);
     register(&mut registry, &state);
     let mut memory = GuestMemory::new();
     memory
@@ -3967,6 +5591,7 @@ fn wsasend_and_wsarecv_gather_scatter_stream_bytes() {
 
     let mut registry = ImportRegistry::new();
     let state = Arc::new(ServicesState::new(Arc::new(MockClock::new(0))));
+    crate::runtime_table::register(&mut registry, &state);
     register(&mut registry, &state);
     let mut memory = GuestMemory::new();
     memory
@@ -4097,6 +5722,7 @@ fn wsasend_and_wsarecv_preserve_datagram_boundaries() {
 
     let mut registry = ImportRegistry::new();
     let state = Arc::new(ServicesState::new(Arc::new(MockClock::new(0))));
+    crate::runtime_table::register(&mut registry, &state);
     register(&mut registry, &state);
     let mut memory = GuestMemory::new();
     memory
@@ -4256,6 +5882,7 @@ fn wsasend_and_wsarecv_reject_unsupported_forms_and_bad_inputs() {
 
     let mut registry = ImportRegistry::new();
     let state = Arc::new(ServicesState::new(Arc::new(MockClock::new(0))));
+    crate::runtime_table::register(&mut registry, &state);
     register(&mut registry, &state);
     let mut memory = GuestMemory::new();
     memory
@@ -4299,11 +5926,7 @@ fn wsasend_and_wsarecv_reject_unsupported_forms_and_bad_inputs() {
             [client, 0x1700, 1, 0x1800, 1, 0, 0],
             WSAEOPNOTSUPP,
         ),
-        (
-            "WSASend",
-            [client, 0x1700, 1, 0x1800, 0, 1, 0],
-            WSAEOPNOTSUPP,
-        ),
+        ("WSASend", [client, 0x1700, 1, 0x1800, 0, 1, 0], WSAEFAULT),
         (
             "WSASend",
             [client, 0x1700, 1, 0x1800, 0, 0, 1],
@@ -4347,7 +5970,7 @@ fn wsasend_and_wsarecv_reject_unsupported_forms_and_bad_inputs() {
     );
     assert_eq!(
         call(&mut memory, "WSAGetLastError", &[]),
-        u64::from(WSAEOPNOTSUPP)
+        u64::from(WSAEFAULT)
     );
 
     memory.write_u32(0x1700, 1).unwrap();
@@ -4414,6 +6037,7 @@ fn wsasendto_and_wsarecvfrom_gather_scatter_loopback_datagrams() {
 
     let mut registry = ImportRegistry::new();
     let state = Arc::new(ServicesState::new(Arc::new(MockClock::new(0))));
+    crate::runtime_table::register(&mut registry, &state);
     register(&mut registry, &state);
     let mut memory = GuestMemory::new();
     memory
@@ -4608,6 +6232,7 @@ fn wsasendto_and_wsarecvfrom_reject_bad_forms_without_losing_datagrams() {
 
     let mut registry = ImportRegistry::new();
     let state = Arc::new(ServicesState::new(Arc::new(MockClock::new(0))));
+    crate::runtime_table::register(&mut registry, &state);
     register(&mut registry, &state);
     let mut memory = GuestMemory::new();
     memory
@@ -4690,10 +6315,7 @@ fn wsasendto_and_wsarecvfrom_reject_bad_forms_without_losing_datagrams() {
             [client, 0x1700, 1, 0x1800, 1, 0x1200, 16, 0, 0],
             WSAEOPNOTSUPP,
         ),
-        (
-            [client, 0x1700, 1, 0x1800, 0, 0x1200, 16, 1, 0],
-            WSAEOPNOTSUPP,
-        ),
+        ([client, 0x1700, 1, 0x1800, 0, 0x1200, 16, 1, 0], WSAEFAULT),
         (
             [client, 0x1700, 1, 0x1800, 0, 0x1200, 16, 0, 1],
             WSAEOPNOTSUPP,
@@ -4792,7 +6414,7 @@ fn wsasendto_and_wsarecvfrom_reject_bad_forms_without_losing_datagrams() {
     );
     assert_eq!(
         call(&mut memory, "WSAGetLastError", &[]),
-        u64::from(WSAEOPNOTSUPP)
+        u64::from(WSAEFAULT)
     );
 
     // Shutdown state is honored in both directions on a connected socket.
@@ -4836,6 +6458,7 @@ fn wsaaccept_prevalidates_output_and_matches_legacy_accept() {
 
     let mut registry = ImportRegistry::new();
     let state = Arc::new(ServicesState::new(Arc::new(MockClock::new(0))));
+    crate::runtime_table::register(&mut registry, &state);
     register(&mut registry, &state);
     let mut memory = GuestMemory::new();
     memory
@@ -4916,6 +6539,187 @@ fn wsaaccept_prevalidates_output_and_matches_legacy_accept() {
 
 #[cfg(test)]
 #[test]
+fn accept_ex_rearms_listener_and_posts_accepted_write() {
+    use crate::cpu::{CpuState, Register};
+    use crate::import_table::ImportName;
+    use crate::imports::Win64Args;
+    use crate::memory::MemoryPermissions;
+    use crate::services::MockClock;
+
+    let mut registry = ImportRegistry::new();
+    let state = Arc::new(ServicesState::new(Arc::new(MockClock::new(0))));
+    crate::runtime_table::register(&mut registry, &state);
+    register(&mut registry, &state);
+    let mut memory = GuestMemory::new();
+    memory
+        .map_region(0x1000, 8192, MemoryPermissions::READ_WRITE)
+        .unwrap();
+    let call = |memory: &mut GuestMemory, module: &str, symbol: &str, args: &[u64]| {
+        let mut cpu = CpuState::default();
+        for (reg, &value) in [Register::Rcx, Register::Rdx, Register::R8, Register::R9]
+            .into_iter()
+            .zip(args)
+        {
+            cpu.set(reg, value);
+        }
+        cpu.set(Register::Rsp, 0x2000);
+        for (index, &value) in args.iter().enumerate().skip(4) {
+            memory
+                .write_u64(0x2028 + (index as u64 - 4) * 8, value)
+                .unwrap();
+        }
+        let descriptor = registry
+            .resolve(module, &ImportName::Name(symbol.to_owned()))
+            .unwrap();
+        (descriptor.handler)(&Win64Args::new(&cpu), &mut cpu, memory).unwrap()
+    };
+    assert_eq!(
+        call(&mut memory, MODULE, "WSAStartup", &[0x0202, 0x1000]),
+        0
+    );
+    let listener = call(&mut memory, MODULE, "socket", &[2, 1, 6]);
+    let first = call(&mut memory, MODULE, "socket", &[2, 1, 6]);
+    let second = call(&mut memory, MODULE, "socket", &[2, 1, 6]);
+    let accepted = call(&mut memory, MODULE, "socket", &[2, 1, 6]);
+    let accept_event = call(&mut memory, MODULE, "WSACreateEvent", &[]);
+    let write_event = call(&mut memory, MODULE, "WSACreateEvent", &[]);
+    let mut address = [0; 16];
+    address[..8].copy_from_slice(&[2, 0, 0x13, 0x88, 127, 0, 0, 1]);
+    memory.write_bytes(0x1200, &address).unwrap();
+    assert_eq!(
+        call(&mut memory, MODULE, "bind", &[listener, 0x1200, 16]),
+        0
+    );
+    assert_eq!(call(&mut memory, MODULE, "listen", &[listener, 2]), 0);
+    assert_eq!(
+        call(
+            &mut memory,
+            MODULE,
+            "WSAEventSelect",
+            &[listener, accept_event, FD_ACCEPT as u64]
+        ),
+        0
+    );
+    assert_eq!(
+        call(
+            &mut memory,
+            MODULE,
+            "WSAEventSelect",
+            &[accepted, write_event, FD_WRITE as u64]
+        ),
+        0
+    );
+    for client in [first, second] {
+        assert_eq!(
+            call(&mut memory, MODULE, "connect", &[client, 0x1200, 16]),
+            0
+        );
+    }
+    assert_eq!(
+        call(
+            &mut memory,
+            MODULE,
+            "WSAEnumNetworkEvents",
+            &[listener, accept_event, 0x1300]
+        ),
+        0
+    );
+    assert_eq!(memory.read_u32(0x1300).unwrap(), FD_ACCEPT);
+    assert_eq!(
+        call(
+            &mut memory,
+            MODULE,
+            "WSAEnumNetworkEvents",
+            &[accepted, write_event, 0x1300]
+        ),
+        0
+    );
+    assert_eq!(memory.read_u32(0x1300).unwrap(), 0);
+    // Failure before dequeue re-enables level-triggered FD_ACCEPT.
+    assert_eq!(
+        call(
+            &mut memory,
+            EXTENSION_MODULE,
+            "XenoraAcceptEx",
+            &[listener, accepted, 0, 0, 32, 32, 0x1500, 0x1600]
+        ),
+        0
+    );
+    assert_eq!(
+        call(&mut memory, MODULE, "WSAGetLastError", &[]),
+        u64::from(WSAEFAULT)
+    );
+    assert_eq!(
+        call(
+            &mut memory,
+            MODULE,
+            "WSAEnumNetworkEvents",
+            &[listener, accept_event, 0x1300]
+        ),
+        0
+    );
+    assert_eq!(memory.read_u32(0x1300).unwrap(), FD_ACCEPT);
+    // The first successful transfer leaves the second queued connection.
+    assert_eq!(
+        call(
+            &mut memory,
+            EXTENSION_MODULE,
+            "XenoraAcceptEx",
+            &[listener, accepted, 0x1400, 0, 32, 32, 0x1500, 0x1600]
+        ),
+        1
+    );
+    assert_eq!(memory.read_u32(0x1500).unwrap(), 0);
+    assert_eq!(memory.read_u64(0x1600).unwrap(), 0);
+    assert_eq!(
+        call(
+            &mut memory,
+            MODULE,
+            "WSAEnumNetworkEvents",
+            &[listener, accept_event, 0x1300]
+        ),
+        0
+    );
+    assert_eq!(memory.read_u32(0x1300).unwrap(), FD_ACCEPT);
+    // The caller-created socket was already selected for write notifications.
+    memory.write_u64(0x1700, listener).unwrap();
+    assert_eq!(
+        call(
+            &mut memory,
+            MODULE,
+            "setsockopt",
+            &[accepted, 0xffff, SO_UPDATE_ACCEPT_CONTEXT as u64, 0x1700, 8]
+        ),
+        0
+    );
+    assert_eq!(
+        call(
+            &mut memory,
+            MODULE,
+            "WSAEnumNetworkEvents",
+            &[accepted, write_event, 0x1300]
+        ),
+        0
+    );
+    assert_eq!(memory.read_u32(0x1300).unwrap(), FD_WRITE);
+    assert_ne!(
+        call(&mut memory, MODULE, "accept", &[listener, 0, 0]),
+        INVALID_SOCKET
+    );
+    assert_eq!(
+        call(
+            &mut memory,
+            MODULE,
+            "WSAEnumNetworkEvents",
+            &[listener, accept_event, 0x1300]
+        ),
+        0
+    );
+    assert_eq!(memory.read_u32(0x1300).unwrap(), 0);
+}
+
+#[cfg(test)]
+#[test]
 fn wsaconnect_reuses_loopback_connect_semantics() {
     use crate::cpu::{CpuState, Register};
     use crate::import_table::ImportName;
@@ -4925,6 +6729,7 @@ fn wsaconnect_reuses_loopback_connect_semantics() {
 
     let mut registry = ImportRegistry::new();
     let state = Arc::new(ServicesState::new(Arc::new(MockClock::new(0))));
+    crate::runtime_table::register(&mut registry, &state);
     register(&mut registry, &state);
     let mut memory = GuestMemory::new();
     memory
@@ -4972,6 +6777,69 @@ fn wsaconnect_reuses_loopback_connect_semantics() {
         INVALID_SOCKET
     );
 
+    assert_eq!(
+        call(&mut memory, "connect", &[stream_client, 0x1200, 16]),
+        SOCKET_ERROR
+    );
+    assert_eq!(
+        call(&mut memory, "WSAGetLastError", &[]),
+        u64::from(WSAEISCONN)
+    );
+
+    // A connection to a port without a listener is refused and visible
+    // through both event selection and WSAPoll.
+    address[2..4].copy_from_slice(&[0x13, 0x90]);
+    memory.write_bytes(0x1200, &address).unwrap();
+    let failed = call(&mut memory, "socket", &[2, 1, 6]);
+    let event = call(&mut memory, "WSACreateEvent", &[]);
+    assert_eq!(
+        call(
+            &mut memory,
+            "WSAEventSelect",
+            &[failed, event, FD_CONNECT as u64]
+        ),
+        0
+    );
+    assert_eq!(
+        call(&mut memory, "connect", &[failed, 0x1200, 16]),
+        SOCKET_ERROR
+    );
+    assert_eq!(
+        call(&mut memory, "WSAGetLastError", &[]),
+        u64::from(WSAECONNREFUSED)
+    );
+    assert_eq!(
+        call(
+            &mut memory,
+            "WSAEnumNetworkEvents",
+            &[failed, event, 0x1300]
+        ),
+        0
+    );
+    assert_eq!(memory.read_u32(0x1300).unwrap(), FD_CONNECT);
+    assert_eq!(memory.read_u32(0x1304 + 4 * 4).unwrap(), WSAECONNREFUSED);
+    memory.write_u64(0x1700, failed).unwrap();
+    memory.write_u16(0x1708, POLLWRNORM).unwrap();
+    assert_eq!(call(&mut memory, "WSAPoll", &[0x1700, 1, 0]), 1);
+    assert_eq!(
+        memory.read_u16(0x170a).unwrap(),
+        POLLERR | POLLHUP | POLLWRNORM
+    );
+    memory.write_u32(0x1804, 4).unwrap();
+    for expected in [WSAECONNREFUSED, 0] {
+        assert_eq!(
+            call(
+                &mut memory,
+                "getsockopt",
+                &[failed, 0xffff, 0x1007, 0x1800, 0x1804]
+            ),
+            0
+        );
+        assert_eq!(memory.read_u32(0x1800).unwrap(), expected);
+    }
+    assert_eq!(call(&mut memory, "WSAPoll", &[0x1700, 1, 0]), 0);
+    assert_eq!(call(&mut memory, "closesocket", &[failed]), 0);
+
     // Datagram connect preserves the connected-peer send path.
     address[2..4].copy_from_slice(&[0x13, 0x89]);
     memory.write_bytes(0x1200, &address).unwrap();
@@ -4981,11 +6849,30 @@ fn wsaconnect_reuses_loopback_connect_semantics() {
     assert_eq!(
         call(
             &mut memory,
+            "WSAEventSelect",
+            &[udp_client, event, FD_CONNECT as u64]
+        ),
+        0
+    );
+    assert_eq!(
+        call(
+            &mut memory,
             "WSAConnect",
             &[udp_client, 0x1200, 16, 0, 0, 0, 0]
         ),
         0
     );
+    assert_eq!(
+        call(
+            &mut memory,
+            "WSAEnumNetworkEvents",
+            &[udp_client, event, 0x1300]
+        ),
+        0
+    );
+    assert_eq!(memory.read_u32(0x1300).unwrap(), FD_CONNECT);
+    assert_eq!(memory.read_u32(0x1304 + 4 * 4).unwrap(), 0);
+    assert_eq!(call(&mut memory, "WSACloseEvent", &[event]), 1);
     memory.write_bytes(0x1500, b"ok").unwrap();
     assert_eq!(call(&mut memory, "send", &[udp_client, 0x1500, 2, 0]), 2);
     assert_eq!(call(&mut memory, "recv", &[udp_server, 0x1600, 2, 0]), 2);
@@ -5016,6 +6903,7 @@ fn wsasocket_widths_create_bounded_loopback_sockets() {
 
     let mut registry = ImportRegistry::new();
     let state = Arc::new(ServicesState::new(Arc::new(MockClock::new(0))));
+    crate::runtime_table::register(&mut registry, &state);
     register(&mut registry, &state);
     let mut memory = GuestMemory::new();
     memory
@@ -5062,6 +6950,7 @@ fn wsasocket_widths_create_bounded_loopback_sockets() {
             [2, 2, 17, 0, GROUP_PADDING, 0],
             [2, 1, 6, 0, 0, FLAGS_PADDING],
             [2, 2, 17, 0, GROUP_PADDING, FLAGS_PADDING],
+            [2, 2, 17, 0, 0, 1],
         ] {
             let socket = call(&mut memory, symbol, &args);
             assert_ne!(socket, INVALID_SOCKET);
@@ -5074,10 +6963,9 @@ fn wsasocket_widths_create_bounded_loopback_sockets() {
             ([2, 2, 6, 0, 0, 0], WSAEPROTONOSUPPORT),
             ([2, 2, 17, 1, 0, 0], WSAEINVAL),
             ([2, 2, 17, 0, 1, 0], WSAEINVAL),
-            ([2, 2, 17, 0, 0, 1], WSAEOPNOTSUPP),
             ([2, 2, 17, 1 << 32, 0, 0], WSAEINVAL),
             ([2, 2, 17, 0, GROUP_PADDING | 1, 0], WSAEINVAL),
-            ([2, 2, 17, 0, 0, FLAGS_PADDING | 1], WSAEOPNOTSUPP),
+            ([2, 2, 17, 0, 0, 2], WSAEOPNOTSUPP),
         ] {
             assert_eq!(call(&mut memory, symbol, &args), INVALID_SOCKET);
             assert_eq!(call(&mut memory, "WSAGetLastError", &[]), u64::from(error));
@@ -5096,6 +6984,7 @@ fn wsa_byteorder_conversions_validate_socket_and_output() {
 
     let mut registry = ImportRegistry::new();
     let state = Arc::new(ServicesState::new(Arc::new(MockClock::new(0))));
+    crate::runtime_table::register(&mut registry, &state);
     register(&mut registry, &state);
     let mut memory = GuestMemory::new();
     memory
@@ -5163,6 +7052,7 @@ fn wsioctl_fionread_and_reverse_lookup() {
 
     let mut registry = ImportRegistry::new();
     let state = Arc::new(ServicesState::new(Arc::new(MockClock::new(0))));
+    crate::runtime_table::register(&mut registry, &state);
     register(&mut registry, &state);
     let mut memory = GuestMemory::new();
     memory
@@ -5339,14 +7229,18 @@ fn event_select_posts_and_enumeration_drains() {
     let event = call(&mut memory, MODULE, "WSACreateEvent", &[]);
     assert_ne!(event, 0);
     memory.write_u64(0x1600, event).unwrap();
-    for args in [[0, 0x1600, 0, 0, 0], [1, 0x1600, 0, 0, 1], [1, 0, 0, 0, 0]] {
+    for (args, error) in [
+        ([0, 0x1600, 0, 0, 0], WSA_INVALID_PARAMETER),
+        ([1, 0x1600, 0, 0, 1], WSAEOPNOTSUPP),
+        ([1, 0, 0, 0, 0], WSAEINVAL),
+    ] {
         assert_eq!(
             call(&mut memory, MODULE, "WSAWaitForMultipleEvents", &args),
             SOCKET_ERROR
         );
         assert_eq!(
             call(&mut memory, MODULE, "WSAGetLastError", &[]),
-            u64::from(WSAEINVAL)
+            u64::from(error)
         );
     }
     assert_eq!(
@@ -5419,6 +7313,19 @@ fn event_select_posts_and_enumeration_drains() {
     // The connect completion posted FD_CONNECT|FD_WRITE and signaled.
     let server = call(&mut memory, MODULE, "accept", &[listener, 0, 0]);
     assert!(server != INVALID_SOCKET);
+    memory.write_bytes(0x1300, &[0xa5; 44]).unwrap();
+    let unrelated = call(&mut memory, MODULE, "WSACreateEvent", &[]);
+    assert_eq!(
+        call(
+            &mut memory,
+            MODULE,
+            "WSAEnumNetworkEvents",
+            &[client, unrelated, 0x1300]
+        ),
+        SOCKET_ERROR
+    );
+    assert_eq!(memory.read_u32(0x1300).unwrap(), 0xa5a5_a5a5);
+    assert_eq!(call(&mut memory, MODULE, "WSACloseEvent", &[unrelated]), 1);
     assert_eq!(
         call(
             &mut memory,
@@ -5434,6 +7341,14 @@ fn event_select_posts_and_enumeration_drains() {
         FD_CONNECT | FD_WRITE,
         "connect posted its events"
     );
+    for index in 0..10 {
+        let expected = if index == 1 || index == 4 {
+            0
+        } else {
+            0xa5a5_a5a5
+        };
+        assert_eq!(memory.read_u32(0x1304 + 4 * index).unwrap(), expected);
+    }
     // Drained: a second enumeration reports nothing.
     assert_eq!(
         call(
@@ -5515,7 +7430,33 @@ fn event_select_posts_and_enumeration_drains() {
         0
     );
     assert_eq!(memory.read_u32(0x1300).unwrap() & FD_READ, 0);
-    // Closing the client posts FD_CLOSE on the server.
+    // Reading part of the FIFO re-enables FD_READ while bytes remain.
+    assert_eq!(
+        call(&mut memory, MODULE, "recv", &[server, 0x1500, 1, 0]),
+        1
+    );
+    assert_eq!(
+        call(
+            &mut memory,
+            MODULE,
+            "WSAEnumNetworkEvents",
+            &[server, event, 0x2fff]
+        ),
+        SOCKET_ERROR,
+        "an invalid output must not drain the recorded event"
+    );
+    assert_eq!(
+        call(
+            &mut memory,
+            MODULE,
+            "WSAEnumNetworkEvents",
+            &[server, event, 0x1300]
+        ),
+        0
+    );
+    assert_eq!(memory.read_u32(0x1300).unwrap(), FD_READ);
+    // Peer close reports HUP to poll before it posts FD_CLOSE, while
+    // three bytes remain in the stream FIFO.
     assert_eq!(call(&mut memory, MODULE, "closesocket", &[client]), 0);
     assert_eq!(
         call(
@@ -5526,8 +7467,64 @@ fn event_select_posts_and_enumeration_drains() {
         ),
         0
     );
+    assert_eq!(memory.read_u32(0x1300).unwrap(), 0);
+    memory.write_u64(0x1900, server).unwrap();
+    memory.write_u16(0x1908, POLLRDNORM).unwrap();
+    assert_eq!(call(&mut memory, MODULE, "WSAPoll", &[0x1900, 1, 0]), 1);
+    assert_eq!(memory.read_u16(0x190a).unwrap(), POLLRDNORM | POLLHUP);
+    // First consume some remaining bytes with recv. This re-arms FD_READ.
+    assert_eq!(
+        call(&mut memory, MODULE, "recv", &[server, 0x1500, 1, 0]),
+        1
+    );
+    assert_eq!(
+        call(
+            &mut memory,
+            MODULE,
+            "WSAEnumNetworkEvents",
+            &[server, event, 0x1300]
+        ),
+        0
+    );
+    assert_eq!(memory.read_u32(0x1300).unwrap(), FD_READ);
+    // Finally drain two bytes with WSARecv, then only FD_CLOSE is recorded.
+    memory.write_u32(0x1700, 2).unwrap();
+    memory.write_u64(0x1708, 0x1500).unwrap();
+    memory.write_u32(0x1804, 0).unwrap();
+    assert_eq!(
+        call(
+            &mut memory,
+            MODULE,
+            "WSARecv",
+            &[server, 0x1700, 1, 0x1800, 0x1804, 0, 0]
+        ),
+        0
+    );
+    assert_eq!(memory.read_u32(0x1800).unwrap(), 2);
+    assert_eq!(
+        call(
+            &mut memory,
+            MODULE,
+            "WSAEnumNetworkEvents",
+            &[server, event, 0x1300]
+        ),
+        0
+    );
     let final_bits = memory.read_u32(0x1300).unwrap();
-    assert_ne!(final_bits & FD_CLOSE, 0, "close posted");
+    assert_eq!(
+        final_bits, FD_CLOSE,
+        "close posted only after all bytes were read"
+    );
+    assert_eq!(memory.read_u32(0x1304 + 5 * 4).unwrap(), 0);
+    // A closed peer is readable at EOF and reports HUP regardless of the
+    // requested flags. The closed handle in a mixed array reports NVAL.
+    memory.write_u64(0x1900, server).unwrap();
+    memory.write_u16(0x1908, POLLRDNORM | POLLWRNORM).unwrap();
+    memory.write_u64(0x1910, client).unwrap();
+    memory.write_u16(0x1918, POLLRDNORM).unwrap();
+    assert_eq!(call(&mut memory, MODULE, "WSAPoll", &[0x1900, 2, 0]), 2);
+    assert_eq!(memory.read_u16(0x190a).unwrap(), POLLRDNORM | POLLHUP);
+    assert_eq!(memory.read_u16(0x191a).unwrap(), POLLNVAL);
     assert_eq!(call(&mut memory, MODULE, "WSACloseEvent", &[event]), 1);
     assert_eq!(call(&mut memory, MODULE, "WSACloseEvent", &[event]), 0);
     assert_eq!(
@@ -5549,6 +7546,7 @@ fn servbyname_resolves_the_standard_ports_and_misses_honestly() {
 
     let mut registry = ImportRegistry::new();
     let state = Arc::new(ServicesState::new(Arc::new(MockClock::new(0))));
+    crate::runtime_table::register(&mut registry, &state);
     register(&mut registry, &state);
     let mut memory = GuestMemory::new();
     memory
@@ -5634,4 +7632,103 @@ fn servbyname_resolves_the_standard_ports_and_misses_honestly() {
     assert_eq!(call(&mut memory, MODULE, "getprotobynumber", &[1]), 0);
     assert!(registry.resolve(MODULE, &ImportName::Ordinal(53)).is_some());
     assert!(registry.resolve(MODULE, &ImportName::Ordinal(54)).is_some());
+}
+
+#[cfg(test)]
+#[test]
+fn overlapped_capacity_and_close_cleanup_are_bounded() {
+    use crate::cpu::{CpuState, Register};
+    use crate::import_table::ImportName;
+    use crate::imports::Win64Args;
+    use crate::memory::MemoryPermissions;
+    use crate::services::MockClock;
+
+    let mut registry = ImportRegistry::new();
+    let state = Arc::new(ServicesState::new(Arc::new(MockClock::new(0))));
+    crate::runtime_table::register(&mut registry, &state);
+    register(&mut registry, &state);
+    let mut memory = GuestMemory::new();
+    memory
+        .map_region(0x1000, 0x5000, MemoryPermissions::READ_WRITE)
+        .unwrap();
+    let call = |memory: &mut GuestMemory, symbol: &str, args: &[u64]| {
+        let mut cpu = CpuState::default();
+        cpu.set(Register::Rsp, 0x2000);
+        for (reg, &value) in [Register::Rcx, Register::Rdx, Register::R8, Register::R9]
+            .into_iter()
+            .zip(args)
+        {
+            cpu.set(reg, value);
+        }
+        for (index, &value) in args.iter().enumerate().skip(4) {
+            memory
+                .write_u64(0x2000 + 0x28 + (index as u64 - 4) * 8, value)
+                .unwrap();
+        }
+        let descriptor = registry
+            .resolve(MODULE, &ImportName::Name(symbol.to_owned()))
+            .unwrap();
+        (descriptor.handler)(&Win64Args::new(&cpu), &mut cpu, memory).unwrap()
+    };
+
+    assert_eq!(call(&mut memory, "WSAStartup", &[0x0202, 0x1000]), 0);
+    memory.write_u16(0x1200, 2).unwrap();
+    memory.write_bytes(0x1204, &[127, 0, 0, 1]).unwrap();
+    let listener = call(&mut memory, "socket", &[2, 1, 6]);
+    let client = call(&mut memory, "socket", &[2, 1, 6]);
+    assert_eq!(call(&mut memory, "bind", &[listener, 0x1200, 16]), 0);
+    assert_eq!(call(&mut memory, "listen", &[listener, 1]), 0);
+    memory.write_u32(0x1300, 16).unwrap();
+    assert_eq!(
+        call(&mut memory, "getsockname", &[listener, 0x1200, 0x1300]),
+        0
+    );
+    assert_eq!(call(&mut memory, "connect", &[client, 0x1200, 16]), 0);
+    let server = call(&mut memory, "accept", &[listener, 0, 0]);
+    assert_ne!(server, INVALID_SOCKET);
+
+    memory.write_u32(0x1700, 1).unwrap();
+    memory.write_u64(0x1708, 0x1800).unwrap();
+    memory.write_u32(0x1840, 0).unwrap();
+    for index in 0..MAX_PENDING_WSA_IO_PER_SOCKET as u64 {
+        let overlapped = 0x3000 + index * 0x20;
+        assert_eq!(
+            call(
+                &mut memory,
+                "WSARecv",
+                &[client, 0x1700, 1, 0, 0x1840, overlapped, 0]
+            ),
+            SOCKET_ERROR
+        );
+        assert_eq!(
+            call(&mut memory, "WSAGetLastError", &[]),
+            u64::from(WSA_IO_PENDING)
+        );
+    }
+    let extra = 0x3000 + MAX_PENDING_WSA_IO_PER_SOCKET as u64 * 0x20;
+    assert_eq!(
+        call(
+            &mut memory,
+            "WSARecv",
+            &[client, 0x1700, 1, 0, 0x1840, extra, 0]
+        ),
+        SOCKET_ERROR
+    );
+    assert_eq!(
+        call(&mut memory, "WSAGetLastError", &[]),
+        u64::from(WSAENOBUFS)
+    );
+    {
+        let net = state.winsock.lock().expect("guest Winsock state");
+        assert_eq!(net.pending_io.len(), MAX_PENDING_WSA_IO_PER_SOCKET);
+    }
+    assert_eq!(call(&mut memory, "closesocket", &[client]), 0);
+    let net = state.winsock.lock().expect("guest Winsock state");
+    assert!(net.pending_io.is_empty());
+    assert_eq!(net.completed_io.len(), MAX_PENDING_WSA_IO_PER_SOCKET);
+    assert!(
+        net.completed_io
+            .values()
+            .all(|completion| completion.status == WSA_OPERATION_ABORTED)
+    );
 }

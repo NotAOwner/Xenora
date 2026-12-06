@@ -120,7 +120,7 @@ impl RuntimeServiceKeys {
         }
     }
 
-    fn owns_module(&self, module: &str) -> bool {
+    pub(crate) fn owns_module(&self, module: &str) -> bool {
         self.keys
             .keys()
             .any(|(registered, _)| registered.eq_ignore_ascii_case(module))
@@ -130,6 +130,22 @@ impl RuntimeServiceKeys {
         self.keys
             .get(&(module.to_ascii_lowercase(), name.clone()))
             .copied()
+    }
+
+    /// Whether a host service key is a data object. The delay-load helper can
+    /// only bind functions, so a data export is an explicit refusal rather
+    /// than a trampoline to its cell provider.
+    pub(crate) fn is_data_import(&self, module: &str, name: &ImportName) -> bool {
+        self.lookup(module, name)
+            .is_some_and(|(_, _, data_import)| data_import)
+    }
+
+    /// The dynamic trampoline `GetProcAddress` returns for one host service
+    /// export. A data cell is refused: a delay-load slot holds a function
+    /// pointer, not the address of its provider.
+    pub(crate) fn export_address(&self, module: &str, name: &ImportName) -> Option<u64> {
+        let (index, _, data_import) = self.lookup(module, name)?;
+        (!data_import).then(|| self.trampolines.expose(index))
     }
 }
 
@@ -322,14 +338,23 @@ pub(crate) fn prepare_runtime_module_load(
     other_tls_bases: &[u64],
     memory: &mut GuestMemory,
 ) -> Result<RuntimeLoadPreparation, RuntimeLoadError> {
-    let all_modules: Vec<_> = store.modules().collect();
-    let all_package: Vec<PackageModule<'_>> = all_modules
-        .iter()
+    let resident_inputs = memory.package_module_inputs.clone();
+    let mut all_package: Vec<PackageModule<'_>> = store
+        .modules()
+        .filter(|module| {
+            !resident_inputs
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(module.name()))
+        })
         .map(|module| PackageModule {
             file_name: module.name(),
             bytes: module.bytes(),
         })
         .collect();
+    all_package.extend(resident_inputs.iter().map(|(name, bytes)| PackageModule {
+        file_name: name,
+        bytes,
+    }));
     let all_graph = ModuleGraph::build(&all_package).map_err(RuntimeLoadError::Graph)?;
 
     let canonical = root.to_ascii_lowercase();
@@ -358,25 +383,23 @@ pub(crate) fn prepare_runtime_module_load(
     // Admission and execution may use different registry instances.
     // Every module must retain exactly one authoritative owner.
     for &index in &selected {
-        let module = all_modules[index];
-
-        if services.owns_module(module.canonical_name()) {
+        let module = &all_graph.modules()[index];
+        if services.owns_module(&module.canonical_file_name)
+            && !resident_inputs
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(&module.canonical_file_name))
+        {
             return Err(RuntimeLoadError::Registration {
                 detail: format!(
                     "module identity {:?} belongs to the active service registry",
-                    module.canonical_name()
+                    module.canonical_file_name
                 ),
             });
         }
     }
 
-    let selected_package: Vec<PackageModule<'_>> = selected
-        .iter()
-        .map(|&index| PackageModule {
-            file_name: all_modules[index].name(),
-            bytes: all_modules[index].bytes(),
-        })
-        .collect();
+    let selected_package: Vec<PackageModule<'_>> =
+        selected.iter().map(|&index| all_package[index]).collect();
     let graph = ModuleGraph::build(&selected_package).map_err(RuntimeLoadError::Graph)?;
     let cyclic_batch = graph
         .dependency_order()
@@ -399,7 +422,7 @@ pub(crate) fn prepare_runtime_module_load(
     let resident_bases: Vec<_> = graph
         .modules()
         .iter()
-        .map(|node| catalog.handle_for_normalized(&node.canonical_file_name))
+        .map(|node| catalog.handle_for_memory(memory, &node.canonical_file_name))
         .collect();
     for (index, base) in resident_bases.iter().enumerate() {
         if let Some(base) = base {
@@ -858,6 +881,9 @@ impl crate::imports::CallbackTask for RuntimeLoadTask {
                 self.mark_initialized();
             }
         }
+        if let Some(modules) = self.catalog.get() {
+            modules.sync_peb(memory).map_err(ExitReason::MemoryFault)?;
+        }
         match self.calls.pop_front() {
             Some(call) => {
                 if self.unwinding
@@ -894,6 +920,7 @@ impl crate::imports::CallbackTask for RuntimeLoadTask {
                             let _name = modules.remove_dynamic(base);
                             memory.release_module_image(base);
                         }
+                        modules.sync_peb(memory).map_err(ExitReason::MemoryFault)?;
                     }
                     return self.release_resident_references(_teb, memory);
                 }
@@ -910,6 +937,7 @@ impl crate::imports::CallbackTask for RuntimeLoadTask {
                         modules
                             .set_dynamic_phase(base, crate::services::modules::ModulePhase::Ready);
                     }
+                    modules.sync_peb(memory).map_err(ExitReason::MemoryFault)?;
                 }
                 Ok(CallbackStep::Return(self.handle))
             }
@@ -946,6 +974,9 @@ impl RuntimeLoadTask {
                     return Ok(CallbackStep::Call { entry, args });
                 }
             }
+        }
+        if let Some(modules) = self.catalog.get() {
+            modules.sync_peb(memory).map_err(ExitReason::MemoryFault)?;
         }
         self.state.set_last_error(teb, ERROR_DLL_INIT_FAILED);
         Ok(CallbackStep::Return(0))
@@ -1061,6 +1092,9 @@ impl crate::imports::CallbackTask for RuntimeUnloadTask {
         // teardown, or cascades to the next batch member whose batch
         // reference was its last.
         loop {
+            if let Some(modules) = self.catalog.get() {
+                modules.sync_peb(memory).map_err(ExitReason::MemoryFault)?;
+            }
             if let Some(call) = self.calls.pop_front() {
                 return Ok(CallbackStep::Call {
                     entry: call.entry,
@@ -1087,6 +1121,9 @@ impl crate::imports::CallbackTask for RuntimeUnloadTask {
             // it down on the next pass.
             loop {
                 let Some(member) = self.cascade.pop() else {
+                    if let Some(modules) = self.catalog.get() {
+                        modules.sync_peb(memory).map_err(ExitReason::MemoryFault)?;
+                    }
                     return Ok(CallbackStep::Return(1));
                 };
                 let Some(modules) = self.catalog.get() else {
@@ -1125,6 +1162,8 @@ pub(crate) fn release_process_modules(
             modules.remove_dynamic(base);
             memory.release_module_image(base);
         }
+        // No guest executes after this terminal cleanup.
+        let _ = modules.sync_peb(memory);
     }
 }
 

@@ -258,6 +258,118 @@ fn links_two_independent_parameter_exports_and_interpolation_slots() {
 }
 
 #[test]
+fn exposes_stage_specific_bindings_and_four_color_depth_exports() {
+    let vertex = include_bytes!("../../../fixtures/rdna2/x9-mrt-cbv-vs.bin");
+    let pixel = include_bytes!("../../../fixtures/rdna2/x9-mrt4-depth-ps.bin");
+    let compiled = compile_graphics(Gfx1030, vertex, pixel).expect("compile MRT4/depth fixture");
+    assert_eq!(compiled.graphics_color_count, 4);
+    assert!(compiled.graphics_writes_depth);
+    assert!(!compiled.graphics_uses_texture);
+    assert_eq!(
+        compiled.graphics_vertex_constant_buffer_bytes,
+        [32, 48, 64, 80]
+    );
+    assert_eq!(
+        compiled.graphics_fragment_constant_buffer_bytes,
+        [16, 32, 48, 64]
+    );
+    assert_eq!(compiled.graphics_constant_buffer_bytes, [32, 48, 64, 80]);
+    let (vertex_msl, pixel_msl) = compiled.msl.split_once("struct PixelOutput").unwrap();
+    for slot in 0..4 {
+        assert!(vertex_msl.contains(&format!(
+            "constant uint* xenora_cbv{slot} [[buffer({})]]",
+            slot + 2
+        )));
+        assert!(pixel_msl.contains(&format!(
+            "constant uint* xenora_cbv{slot} [[buffer({slot})]]"
+        )));
+        assert!(pixel_msl.contains(&format!("float4 color{slot} [[color({slot})]]")));
+        assert!(compiled.ir.contains(&format!("export.f32x4 mrt{slot},")));
+    }
+    assert!(pixel_msl.contains("float depth [[depth(any)]]"));
+    assert!(compiled.ir.contains("export.f32 mrtz"));
+
+    // Remove the second export, leaving MRT0, MRT2, MRT3 and MRTZ.
+    let mut sparse = pixel.to_vec();
+    sparse.drain(0x78..0x80);
+    assert!(matches!(
+        compile_graphics(Gfx1030, vertex, &sparse),
+        Err(CompileError::GraphicsLink {
+            reason: "pixel MRT exports must be contiguous from MRT0"
+        })
+    ));
+
+    // Retarget the second export to MRT0, creating a duplicate color export.
+    let mut duplicate = pixel.to_vec();
+    duplicate[0x78] = 0x0f;
+    let error = compile_graphics(Gfx1030, vertex, &duplicate).unwrap_err();
+    assert_eq!(
+        graphics_verify_reason(&error),
+        "export target is written more than once"
+    );
+
+    // MRT3 must not terminate the shader if a subsequent MRTZ exists.
+    let mut early_done = pixel.to_vec();
+    early_done[0x89] |= 0x08;
+    assert!(matches!(
+        compile_graphics(Gfx1030, vertex, &early_done),
+        Err(CompileError::GraphicsLink {
+            reason: "pixel DONE must be set only on the final MRT or MRTZ export"
+        })
+    ));
+}
+
+#[test]
+fn preserves_sampling_and_independent_stage_constant_buffer_extents_for_mrt() {
+    let vertex = include_bytes!("../../../fixtures/rdna2/x9-mvp-vs.bin");
+    let pixel = include_bytes!("../../../fixtures/rdna2/x9-mrt-sample-ps.bin");
+    let compiled = compile_graphics(Gfx1030, vertex, pixel).expect("compile sampled MRT fixture");
+    assert_eq!(compiled.graphics_color_count, 2);
+    assert!(compiled.graphics_uses_texture);
+    assert!(!compiled.graphics_writes_depth);
+    assert_eq!(
+        compiled.graphics_vertex_constant_buffer_bytes,
+        [64, 0, 0, 0]
+    );
+    assert_eq!(
+        compiled.graphics_fragment_constant_buffer_bytes,
+        [0, 32, 0, 0]
+    );
+    assert_eq!(compiled.graphics_constant_buffer_bytes, [64, 32, 0, 0]);
+    assert!(compiled.ir.contains("sample_lz.2d.f32 tex0, samp0"));
+    assert!(compiled.disassembly.contains("s_waitcnt vmcnt(0)"));
+    assert!(compiled.ir.contains("load.cbv1.u32 byte 0x1c"));
+    assert!(compiled.msl.contains("tex0.sample(samp0, float2("));
+    assert!(compiled.msl.contains("float4 color0 [[color(0)]]"));
+    assert!(compiled.msl.contains("float4 color1 [[color(1)]]"));
+    assert!(!compiled.msl.contains("float4 color2 [[color(2)]]"));
+
+    // A vector wait without a preceding image sample is outside the
+    // supported graphics contract.
+    let mut early_wait = pixel.to_vec();
+    let wait = early_wait.drain(36..40).collect::<Vec<_>>();
+    early_wait.splice(0..0, wait);
+    let error = compile_graphics(Gfx1030, vertex, &early_wait).unwrap_err();
+    assert_eq!(
+        graphics_verify_reason(&error),
+        "instruction is unsupported at this point in the graphics stage"
+    );
+}
+
+#[test]
+fn compute_has_no_graphics_metadata() {
+    let code = include_bytes!("../../../fixtures/rdna2/add.bin");
+    let compiled = compile(Gfx1030, code).unwrap();
+    assert!(compiled.compute_output.is_some());
+    assert_eq!(compiled.graphics_color_count, 0);
+    assert!(!compiled.graphics_uses_texture);
+    assert!(!compiled.graphics_writes_depth);
+    assert_eq!(compiled.graphics_vertex_constant_buffer_bytes, [0; 4]);
+    assert_eq!(compiled.graphics_fragment_constant_buffer_bytes, [0; 4]);
+    assert_eq!(compiled.graphics_constant_buffer_bytes, [0; 4]);
+}
+
+#[test]
 fn links_contiguous_mrt0_to_mrt2_exports_and_requires_final_done() {
     let pixel = include_bytes!("../../../fixtures/rdna2/x9-mrt-ps.bin");
     let compiled = compile_graphics(Gfx1030, CONSTANT_VS, pixel).expect("compile MRT fixture");
@@ -373,7 +485,7 @@ fn refuses_unlinked_or_missing_exports() {
 #[test]
 fn refuses_invalid_export_sources_stage_and_placement() {
     let mut uninitialized = CONSTANT_VS.to_vec();
-    uninitialized[4] = 8;
+    uninitialized[4] = 13; // v8-v12 now have optional instance inputs.
     let mut duplicate = CONSTANT_VS[..8].to_vec();
     duplicate.extend_from_slice(CONSTANT_VS);
     let mut trailing = CONSTANT_VS.to_vec();
@@ -432,4 +544,190 @@ fn assert_stage_error(error: &CompileError, stage: &str, offset: usize, message:
         matches!(cause.as_ref(), CompileError::Verify { offset: actual, reason } if *actual == offset && reason.contains(message)),
         "{error}"
     );
+}
+
+#[test]
+fn links_instanced_vertex_and_multi_texture_mrt_depth_pipeline() {
+    let vertex = include_bytes!("../../../fixtures/rdna2/x9-instanced-vs.bin");
+    let pixel = include_bytes!("../../../fixtures/rdna2/x9-multi-sample-ps.bin");
+    let shader = compile_graphics(Gfx1030, vertex, pixel).unwrap();
+    assert!(shader.graphics_uses_instance_attributes);
+    assert_eq!(shader.graphics_vertex_constant_buffer_bytes, [16, 16, 0, 0]);
+    assert_eq!(shader.graphics_texture_mask, 0b0011);
+    assert_eq!(shader.graphics_sampler_mask, 0b0011);
+    assert!(shader.graphics_uses_lod_bias);
+    assert_eq!(shader.graphics_color_count, 2);
+    assert!(shader.graphics_writes_depth);
+    assert!(shader.msl.contains("uint instance_id [[instance_id]]"));
+    assert!(
+        shader
+            .msl
+            .contains("device const float4* instances [[buffer(6)]]")
+    );
+    assert!(shader.msl.contains("instances[instance_id][0]"));
+    assert!(shader.msl.contains("instances[instance_id][2]"));
+    assert!(shader.msl.contains("as_type<float>(instance_id)"));
+    assert!(shader.ir.contains("sample_l.2d.f32 tex0, samp0"));
+    assert!(shader.ir.contains("sample_lz.2d.f32 tex1, samp1"));
+    assert!(shader.msl.contains("xenora_lod_bias[0]"));
+    assert!(shader.msl.contains("xenora_lod_bias[1]"));
+    assert!(!shader.msl.contains("[[texture(2)]]"));
+}
+
+#[test]
+fn translates_derivative_gather_and_resource_information_with_independent_masks() {
+    let pixel = include_bytes!("../../../fixtures/rdna2/x9-sample-d-gather-resinfo-ps.bin");
+    let shader = compile_graphics(Gfx1030, VARYING_VS, pixel).unwrap();
+    assert!(!shader.graphics_uses_instance_attributes);
+    assert_eq!(shader.graphics_texture_mask, 0b0111);
+    assert_eq!(shader.graphics_sampler_mask, 0b0011);
+    assert!(shader.graphics_uses_lod_bias);
+    assert_eq!(shader.graphics_color_count, 3);
+    assert!(shader.ir.contains("sample_d.2d.f32 tex0, samp0"));
+    assert!(shader.ir.contains("gather4.2d.f32 tex1, samp1"));
+    assert!(shader.ir.contains("image_get_resinfo.2d.u32 tex2"));
+    assert!(shader.msl.contains("tex0.get_width()"));
+    assert!(shader.msl.contains("tex0.get_height()"));
+    assert!(shader.msl.contains("tex1.gather(xenora_gather_sampler1"));
+    assert!(
+        shader
+            .msl
+            .contains("sampler xenora_gather_sampler1 [[sampler(5)]]")
+    );
+    assert!(!shader.msl.contains("sampler samp1 [[sampler(1)]]"));
+    assert!(shader.msl.contains("component::x"));
+    assert!(shader.msl.contains("tex2.get_num_mip_levels()"));
+    assert!(!shader.msl.contains("[[sampler(2)]]"));
+    assert!(!shader.msl.contains("[[instance_id]]"));
+}
+
+#[test]
+fn preserves_legacy_stage_interface_and_accepts_raw_instance_id_without_attributes() {
+    let legacy = compile_graphics(Gfx1030, VARYING_VS, VARYING_PS).unwrap();
+    assert_eq!(legacy.graphics_texture_mask, 0);
+    assert_eq!(legacy.graphics_sampler_mask, 0);
+    assert!(!legacy.graphics_uses_lod_bias);
+    assert!(!legacy.graphics_uses_instance_attributes);
+    assert!(!legacy.msl.contains("[[instance_id]]"));
+    assert!(!legacy.msl.contains("[[buffer(6)]]"));
+
+    // Change the parameter W export's source to the raw instance-ID VGPR.
+    let mut vertex = VARYING_VS.to_vec();
+    vertex[15] = 12;
+    let pixel = include_bytes!("../../../fixtures/rdna2/x9-instance-id-ps.bin");
+    let shader = compile_graphics(Gfx1030, &vertex, pixel).unwrap();
+    assert!(!shader.graphics_uses_instance_attributes);
+    assert!(shader.msl.contains("uint instance_id [[instance_id]]"));
+    assert!(shader.msl.contains("as_type<float>(instance_id)"));
+    assert!(!shader.msl.contains("[[buffer(6)]]"));
+}
+
+#[test]
+fn accepts_fourth_paired_sample_slot_and_refuses_mismatched_sampler() {
+    let mut pixel = include_bytes!("../../../fixtures/rdna2/x9-multi-sample-ps.bin").to_vec();
+    // Second image instruction's resource/sampler fields, independently encoded
+    // as the first SGPR index divided by four. Shift t1/s1 to t3/s3.
+    let word = u32::from_le_bytes(pixel[36..40].try_into().unwrap());
+    assert_eq!(word, 0x00a3_0902);
+    let t3_s3 = (word & !((0x1f << 16) | (0x1f << 21))) | (9 << 16) | (11 << 21);
+    pixel[36..40].copy_from_slice(&t3_s3.to_le_bytes());
+    let shader = compile_graphics(Gfx1030, VARYING_VS, &pixel).unwrap();
+    assert_eq!(shader.graphics_texture_mask, 0b1001);
+    assert_eq!(shader.graphics_sampler_mask, 0b1001);
+    assert!(shader.msl.contains("tex3.sample(samp3"));
+
+    let t3_s1 = (t3_s3 & !(0x1f << 21)) | (5 << 21);
+    pixel[36..40].copy_from_slice(&t3_s1.to_le_bytes());
+    let error = compile_graphics(Gfx1030, VARYING_VS, &pixel).unwrap_err();
+    assert_stage_error(&error, "pixel", 32, "matching texture and sampler slots");
+}
+
+#[test]
+fn retains_instance_binding_for_an_executed_read_even_if_its_result_is_dead() {
+    // LLVM gfx1030 word for v_mov_b32_e32 v13, v8. The input read is part of
+    // the verified program even though v13 never reaches an export.
+    let mut vertex = vec![0x08, 0x03, 0x1a, 0x7e];
+    vertex.extend_from_slice(CONSTANT_VS);
+    let shader = compile_graphics(Gfx1030, &vertex, CONSTANT_PS).unwrap();
+    assert!(shader.graphics_uses_instance_attributes);
+    assert!(shader.msl.contains("instances[instance_id][0]"));
+}
+
+#[test]
+fn separates_base_level_gather_sampler_from_explicit_lod_sampling() {
+    let fixture = include_bytes!("../../../fixtures/rdna2/x9-sample-d-gather-resinfo-ps.bin");
+    let mut mixed = fixture.to_vec();
+    // Rebind the second image operation (gather) from t1/s1 to t0/s0.
+    assert_eq!(&mixed[52..56], &[0x06, 0x0c, 0xa3, 0x00]);
+    mixed[54] = 0x40;
+    let shader = compile_graphics(Gfx1030, VARYING_VS, &mixed).unwrap();
+    assert_eq!(shader.graphics_sampler_mask, 1);
+    assert!(shader.graphics_uses_lod_bias);
+    assert!(shader.msl.contains("sampler samp0 [[sampler(0)]]"));
+    assert!(
+        shader
+            .msl
+            .contains("sampler xenora_gather_sampler0 [[sampler(4)]]")
+    );
+    assert!(shader.msl.contains("tex0.sample(samp0"));
+    assert!(shader.msl.contains("tex0.gather(xenora_gather_sampler0"));
+
+    // Preserve only UV interpolation, gather, its completion wait and export.
+    let mut gather_only = fixture[24..40].to_vec();
+    gather_only.extend_from_slice(&fixture[48..56]);
+    gather_only.extend_from_slice(&fixture[68..72]);
+    gather_only.extend_from_slice(&[0x0f, 0x18, 0x00, 0xf8, 12, 13, 14, 15]);
+    gather_only.extend_from_slice(END);
+    let shader = compile_graphics(Gfx1030, VARYING_VS, &gather_only).unwrap();
+    assert_eq!(shader.graphics_texture_mask, 2);
+    assert_eq!(shader.graphics_sampler_mask, 2);
+    assert!(!shader.graphics_uses_lod_bias);
+    assert!(!shader.msl.contains("xenora_lod_bias"));
+    assert!(!shader.msl.contains("[[sampler(1)]]"));
+    assert!(
+        shader
+            .msl
+            .contains("sampler xenora_gather_sampler1 [[sampler(5)]]")
+    );
+}
+
+#[test]
+fn guards_texture_operations_before_native_reads_and_reports_nonfinite_inputs() {
+    let pixel = include_bytes!("../../../fixtures/rdna2/x9-multi-sample-ps.bin");
+    let shader = compile_graphics(Gfx1030, VARYING_VS, pixel).unwrap();
+    assert!(
+        shader
+            .msl
+            .contains("device atomic_uint* xenora_sampling_fault [[buffer(5)]]")
+    );
+    assert!(
+        shader
+            .msl
+            .contains("(as_type<uint>(value) & 0x7f800000u) != 0x7f800000u")
+    );
+    assert!(shader.msl.contains("if (xenora_graphics_finite(t0) && xenora_graphics_finite(t1) && xenora_graphics_finite(t2) && xenora_graphics_finite(t2 + xenora_lod_bias[0]))"));
+    assert!(shader.msl.contains("if (xenora_graphics_finite(t0) && xenora_graphics_finite(t1) && xenora_graphics_finite(0.0f + xenora_lod_bias[1]))"));
+    let fault = "atomic_store_explicit(xenora_sampling_fault, 1u, memory_order_relaxed)";
+    assert_eq!(shader.msl.matches(fault).count(), 2);
+
+    let pixel = include_bytes!("../../../fixtures/rdna2/x9-sample-d-gather-resinfo-ps.bin");
+    let shader = compile_graphics(Gfx1030, VARYING_VS, pixel).unwrap();
+    assert!(shader.msl.contains("xenora_graphics_finite(max(max(abs("));
+    assert!(
+        shader
+            .msl
+            .contains("xenora_graphics_finite(log2(max(1.17549435e-38f")
+    );
+    assert!(
+        shader
+            .msl
+            .contains("if (xenora_graphics_finite(t4) && xenora_graphics_finite(t5))")
+    );
+    assert_eq!(shader.msl.matches(fault).count(), 2);
+
+    let legacy = compile_graphics(Gfx1030, CONSTANT_VS, CONSTANT_PS).unwrap();
+    assert!(!legacy.msl.contains("xenora_sampling_fault"));
+    let invalid = include_bytes!("../../../fixtures/rdna2/x9-invalid-sample-ps.bin");
+    let invalid = compile_graphics(Gfx1030, VARYING_VS, invalid).unwrap();
+    assert!(invalid.msl.contains(fault));
 }
