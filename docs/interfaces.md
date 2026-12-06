@@ -5132,3 +5132,34 @@ interfaces. The binary64 Fma lowering performs exact integer software
 arithmetic and rounds once. This standalone research component has no guest
 Direct3D or Xbox-native shader execution claim. See [Public DXIL Shader Model 6](shaders/dxil-sm6.md)
 for supported operations, concrete-input preflight and the evidence boundary.
+
+## Guest property store and PROPVARIANT helpers
+
+`propsys.dll` exports 16 typed runtime services, `combase.dll` (alias
+`ole32.dll`) adds `PropVariantCopy`, and `shlwapi.dll` adds `SHStrDupW`, which
+the SDK's inline `InitPropVariantFromString` calls. A guest compiled against
+`<propsys.h>`, `<propidl.h>` and `<propvarutil.h>` reads and writes the 24-byte
+Win64 `PROPVARIANT` directly: the `vt` word at `0x00`, scalar members at
+`0x08`, and for blobs and counted vectors a `DWORD` count at `0x08` with the
+pointer at `0x10`. Strings, GUIDs, blobs and vector element arrays come from
+the COM task allocator; a `BSTR` comes from the OLE Automation allocator.
+`PropVariantClear` now releases both, and refuses to free anything the matching
+allocator does not own.
+
+`PSCreateMemoryPropertyStore` returns a reference-counted object whose views
+`IPropertyStore`, `IPropertyStoreCapabilities`, `INamedPropertyStore` and
+`IPersistSerializedPropStorage` share one reference count and are reached with
+`QueryInterface`. Values are copied in and out, so the guest never aliases
+store memory, and the last `Release` destroys the store and every view.
+`IPersistSerializedPropStorage` exports and loads a bounded `[MS-PROPSTORE]`
+buffer; its exact layout is Xenora's own because the public pages call it
+opaque, and damaged input returns `STG_E_INVALIDHEADER` rather than faulting.
+
+Forms the public documentation defines but this runtime does not model (array
+and by-reference `PROPVARIANT`s, interface-valued types, `VT_BLOB` to
+`IStream`, the property schema and `PSGetNameFromPropertyKey`) stop the guest
+instead of returning a guessed value.
+
+See [Guest property store and PROPVARIANT helpers](runtime/propsys.md) for the
+interface table, the serialized layout, the conversion and comparison policy,
+the list of Xenora's own choices, the limits and the local evidence.

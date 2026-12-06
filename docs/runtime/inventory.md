@@ -12,15 +12,15 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 4023 |
-| Typed registry services | 1578 |
-| Manual code registrations | 2445 |
-| Canonical libraries | 96 |
+| Canonical services | 4057 |
+| Typed registry services | 1596 |
+| Manual code registrations | 2461 |
+| Canonical libraries | 98 |
 | Implemented | 546 |
-| Partial | 3394 |
+| Partial | 3428 |
 | Stub | 83 |
 | Data-import services | 24 |
-| Aliases of every kind | 1362 |
+| Aliases of every kind | 1363 |
 | API-set aliases | 1096 |
 | Ordinal aliases | 36 |
 | Statuses never explicitly set | 19 |
@@ -41,7 +41,7 @@ independent acceptance or compatibility claims.
 | <code>bink2scarlett.dll</code> | <code>other</code> | 27 | 0 | 27 | 0 | 0 | 27 | 0 | 0 |
 | <code>cabinet.dll</code> | <code>other</code> | 16 | 16 | 0 | 0 | 0 | 16 | 0 | 0 |
 | <code>chad.dll</code> | <code>other</code> | 5 | 0 | 5 | 0 | 0 | 5 | 0 | 0 |
-| <code>combase.dll</code> | <code>other</code> | 57 | 57 | 0 | 0 | 24 | 33 | 0 | 0 |
+| <code>combase.dll</code> | <code>other</code> | 58 | 58 | 0 | 0 | 24 | 34 | 0 | 0 |
 | <code>crypt32.dll</code> | <code>other</code> | 22 | 22 | 0 | 0 | 0 | 22 | 0 | 0 |
 | <code>d2d1.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>d3d11.dll</code> | <code>other</code> | 2 | 2 | 0 | 0 | 0 | 2 | 0 | 0 |
@@ -70,11 +70,12 @@ independent acceptance or compatibility claims.
 | <code>msvcrt.dll</code> | <code>c-runtime</code> | 39 | 30 | 9 | 7 | 13 | 26 | 0 | 7 |
 | <code>ntdll.dll</code> | <code>other</code> | 49 | 45 | 4 | 0 | 16 | 33 | 0 | 0 |
 | <code>oleaut32.dll</code> | <code>other</code> | 45 | 45 | 0 | 0 | 30 | 15 | 0 | 0 |
+| <code>propsys.dll</code> | <code>other</code> | 16 | 16 | 0 | 0 | 0 | 16 | 0 | 0 |
 | <code>psapi.dll</code> | <code>windows-system</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>rpcrt4.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
 | <code>secur32.dll</code> | <code>other</code> | 13 | 13 | 0 | 0 | 0 | 13 | 0 | 0 |
 | <code>shell32.dll</code> | <code>other</code> | 6 | 6 | 0 | 0 | 1 | 5 | 0 | 0 |
-| <code>shlwapi.dll</code> | <code>other</code> | 50 | 50 | 0 | 0 | 34 | 16 | 0 | 0 |
+| <code>shlwapi.dll</code> | <code>other</code> | 51 | 51 | 0 | 0 | 34 | 17 | 0 | 0 |
 | <code>ucrtbase.dll</code> | <code>c-runtime</code> | 359 | 331 | 28 | 0 | 117 | 242 | 0 | 2 |
 | <code>user32.dll</code> | <code>other</code> | 67 | 19 | 48 | 0 | 0 | 67 | 0 | 0 |
 | <code>vcruntime140.dll</code> | <code>other</code> | 17 | 1 | 16 | 0 | 0 | 17 | 0 | 0 |
@@ -112,6 +113,7 @@ independent acceptance or compatibility claims.
 | <code>xenora_msvc_class_exception.dll</code> | <code>xenora-fixture</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>xenora_msvc_error_category.dll</code> | <code>xenora-fixture</code> | 6 | 0 | 6 | 0 | 0 | 6 | 0 | 0 |
 | <code>xenora_msvcp140_vtables.dll</code> | <code>xenora-fixture</code> | 10 | 0 | 10 | 0 | 0 | 10 | 0 | 0 |
+| <code>xenora_propsys_objects.dll</code> | <code>xenora-fixture</code> | 16 | 0 | 16 | 0 | 0 | 16 | 0 | 0 |
 | <code>xenora_shape_fixture.dll</code> | <code>xenora-fixture</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>xenora_texture_layout_fixture.dll</code> | <code>xenora-fixture</code> | 4 | 0 | 4 | 0 | 4 | 0 | 0 | 0 |
 | <code>xenora_wasapi.dll</code> | <code>xenora-fixture</code> | 47 | 0 | 47 | 0 | 0 | 47 | 0 | 0 |
@@ -137,7 +139,7 @@ metadata, are in `inventory.json`.
 | --- | --- |
 | API-set | 1096 |
 | Ordinal | 36 |
-| Other module | 230 |
+| Other module | 231 |
 
 Every API-set, module and ordinal alias is listed in `inventory.json`.
 

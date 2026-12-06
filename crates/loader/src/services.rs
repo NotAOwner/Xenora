@@ -112,6 +112,7 @@ mod oleauto;
 mod platform_fixture;
 mod pointer;
 mod process;
+mod propsys;
 mod registry;
 mod secur32;
 mod session_namespace;
@@ -678,6 +679,8 @@ pub struct ServicesState {
     pub(crate) com_ext: Mutex<com_ext::ComExt>,
     dbghelp: Mutex<dbghelp::DebugHelpState>,
     pub(crate) oleauto: Mutex<oleauto::OleAuto>,
+    /// The in-memory property stores and their guest-visible vtables.
+    propsys: Mutex<propsys::PropSys>,
     pub(crate) network: Mutex<network::Network>,
     pub(crate) eventing: Mutex<eventing::Eventing>,
     /// The process-local DirectStorage COM objects and host queue factory.
@@ -1052,6 +1055,7 @@ impl ServicesState {
             dbghelp: Mutex::default(),
             com_ext: Mutex::default(),
             oleauto: Mutex::default(),
+            propsys: Mutex::default(),
             network: Mutex::default(),
             eventing: Mutex::default(),
             dstorage: Mutex::default(),
@@ -1837,6 +1841,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     xuser::register(registry, &state);
     xgamesave::register(registry, &state);
     com_ext::register_object_methods(registry, &state);
+    propsys::register_object_methods(registry, &state);
     winrt_system::register_object_methods(registry, &state);
     xaudio2::register(registry, &state);
     wasapi::register(registry, &state);
@@ -3691,9 +3696,12 @@ pub(crate) mod handlers {
     pub(crate) use super::com::{
         clsid_from_string, co_create_guid, co_create_instance, co_create_instance_ex,
         co_get_class_object, co_initialize, co_initialize_ex, co_task_mem_alloc, co_task_mem_free,
-        co_task_mem_realloc, co_uninitialize, iid_from_string, prop_variant_clear,
-        string_from_guid2,
+        co_task_mem_realloc, co_uninitialize, iid_from_string, string_from_guid2,
     };
+
+    // The property system: `PROPERTYKEY` text, `PROPVARIANT` helpers, the
+    // serialized property storage and the in-memory property store. Its
+    // `PropVariantClear` extends the COM base implementation.
     pub(crate) use super::d2d1::d2d1_create_factory_typed;
     pub(crate) use super::d3d11::{d3d11_create_device, d3d11_create_device_and_swapchain};
     pub(crate) use super::gdi32::api::*;
@@ -3704,6 +3712,15 @@ pub(crate) mod handlers {
     };
 
     pub(crate) use super::dwrite::dwrite_create_factory_typed;
+    pub(crate) use super::propsys::{
+        init_prop_variant_from_int32_vector, init_prop_variant_from_string_as_vector,
+        prop_variant_change_type, prop_variant_clear, prop_variant_compare_ex, prop_variant_copy,
+        prop_variant_to_boolean, prop_variant_to_double, prop_variant_to_int32,
+        prop_variant_to_int64, prop_variant_to_string_alloc, prop_variant_to_uint32,
+        prop_variant_to_variant, ps_create_memory_property_store,
+        ps_get_property_from_property_storage, ps_property_key_from_string,
+        ps_string_from_property_key, sh_str_dup_w, variant_to_prop_variant,
+    };
 
     pub(crate) use super::wincodec::{wic_convert_bitmap_source, wic_create_imaging_factory};
 

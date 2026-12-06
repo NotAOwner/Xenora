@@ -51,8 +51,10 @@ not supported. The task allocator uses a separate bounded guest heap.
 strings, GUIDs (`VT_CLSID`), and binary blobs (`VT_BLOB`). It releases the
 owned task allocation and zeros the Win64 descriptor. Xenora rejects a
 descriptor that overlaps its own allocation with `E_INVALIDARG`, before
-changing either. Arrays, vectors, by-reference values, BSTRs and interface
-references remain unsupported.
+changing either. It also releases `VT_BSTR` values and the counted vectors of
+`propidl.h` (including the strings and `BSTR`s they own), described in
+[Guest property store and PROPVARIANT helpers](propsys.md); arrays,
+by-reference values and interface references remain unsupported.
 The ordinary registry supplies bounded WinRT activation, HSTRING, BSTR and
 scalar VARIANT operations as described in [Windows platform infrastructure](windows-platform-infrastructure.md).
 The [WinRT system class provider](winrt-system.md) adds Foundation,
