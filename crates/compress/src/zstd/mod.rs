@@ -904,6 +904,238 @@ mod tests {
         assert_eq!(decode_bounded(&stream, 16).unwrap(), b"xxxx");
     }
 
+    fn raw_frame_with_fcs(field_size: usize, size: usize) -> (Vec<u8>, Vec<u8>) {
+        assert!(size <= 128 * 1024);
+        let flag = match field_size {
+            1 => 0,
+            2 => 1,
+            4 => 2,
+            8 => 3,
+            _ => unreachable!(),
+        };
+        let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd, (flag << 6) | 0x20];
+        match field_size {
+            1 => frame.push(size as u8),
+            2 => frame.extend_from_slice(&(size as u16).checked_sub(256).unwrap().to_le_bytes()),
+            4 => frame.extend_from_slice(&(size as u32).to_le_bytes()),
+            8 => frame.extend_from_slice(&(size as u64).to_le_bytes()),
+            _ => unreachable!(),
+        }
+        let header = ((size as u32) << 3) | 1;
+        frame.extend_from_slice(&header.to_le_bytes()[..3]);
+        let plain: Vec<u8> = (0..size)
+            .map(|index| (index * 17 + index / 7) as u8)
+            .collect();
+        frame.extend_from_slice(&plain);
+        (frame, plain)
+    }
+
+    #[test]
+    fn frame_content_size_field_widths_are_decoded() {
+        for (field_size, size) in [(1, 17), (2, 300), (4, 70_000), (8, 70_001)] {
+            let (frame, plain) = raw_frame_with_fcs(field_size, size);
+            assert_eq!(decode_bounded(&frame, size).unwrap(), plain);
+        }
+    }
+
+    #[test]
+    fn window_descriptor_and_dictionary_id_widths_are_decoded() {
+        // exponent 2, mantissa 5: 2^12 + 5 * (2^12 / 8) = 6656.
+        let (header, used) = parse_frame_header(&[0x00, 0x15], 0).unwrap();
+        assert_eq!(header.window_size, 6656);
+        assert_eq!(header.content_size, None);
+        assert_eq!(used, 2);
+
+        for (did_bits, bytes, expected) in [
+            (1u8, vec![0x7u8], 7u32),
+            (2u8, vec![0x00, 0x80], 32768),
+            (3u8, vec![0x42, 0x42, 0x42, 0x42], 0x4242_4242),
+        ] {
+            let mut input = vec![0x20 | did_bits];
+            input.extend_from_slice(&bytes);
+            input.push(1); // one-byte frame content size
+            let (header, used) = parse_frame_header(&input, 0).unwrap();
+            assert_eq!(header.dictionary_id, expected);
+            assert_eq!(header.content_size, Some(1));
+            assert_eq!(used, 1 + bytes.len() + 1);
+        }
+    }
+
+    fn compressed_frame(blocks: &[&[u8]], content_size: usize) -> Vec<u8> {
+        // Use a 1 KiB window rather than a single-segment frame: compressed
+        // block size is bounded by Window_Size even when the regenerated
+        // output is only a few bytes. The four-byte FCS keeps exact checking.
+        let mut frame = vec![0x28, 0xb5, 0x2f, 0xfd, 0x80, 0x00];
+        frame.extend_from_slice(&(content_size as u32).to_le_bytes());
+        for (index, block) in blocks.iter().enumerate() {
+            let last = u32::from(index + 1 == blocks.len());
+            let header = ((block.len() as u32) << 3) | 4 | last;
+            frame.extend_from_slice(&header.to_le_bytes()[..3]);
+            frame.extend_from_slice(block);
+        }
+        frame
+    }
+
+    #[test]
+    fn rle_and_repeat_sequence_table_modes_are_decoded() {
+        // Two RLE-coded sequences: one literal then a three-byte match each.
+        // The all-RLE tables consume no FSE state bits; 0x01 is the empty
+        // backward bitstream containing only its sentinel bit.
+        let rle_block = [0x10, b'a', b'b', 2, 0x54, 1, 0, 0, 1];
+        let frame = compressed_frame(&[&rle_block], 8);
+        assert_eq!(decode_bounded(&frame, 16).unwrap(), b"aaaabbbb");
+
+        // The first compressed block installs those same RLE tables. The
+        // second uses mode 3 (Repeat) independently for LL, OF and ML, so it
+        // carries no table description bytes at all.
+        let first_block = [0x08, b'a', 1, 0x54, 1, 0, 0, 1];
+        let repeat_block = [0x08, b'b', 1, 0xfc, 1];
+        let frame = compressed_frame(&[&first_block, &repeat_block], 8);
+        assert_eq!(decode_bounded(&frame, 16).unwrap(), b"aaaabbbb");
+    }
+
+    #[test]
+    fn resource_bomb_shapes_are_rejected_before_allocation() {
+        // Non-single-segment frame: no content size, maximum window descriptor.
+        let huge_window = vec![0x28, 0xb5, 0x2f, 0xfd, 0x00, 0xff];
+        assert_eq!(
+            decode_bounded(&huge_window, usize::MAX),
+            Err(ZstdError::OutputTooLarge)
+        );
+        // Single-segment window one byte, then a two-byte block: the RFC block
+        // maximum is clamped by the window and rejects this before output growth.
+        let mut oversized_block = frame_header(1);
+        oversized_block.extend_from_slice(&[17, 0, 0]);
+        oversized_block.extend_from_slice(b"ab");
+        assert_eq!(
+            decode_bounded(&oversized_block, 16),
+            Err(ZstdError::Corrupt)
+        );
+
+        // A zero-literal repeat code selects Repeated_Offset2 (initially 4);
+        // with no frame or dictionary history it is a bounded corruption, not
+        // a negative/zero offset or an out-of-bounds read.
+        let repeat_bomb = [0x00, 1, 0x54, 0, 0, 0, 1];
+        let frame = compressed_frame(&[&repeat_bomb], 3);
+        assert_eq!(decode_bounded(&frame, 16), Err(ZstdError::Corrupt));
+    }
+
+    type ShapeCounts = std::collections::BTreeMap<(u32, bool), usize>;
+    type ModeCounts = std::collections::BTreeMap<(u8, u8, u8), usize>;
+
+    fn sequence_stats(name: &str) -> (ShapeCounts, ModeCounts) {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vectors/");
+        let input = std::fs::read(format!("{path}{name}.zst")).unwrap();
+        assert_eq!(u32le(&input, 0).unwrap(), MAGIC);
+        let (_header, mut at) = parse_frame_header(&input, 4).unwrap();
+        let mut tables = FrameTables::default();
+        let mut counts = std::collections::BTreeMap::new();
+        let mut modes_seen = std::collections::BTreeMap::new();
+        loop {
+            let raw_header = u32le(&input, at).unwrap() & 0x00ff_ffff;
+            at += 3;
+            let last = raw_header & 1 != 0;
+            let kind = (raw_header >> 1) & 3;
+            let size = (raw_header >> 3) as usize;
+            if kind == 2 {
+                let block = &input[at..at + size];
+                let literals = decode_literals(block, tables.huffman.as_ref()).unwrap();
+                if let Some(tree) = literals.tree {
+                    tables.huffman = Some(tree);
+                }
+                let sequences_input = &block[literals.consumed..];
+                if let Some(&first) = sequences_input.first() {
+                    let table_at = match first {
+                        0 => None,
+                        value if value < 128 => Some(1),
+                        255 => Some(3),
+                        _ => Some(2),
+                    };
+                    if let Some(table_at) = table_at {
+                        let modes = sequences_input[table_at];
+                        *modes_seen
+                            .entry((modes >> 6, (modes >> 4) & 3, (modes >> 2) & 3))
+                            .or_insert(0usize) += 1;
+                    }
+                }
+                let sequences = decode_sequences(sequences_input, &mut tables).unwrap();
+                for sequence in sequences {
+                    *counts
+                        .entry((sequence.offset_value, sequence.literals == 0))
+                        .or_insert(0) += 1;
+                }
+            }
+            at += size;
+            if last {
+                break;
+            }
+        }
+        (counts, modes_seen)
+    }
+
+    #[test]
+    fn cli_vectors_exercise_every_repeat_offset_shape() {
+        let mut combined = std::collections::BTreeMap::new();
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vectors/");
+        let mut names = vec![
+            "small".to_owned(),
+            "medium".to_owned(),
+            "large".to_owned(),
+            "treeless".to_owned(),
+        ];
+        for entry in std::fs::read_dir(root).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            if name.starts_with("repeat") && name.ends_with(".zst") {
+                names.push(name.trim_end_matches(".zst").to_owned());
+            }
+        }
+        for name in names {
+            let (counts, _) = sequence_stats(&name);
+            for (key, count) in counts {
+                if key.0 <= 3 {
+                    *combined.entry(key).or_insert(0usize) += count;
+                }
+            }
+        }
+        for literals_zero in [false, true] {
+            for offset_value in 1..=3 {
+                assert!(
+                    combined
+                        .get(&(offset_value, literals_zero))
+                        .copied()
+                        .unwrap_or(0)
+                        > 0,
+                    "missing offset_value={offset_value} literals_zero={literals_zero}; repeat counts={combined:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cli_vectors_cover_predefined_and_custom_fse_sequence_modes() {
+        let mut combined = std::collections::BTreeMap::new();
+        for name in ["small", "medium", "large", "treeless", "repeatcoverage"] {
+            let (_, modes) = sequence_stats(name);
+            for (key, count) in modes {
+                *combined.entry(key).or_insert(0usize) += count;
+            }
+        }
+        for position in 0..3 {
+            assert!(
+                combined
+                    .keys()
+                    .any(|modes| [modes.0, modes.1, modes.2][position] == 0),
+                "missing predefined sequence table mode at position {position}: {combined:?}"
+            );
+            assert!(
+                combined
+                    .keys()
+                    .any(|modes| [modes.0, modes.1, modes.2][position] == 2),
+                "missing custom FSE sequence table mode at position {position}: {combined:?}"
+            );
+        }
+    }
+
     #[test]
     fn reserved_bit_and_checksum_are_rejected() {
         let mut frame = frame_header(1);
