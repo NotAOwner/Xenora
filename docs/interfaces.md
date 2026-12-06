@@ -1851,8 +1851,9 @@ it is absent from `xinput1_4.dll` and `xinputuap.dll`. Both GUID output ranges
 are validated before mutation. A connected virtual controller succeeds with
 two `GUID_NULL` values because Xenora exposes no headset endpoint, while a
 disconnected slot returns `ERROR_DEVICE_NOT_CONNECTED`. This is only the
-legacy identifier boundary: no DirectSound device, audio render path, capture
-path or headset is implemented. The ordinal-only xinput1_3 exports remain
+legacy controller identifier boundary: the guest exposes no controller-specific
+DirectSound render or capture endpoint or headset. The standalone synthetic
+DirectSound device is documented under [guest waveform audio](runtime/dsound-winmm.md). The ordinal-only xinput1_3 exports remain
 unsupported because their public contracts are undocumented.
 
 `XInputGetCapabilities` is available on the same four library names for a
@@ -2597,8 +2598,8 @@ separately, for diagnostics.
   and `dwMemoryLoad` reflect current guest allocations. There is no paging
   file, and the virtual totals cover the x64 user range.
 - `GetSystemTime`, `GetLocalTime` and `GetSystemTimePreciseAsFileTime` read
-  the injected clock. Local time uses the session time zone, initially UTC.
-  `FileTimeToSystemTime` and `SystemTimeToFileTime` convert using the
+  the injected clock. The guest time zone is UTC, so local time equals system
+  time. `FileTimeToSystemTime` and `SystemTimeToFileTime` convert using the
   proleptic Gregorian calendar. They reject FILETIME values with the top bit
   set and invalid dates (years outside 1601–30827), ignore the day of week on
   input, and return `ERROR_INVALID_PARAMETER` without writing output.
@@ -2808,6 +2809,21 @@ The headless PCM capture and guest audio diagnostics remain available
 through `ServicesState`. See the [guest audio contract](runtime/xaudio2.md)
 for supported formats, guest ABI, reproducible tests and limits. Commercial
 Xbox execution is unsupported.
+
+## DirectSound and waveform audio
+
+The [DirectSound and WinMM contract](runtime/dsound-winmm.md) admits bounded
+COM render and capture objects, shared circular PCM buffers with independent
+playback controls, fractional source-frame advancement, software spatial
+controls and effect parameters. The cooperative guest scheduler advances a
+separate 48 kHz stereo legacy mix, signals guest notifications and runs WinMM
+function callbacks through callback tasks. `waveOutGetNumDevs` and
+`waveInGetNumDevs` each expose one synthetic device; memory and guest-VFS
+MMIO streams provide bounded RIFF chunk navigation. Host harnesses observe
+retained PCM through `ServicesState::take_legacy_audio_samples`. DirectSound
+capture receives synthetic loopback, while waveform capture supplies silence.
+These are headless synthetic desktop API contracts with no physical audio
+or Xbox compatibility claim.
 
 ## Host media synchronization and guest source reader
 
@@ -4936,24 +4952,27 @@ or a performance claim.
 ### Guest Windows Imaging Component (WIC)
 
 The `xenora-imaging` crate returns bounded, tightly packed straight-alpha
-RGBA8 images from PNG, baseline JPEG, BMP/DIB and top-level 2D DDS. PNG
-reuses the exact-output zlib decoder in `xenora-streaming` backed by macOS
+RGBA8 images from PNG, baseline JPEG, BMP/DIB, top-level 2D DDS, GIF and
+TIFF. PNG and TIFF Deflate reuse the exact-output zlib decoder in `xenora-streaming` backed by macOS
 system zlib, and DDS reuses the `xenora-texture` BC decoders. The loader
 registers `windowscodecs.dll` factories for both public WIC class identifiers,
-read-only guest-memory and synthetic-drive streams, single-frame source
-objects, pixel converters, scalers and bitmap locks. Source resolution is a
-fixed synthetic 96 DPI. Pixel-copy strides, rectangles, guest memory and
-reference lifetimes are checked. Fant is implemented as a bilinear alias.
+guest-memory and read-only synthetic-drive streams, multi-frame sources,
+pixel converters, scalers, clippers, flip rotators, encoders and bitmap locks.
+Source resolution is a fixed synthetic 96 DPI. Pixel-copy strides, rectangles, guest memory and
+reference lifetimes are checked. Fant uses area integration, with separate
+nearest, bilinear and cubic modes.
 See the [guest WIC interface contract](runtime/wincodec.md) for supported
-formats, COM methods, arithmetic and explicit unsupported cases.
+formats, COM methods, arithmetic and explicit unsupported cases; the
+[extended pipeline contract](runtime/render2d-dwrite-wic.md) documents
+multi-frame decoding, encoding and WIC/Direct2D interoperation.
 
 ### Explicit guest DXGI presentation
 
 The loader's [`dwrite.dll` and `d2d1.dll` subsets](runtime/d2d-dwrite.md)
 expose the public DirectWrite font collection, face, format and layout
-interfaces and the Direct2D geometry, brush and DXGI-surface render-target
-interfaces. Rasterization is original clean-room CPU work in
-`xenora-render2d`; `EndDraw` flushes exact premultiplied frames into the
+interfaces, the text analyzer, and the Direct2D geometry, brush, layer,
+WIC bitmap and DXGI-surface render-target interfaces. Rasterization is
+original clean-room CPU work in `xenora-render2d`; `EndDraw` flushes exact premultiplied frames into the
 canonical swapchain back buffer through
 `GraphicsContext::dxgi_write_surface_frame`, so `GetBuffer`/`Present`
 interop is unchanged.
@@ -5277,6 +5296,41 @@ See [Guest property store and PROPVARIANT helpers](runtime/propsys.md) for the
 interface table, the serialized layout, the conversion and comparison policy,
 the list of Xenora's own choices, the limits and the local evidence.
 
+## Session timezone and National Language Support
+
+The loader's `services::nls` module owns one session timezone and one
+deterministic NLS catalogue; no host timezone database, regional setting or
+Unicode API participates. The session starts in UTC, so every local-time
+service keeps its pre-existing UTC answer until `SetTimeZoneInformation` or
+`SetDynamicTimeZoneInformation` installs a zone. `GetTimeZoneInformationForYear`
+validates the year and returns the catalogue's recurring rule unchanged: a
+relative rule has `wYear == 0` and `wDay` as the 1..=5 occurrence, while an
+absolute rule carries its concrete year. `TIME_ZONE_INFORMATION` and
+`DYNAMIC_TIME_ZONE_INFORMATION` keep their exact x64 layouts, and the
+SYSTEMTIME/FILETIME bridges preserve the 100-nanosecond remainder because a
+bias is a whole number of minutes; a spring-forward gap is refused and an
+ambiguous fall-back hour chooses standard time.
+
+Date, time, duration, number and currency formatting is exposed through the
+generated adapters in `runtime_table.rs`. A caller picture selects its own
+fields; `dwFlags` must be zero in that case, while a null picture may carry
+`LOCALE_NOUSEROVERRIDE` and the documented selectors. Number input is not
+locale-dependent: an optional leading `-`, ASCII digits and at most one `.`;
+grouping separators, spaces, currency symbols and a leading `+` are refused.
+A custom `NUMBERFMTW`/`NUMBERFMTA` or `CURRENCYFMTW`/`CURRENCYFMTA` must supply
+its separators, and the grouping value is a decimal sequence of group sizes
+whose terminating zero stops grouping; without it the final size repeats.
+
+The invariant culture plus `en-US`, `en-GB`, `fr-FR`, `de-DE`, `es-ES`,
+`ja-JP` and `zh-CN` supply locale, calendar, geolocation and code-page
+information. Comparison, search, case mapping, folding, normalization and IDN
+are bounded: the comparison model has documented modifiers but no collation
+elements or tailorings, the normalization tables cover the catalogue's
+repertoire and Hangul, and Punycode follows RFC 3492 label by label. Enumeration
+callbacks run through the cooperative callback scheduler and stop on a zero
+return. See [the runtime document](runtime/nls-timezone.md) for the exact
+structures, flags and limits.
+
 ## Guest DCE/RPC and NDR serialization
 
 The dependency-free `xenora-rpc` crate provides bounded UUID/string binding
@@ -5288,13 +5342,3 @@ layouts and neutral NDR streams. The RPC layer admits integer-register
 Win64 procedures and bounded additional stack arguments. See the
 [guest RPC contract](runtime/rpcrt4-ndr.md) for scope, public sources,
 procedure envelope provenance, format limits and evidence.
-
-
-## National Language Support and Unicode (#2998)
-
-`xenora-nls` supplies bounded Unicode normalization, Punycode and domain
-preparation, character classification, comparison and deterministic sort keys,
-regional metadata and decimal/calendar formatting, and session-local time zone
-rules. The typed Win64 import registry exposes these through `normaliz.dll`
-and `kernel32.dll`, including explicit UTF-16 counts, size queries and error
-results. The profile is described in [NLS, Unicode, IDN and time zones](runtime/nls-unicode-idna.md).

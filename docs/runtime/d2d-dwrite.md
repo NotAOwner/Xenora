@@ -6,6 +6,10 @@ The loader implements bounded subsets of the public Windows Direct2D
 and guest-memory COM vtables. They support original research programs.
 Game execution and Xbox compatibility remain unsupported.
 
+The original witness and initial interface subset are documented here. See
+[the extended pipeline](render2d-dwrite-wic.md) for geometry, brush, layer,
+text-analyzer, shaping and WIC bitmap additions.
+
 ## The xenora-render2d engine
 
 `crates/render2d` is a dependency-free `#![forbid(unsafe_code)]` crate
@@ -108,7 +112,7 @@ must be passed as exact bit patterns; and `CreateWindowExW` only succeeds
 when the class window procedure answers creation messages through
 `DefWindowProcW`.
 
-## Out of scope
+## Out of scope in the original witness
 
 ClearType, color fonts, OpenType variations and CFF outlines, font
 fallback and shaping beyond single-script left-to-right layout, elliptic

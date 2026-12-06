@@ -14,6 +14,9 @@
 //! sequence on the interpreter, the ARM64 DBT and native Metal through a
 //! real swapchain.
 
+mod extended;
+use extended::*;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -36,7 +39,7 @@ const E_POINTER: u64 = 0x8000_4003;
 const E_OUTOFMEMORY: u64 = 0x8000_700E;
 const D2DERR_WRONG_STATE: u64 = 0x8899_0001;
 const MAX_OBJECTS: usize = 1024;
-const MAX_FIGURE_POINTS: usize = 65_536;
+const MAX_FIGURE_POINTS: usize = xenora_render2d::raster::MAX_FILL_EDGES;
 
 enum ObjectKind {
     Factory,
@@ -54,8 +57,10 @@ enum ObjectKind {
     PathGeometry {
         contours: Vec<Vec<Point>>,
         closed: Vec<bool>,
+        hollow: Vec<bool>,
         fill_rule: u32,
         sealed: bool,
+        invalid: bool,
     },
     GeometrySink {
         path: u64,
@@ -66,11 +71,32 @@ enum ObjectKind {
     },
     StopCollection {
         stops: Vec<GradientStop>,
+        extend: xenora_render2d::canvas::ExtendMode,
     },
     LinearGradientBrush {
         start: Point,
         end: Point,
         stops: Vec<GradientStop>,
+    },
+    RadialBrush {
+        brush: Brush,
+        collection: u64,
+    },
+    BitmapBrush {
+        brush: Brush,
+        bitmap: u64,
+    },
+    Layer {
+        size: Point,
+    },
+    Mesh {
+        triangles: Vec<[Point; 3]>,
+        sealed: bool,
+        invalid: bool,
+        opened: bool,
+    },
+    TessSink {
+        mesh: u64,
     },
     Bitmap {
         width: u32,
@@ -82,8 +108,10 @@ enum ObjectKind {
     },
     RenderTarget {
         surface: Option<u64>,
+        wic: Option<u64>,
         canvas: Canvas2D,
         drawing: bool,
+        invalid: bool,
     },
 }
 
@@ -118,6 +146,11 @@ struct Vtables {
     stop_collection: Vec<u64>,
     bitmap: Vec<u64>,
     stroke_style: Vec<u64>,
+    radial_brush: Vec<u64>,
+    bitmap_brush: Vec<u64>,
+    layer: Vec<u64>,
+    mesh: Vec<u64>,
+    tess_sink: Vec<u64>,
 }
 
 impl D2D1 {
@@ -130,6 +163,11 @@ impl D2D1 {
             ObjectKind::SolidBrush { .. } => self.vtables.solid_brush.clone(),
             ObjectKind::LinearGradientBrush { .. } => self.vtables.gradient_brush.clone(),
             ObjectKind::StopCollection { .. } => self.vtables.stop_collection.clone(),
+            ObjectKind::RadialBrush { .. } => self.vtables.radial_brush.clone(),
+            ObjectKind::BitmapBrush { .. } => self.vtables.bitmap_brush.clone(),
+            ObjectKind::Layer { .. } => self.vtables.layer.clone(),
+            ObjectKind::Mesh { .. } => self.vtables.mesh.clone(),
+            ObjectKind::TessSink { .. } => self.vtables.tess_sink.clone(),
             ObjectKind::Bitmap { .. } => self.vtables.bitmap.clone(),
             ObjectKind::StrokeStyle { .. } => self.vtables.stroke_style.clone(),
             _ => self.vtables.geometry.clone(),
@@ -270,10 +308,10 @@ fn add_ref(
 
 fn release(
     d: &mut D2D1,
-    _: &Arc<ServicesState>,
+    state: &Arc<ServicesState>,
     args: &Win64Args,
     _: &mut crate::cpu::CpuState,
-    _: &mut GuestMemory,
+    memory: &mut GuestMemory,
 ) -> u64 {
     let Some(object) = d.live_mut(args.rcx) else {
         return 0;
@@ -281,7 +319,24 @@ fn release(
     object.refs = object.refs.saturating_sub(1);
     let remaining = object.refs;
     if remaining == 0 {
-        d.objects.remove(&args.rcx);
+        let dependency = match d.objects.remove(&args.rcx).map(|o| o.kind) {
+            Some(ObjectKind::RadialBrush { collection, .. }) => Some(collection),
+            Some(ObjectKind::BitmapBrush { bitmap, .. }) => Some(bitmap),
+            Some(ObjectKind::RenderTarget {
+                wic: Some(bitmap), ..
+            }) => {
+                state
+                    .wic
+                    .lock()
+                    .expect("WIC state")
+                    .release_bitmap_target(memory, bitmap);
+                None
+            }
+            _ => None,
+        };
+        if let Some(address) = dependency {
+            release_dependency(d, address);
+        }
     }
     u64::from(remaining)
 }
@@ -418,8 +473,10 @@ fn create_path_geometry(
     let kind = ObjectKind::PathGeometry {
         contours: Vec::new(),
         closed: Vec::new(),
+        hollow: Vec::new(),
         fill_rule: 0,
         sealed: false,
+        invalid: false,
     };
     match d.create(memory, kind) {
         Ok(address) => {
@@ -453,22 +510,62 @@ fn create_stroke_style(
         3 => xenora_render2d::stroke::LineCap::Triangle,
         _ => xenora_render2d::stroke::LineCap::Flat,
     };
-    let join = match u(16) {
+    let join = match u(12) {
         1 => xenora_render2d::stroke::LineJoin::Bevel,
         2 => xenora_render2d::stroke::LineJoin::Round,
         _ => xenora_render2d::stroke::LineJoin::Miter,
     };
-    let dash = match u(24) {
-        1 | 3 | 4 => xenora_render2d::stroke::DashStyle::Dash,
+    if [u(0), u(4), u(8)].into_iter().any(|v| v > 3)
+        || u(12) > 3
+        || u(20) > 5
+        || !ff(16).is_finite()
+        || ff(16) < 1.
+        || !ff(24).is_finite()
+    {
+        return E_INVALIDARG;
+    }
+    let dash = match u(20) {
+        1 => xenora_render2d::stroke::DashStyle::Dash,
+        3 => xenora_render2d::stroke::DashStyle::DashDot,
+        4 => xenora_render2d::stroke::DashStyle::DashDotDot,
+        5 => {
+            let len = args.r9 as u32 as usize;
+            if len == 0 || len > 16 {
+                return E_INVALIDARG;
+            }
+            let mut raw = [0; 64];
+            if memory.read_bytes(args.r8, &mut raw[..len * 4]).is_err() {
+                return E_POINTER;
+            }
+            let mut values = [0.; 16];
+            for (dst, src) in values
+                .iter_mut()
+                .zip(raw[..len * 4].as_chunks::<4>().0.iter())
+            {
+                *dst = f32::from_le_bytes(*src) as f64;
+                if !dst.is_finite() || *dst < 0. {
+                    return E_INVALIDARG;
+                }
+            }
+            if values.iter().sum::<f64>() <= 0. {
+                return E_INVALIDARG;
+            }
+            xenora_render2d::stroke::DashStyle::Custom {
+                values,
+                len: len as u8,
+            }
+        }
         2 => xenora_render2d::stroke::DashStyle::Dot,
         _ => xenora_render2d::stroke::DashStyle::Solid,
     };
     let style = xenora_render2d::stroke::StrokeStyle {
         cap: cap(u(0)),
+        end_cap: Some(cap(u(4))),
+        dash_cap: Some(cap(u(8))),
         join,
-        miter_limit: ff(12),
+        miter_limit: ff(16),
         dash,
-        dash_offset: ff(20),
+        dash_offset: ff(24),
     };
     let out_ptr = stack_arg(args, memory, 4).unwrap_or(0); // (props, dashes, count, out)
     if out_ptr == 0 || !write_output_null(memory, out_ptr) {
@@ -518,8 +615,10 @@ fn create_dxgi_surface_rt(
     };
     let kind = ObjectKind::RenderTarget {
         surface: Some(surface),
+        wic: None,
         canvas,
         drawing: false,
+        invalid: false,
     };
     match d.create(memory, kind) {
         Ok(address) => {
@@ -570,7 +669,7 @@ fn path_open(
 fn with_sink_path<R>(
     d: &mut D2D1,
     sink_addr: u64,
-    f: impl FnOnce(&mut Vec<Vec<Point>>, &mut Vec<bool>) -> R,
+    f: impl FnOnce(&mut Vec<Vec<Point>>, &mut Vec<bool>, &mut Vec<bool>) -> R,
 ) -> Option<R> {
     let path_addr = match d.live(sink_addr).map(|o| &o.kind) {
         Some(ObjectKind::GeometrySink { path }) => *path,
@@ -580,13 +679,15 @@ fn with_sink_path<R>(
         Some(ObjectKind::PathGeometry {
             contours,
             closed,
+            hollow,
             sealed,
+            invalid,
             ..
         }) => {
-            if *sealed {
+            if *sealed || *invalid {
                 return None;
             }
-            Some(f(contours, closed))
+            Some(f(contours, closed, hollow))
         }
         _ => None,
     }
@@ -601,16 +702,26 @@ fn sink_set_fill_mode(
 ) -> u64 {
     let mode = args.rdx as u32;
     if mode > 1 {
+        sink_invalid(d, args.rcx);
         return 0;
     }
     let path_addr = match d.live(args.rcx).map(|o| &o.kind) {
         Some(ObjectKind::GeometrySink { path }) => *path,
         _ => return 0,
     };
-    if let Some(ObjectKind::PathGeometry { fill_rule, .. }) =
-        d.live_mut(path_addr).map(|o| &mut o.kind)
+    if let Some(ObjectKind::PathGeometry {
+        fill_rule,
+        contours,
+        invalid,
+        sealed,
+        ..
+    }) = d.live_mut(path_addr).map(|o| &mut o.kind)
     {
-        *fill_rule = mode;
+        if *sealed || !contours.is_empty() {
+            *invalid = true;
+        } else {
+            *fill_rule = mode;
+        }
     }
     0
 }
@@ -626,13 +737,22 @@ fn sink_begin_figure(
     let x = f32::from_bits(args.rdx as u32) as f64;
     let y = f32::from_bits((args.rdx >> 32) as u32) as f64;
     let _ = memory;
-    let _ = with_sink_path(d, args.rcx, |contours, closed| {
-        if contours.len() < MAX_FIGURE_POINTS && closed.len() == contours.len() {
-            // BeginFigure while one is open is an error the Close reports;
-            // the figure simply does not open here.
-            contours.push(vec![Point::new(x, y)]);
+    let ok = with_sink_path(d, args.rcx, |contours, closed, hollow| {
+        if !x.is_finite()
+            || !y.is_finite()
+            || args.r8 > 1
+            || contours.iter().map(Vec::len).sum::<usize>() >= MAX_FIGURE_POINTS
+            || closed.len() != contours.len()
+        {
+            return false;
         }
+        contours.push(vec![Point::new(x, y)]);
+        hollow.push(args.r8 == 1);
+        true
     });
+    if ok != Some(true) {
+        sink_invalid(d, args.rcx);
+    }
     0
 }
 
@@ -643,12 +763,17 @@ fn sink_end_figure(
     _: &mut crate::cpu::CpuState,
     _: &mut GuestMemory,
 ) -> u64 {
-    let closed = args.rdx as u32 == 1; // D2D1_FIGURE_END_CLOSED
-    let _ = with_sink_path(d, args.rcx, |contours, flags| {
-        if contours.len() > flags.len() {
-            flags.push(closed);
+    let closed = args.rdx == 1;
+    let ok = with_sink_path(d, args.rcx, |contours, flags, _| {
+        if args.rdx > 1 || contours.len() != flags.len() + 1 {
+            return false;
         }
+        flags.push(closed);
+        true
     });
+    if ok != Some(true) {
+        sink_invalid(d, args.rcx);
+    }
     0
 }
 
@@ -659,20 +784,9 @@ fn sink_add_line(
     _: &mut crate::cpu::CpuState,
     _: &mut GuestMemory,
 ) -> u64 {
-    // AddLine takes the point BY VALUE: two f32 in xmm0/xmm1 packed in rdx:rcx low bits?
-    // In the Windows x64 ABI, a struct of two floats (8 bytes) is passed in
-    // the integer register rdx as a packed pair.
-    let packed = args.rdx;
-    let x = f32::from_bits(packed as u32) as f64;
-    let y = f32::from_bits((packed >> 32) as u32) as f64;
-    let _ = with_sink_path(d, args.rcx, |contours, flags| {
-        if contours.len() > flags.len()
-            && let Some(figure) = contours.last_mut()
-            && figure.len() < MAX_FIGURE_POINTS
-        {
-            figure.push(Point::new(x, y));
-        }
-    });
+    let x = f32::from_bits(args.rdx as u32) as f64;
+    let y = f32::from_bits((args.rdx >> 32) as u32) as f64;
+    append_curve(d, args.rcx, |_| vec![Point::new(x, y)]);
     0
 }
 
@@ -686,6 +800,7 @@ fn sink_add_bezier(
     // AddBezier(const D2D1_BEZIER_SEGMENT*) — 24 bytes: p1, p2, p3
     let mut bytes = [0u8; 24];
     if memory.read_bytes(args.rdx, &mut bytes).is_err() {
+        sink_invalid(d, args.rcx);
         return 0;
     }
     let f = |at: usize| f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as f64;
@@ -694,19 +809,7 @@ fn sink_add_bezier(
         Point::new(f(8), f(12)),
         Point::new(f(16), f(20)),
     );
-    let _ = with_sink_path(d, args.rcx, |contours, flags| {
-        if contours.len() > flags.len()
-            && let Some(figure) = contours.last_mut()
-            && let Some(&p0) = figure.last()
-        {
-            for point in geom::flatten_cubic(p0, p1, p2, p3).into_iter().skip(1) {
-                if figure.len() >= MAX_FIGURE_POINTS {
-                    break;
-                }
-                figure.push(point);
-            }
-        }
-    });
+    append_curve(d, args.rcx, |p0| geom::flatten_cubic(p0, p1, p2, p3));
     0
 }
 
@@ -726,9 +829,10 @@ fn sink_close(
             contours,
             closed,
             sealed,
+            invalid,
             ..
         }) => {
-            if *sealed {
+            if *sealed || *invalid {
                 return D2DERR_WRONG_STATE;
             }
             if contours.len() != closed.len() {
@@ -751,6 +855,9 @@ fn rt_brush(d: &D2D1, brush_addr: u64) -> Option<Brush> {
             color.b,
             color.a * opacity,
         ))),
+        Some(ObjectKind::RadialBrush { brush, .. } | ObjectKind::BitmapBrush { brush, .. }) => {
+            Some(brush.clone())
+        }
         Some(ObjectKind::LinearGradientBrush { start, end, stops }) => {
             Some(Brush::LinearGradient {
                 start: *start,
@@ -826,6 +933,7 @@ fn rt_geometry_contours(kind: &ObjectKind) -> Option<(Vec<Vec<Point>>, Vec<bool>
             closed,
             fill_rule,
             sealed,
+            ..
         } => {
             if !sealed {
                 return None;
@@ -845,9 +953,13 @@ fn rt_begin_draw(
 ) -> u64 {
     // BeginDraw returns void in the public ABI; double-begin records the
     // deferred error EndDraw reports.
-    if let Some(ObjectKind::RenderTarget { drawing, .. }) =
-        d.live_mut(args.rcx).map(|o| &mut o.kind)
+    if let Some(ObjectKind::RenderTarget {
+        drawing, invalid, ..
+    }) = d.live_mut(args.rcx).map(|o| &mut o.kind)
     {
+        if *drawing {
+            *invalid = true;
+        }
         *drawing = true;
     }
     0
@@ -860,21 +972,35 @@ fn rt_end_draw(
     _: &mut crate::cpu::CpuState,
     _: &mut GuestMemory,
 ) -> u64 {
-    let (drawing, surface, pixels) = match d.live_mut(args.rcx).map(|o| &mut o.kind) {
+    let (drawing, surface, wic, size, pixels) = match d.live_mut(args.rcx).map(|o| &mut o.kind) {
         Some(ObjectKind::RenderTarget {
             canvas,
             drawing,
             surface,
+            wic,
+            invalid,
             ..
         }) => {
-            let was = *drawing;
+            let was = *drawing && !*invalid && canvas.layer_depth() == 0;
+            *invalid = false;
+            canvas.discard_layers();
             *drawing = false;
-            (was, *surface, canvas.pixels().to_vec())
+            (was, *surface, *wic, canvas.size(), canvas.pixels().to_vec())
         }
         _ => return E_INVALIDARG,
     };
     if !drawing {
         return D2DERR_WRONG_STATE;
+    }
+    if let Some(address) = wic
+        && !state.wic.lock().expect("WIC state").replace_bitmap_pixels(
+            address,
+            size.0,
+            size.1,
+            pixels.clone(),
+        )
+    {
+        return E_INVALIDARG;
     }
     if let Some(surface_address) = surface {
         let mut graphics = state.graphics.lock().expect("graphics state");
@@ -1047,6 +1173,9 @@ fn rt_fill_geometry(
     _: &mut GuestMemory,
 ) -> u64 {
     let geometry_addr = args.rdx;
+    // The original D2D witness used flag 1 for a filled figure. Preserve
+    // legacy FillGeometry recording semantics for that original path; new
+    // geometry queries and layer masks use the recorded hollow flags.
     let Some((contours, _closed, fill_rule)) = d
         .live(geometry_addr)
         .and_then(|o| rt_geometry_contours(&o.kind))
@@ -1205,7 +1334,10 @@ fn rt_create_stop_collection(
     if out == 0 || !write_output_null(memory, out) {
         return E_POINTER;
     }
-    match d.create(memory, ObjectKind::StopCollection { stops }) {
+    let Some(extend) = extend_mode(stack_arg(args, memory, 4).unwrap_or(0) as u32) else {
+        return E_INVALIDARG;
+    };
+    match d.create(memory, ObjectKind::StopCollection { stops, extend }) {
         Ok(address) => {
             if write_output(memory, out, address) {
                 S_OK
@@ -1233,7 +1365,7 @@ fn rt_create_linear_gradient(
     let start = Point::new(f(0), f(4));
     let end = Point::new(f(8), f(12));
     let stops = match d.live(args.r9).map(|o| &o.kind) {
-        Some(ObjectKind::StopCollection { stops }) => stops.clone(),
+        Some(ObjectKind::StopCollection { stops, .. }) => stops.clone(),
         _ => return E_INVALIDARG,
     };
     let out = stack_arg(args, memory, 4).unwrap_or(0);
@@ -1332,9 +1464,11 @@ fn rt_draw_text_layout(
     };
     let string = String::from_utf16_lossy(&draw.text);
     let mut layout = TextLayout::new(&draw.font, &string, f64::from(draw.size));
+    layout.fallback_fonts = draw.fallback_fonts.iter().map(AsRef::as_ref).collect();
     layout.max_width = f64::from(draw.max_width);
     layout.max_height = f64::from(draw.max_height);
     layout.word_wrapping = draw.word_wrapping == 0;
+    layout.rtl = draw.reading_direction == 1;
     layout.h_align = match draw.text_alignment {
         1 => xenora_render2d::text::TextAlignment::Trailing,
         2 => xenora_render2d::text::TextAlignment::Center,
@@ -1455,7 +1589,7 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         ("Factory_CreatePathGeometry", create_path_geometry),
         ("Factory_CreateStrokeStyle", create_stroke_style),
         ("Factory_CreateDrawingStateBlock", unsupported),
-        ("Factory_CreateWicBitmapRenderTarget", unsupported),
+        ("Factory_CreateWicBitmapRenderTarget", create_wic_rt),
         ("Factory_CreateHwndRenderTarget", unsupported),
         (
             "Factory_CreateDxgiSurfaceRenderTarget",
@@ -1470,16 +1604,16 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
     rt.push(expose(registry, "Resource_GetFactory", state, unsupported));
     let rt_methods: &[(&str, Method)] = &[
         ("RT_CreateBitmap", rt_create_bitmap),
-        ("RT_CreateBitmapFromWicBitmap", unsupported),
+        ("RT_CreateBitmapFromWicBitmap", rt_create_wic_bitmap),
         ("RT_CreateSharedBitmap", unsupported),
-        ("RT_CreateBitmapBrush", unsupported),
+        ("RT_CreateBitmapBrush", rt_create_bitmap_brush),
         ("RT_CreateSolidColorBrush", rt_create_solid_brush),
         ("RT_CreateGradientStopCollection", rt_create_stop_collection),
         ("RT_CreateLinearGradientBrush", rt_create_linear_gradient),
-        ("RT_CreateRadialGradientBrush", unsupported),
+        ("RT_CreateRadialGradientBrush", rt_create_radial_brush),
         ("RT_CreateCompatibleRenderTarget", unsupported),
-        ("RT_CreateLayer", unsupported),
-        ("RT_CreateMesh", unsupported),
+        ("RT_CreateLayer", rt_create_layer),
+        ("RT_CreateMesh", rt_create_mesh),
         ("RT_DrawLine", rt_draw_line),
         ("RT_DrawRectangle", rt_draw_rectangle),
         ("RT_FillRectangle", rt_fill_rectangle),
@@ -1489,7 +1623,7 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         ("RT_FillEllipse", rt_fill_ellipse),
         ("RT_DrawGeometry", rt_draw_geometry),
         ("RT_FillGeometry", rt_fill_geometry),
-        ("RT_FillMesh", unsupported),
+        ("RT_FillMesh", rt_fill_mesh),
         ("RT_FillOpacityMask", unsupported),
         ("RT_DrawBitmap", rt_draw_bitmap),
         ("RT_DrawText", unsupported),
@@ -1505,8 +1639,8 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         ("RT_GetTextRenderingParams", zero),
         ("RT_SetTags", zero),
         ("RT_GetTags", zero),
-        ("RT_PushLayer", zero),
-        ("RT_PopLayer", zero),
+        ("RT_PushLayer", rt_push_layer),
+        ("RT_PopLayer", rt_pop_layer),
         ("RT_Flush", zero),
         ("RT_SaveDrawingState", zero),
         ("RT_RestoreDrawingState", zero),
@@ -1530,12 +1664,12 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
     // out of scope) + per-kind trailing method.
     let mut geometry = common.to_vec();
     geometry.push(expose(registry, "Geometry_GetFactory", state, unsupported));
-    for i in 0..13 {
+    for (i, method) in GEOMETRY_METHODS.into_iter().enumerate() {
         geometry.push(expose(
             registry,
             Box::leak(alloc_name(i).into_boxed_str()),
             state,
-            unsupported,
+            method,
         ));
     }
     let mut path_geometry = geometry.clone();
@@ -1559,15 +1693,15 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         ("Sink_SetFillMode", sink_set_fill_mode as Method),
         ("Sink_SetSegmentFlags", zero),
         ("Sink_BeginFigure", sink_begin_figure),
-        ("Sink_AddLines", unsupported),
-        ("Sink_AddBeziers", unsupported),
+        ("Sink_AddLines", sink_add_lines),
+        ("Sink_AddBeziers", sink_add_beziers),
         ("Sink_EndFigure", sink_end_figure),
         ("Sink_Close", sink_close),
         ("Sink_AddLine", sink_add_line),
         ("Sink_AddBezier", sink_add_bezier),
-        ("Sink_AddQuadraticBezier", unsupported),
-        ("Sink_AddQuadraticBeziers", unsupported),
-        ("Sink_AddArc", unsupported),
+        ("Sink_AddQuadraticBezier", sink_add_quadratic),
+        ("Sink_AddQuadraticBeziers", sink_add_quadratics),
+        ("Sink_AddArc", sink_add_arc),
     ] {
         sink.push(expose(registry, name, state, method));
     }
@@ -1582,6 +1716,32 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         ));
     }
     let gradient_brush = solid_brush.clone();
+    let mut brush_base = common.to_vec();
+    for (name, method) in EXTENDED_BRUSH_METHODS {
+        brush_base.push(expose(registry, name, state, method));
+    }
+    let mut radial_brush = brush_base.clone();
+    for (name, method) in RADIAL_METHODS {
+        radial_brush.push(expose(registry, name, state, method));
+    }
+    let mut bitmap_brush = brush_base;
+    for (name, method) in BITMAP_BRUSH_METHODS {
+        bitmap_brush.push(expose(registry, name, state, method));
+    }
+    let mut layer = common.to_vec();
+    layer.push(expose(registry, "Layer_GetFactory", state, unsupported));
+    layer.push(expose(registry, "Layer_GetSize", state, layer_get_size));
+    let mut mesh = common.to_vec();
+    mesh.push(expose(registry, "Mesh_GetFactory", state, unsupported));
+    mesh.push(expose(registry, "Mesh_Open", state, mesh_open));
+    let mut tess_sink = common.to_vec();
+    tess_sink.push(expose(
+        registry,
+        "TessSink_AddTriangles",
+        state,
+        tess_add_triangles,
+    ));
+    tess_sink.push(expose(registry, "TessSink_Close", state, tess_close));
     let stop_collection = common.to_vec();
     let bitmap = common.to_vec();
     let stroke_style = common.to_vec();
@@ -1596,6 +1756,11 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         stop_collection,
         bitmap,
         stroke_style,
+        radial_brush,
+        bitmap_brush,
+        layer,
+        mesh,
+        tess_sink,
     };
 }
 

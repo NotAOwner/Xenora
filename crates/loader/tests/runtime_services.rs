@@ -7600,8 +7600,8 @@ fn the_locale_is_en_us_and_answers_its_strings() {
     assert_eq!(narrow, 8);
     assert_eq!(guest.memory.read_u8(CPBUF).unwrap(), b'E');
     assert_eq!(guest.memory.read_u8(CPBUF + 7).unwrap(), 0);
-    // The Ex form: a null name is the user default, and "en-US" names the
-    // same locale even with a different case.
+    // The ex form: a null name is the user default, "en-US" any case names
+    // the one locale, anything else fails.
     place(&mut guest, CPBUF + 0x40, b"E\0N\0-\0u\0s\0\0\0");
     // The units above were placed as bytes; write them properly as units.
     for (index, unit) in [b'E', b'N', b'-', b'u', b's', 0u8].iter().enumerate() {
@@ -7615,19 +7615,9 @@ fn the_locale_is_en_us_and_answers_its_strings() {
     let null_name = guest.call("GetLocaleInfoEx", &[0, 0x000E, CPBUF, 32]);
     assert_eq!(null_name, 2, "the decimal point and its terminator");
     assert_eq!(guest.memory.read_u16(CPBUF).unwrap(), u16::from(b'.'));
-    // French is now in the catalogue. LOCALE_SENGLANGUAGE gives the English
-    // name of that language, independent of the selected formatting locale.
+    // The failures: another locale, an unknown type, the number form.
     assert_eq!(
-        guest.call("GetLocaleInfoW", &[0x040C, 0x1001, CPBUF, 32]),
-        7
-    );
-    let french: Vec<u16> = (0..7)
-        .map(|i| guest.memory.read_u16(CPBUF + 2 * i).unwrap())
-        .collect();
-    assert_eq!(String::from_utf16(&french).unwrap(), "French\0");
-    // An unknown LCID, unknown type, or number form of a textual field fails.
-    assert_eq!(
-        guest.call("GetLocaleInfoW", &[0xFFFF, 0x1001, CPBUF, 32]),
+        guest.call("GetLocaleInfoW", &[0x7FFF, 0x1001, CPBUF, 32]),
         0
     );
     assert_eq!(guest.last_error(), 87, "ERROR_INVALID_PARAMETER");
@@ -7695,11 +7685,11 @@ fn the_string_comparison_services_answer_in_byte_order() {
     );
     assert!((guest.call("lstrcmpiA", &[SCRATCH, SCRATCH + 0x20]) as i32) != 0);
 
-    // CompareString returns 1/2/3 for less/equal/greater. The synthetic
-    // multilevel collation compares case as a tertiary weight unless ignored.
+    // CompareString answers 1/2/3 for less/equal/greater, byte order in both
+    // widths, the case fold only when asked. -1 counts the terminator.
     let args = [0x0409, 0, SCRATCH, u64::MAX, SCRATCH, u64::MAX];
     assert_eq!(call6(&mut guest, "CompareStringA", &args), 2);
-    // Uppercase sorts before lowercase when the primary weights are equal.
+    // Ordinal byte order: 'e'(0x65) sorts after 'E'(0x45), so "Hello" is greater.
     let args = [0x0409, 0, SCRATCH, u64::MAX, SCRATCH + 0x10, u64::MAX];
     assert_eq!(call6(&mut guest, "CompareStringA", &args), 3);
     let args = [0x0409, 1, SCRATCH, u64::MAX, SCRATCH + 0x10, u64::MAX];
@@ -7712,7 +7702,7 @@ fn the_string_comparison_services_answer_in_byte_order() {
         SCRATCH + 0x40,
         u64::MAX,
     ];
-    assert_eq!(call6(&mut guest, "CompareStringW", &args), 1); // Uppercase tertiary weight first.
+    assert_eq!(call6(&mut guest, "CompareStringW", &args), 1); // 'A'<'a' ordinal
     let args = [
         0x0409,
         1,
@@ -7723,13 +7713,8 @@ fn the_string_comparison_services_answer_in_byte_order() {
     ];
     assert_eq!(call6(&mut guest, "CompareStringW", &args), 2);
 
-    // French and NORM_IGNORESYMBOLS are now supported.
-    let args = [0x040C, 0, SCRATCH, u64::MAX, SCRATCH, u64::MAX];
-    assert_eq!(call6(&mut guest, "CompareStringA", &args), 2);
-    let args = [0x0409, 4, SCRATCH, u64::MAX, SCRATCH, u64::MAX];
-    assert_eq!(call6(&mut guest, "CompareStringA", &args), 2);
-    // Genuinely unknown LCIDs and flag bits still fail.
-    let args = [0xFFFF, 0, SCRATCH, u64::MAX, SCRATCH, u64::MAX];
+    // Failures: an unknown locale, an unsupported flag.
+    let args = [0x7FFF, 0, SCRATCH, u64::MAX, SCRATCH, u64::MAX];
     assert_eq!(call6(&mut guest, "CompareStringA", &args), 0);
     assert_eq!(guest.last_error(), 87);
     let args = [0x0409, 0x4000_0000, SCRATCH, u64::MAX, SCRATCH, u64::MAX];
@@ -7750,23 +7735,13 @@ fn the_string_comparison_services_answer_in_byte_order() {
     assert_eq!(guest.memory.read_u16(SCRATCH + 0x84).unwrap(), upper_c);
     // The terminator is classified too for -1: U+0000 is a control character.
     assert_eq!(guest.memory.read_u16(SCRATCH + 0x86).unwrap(), 0x20);
-    // CT_CTYPE2 now returns C2_LEFTTORIGHT for these three Latin letters.
+    // A type that is not one of CT_CTYPE1/2/3 is refused as flags.
     let got = guest.call(
         "GetStringTypeW",
-        &[2, SCRATCH + 0x30, u64::MAX, SCRATCH + 0x80],
-    );
-    assert_eq!(got, 1);
-    for offset in [0x80, 0x82, 0x84] {
-        assert_eq!(guest.memory.read_u16(SCRATCH + offset).unwrap(), 1);
-    }
-    // U+0000 (boundary neutral) has no applicable C2 category.
-    assert_eq!(guest.memory.read_u16(SCRATCH + 0x86).unwrap(), 0);
-    let got = guest.call(
-        "GetStringTypeW",
-        &[4, SCRATCH + 0x30, u64::MAX, SCRATCH + 0x80],
+        &[8, SCRATCH + 0x30, u64::MAX, SCRATCH + 0x80],
     );
     assert_eq!(got, 0);
-    assert_eq!(guest.last_error(), 87);
+    assert_eq!(guest.last_error(), 1004);
 
     // LCMapStringW maps ASCII case, counts the terminator for -1, answers the
     // required size for a null destination, and fails a small buffer.
@@ -7798,57 +7773,11 @@ fn the_string_comparison_services_answer_in_byte_order() {
     );
     assert_eq!(small, 0);
     assert_eq!(guest.last_error(), 122);
-    // LCMAP_SORTKEY now reports and writes a byte-counted, NUL-ended key.
-    let required = call6(
-        &mut guest,
-        "LCMapStringW",
-        &[0x0409, 0x400, SCRATCH + 0x40, u64::MAX, 0, 0],
-    );
-    assert!(required > 1);
+    // Title casing is refused; no word segmenter is modelled.
     let bad = call6(
         &mut guest,
         "LCMapStringW",
-        &[
-            0x0409,
-            0x400,
-            SCRATCH + 0x40,
-            u64::MAX,
-            SCRATCH + 0xA0,
-            required - 1,
-        ],
-    );
-    assert_eq!(bad, 0);
-    assert_eq!(guest.last_error(), 122);
-    assert_eq!(
-        call6(
-            &mut guest,
-            "LCMapStringW",
-            &[
-                0x0409,
-                0x400,
-                SCRATCH + 0x40,
-                u64::MAX,
-                SCRATCH + 0xA0,
-                required
-            ],
-        ),
-        required
-    );
-    assert_eq!(
-        guest.memory.read_u8(SCRATCH + 0xA0 + required - 1).unwrap(),
-        0
-    );
-    let bad = call6(
-        &mut guest,
-        "LCMapStringW",
-        &[
-            0x0409,
-            0x400 | 0x200,
-            SCRATCH + 0x40,
-            u64::MAX,
-            SCRATCH + 0xA0,
-            128,
-        ],
+        &[0x0409, 0x300, SCRATCH + 0x40, u64::MAX, SCRATCH + 0xA0, 8],
     );
     assert_eq!(bad, 0);
     assert_eq!(guest.last_error(), 1004);

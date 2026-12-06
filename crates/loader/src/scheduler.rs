@@ -786,7 +786,10 @@ impl Scheduler {
             .is_some_and(|modules| modules.notifying());
         if !notifying
             && !self.all_ended()
-            && let Err(reason) = self.state.schedule_audio_pump(memory)
+            && let Err(reason) = self
+                .state
+                .schedule_audio_pump(memory)
+                .and_then(|()| self.state.schedule_legacy_audio(memory))
         {
             return Turn::Stop(Outcome::Fault {
                 thread: main_id,
@@ -944,6 +947,7 @@ impl Scheduler {
             thread_deadline
                 .into_iter()
                 .chain(self.state.audio_deadline())
+                .chain(self.state.legacy_audio_deadline())
                 .chain(
                     self.state
                         .threadpool()

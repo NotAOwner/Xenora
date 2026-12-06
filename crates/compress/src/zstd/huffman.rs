@@ -199,3 +199,24 @@ fn decode_weight_fse(input: &[u8]) -> Result<Vec<u8>> {
     }
     Ok(output)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn incomplete_direct_weight_tree_is_rejected() {
+        // Two direct weights [1,3] sum to five weight units. The omitted final
+        // weight would need three units to reach eight, which is not a power
+        // of two and therefore cannot form a complete canonical tree.
+        assert!(matches!(
+            HuffmanTable::parse(&[129, 0x13]),
+            Err(ZstdError::Corrupt)
+        ));
+    }
+
+    #[test]
+    fn zero_backward_bitstream_padding_is_rejected() {
+        assert!(matches!(BackwardBits::new(&[0]), Err(ZstdError::Corrupt)));
+    }
+}

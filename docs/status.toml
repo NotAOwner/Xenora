@@ -3,18 +3,6 @@ phase = 1
 release_ready = false
 
 [[feature]]
-id = "guest-nls-unicode-idna"
-implementation = "implemented"
-correctness = "local-unicode-oracle-and-guest-witness-passed"
-hardware_verification = "not-applicable"
-claims = ["CLAIM-GUEST-NLS-UNICODE-IDNA"]
-architecture = "ARM64 macOS, original synthetic PE32+ x86-64 guest"
-semantics = "Public Win32 Unicode normalization, bounded IDN preparation, classification and collation, 27 regional and invariant locale profiles, decimal and Gregorian calendar formatting, seven named time zones and session-local custom rules"
-metal_mapping = "Not applicable; CPU runtime services"
-limitations = "UCD 15.0.0 derived from Python 3.12. Synthetic locale, sort and classification policy, conservative IDNA contextual rules and a separate Unicode 3.2 Nameprep path, ANSI process codepage policy and seasonal named time zones from 1999 through 2035. Gregorian calendars only. Original local CPU oracle and guest evidence, no Windows binary comparison, Xbox or game execution. Independent maintainer acceptance pending."
-test = "cargo test --locked -p xenora-nls; cargo test --locked -p xenora-loader --test guest_nls_unicode_idna --test runtime_nls_unicode_idna --test runtime_datetime --test guest_locale_iso --test runtime_services -- --skip inspection_and_binding_agree_on_damaged_tables"
-
-[[feature]]
 id = "native-compute"
 implementation = "implemented"
 correctness = "initial-native-suite-passed"
@@ -102,7 +90,7 @@ claims = ["CLAIM-GUEST-D2D-DWRITE"]
 architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
 semantics = "Public Direct2D/DirectWrite factory, geometry, brush, render-target and text-layout subset over the clean-room xenora-render2d CPU rasterizer and the DXGI swapchain bridge"
 metal_mapping = "Canonical RGBA8 back-buffer frames presented through the existing synchronous MetalPresenter headless ring"
-limitations = "CPU rasterization only, bounded 4,096-pixel extents, 1,024 COM objects per service, 64 session fonts. ClearType, shaping/fallback, CFF, arcs, radial/bitmap brushes, WIC/GDI interop out of scope with documented E_NOTIMPL or inert void returns. Exact pixel regions verified on one synthetic frame locally with Metal validation. Independent acceptance pending. Game execution, Windows and Xbox comparison remain unsupported."
+limitations = "Original witness covers a 128x96 frame, basic font layout, cubic paths and linear gradients with CPU rasterization and native Metal presentation. Canvas extents are bounded at 512 pixels per axis. See guest-d2d-dwrite-wic for extended geometry, shaping and bitmap interop. Independent acceptance pending. Game execution, Windows and Xbox comparison remain unsupported."
 test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d2d_dwrite -- --test-threads=1"
 
 [[feature]]
@@ -127,8 +115,21 @@ claims = ["CLAIM-GUEST-WIC-SOFTWARE"]
 architecture = "arm64 macOS, original PE32+ x86-64 guest"
 semantics = "Bounded public Windows Imaging Component factories, read-only synthetic-VFS and memory streams, decoding PNG, baseline JPEG, BMP and DDS, pixel conversion, scaling, rectangular copies and bitmap locks"
 metal_mapping = "CPU image decoding and existing software draw and DXGI presentation path"
-limitations = "Single-frame decoded RGBA8; 128 MiB encoded, 64 MiB decoded, dimensions at most 8192 per axis. Fixed synthetic 96 DPI, bilinear alias for Fant, no encoding or arbitrary codec plug-ins, progressive JPEG, unsupported color transforms, Windows comparison, native GPU imaging, Xbox hardware or game execution. Independent runtime rerun and maintainer acceptance pending."
+limitations = "Original four-format single-frame witness. 128 MiB encoded, 64 MiB decoded, dimensions at most 8192 per axis, fixed 96 DPI and no arbitrary codec plug-ins or progressive JPEG. See guest-d2d-dwrite-wic for encoding, multi-frame decoding and transform extensions. Windows/Xbox comparison and game execution remain unsupported. Independent runtime rerun and maintainer acceptance pending."
 test = "cargo test --locked -p xenora-loader --test guest_wincodec --test dxgi_swapchain_present"
+
+[[feature]]
+id = "guest-d2d-dwrite-wic"
+implementation = "implemented"
+correctness = "synthetic-pipeline-and-presentation-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-GUEST-D2D-DWRITE-WIC-PIPELINE"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "Bounded vector boolean operations, quadratic and elliptic curves, gradient and bitmap brushes, masked layers, OpenType substitutions and positioning, implicit bidirectional analysis, bitmap transforms and GIF/TIFF decoding and image encoding"
+metal_mapping = "CPU-rendered RGBA8 transferred to and read back from the native MetalGuestPresenter through the existing DXGI bridge"
+limitations = "Local 64x64 synthetic witness; bit-exact PNG/presentation parity on interpreter and ARM64 DBT at quanta 1 and 64 and native Metal at quantum 64. JPEG round-trip PSNR >24 dB. Fixed object-space flattening, 2,048 boolean edges, 512-pixel canvas, eight layers, partial OpenType/Unicode, single-frame encoding and snapshot-backed memory streams. GPU rasterization, Windows/Xbox equivalence and commercial game execution unestablished. Independent static review performed; independent runtime and maintainer acceptance pending."
+test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d2d_dwrite_wic --test guest_d2d_dwrite -- --test-threads=1"
 
 [[feature]]
 id = "guest-dxgi-swapchain"
@@ -219,6 +220,18 @@ limitations = "Bounded Windows audio interfaces and codecs. Voice and send filte
 test = "cargo test --locked -p xenora-loader --test guest_audio_stream; explicit CoreAudio tests in guest_xaudio2_callbacks and guest_audio_stream; local CPU tests guest_wasapi_capture and wasapi_services"
 
 [[feature]]
+id = "guest-dsound-winmm"
+implementation = "implemented"
+correctness = "local-dsp-oracle-and-dual-engine-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-DSOUND-WINMM"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "Bounded DirectSound render and capture COM objects, circular PCM including 5.1 fold-down, deferred spatial controls and effect parameters, synthetic WinMM waveform queues and notifications, and VFS or memory RIFF/MMIO navigation"
+metal_mapping = "Not applicable; headless CPU audio and synthetic guest clock"
+limitations = "Separate 48 kHz stereo legacy mix, 10 ms DirectSound state boundaries, one synthetic waveform output and input device, synthetic loopback or silence capture, bounded RIFF streams and original DSP approximations. No physical audio, host microphone, Windows/Xbox comparison or commercial game execution. Independent maintainer acceptance remains pending."
+test = "cargo test --locked -p xenora-dsound; cargo test --locked -p xenora-loader --test guest_dsound_winmm --test runtime_dsound_winmm --test winmm"
+
+[[feature]]
 id = "guest-xma2-audio"
 implementation = "implemented"
 correctness = "local-codec-oracle-and-dual-engine-witness-passed"
@@ -275,8 +288,8 @@ hardware_verification = "not-applicable"
 claims = ["CLAIM-ZSTD-RFC8878-M1", "CLAIM-DSTORAGE-ZSTD-D3D12-M1"]
 architecture = "arm64 macOS"
 semantics = "Original guest PE32+ witnesses reach a deterministic DirectStorage COM subset over xenora-streaming: factory, memory/file queues, status arrays, guest events, cancellation, error records and synthetic-VFS file opening, with GDeflate and RFC 8878 Zstandard streams decoded into memory, xenora_graphics.dll resources or live ID3D12Resource COM objects and EnqueueSignal ordering legacy graphics fences or live ID3D12Fence COM objects FIFO at Submit"
-metal_mapping = "Completion decodes on the CPU and copies into guest memory or xenora_graphics.dll resource backing at Submit; the end-to-end witness consumes the streamed resources in a translated RDNA2 draw validated on native Metal"
-limitations = "Public Windows DirectStorage layouts and identifiers only; memory, xenora_graphics.dll and live COM ID3D12Resource buffer/texture-region/multiple-subresources destinations; source types memory and synthetic-VFS file; uncompressed, public GDeflate, RFC 8878 Zstandard, zlib and raw LZ4 block plus LZ4 frame through Xenora custom-format slots; no TILES destination, GPU Zstandard decode, GPU-private destinations, authentic Xbox IDStorage*X ABI, asynchronous worker scheduling, real title assets or commercial-title compatibility. xcrdapi.dll!DStorageGetFactory is an explicit E_NOTIMPL stub. Independent acceptance remains pending."
+metal_mapping = "Completion decodes on the CPU and copies into guest memory, xenora_graphics.dll resource backing or live COM resource backing at Submit; the legacy GPU witness consumes streamed resources in a translated RDNA2 draw validated on native Metal, while the D3D12 COM witness verifies mapped bytes and consumes the streamed buffer in the DXBC CPU compute interpreter"
+limitations = "Public Windows DirectStorage layouts and identifiers only; memory, xenora_graphics.dll and live COM ID3D12Resource buffer/texture-region/multiple-subresources destinations; source types memory and synthetic-VFS file; uncompressed, public GDeflate, RFC 8878 Zstandard, zlib and raw LZ4 block plus LZ4 frame through Xenora custom-format slots; descriptor shape/writable backing validation without a full D3D12 barrier-state or COPY_DEST conformance model; no TILES destination, GPU Zstandard decode, GPU-private destinations, authentic Xbox IDStorage*X ABI, asynchronous worker scheduling, real title assets or commercial-title compatibility. xcrdapi.dll!DStorageGetFactory is an explicit E_NOTIMPL stub. Independent acceptance remains pending."
 test = "cargo test --locked -p xenora-compress; cargo test --locked -p xenora-streaming; cargo test --locked -p xenora-loader --test dstorage_com --test dstorage_gpu --test dstorage_zstd_d3d12 --test guest_dstorage_zstd_d3d12; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test dstorage_gpu -- --test-threads=1; cargo test --locked -p xenora-loader --test runtime_file_types wave17_storage_factory_identity"
 
 [[feature]]
@@ -7172,6 +7185,19 @@ limitations = "One guest process plus synthetic children, x64 structures only, 1
 test = "cargo test --locked -p xenora-loader --test runtime_psapi_toolhelp --test guest_psapi_toolhelp --test runtime_snapshot"
 
 [[feature]]
+id = "guest-nls-timezone"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-NLS-TIMEZONE"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "Session-local timezone state and five representative zones with relative and absolute DST rules, FILETIME and SYSTEMTIME conversions, date/time/duration and number/currency pictures, the invariant culture and seven named locales, locale/calendar/geolocation/code-page information, comparison, search, case mapping, folding, Unicode normalization and IDN conversion"
+metal_mapping = "Not applicable; guest CPU runtime services"
+limitations = "Representative five-zone and eight-locale catalogues, not the Windows NLS database or the IANA timezone database. No host regional setting, host timezone or host Unicode API is read. User overrides, alternate calendars, right-to-left layout, latitude/longitude geolocation fields, full linguistic collation and Windows sort-key bytes are not modelled, and normalization and case mapping cover a bounded repertoire. All evidence is local synthetic guest execution on Apple Silicon; no Windows or Xbox comparison, commercial-title compatibility or independent acceptance is claimed."
+test = "cargo test --locked -p xenora-loader --test runtime_nls_timezone --test guest_nls_timezone --test runtime_datetime --test guest_locale_iso --test runtime_sysinfo"
+
+[[feature]]
+
 id = "guest-rpcrt4-ndr"
 implementation = "partial"
 correctness = "local-dbt-and-interpreter-witness-passed"

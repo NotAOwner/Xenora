@@ -27,16 +27,45 @@ pub enum LineJoin {
     Round,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DashStyle {
     Solid,
     Dash,
     Dot,
+    DashDot,
+    DashDotDot,
+    Custom { values: [f64; 16], len: u8 },
+}
+
+impl DashStyle {
+    pub(crate) fn pattern(&self) -> Option<&[f64]> {
+        match self {
+            Self::Solid => Some(&[]),
+            Self::Dash => Some(&[2., 2.]),
+            Self::Dot => Some(&[0., 2.]),
+            Self::DashDot => Some(&[2., 2., 0., 2.]),
+            Self::DashDotDot => Some(&[2., 2., 0., 2., 0., 2.]),
+            Self::Custom { values, len } => {
+                let pattern = values.get(..usize::from(*len))?;
+                if pattern.is_empty()
+                    || pattern.iter().any(|v| !v.is_finite() || *v < 0.)
+                    || pattern.iter().sum::<f64>() <= 0.
+                {
+                    None
+                } else {
+                    Some(pattern)
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct StrokeStyle {
     pub cap: LineCap,
+    /// Optional cap overrides. An absent override uses the start cap.
+    pub end_cap: Option<LineCap>,
+    pub dash_cap: Option<LineCap>,
     pub join: LineJoin,
     /// Joins whose miter length exceeds `miter_limit * width / 2` degrade
     /// to bevel, matching the public semantics.
@@ -50,6 +79,8 @@ impl Default for StrokeStyle {
     fn default() -> Self {
         Self {
             cap: LineCap::Flat,
+            end_cap: None,
+            dash_cap: None,
             join: LineJoin::Miter,
             miter_limit: 10.0,
             dash: DashStyle::Solid,
@@ -124,80 +155,94 @@ fn pie_fan(center: Point, from: Point, to: Point, radius: f64) -> Vec<Point> {
 }
 
 fn disc(center: Point, radius: f64) -> Vec<Point> {
-    pie_fan(
-        center,
-        Point::new(1.0, 0.0),
-        Point::new(1.0, -1e-12),
-        radius,
-    )
+    (0..32)
+        .map(|i| {
+            let t = i as f64 * std::f64::consts::TAU / 32.0;
+            center + Point::new(t.cos(), t.sin()) * radius
+        })
+        .collect()
 }
 
 /// Split an open polyline into dash sub-paths. Dash units are multiples of
 /// the stroke width: `Dash` is on-2/off-2, `Dot` is on-0/off-2, matching
 /// the public D2D1 dash semantics for the built-in styles.
-fn dash_split(points: &[Point], width: f64, style: DashStyle, offset: f64) -> Vec<Vec<Point>> {
-    let (on, off) = match style {
-        DashStyle::Solid => return vec![points.to_vec()],
-        DashStyle::Dash => (2.0 * width, 2.0 * width),
-        DashStyle::Dot => (0.0, 2.0 * width),
+fn dash_split(
+    points: &[Point],
+    width: f64,
+    style: DashStyle,
+    offset: f64,
+) -> Option<Vec<Vec<Point>>> {
+    let pattern = style.pattern()?;
+    if pattern.is_empty() {
+        return Some(vec![points.to_vec()]);
+    }
+    let cycle_len = if pattern.len().is_multiple_of(2) {
+        pattern.len()
+    } else {
+        pattern.len() * 2
     };
-    let period = (on + off).max(1e-9);
-    let mut position = (offset * width).rem_euclid(period);
-    let mut in_dash = position < on;
-    let mut out: Vec<Vec<Point>> = Vec::new();
-    let mut current: Vec<Point> = Vec::new();
-    if in_dash {
-        current.push(points[0]);
+    let pattern_at = |phase: usize| pattern[phase % pattern.len()] * width;
+    let cycle_units = pattern.iter().sum::<f64>() * (cycle_len / pattern.len()) as f64;
+    let period = cycle_units * width;
+    if !period.is_finite() || period <= 0. {
+        return None;
     }
-    let mut index = 0usize;
-    let mut seg_t = 0.0f64;
-    while index + 1 < points.len() {
-        if out.len() >= MAX_STROKE_PIECES {
-            break;
-        }
-        let a = points[index];
-        let b = points[index + 1];
-        let seg_len = a.distance(b);
-        if seg_len < 1e-12 {
-            index += 1;
+    let mut offset = offset.rem_euclid(cycle_units) * width;
+    let mut phase = 0;
+    while offset > 0. && offset >= pattern_at(phase) {
+        offset -= pattern_at(phase);
+        phase = (phase + 1) % cycle_len;
+    }
+    let mut phase_remaining = pattern_at(phase) - offset;
+    let mut current = Vec::new();
+    let mut out = Vec::new();
+    let mut transitions = 0;
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let length = a.distance(b);
+        if length < 1e-12 {
             continue;
         }
-        let budget = if in_dash {
-            on - position
-        } else {
-            period - position
-        };
-        let remaining = (1.0 - seg_t) * seg_len;
-        if budget >= remaining - 1e-12 {
-            if in_dash {
-                current.push(b);
+        let mut consumed = 0.;
+        while consumed < length {
+            let point = a.lerp(b, consumed / length);
+            if phase_remaining <= 0. {
+                if phase.is_multiple_of(2) {
+                    if current.is_empty() {
+                        current.push(point);
+                    }
+                    out.push(std::mem::take(&mut current));
+                    if out.len() >= MAX_STROKE_PIECES {
+                        return None;
+                    }
+                }
+                phase = (phase + 1) % cycle_len;
+                phase_remaining = pattern_at(phase);
+                transitions += 1;
+                if transitions > MAX_STROKE_PIECES * 4 {
+                    return None;
+                }
+                continue;
             }
-            position += remaining;
-            index += 1;
-            seg_t = 0.0;
-            continue;
-        }
-        let cut_t = seg_t + budget / seg_len;
-        let cut = a.lerp(b, cut_t);
-        if in_dash {
-            current.push(cut);
-            if current.len() >= 2 {
-                out.push(std::mem::take(&mut current));
-            } else {
-                current.clear();
+            let distance = phase_remaining.min(length - consumed);
+            if phase.is_multiple_of(2) {
+                if current.is_empty() {
+                    current.push(point);
+                }
+                current.push(a.lerp(b, (consumed + distance) / length));
             }
-            in_dash = false;
-        } else {
-            in_dash = true;
-            current.push(cut);
+            let next = consumed + distance;
+            if next == consumed {
+                return None;
+            }
+            consumed = next;
+            phase_remaining -= distance;
         }
-        position = 0.0;
-        seg_t = cut_t;
     }
-    if current.len() >= 2 {
+    if !current.is_empty() {
         out.push(current);
     }
-    out
+    Some(out)
 }
 
 /// Expand one polyline into closed fill contours. `closed` treats the
@@ -211,41 +256,117 @@ pub fn stroke_polyline(
     closed: bool,
     style: &StrokeStyle,
 ) -> Vec<Vec<Point>> {
-    if width <= 0.0 {
-        return Vec::new();
+    checked_stroke_polyline(points, width, closed, style).unwrap_or_default()
+}
+
+pub(crate) fn checked_stroke_polyline(
+    points: &[Point],
+    width: f64,
+    closed: bool,
+    style: &StrokeStyle,
+) -> Option<Vec<Vec<Point>>> {
+    if !width.is_finite()
+        || width < 0.0
+        || !style.dash_offset.is_finite()
+        || points.len() > MAX_STROKE_PIECES
+        || points.iter().any(|p| !p.x.is_finite() || !p.y.is_finite())
+    {
+        return None;
     }
+    if width == 0. {
+        return Some(Vec::new());
+    }
+    style.dash.pattern()?;
     let half = width / 2.0;
-    let cleaned = clean(points);
+    let mut cleaned = clean(points);
+    if closed && cleaned.len() > 1 && cleaned.first() == cleaned.last() {
+        cleaned.pop();
+    }
+    if closed
+        && !matches!(style.dash, DashStyle::Solid)
+        && let Some(&first) = cleaned.first()
+    {
+        cleaned.push(first);
+    }
     let mut out: Vec<Vec<Point>> = Vec::new();
     let emit = |out: &mut Vec<Vec<Point>>, piece: Vec<Point>| {
         if out.len() < MAX_STROKE_PIECES && piece.len() >= 3 {
+            let mut piece = piece;
+            let area = piece
+                .iter()
+                .zip(piece.iter().cycle().skip(1))
+                .map(|(a, b)| a.x * b.y - a.y * b.x)
+                .sum::<f64>();
+            if area > 0.0 {
+                piece.reverse();
+            }
             out.push(piece);
         }
     };
-    if closed {
+    if closed && matches!(style.dash, DashStyle::Solid) {
         stroke_ring(&cleaned, half, style, &mut out, &emit);
-        return out;
+        return (out.len() < MAX_STROKE_PIECES).then_some(out);
     }
+    let endpoints = (cleaned.first().copied(), cleaned.last().copied());
     let paths = match style.dash {
         DashStyle::Solid => vec![cleaned],
         dash => {
             if cleaned.len() < 2 {
                 Vec::new()
             } else {
-                dash_split(&cleaned, width, dash, style.dash_offset)
+                dash_split(&cleaned, width, dash, style.dash_offset)?
             }
         }
     };
     for path in paths {
-        if matches!(style.dash, DashStyle::Dot) {
-            for &p in &path {
-                emit(&mut out, disc(p, half));
+        let mut dash_style = *style;
+        if !matches!(style.dash, DashStyle::Solid) {
+            let dash_cap = style.dash_cap.unwrap_or(style.cap);
+            dash_style.cap = if !closed && path.first().copied() == endpoints.0 {
+                style.cap
+            } else {
+                dash_cap
+            };
+            dash_style.end_cap = Some(if !closed && path.last().copied() == endpoints.1 {
+                style.end_cap.unwrap_or(style.cap)
+            } else {
+                dash_cap
+            });
+        }
+        if path.len() == 1 {
+            match dash_style.cap {
+                LineCap::Flat => {}
+                LineCap::Round => emit(&mut out, disc(path[0], half)),
+                LineCap::Square => {
+                    let p = path[0];
+                    emit(
+                        &mut out,
+                        vec![
+                            p + Point::new(-half, -half),
+                            p + Point::new(half, -half),
+                            p + Point::new(half, half),
+                            p + Point::new(-half, half),
+                        ],
+                    );
+                }
+                LineCap::Triangle => {
+                    let p = path[0];
+                    emit(
+                        &mut out,
+                        vec![
+                            p + Point::new(-half, 0.),
+                            p + Point::new(0., -half),
+                            p + Point::new(half, 0.),
+                            p + Point::new(0., half),
+                        ],
+                    );
+                }
             }
             continue;
         }
-        stroke_open_path(&path, half, style, &mut out, &emit);
+        stroke_open_path(&path, half, &dash_style, &mut out, &emit);
     }
-    out
+    (out.len() < MAX_STROKE_PIECES).then_some(out)
 }
 
 fn stroke_ring(
@@ -307,7 +428,15 @@ fn stroke_open_path(
         cap_piece(points[0], d, half, style.cap, false, out, emit);
     }
     if let Some(d) = unit(points[n - 2], points[n - 1]) {
-        cap_piece(points[n - 1], d, half, style.cap, true, out, emit);
+        cap_piece(
+            points[n - 1],
+            d,
+            half,
+            style.end_cap.unwrap_or(style.cap),
+            true,
+            out,
+            emit,
+        );
     }
 }
 
@@ -393,7 +522,13 @@ fn cap_piece(
         }
         LineCap::Round => {
             // Semicircle fan on the outward side.
-            emit(out, pie_fan(endpoint, n, Point::new(-n.x, -n.y), half));
+            let a = n.y.atan2(n.x);
+            let mut piece = vec![endpoint];
+            for i in 0..=16 {
+                let t = a - std::f64::consts::PI * i as f64 / 16.0;
+                piece.push(endpoint + Point::new(t.cos(), t.sin()) * half);
+            }
+            emit(out, piece);
         }
         LineCap::Triangle => {
             let apex = endpoint + outward * half;

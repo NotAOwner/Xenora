@@ -136,21 +136,6 @@ impl SystemTime {
             milliseconds: field(7),
         }
     }
-
-    /// The eight fields in `SYSTEMTIME` wire order, for callers that work on
-    /// the guest representation directly.
-    pub(super) fn fields(self) -> [u16; 8] {
-        [
-            self.year,
-            self.month,
-            self.day_of_week,
-            self.day,
-            self.hour,
-            self.minute,
-            self.second,
-            self.milliseconds,
-        ]
-    }
 }
 
 /// Proleptic Gregorian date for a day count relative to 1970-01-01.

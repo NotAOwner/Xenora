@@ -56,6 +56,7 @@ retired prototype's fixture and coverage record is in
 - [Static CPU-coverage triage](diagnostics/import-audit/cpu-coverage.md) — Reproduce the frozen PE-byte blocker summary, distinguish first-in-traversal from lowest RVA, and hand observed groups to the right owners.
 - [Runtime service registry](runtime/registry.md), [typed service coverage](runtime/services.md) and the [live inventory](runtime/inventory.md) — Import resolution, typed Win64 adapters, manual registrations, aliases and status metadata.
 - [Toolhelp32 snapshots and PSAPI process inspection](runtime/psapi-toolhelp32.md) — Frozen process, thread, module and heap snapshots, the PSAPI module, memory, working-set and device-driver queries, their `K32` mirrors and the exact x64 structure contracts.
+- [Timezones and National Language Support](runtime/nls-timezone.md) — The UTC-default session timezone engine, DST rules, date/time/number/currency formatting, eight locales, bounded collation and normalization, geolocation, code pages and `normaliz.dll`.
 - [DbgHelp PDB symbol and line resolution](runtime/dbghelp-pdb.md): MSF 7.0 databases authenticate guest symbols and source lines.
 - [Historical runtime recovery manifest](runtime/recovery-manifest.md) — File-by-file recovery status and remaining review boundaries.
 - [Guest DbgHelp diagnostics](runtime/dbghelp.md) — PE export symbols, AMD64 stack unwinding and bounded guest-only MDMP files.
@@ -82,6 +83,7 @@ retired prototype's fixture and coverage record is in
 - [Guest Direct3D 11 and DXBC](runtime/d3d11-dxbc.md) — Bounded device and context interfaces, resource transfers, deferred command lists, 3D compute, instancing, multiple render targets, depth/stencil, mip and shadow sampling, and native readback evidence.
 - [Guest graphics command path](runtime/guest-graphics.md) — The guest-callable graphics ABI, translated instancing and mip sampling, indexed indirect commands, attachment readback and ordered resource destruction.
 - [Guest Direct2D and DirectWrite](runtime/d2d-dwrite.md) — The partial public Direct2D/DirectWrite COM interfaces, the clean-room OpenType parser and vector rasterizer, the synthetic font, DXGI surface interop and the presented-frame witness.
+- [Extended Direct2D, DirectWrite and WIC](runtime/render2d-dwrite-wic.md) — Vector boolean operations and layers, OpenType shaping, image codecs/encoding, bitmap transforms and the cross-service presentation witness.
 - [X3DAudio spatialization, IMA-ADPCM and XAPOFX](runtime/x3daudio-dsp.md) — The bounded x3daudio1_7.dll spatial math, the IMA-ADPCM codec and the FXEQ/FXEcho/FXMasteringLimiter effects behind xapofx1_5.dll!CreateFX.
 - [Guest Windows Imaging Component (WIC)](runtime/wincodec.md) — CPU PNG, JPEG, BMP and DDS decoding, guest COM pixel conversion, scaling and bitmap lock contracts.
 - [Guest DXGI swapchains](runtime/dxgi-swapchain.md) — Public DXGI factories, display modes, direct D3D11 swapchain creation, headless windows, resource lifetimes and reference/Metal presentation.
@@ -97,6 +99,7 @@ retired prototype's fixture and coverage record is in
 - [Packaged scene fixture](../fixtures/pe/package-scene/README.md) — Relocate a guest DLL, render two reference frames and export the guest file through the CLI.
 - [GDeflate tiled streams](runtime/gdeflate.md) — Bounded clean-room tiled-stream decoding, validation limits, vector provenance and non-goals.
 - [Guest audio runtime](runtime/xaudio2.md) — XAudio2 voices and deferred commands, PCM, ADPCM and bounded XMA2 decoding, audio routing, guest callback scheduling, the native CoreAudio sink and the WASAPI render, loopback, synthetic capture and stream clock boundary.
+- [Guest DirectSound and waveform audio](runtime/dsound-winmm.md) — Circular PCM buffers, spatial controls and effects, synthetic capture, WinMM waveform queues and callbacks, and bounded RIFF/MMIO navigation.
 - [cabinet.dll compression](runtime/cabinet-compress.md) — Compression API services, MSZIP/XPRESS/XPRESS_HUFF/LZMS bounds, FDI extraction and provenance.
 - [Guest DCE/RPC and NDR serialization](runtime/rpcrt4-ndr.md) — Process-local UUIDs, bindings, endpoint mapping, NDR20/NDR64 codecs, MES type and procedure pickling, guest invocation and context lifetimes.
 - [ole32 structured storage](runtime/ole32-cfb.md) — Clean-room MS-CFB compound files, process-local storage/stream COM objects, transactions and memory-backed lock bytes.
@@ -106,7 +109,6 @@ retired prototype's fixture and coverage record is in
 - [Deterministic local user profiles](runtime/profiles.md) — Host-only local profile fixtures, session-local IDs, gamertag components, handle lifecycle, persistent guest-profile settings and explicit Xbox Live/network limits.
 - [Read-only package VFS](runtime/package-vfs.md) — Bounded multi-drive host package mounts, case-insensitive Windows-style path resolution, traversal refusal, concurrent read-only handles, an isolated writable user overlay with whiteout deletes, and the opt-in guest package drive `P:`.
 - [Guest CPU research](research/cpu-boundary.md) — Public specifications and unresolved console requirements.
-- [National Language Support, Unicode, IDN and time zones](runtime/nls-unicode-idna.md) — Generated Unicode data, normalization, deterministic collation, regional formatting and session-local time zone rules.
 - [Win64 process environment and native runtime ABI](runtime/peb-ntdll-abi.md) — Guest PEB/TEB records, linked loader lists, normalized process parameters, native queries and loader/string services.
 - [Runtime DLL process shutdown fixture](../fixtures/pe/runtime-process-detach/README.md) — Ordered termination notifications, shared and pinned dependencies, worker initiation and abrupt self-termination.
 - [Integrated PE loader fixture](../fixtures/pe/integrated-loader/README.md) — Original C++ executable and DLLs exercising delay imports, static TLS, worker notifications, resource views, repeated loads and process shutdown on both CPU engines.

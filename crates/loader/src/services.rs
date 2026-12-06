@@ -54,10 +54,10 @@ mod d3d12_xs_fixture;
 pub mod d3d9;
 mod d3d_root_blob;
 mod d3dcompiler;
-mod datetime;
 mod dbghelp;
 mod delayload;
 mod dinput8;
+pub mod dsound;
 mod dstorage;
 pub mod dwrite;
 mod dxgi;
@@ -81,6 +81,7 @@ mod hid;
 mod http_request;
 mod iocp;
 pub(crate) mod jobs;
+mod legacy_audio;
 mod locale;
 mod media_foundation;
 mod mf_attributes;
@@ -114,8 +115,6 @@ mod names;
 mod ncrypt;
 mod network;
 mod nls;
-mod nls_timezone;
-mod normaliz;
 pub(crate) mod ntdll_abi;
 mod ole_storage;
 mod oleauto;
@@ -724,6 +723,7 @@ pub struct ServicesState {
     pub(crate) dxgi: Mutex<dxgi::DxgiState>,
     pub(crate) wic: Mutex<wincodec::WicState>,
     user32_windows: Arc<Mutex<user32::WindowState>>,
+    user32_messages: Arc<Mutex<user32::MessageState>>,
     pub(crate) winrt: Mutex<winrt::WinRt>,
     winrt_system: Mutex<winrt_system::System>,
     startup: Mutex<startup_info::StartupState>,
@@ -733,6 +733,8 @@ pub struct ServicesState {
     /// Process-local winpthreads key values and default mutex ownership.
     pub(crate) pthreads: Mutex<static_cxx::Pthreads>,
     guest_registry: Mutex<registry::GuestRegistry>,
+    /// The per-session timezone and geolocation state of the NLS services.
+    pub(crate) nls: Mutex<nls::NlsState>,
     /// Lazy guest cells for the four codecvt locale identifiers.
     codecvt_ids: Mutex<[Option<u64>; 4]>,
     /// Lazy guest lock slots shared by the MSVC lock services.
@@ -795,7 +797,6 @@ pub struct ServicesState {
     pub(crate) msvc_lockit_slots: Mutex<Option<u64>>,
     /// Per-process locale and sparse iostream state.
     pub(crate) msvc_locale_shared: msvc_locale::Shared,
-    pub(crate) nls_timezone: Mutex<nls_timezone::SessionZone>,
     pub(crate) msvc_ios_storage: Arc<msvc_ios_storage::Storage>,
     /// The MSVC classic ctype canonical table fallback, lazily allocated in
     /// guest memory exactly as the handwritten provider allocated it.
@@ -861,6 +862,8 @@ pub struct ServicesState {
     crt_startup: Mutex<crt_startup::CrtStartup>,
     winhttp: Mutex<winhttp::WinHttpHandles>,
     winmm: Mutex<winmm::WinmmState>,
+    dsound: Mutex<dsound::DirectSound>,
+    legacy_audio: Mutex<legacy_audio::LegacyAudio>,
     xinput: Mutex<xinput::Slots>,
     pub(crate) xusers: Mutex<xuser::XUsers>,
     pub(crate) xgamesaves: Mutex<xgamesave::XGameSaves>,
@@ -1109,10 +1112,10 @@ impl ServicesState {
             crt_streams: Mutex::default(),
             pthreads: Mutex::default(),
             guest_registry: Mutex::default(),
+            nls: Mutex::default(),
             codecvt_ids: Mutex::new([None; 4]),
             msvc_lockit_slots: Mutex::new(None),
             msvc_locale_shared: msvc_locale::shared_state(),
-            nls_timezone: Mutex::default(),
             msvc_ios_storage: msvc_ios_storage::Storage::new(),
             msvc_ctype_canonical: Mutex::new(None),
             ios_init_count: Mutex::new(None),
@@ -1145,6 +1148,7 @@ impl ServicesState {
             dxgi: Mutex::default(),
             wic: Mutex::default(),
             user32_windows: Arc::default(),
+            user32_messages: Arc::default(),
             winrt: Mutex::default(),
             winrt_system: Mutex::default(),
             threads: Mutex::default(),
@@ -1165,6 +1169,8 @@ impl ServicesState {
             crt_startup: Mutex::default(),
             winhttp: Mutex::default(),
             winmm: Mutex::default(),
+            dsound: Mutex::default(),
+            legacy_audio: Mutex::default(),
             xinput: Mutex::default(),
             xusers: Mutex::default(),
             xgamesaves: Mutex::default(),
@@ -1450,6 +1456,7 @@ impl ServicesState {
                 crt_streams::StandardStreams::default()
             }),
             guest_registry: Mutex::default(),
+            nls: Mutex::default(),
             // The image travels too: a spawn child is itself able to spawn,
             // as any Windows process is. Without it a shell re-executed as a
             // child could not run another command of its own multi-call
@@ -1949,6 +1956,8 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     winrt_system::register_object_methods(registry, &state);
     xaudio2::register(registry, &state);
     wasapi::register(registry, &state);
+    dsound::register(registry, &state);
+    legacy_audio::register(registry, &state);
     bink_workers::register(registry);
     bink_playback_fixture::register(registry, &state);
     apu_memory::register(registry);
@@ -2561,25 +2570,7 @@ pub(crate) mod handlers {
         ncrypt_open_key, ncrypt_open_storage_provider, ncrypt_secret_agreement,
         ncrypt_set_property, ncrypt_sign_hash, ncrypt_translate_handle, ncrypt_verify_signature,
     };
-    pub(crate) use super::nls::{
-        compare_string_a, compare_string_ex, compare_string_ordinal, compare_string_w,
-        enum_system_locales_ex, find_nls_string, find_nls_string_ex, fold_string_a, fold_string_w,
-        get_calendar_info_ex, get_currency_format_ex, get_currency_format_w, get_locale_info_a,
-        get_locale_info_ex, get_locale_info_w, get_number_format_ex, get_number_format_w,
-        get_string_type_w, is_valid_locale, is_valid_locale_name, lcid_to_locale_name,
-        lcmap_string_ex, lcmap_string_w, locale_name_to_lcid, resolve_locale_name,
-    };
-    pub(crate) use super::nls_timezone::{
-        enum_dynamic_time_zone_information, get_dynamic_time_zone_information, get_local_time,
-        get_time_zone_information, get_time_zone_information_for_year,
-        set_dynamic_time_zone_information, set_time_zone_information,
-        system_time_to_tz_specific_local_time, system_time_to_tz_specific_local_time_ex,
-        tz_specific_local_time_to_system_time, tz_specific_local_time_to_system_time_ex,
-    };
-    pub(crate) use super::normaliz::{
-        idn_to_ascii, idn_to_nameprep_unicode, idn_to_unicode, is_normalized_string,
-        normalize_string,
-    };
+    pub(crate) use super::nls::handlers::*;
     pub(crate) use super::ntdll_abi::rtl::{
         ldr_add_ref_dll, ldr_get_dll_handle, ldr_get_procedure_address, rtl_compare_unicode_string,
         rtl_create_unicode_string, rtl_equal_unicode_string, rtl_free_ansi_string,
@@ -2615,6 +2606,24 @@ pub(crate) mod handlers {
     pub(crate) use super::wintrust::win_verify_trust;
 
     pub(crate) use super::delayload::{resolve_delay_loaded_api, resolve_delay_loads_from_dll};
+
+    pub(crate) use super::dsound::{
+        direct_sound_capture_create, direct_sound_capture_create8,
+        direct_sound_capture_enumerate_a, direct_sound_capture_enumerate_w, direct_sound_create,
+        direct_sound_create8, direct_sound_enumerate_a, direct_sound_enumerate_w,
+        direct_sound_full_duplex_create, direct_sound_full_duplex_create8, get_device_id,
+    };
+    pub(crate) use super::winmm::{
+        mmio_advance, mmio_ascend, mmio_close, mmio_descend, mmio_get_info, mmio_open_a,
+        mmio_open_w, mmio_read, mmio_seek, mmio_set_info, mmio_string_to_fourcc_a,
+        mmio_string_to_fourcc_w, wave_in_add_buffer, wave_in_close, wave_in_get_dev_caps_a,
+        wave_in_get_dev_caps_w, wave_in_get_position, wave_in_open, wave_in_prepare_header,
+        wave_in_reset, wave_in_start, wave_in_stop, wave_in_unprepare_header, wave_out_close,
+        wave_out_get_dev_caps_a, wave_out_get_dev_caps_w, wave_out_get_error_text_a,
+        wave_out_get_error_text_w, wave_out_get_position, wave_out_get_volume, wave_out_open,
+        wave_out_pause, wave_out_prepare_header, wave_out_reset, wave_out_restart,
+        wave_out_set_volume, wave_out_unprepare_header, wave_out_write,
+    };
 
     pub(crate) use super::winmm::{
         aux_get_num_devs, joy_get_pos_ex, midi_in_get_num_devs, midi_out_get_num_devs,
@@ -3840,7 +3849,7 @@ pub(crate) mod handlers {
         super::files::is_dbcs_lead_byte_ex_typed()
     }
 
-    /// LocalFileTimeToFileTime is the bounded UTC identity.
+    /// LocalFileTimeToFileTime converts through the session zone.
     pub fn local_filetime_to_filetime(
         context: &mut ServiceContext<'_>,
         input: u64,
@@ -7686,9 +7695,9 @@ pub(crate) mod handlers {
     // The Itanium C++ ABI guard protocol lives in `services/cxx_abi.rs`.
     pub(crate) use super::cxx_abi::{cxx_guard_abort, cxx_guard_acquire, cxx_guard_release};
 
-    /// GetDateFormatEx: the date in the caller's picture or the selected locale
-    /// candidate, returning the required length in UTF-16 units. The reserved
-    /// calendar argument must be null.
+    /// GetDateFormatEx: the date in the caller's picture or the selected
+    /// locale candidate, returning the required length in UTF-16 units. The
+    /// calendar argument is reserved and must be null.
     #[allow(clippy::too_many_arguments)] // mirrors the seven-argument Win32 contract
     pub fn get_date_format_ex(
         context: &mut ServiceContext<'_>,
@@ -7700,18 +7709,17 @@ pub(crate) mod handlers {
         capacity: u32,
         calendar: u64,
     ) -> Outcome<u32> {
-        super::datetime::get_date_format_ex(
-            context.state,
-            context.memory,
-            context.teb,
+        super::nls::handlers::date_format_ex(
+            context,
             locale,
             flags,
             time,
             picture,
             buffer,
-            capacity,
+            capacity as i32,
             calendar,
         )
+        .map(|count| count as u32)
     }
 
     /// GetTimeFormatEx: the time-of-day twin of the same contract.
@@ -7724,17 +7732,16 @@ pub(crate) mod handlers {
         buffer: u64,
         capacity: u32,
     ) -> Outcome<u32> {
-        super::datetime::get_time_format_ex(
-            context.state,
-            context.memory,
-            context.teb,
+        super::nls::handlers::time_format_ex(
+            context,
             locale,
             flags,
             time,
             picture,
             buffer,
-            capacity,
+            capacity as i32,
         )
+        .map(|count| count as u32)
     }
 
     /// WaitOnAddress: TRUE once the address no longer holds the compared
@@ -7873,6 +7880,16 @@ pub(crate) mod handlers {
             envp,
             true,
         )
+    }
+
+    /// LocaleNameToLCID: the locale identifier of the wide-string name, or the
+    /// one modeled user-default locale when the name is null.
+    pub fn locale_name_to_lcid(
+        context: &mut ServiceContext<'_>,
+        name: u64,
+        flags: u32,
+    ) -> Outcome<u32> {
+        super::nls::handlers::nls_locale_name_to_lcid(context, name, flags)
     }
 
     /// GetUserDefaultGeoName: the two-letter geo name of the modeled region.
@@ -9938,7 +9955,38 @@ pub(crate) mod handlers {
         Ok(name.len() as i32)
     }
 
-    // Legacy lstr* APIs retain their existing byte/unit behavior.
+    pub fn get_locale_info_w(
+        context: &mut ServiceContext<'_>,
+        lcid: u32,
+        kind: u32,
+        output: u64,
+        count: i32,
+    ) -> Outcome<i32> {
+        super::nls::handlers::nls_locale_info_w(context, lcid, kind, output, count)
+    }
+
+    pub fn get_locale_info_a(
+        context: &mut ServiceContext<'_>,
+        lcid: u32,
+        kind: u32,
+        output: u64,
+        count: i32,
+    ) -> Outcome<i32> {
+        super::nls::handlers::nls_locale_info_a(context, lcid, kind, output, count)
+    }
+
+    pub fn get_locale_info_ex(
+        context: &mut ServiceContext<'_>,
+        name: u64,
+        kind: u32,
+        output: u64,
+        count: i32,
+    ) -> Outcome<i32> {
+        super::nls::handlers::nls_locale_info_ex(context, name, kind, output, count)
+    }
+
+    // String comparison, classification and case mapping for the one locale,
+    // package 7 third part of #459. `services/compare.rs` documents the scope.
 
     fn read_narrow_string(
         memory: &crate::memory::GuestMemory,
@@ -11082,14 +11130,7 @@ pub(crate) mod handlers {
         input: u64,
         output: u64,
     ) -> Outcome<u32> {
-        // The machine's local time is UTC, so the conversion is the
-        // identity. Failure for an unrepresentable time cannot occur.
-        let time = context.memory.read_u64(input).map_err(crt_streams::fault)?;
-        context
-            .memory
-            .write_u64(output, time)
-            .map_err(crt_streams::fault)?;
-        Ok(1)
+        super::nls::handlers::file_time_to_local_file_time(context, input, output)
     }
 
     // The wide-character conversions and classification of package 6 of
