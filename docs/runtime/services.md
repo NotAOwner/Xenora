@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1418 |
+| Services with a declared ABI | 1420 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1403 |
-| Unique handler implementations | 1326 |
+| Generated adapters | 1405 |
+| Unique handler implementations | 1328 |
 | Implemented | 377 |
-| Partial | 1033 |
+| Partial | 1035 |
 | Stub | 8 |
-| Conformance-tested through guest dispatch | 1418 |
+| Conformance-tested through guest dispatch | 1420 |
 | API-set aliases (not services) | 1125 |
 | Independently accepted | 0 |
 
@@ -1281,6 +1281,8 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!ConnectNamedPipe` | `(handle: handle, overlapped: ptr) -> bool32` | partial | 0 with a documented invalid handle, already connected, disconnected or unsupported overlapped error |
 | `kernel32.dll!DisconnectNamedPipe` | `(handle: handle) -> bool32` | partial | 0 with ERROR_INVALID_HANDLE or ERROR_PIPE_NOT_CONNECTED |
 | `dwrite.dll!DWriteCreateFactory` | `(factory_type: u32, iid: ptr, factory: ptr) -> i32` | partial | E_INVALIDARG for an unknown factory type, E_POINTER for a null IID or out pointer, E_NOINTERFACE for a foreign IID; the out pointer is nulled first; IDWriteFactory covers system font collection enumeration, VFS-bounded font file references, font faces, text formats and text layouts |
+| `d3d11.dll!D3D11CreateDevice` | `(adapter: ptr, driver_type: u32, software: ptr, flags: u32, feature_levels: ptr, level_count: u32, sdk_version: u32, device: ptr, feature: ptr, immediate: ptr) -> i32` | partial | HRESULT for unsupported driver, feature level or flags; invalid SDK, descriptor or output pointers; supports synthetic hardware device and immediate context objects |
+| `d3d11.dll!D3D11CreateDeviceAndSwapChain` | `(adapter: ptr, driver_type: u32, software: ptr, flags: u32, feature_levels: ptr, level_count: u32, sdk_version: u32, desc: ptr, swapchain: ptr, device: ptr, feature: ptr, immediate: ptr) -> i32` | partial | HRESULT for invalid creation arguments, unsupported swapchain profile or invalid guest output; admits the synthetic windowed DXGI flip chain |
 | `d2d1.dll!D2D1CreateFactory` | `(factory_type: u32, riid: ptr, options: ptr, factory: ptr) -> i32` | partial | E_INVALIDARG for an unknown factory type, E_POINTER for a null out pointer; the out pointer is nulled first; ID2D1Factory covers rectangle/rounded-rectangle/ellipse/path geometry construction, stroke styles and DXGI surface render targets |
 | `windowscodecs.dll!WICCreateImagingFactory_Proxy` | `(sdk_version: u32, output: ptr) -> i32` | partial | HRESULT for invalid SDK version or output pointer |
 | `windowscodecs.dll!WICConvertBitmapSource` | `(format: ptr, input: ptr, output: ptr) -> i32` | partial | HRESULT for invalid object, unsupported format or output pointer |

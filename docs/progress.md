@@ -43,6 +43,7 @@ reproducible tests, not by estimated game compatibility percentages.
 | guest-shell-paths | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | MAX_PATH semantics only for the shlwapi subset; the PathCch flags other than PATHCCH_ALLOW_LONG_PATHS, PATHCCH_DO_NOT_NORMALIZE_SEGMENTS, PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH and PATHCCH_ENSURE_TRAILING_SLASH are accepted and ignored; known folders are a fixed public table for the synthetic profile and no host directory is created. Case folding is ASCII-only, PathIsDirectoryEmpty is deliberately absent, and no Windows or Xbox comparison, real package mount or commercial-title compatibility is claimed. Independent acceptance remains pending. |
 | dxbc-sm5-and-guest-reflection | ARM64 macOS, SM5.0 DXBC and original PE32+ x86-64 guest | implemented | local-cpu-metal-and-guest-witness-passed | verified on Apple M1 Max | A | Original synthetic profile and one Apple M1 Max GPU. Bounded one-dimensional compute and one-triangle raster, limited resources and operators, CPU preflight of concrete inputs, partial legacy metadata and public COM operations. Compiler-specific test parts and HLSL compilation unsupported. No independent Windows, Xbox or game execution evidence. Maintainer acceptance pending. |
 | guest-peb-ntdll-abi | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | Windows 10 22H2 selected public-symbol offsets, bounded closed-world guest modules and local VM operations, synthetic clock/process/system state, UTF-8 ANSI codepage and partial native status mapping. Original multi-image and child witnesses passed at scheduler quanta 1 and 64 on both CPU engines. No Windows comparison, Xbox execution or commercial-title compatibility; independent runtime rerun and maintainer acceptance pending. |
+| guest-d3d11-dxbc | ARM64 macOS, SM5.0 DXBC and original PE32+ x86-64 guest | implemented | local-cpu-metal-guest-witness-passed | verified on Apple M1 Max | A | Original synthetic feature-level 11.0 profile with one-dimensional lane-owned UAV dispatch, bounded slots and formats, one render target, viewport/scissor and limited raster/depth/blend/sampling state. D24S8 uses depth32/stencil8 conversion; precision-sensitive results may be refused. Windows, Xbox and game execution unverified, independent maintainer acceptance pending. |
 | xbox-execution | Xbox Series X\|S | unsupported | untested | unverified | U | Game execution, proprietary guest containers and full guest execution-mask divergence are unsupported. The console launch ABI is unknown. |
 | guest-oleaut32-safearray | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-registry-and-witness-passed | not-applicable | A | 4096 live descriptors, 16 dimensions and 16 MiB of element storage per array; VT_RECORD, VT_UNKNOWN, VT_DISPATCH, VT_DECIMAL, VT_EMPTY and VT_NULL elements, zero-element creation, foreign descriptors and array coercion in VariantChangeType are refused with documented results. SafeArrayRedim publishes a new pvData, so a guest must re-read it. The rgIndices order follows the published reference without a Windows runtime oracle. All evidence is local synthetic guest execution on Apple Silicon: no Windows or Xbox comparison, no commercial-title compatibility, and independent acceptance remains pending. |
 <!-- status:features:end -->
@@ -142,6 +143,16 @@ its synthetic adapter, timing and resource policies. Independent static
 review covered the corrected documented subset; formal maintainer acceptance
 and independent runtime reruns are pending. Windows comparison and Xbox hardware are unverified; game execution
 remains unsupported.
+
+## Guest Direct3D 11 and DXBC
+
+The synthetic D3D11 device and immediate context connect checksummed SM5
+bytecode to independent CPU and native Metal execution. The guest resources
+support explicit buffer maps, copies, structured dispatch, indexed and
+non-indexed draws, and bounded color/depth and sampling state. Logical DXGI
+back-buffer zero rotates across successful presentations. See the
+[guest Direct3D 11 contract](runtime/d3d11-dxbc.md) for the exact admitted
+profile, evidence and unsupported operations.
 
 ## Reproduce
 

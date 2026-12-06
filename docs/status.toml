@@ -355,6 +355,19 @@ limitations = "Windows 10 22H2 selected public-symbol offsets, bounded closed-wo
 test = "cargo test --locked -p xenora-loader --test guest_peb_ntdll_abi"
 
 [[feature]]
+id = "guest-d3d11-dxbc"
+implementation = "implemented"
+correctness = "local-cpu-metal-guest-witness-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-D3D11-DXBC-LOCAL"]
+architecture = "ARM64 macOS, SM5.0 DXBC and original PE32+ x86-64 guest"
+semantics = "Bounded D3D11 device/context COM ABI, checked resources and bindings, independent compute apertures, indexed/non-indexed triangle-list rasterization and logical DXGI back-buffer presentation"
+metal_mapping = "Native validated MSL compute and render passes with separate bindings, checked color/depth readback and MetalGuestPresenter"
+limitations = "Original synthetic feature-level 11.0 profile with one-dimensional lane-owned UAV dispatch, bounded slots and formats, one render target, viewport/scissor and limited raster/depth/blend/sampling state. D24S8 uses depth32/stencil8 conversion; precision-sensitive results may be refused. Windows, Xbox and game execution unverified, independent maintainer acceptance pending."
+test = "cargo test --locked -p xenora-loader --test guest_d3d11_dxbc --test dxgi_swapchain_present; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d3d11_dxbc --test dxgi_swapchain_present -- --test-threads=1; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-dxbc --features gpu-tests -- --test-threads=1"
+
+[[feature]]
 id = "xbox-execution"
 implementation = "unsupported"
 correctness = "untested"

@@ -69,6 +69,7 @@ retired prototype's fixture and coverage record is in
 - [Guest process sessions and named IPC](runtime/session-ipc.md) — Session namespaces, shared sections, named waitable objects, job limits, pipe endpoint lifetime and deterministic child scheduling.
 - [USER32 windows and posted messages](runtime/thread-messages.md) — Headless guest windows, procedure callbacks, per-thread queues and lifecycle limits.
 - [DXBC shader bytecode and D3DCompiler](runtime/dxbc-sm5.md) — Bounded SM4/5 decoding, SM5 CPU and Metal execution, and guest shader reflection.
+- [Guest Direct3D 11 and DXBC execution](runtime/d3d11-dxbc.md) — Device and context COM interfaces, resources, bound SM5 execution on CPU and Metal, and DXGI presentation.
 - [Guest graphics command path](runtime/guest-graphics.md) — The guest-callable graphics ABI, translated instancing and mip sampling, indexed indirect commands, attachment readback and ordered resource destruction.
 - [Guest Direct2D and DirectWrite](runtime/d2d-dwrite.md) — The partial public Direct2D/DirectWrite COM interfaces, the clean-room OpenType parser and vector rasterizer, the synthetic font, DXGI surface interop and the presented-frame witness.
 - [Guest Windows Imaging Component (WIC)](runtime/wincodec.md) — CPU PNG, JPEG, BMP and DDS decoding, guest COM pixel conversion, scaling and bitmap lock contracts.

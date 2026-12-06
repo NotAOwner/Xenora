@@ -269,6 +269,29 @@ impl GraphicsContext {
         Some((resource.desc.width as u32, resource.desc.height))
     }
 
+    /// Read canonical RGBA8 pixels for a live surface alias.
+    pub fn dxgi_read_surface_frame(&self, surface_address: u64) -> Result<Vec<u8>, GraphicsError> {
+        let buffer = self
+            .dxgi
+            .aliases
+            .get(&surface_address)
+            .ok_or(GraphicsError::InvalidResourceHandle)?;
+        let resource = self
+            .resources
+            .get(buffer)
+            .ok_or(GraphicsError::InvalidResourceHandle)?;
+        if !self.dxgi.owned.contains_key(buffer)
+            || resource.texture_format != Some(TextureFormat::Rgba8Unorm)
+            || !matches!(
+                resource.state,
+                ResourceStates::COMMON | ResourceStates::RENDER_TARGET
+            )
+        {
+            return Err(GraphicsError::ResourceLifetimeViolation);
+        }
+        Ok(resource.data.clone())
+    }
+
     pub fn dxgi_write_surface_frame(
         &mut self,
         surface_address: u64,
@@ -330,6 +353,36 @@ impl GraphicsContext {
         }
         if resource.data.len() != resource.desc.width as usize * resource.desc.height as usize * 4 {
             return Err(GraphicsError::InvalidDescriptor);
+        }
+        Ok(())
+    }
+
+    /// D3D11 exposes logical back buffer zero across physical flips. Rotate
+    /// its live alias only after a successful presentation; dormant aliases
+    /// are acquired against the new physical buffer by GetBuffer.
+    pub(crate) fn dxgi_present_with_rotation(
+        &mut self,
+        queue: GraphicsHandle,
+        buffer: GraphicsHandle,
+        swapchain: u64,
+        sequence: u64,
+        format: u32,
+        rotation: Option<(u64, GraphicsHandle)>,
+    ) -> Result<(), GraphicsError> {
+        let rotation = rotation.filter(|(address, _)| self.dxgi.aliases.contains_key(address));
+        if let Some((address, next)) = rotation
+            && (self.dxgi.aliases.get(&address) != Some(&buffer)
+                || self.dxgi.owned.get(&next) != Some(&queue))
+        {
+            return Err(GraphicsError::ResourceLifetimeViolation);
+        }
+        self.dxgi_present(queue, buffer, swapchain, sequence, format)?;
+        if let Some((address, next)) = rotation {
+            *self
+                .dxgi
+                .aliases
+                .get_mut(&address)
+                .expect("validated surface alias") = next;
         }
         Ok(())
     }

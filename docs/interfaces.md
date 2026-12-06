@@ -4932,6 +4932,32 @@ source compilation returns E_NOTIMPL with an optional diagnostic blob. See
 [DXBC shader bytecode and D3DCompiler](runtime/dxbc-sm5.md) for the
 supported binding layouts, execution limits, evidence and remaining research.
 
+
+## Guest Direct3D 11 device, context and DXBC execution
+
+The typed `d3d11.dll` exports create a process-local synthetic hardware
+device with an immediate context and optionally a windowed DXGI flip
+swapchain. Device and child resources use the public Win64 COM vtable order
+and checked, reference-counted guest identities. A separate IDXGIDevice
+interface identifies the same controlling device and shares its synthetic
+adapter/factory with the combined swapchain.
+
+Buffer and one-subresource texture storage support validated descriptors,
+views, private byte data, mapped guest transfers and synchronous copies and
+updates. The immediate context retains bindings and records conflicting
+read/write selections. DXBC shaders are checksummed and validated for the
+admitted SM5 profile; input layouts and adjacent shader signatures are checked
+at binding and execution. Draw and Dispatch preflight concrete snapshots on
+the CPU, generate trusted MSL for native execution, and commit only the
+exactly matching results. The loader supplies typed execution requests to
+the host backend, preserving the independent Metal crate. D3D11 logical
+swapchain buffer zero rotates through the live DXGI alias, and successful
+Present unbinds the presented render target.
+
+The [D3D11 runtime contract](runtime/d3d11-dxbc.md) lists the bounded resource,
+shader, raster, lifetime and presentation profiles and the local evidence.
+Unsupported methods and state combinations are refused explicitly.
+
 ## Guest OLE Automation safe arrays
 
 `oleaut32.dll` exports the `SAFEARRAY` family as 25 typed runtime services.
