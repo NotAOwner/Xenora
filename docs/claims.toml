@@ -875,3 +875,13 @@ retrieved = "2026-12-06"
 architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
 test = "cargo test --locked -p xenora-loader --test runtime_psapi_toolhelp --test guest_psapi_toolhelp --test runtime_snapshot"
 uncertainty = "Local synthetic evidence only. Expected values come from the public tlhelp32.h and psapi.h contracts, not from a Windows runtime or Xbox observation. Memory counters, synthetic device paths, page size, empty driver and page-file lists and the bounded limits are Xenora policy. No Windows or Xbox comparison and no commercial-title compatibility is claimed; independent runtime rerun and maintainer acceptance remain pending."
+
+[[claim]]
+id = "CLAIM-XAUDIO2-XMA2-RESTRUCTURING-M1"
+class = "A"
+claim = "Xenora's original XMA2 restructuring foundation parses 2,048-byte packets with their 32-bit bitstream headers, follows nonlinear multi-stream skip-chain interleaving, reassembles bit-exact length-prefixed frames across packet boundaries, and cross-validates every redundant header fact against the frame bitstream fail-closed before exposure."
+sources = ["crates/xaudio2/src/xma.rs", "crates/xaudio2/tests/xma.rs", "docs/runtime/xaudio2.md"]
+retrieved = "2026-12-05"
+architecture = "Apple M1 Max, macOS 27.2.1, native ARM64, Rust 1.100.0"
+test = "cargo test --locked -p xenora-xaudio2 --test xma"
+uncertainty = "Original implementation informed by the public reverse-engineered FFmpeg wmaprodec.c reading; no code copied. Evidence is synthetic spec-conformant streams from an independent test encoder plus hand-computed literal bytes on one local host only. No Xbox encoder output, WMA Pro audio decoding, compressed audio output, voice integration, Windows behavior, Xbox hardware behavior or commercial-title compatibility is claimed."
