@@ -45,6 +45,7 @@ reproducible tests, not by estimated game compatibility percentages.
 | guest-peb-ntdll-abi | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | Windows 10 22H2 selected public-symbol offsets, bounded closed-world guest modules and local VM operations, synthetic clock/process/system state, UTF-8 ANSI codepage and partial native status mapping. Original multi-image and child witnesses passed at scheduler quanta 1 and 64 on both CPU engines. No Windows comparison, Xbox execution or commercial-title compatibility; independent runtime rerun and maintainer acceptance pending. |
 | guest-d3d11-dxbc | ARM64 macOS, SM5.0 DXBC and original PE32+ x86-64 guest | implemented | local-cpu-metal-guest-witness-passed | verified on Apple M1 Max | A | Original synthetic feature-level 11.0 profile with one-dimensional lane-owned UAV dispatch, bounded slots and formats, one render target, viewport/scissor and limited raster/depth/blend/sampling state. D24S8 uses depth32/stencil8 conversion; precision-sensitive results may be refused. Windows, Xbox and game execution unverified, independent maintainer acceptance pending. |
 | xbox-execution | Xbox Series X\|S | unsupported | untested | unverified | U | Game execution, proprietary guest containers and full guest execution-mask divergence are unsupported. The console launch ABI is unknown. |
+| guest-oleaut32-safearray | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-registry-and-witness-passed | not-applicable | A | 4096 live descriptors, 16 dimensions and 16 MiB of element storage per array; VT_RECORD, VT_UNKNOWN, VT_DISPATCH, VT_DECIMAL, VT_EMPTY and VT_NULL elements, zero-element creation, foreign descriptors and array coercion in VariantChangeType are refused with documented results. SafeArrayRedim publishes a new pvData, so a guest must re-read it. The rgIndices order follows the published reference without a Windows runtime oracle. All evidence is local synthetic guest execution on Apple Silicon: no Windows or Xbox comparison, no commercial-title compatibility, and independent acceptance remains pending. |
 <!-- status:features:end -->
 
 ## Guest process sessions and named IPC
@@ -83,9 +84,13 @@ The Win32 threadpool model now includes bounded pool handles and metadata,
 strict `TP_CALLBACK_ENVIRON_V3` memory validation, cleanup groups, simple
 submissions, timer and wait extension forms, transient callback instances and
 return finalizers for events, mutexes, semaphores, critical sections and
-runtime-loaded libraries. Cleanup-group close can drain queued members or
-cancel them deterministically with their cancellation callbacks; the `Ex` forms
-report documented pending-callback recall results. Ready callbacks
+runtime-loaded libraries. Cleanup-group close waits for running or outstanding
+members, optionally cancels callbacks that have not started, invokes cleanup
+destructor callbacks for current explicit members and canceled pending simple
+submissions, and releases member objects before returning; the `Ex` forms
+report documented pending-callback recall results. Disassociation releases
+object-level waits without ending the callback's cleanup-group association.
+Ready callbacks
 advance at explicit threadpool waits and at cooperative service wait/yield
 boundaries, so a callback can signal an event that the submitting thread is
 already waiting on; timer and finite wait deadlines participate in scheduler
@@ -399,6 +404,38 @@ Both CPU engines passed the original tests at scheduler quanta 1 and 64 on
 Apple Silicon (class A, `CLAIM-GUEST-PEB-NTDLL-ABI`). See the [supported ABI and
 limits](runtime/peb-ntdll-abi.md). Independent acceptance, Windows comparison
 and Xbox launch behavior remain unestablished.
+
+## Guest OLE Automation safe arrays
+
+`oleaut32.dll` now exports the documented `SAFEARRAY` surface: creation from
+bounds and vectors, descriptor and data allocation, destruction, locking and
+access, dimension, element-size, variable-type and bound queries, pointer and
+element access, deep copy, copy-into-target and redimension. Descriptors and
+element buffers live on the private OLE Automation heap and are tracked by
+descriptor address, so a foreign descriptor is refused instead of interpreted.
+
+`VT_BSTR` and `VT_VARIANT` elements are deep-owned: storing duplicates the
+caller's payload and reading returns a fresh string or a copied variant.
+`VariantClear`, `VariantCopy` and `VariantCopyInd` now handle `VT_ARRAY`,
+including the `VT_BYREF | VT_ARRAY` indirection, and still refuse a descriptor
+Xenora did not create.
+
+The Win64 layout (24 bytes plus eight per dimension, `pvData` at `0x10`,
+`rgsabound` at `0x18`) and the documented dimension order — `rgsabound[0]` is
+left-most while `rgIndices[0]` is right-most, so the right-most dimension is
+contiguous — are covered by a registry-level suite and an original 118-check
+PE32+ witness that reads the descriptor fields itself. The witness runs on the
+x86-64 interpreter and on the ARM64 dynamic binary translator at scheduler
+quanta 1 and 64.
+
+Limits are 4096 live descriptors, 16 dimensions and 16 MiB of element storage
+per array. `VT_RECORD`, `VT_UNKNOWN`, `VT_DISPATCH`, `VT_DECIMAL`, `VT_EMPTY`
+and `VT_NULL` elements and zero-element creation are refused with documented
+results rather than guessed. `SafeArrayRedim` publishes a new `pvData`, so a
+guest must re-read the field after a resize. All evidence is local synthetic
+guest execution on Apple Silicon: there is no Windows comparison, no Xbox
+execution and no commercial-title compatibility, and independent acceptance is
+pending.
 
 ## Remaining work
 
