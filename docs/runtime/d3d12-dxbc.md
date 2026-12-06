@@ -38,9 +38,14 @@ receive a hidden return pointer in `RDX`, shifting subsequent arguments.
 `D3D12_CPU_DESCRIPTOR_HANDLE` and `D3D12_GPU_DESCRIPTOR_HANDLE` are 8-byte
 trivially-copyable structs and are returned in `RAX` with no hidden pointer,
 matching the clang `x86_64-pc-windows` behaviour the witness toolchain
-produces for both `-msvc` and `-gnu` variants. This implementation follows
-that convention; the empirical caller-side verification through a compiled
-PE32+ witness remains open work below.
+produces. This is verified empirically: the witness is compiled by clang
+with `--target=x86_64-pc-windows-msvc`, treats both descriptor-handle
+getters as ordinary scalar-returning calls, and the returned heap-start
+values round-trip correctly through view creation, table binding and the
+verified dispatch output — a hidden-pointer (`sret`) convention would
+misread the handle and fail those checks. The larger-than-8-byte
+`D3D12_RESOURCE_DESC` getter follows the hidden-`RDX`-pointer convention,
+which the witness does not yet exercise.
 
 ## Verification so far
 

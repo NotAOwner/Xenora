@@ -2,6 +2,16 @@
 schema_version = 1
 
 [[claim]]
+id = "CLAIM-D3D12-DXBC-COMPUTE-LOCAL"
+class = "D"
+claim = "The first desktop d3d12.dll slice passes an original PE32+ witness on the x86-64 interpreter and the ARM64 dynamic binary translator at scheduler quanta 1 and 64: device, command queue/allocator/list/fence, RTS0 root signature, compute pipeline state, committed resources across heap types, validated barrier transitions, a DXBC compute dispatch bound through root constants plus a direct root SRV and a descriptor-table UAV, readback verification, and fence completion waited through a real guest event. Negative diagnostics cover damaged bytecode, Map on DEFAULT heaps, open-list execution and busy-allocator reset."
+sources = ["fixtures/pe/d3d12-runtime/witness.c", "fixtures/pe/d3d12-runtime/generate.py", "crates/loader/tests/guest_d3d12_dxbc.rs", "crates/loader/src/services/d3d12.rs", "docs/runtime/d3d12-dxbc.md"]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, macOS 27.2.1, native ARM64 host and original PE32+ x86-64 guest"
+test = "cargo test --locked -p xenora-loader --test guest_d3d12_dxbc --test imports_sync"
+uncertainty = "Original synthetic shader and witness, one local machine, author-run verification without independent review. Compute path only: no graphics pipelines, drawing, swapchain integration or Metal execution. Texture copies, sampler binding and most device methods are unimplemented. Windows, Xbox hardware, game execution and maintainer acceptance remain unverified."
+
+[[claim]]
 id = "CLAIM-XBOX-GDK-ACCESS"
 class = "D"
 claim = "Microsoft distinguishes Xbox Extensions from the public GDK, and the GDK Xbox graphics documentation topic requires NDA-program authorization."
