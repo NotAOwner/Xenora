@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1420] = [
+pub static SERVICES: [ServiceMetadata; 1423] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -15314,6 +15314,39 @@ pub static SERVICES: [ServiceMetadata; 1420] = [
         tests: &["winmm::wave_counts_report_no_devices"],
     },
     ServiceMetadata {
+        library: "xapofx1_5.dll",
+        symbol: "CreateFX",
+        parameters: &[Parameter { name: "clsid", kind: "ptr" }, Parameter { name: "effect", kind: "ptr" }, Parameter { name: "init_data", kind: "ptr" }, Parameter { name: "init_data_byte_size", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "REGDB_E_CLASSNOTREG for an unknown class identifier, E_POINTER for a null class or out pointer, E_INVALIDARG for malformed initialization data; the out pointer is nulled first; creates FXEQ, FXEcho, FXMasteringLimiter and FXReverb plus the XAudio 2.7 class identifier aliases",
+        reference: "xapofx.h CreateFX; Microsoft Learn, CreateFX function",
+        tests: &["guest_x3daudio_dsp::guest_x3daudio_dsp_interpreter", "guest_x3daudio_dsp::guest_x3daudio_dsp_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "x3daudio1_7.dll",
+        symbol: "X3DAudioInitialize",
+        parameters: &[Parameter { name: "speaker_channel_mask", kind: "u32" }, Parameter { name: "speed_of_sound", kind: "f32" }, Parameter { name: "instance", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for an unsupported speaker mask or a non-positive speed of sound, E_POINTER for a null or unwritable out pointer; supports mono, stereo, quad, surround, 5.1 and 7.1 masks",
+        reference: "x3daudio.h X3DAudioInitialize; Microsoft Learn, X3DAudioInitialize function",
+        tests: &["guest_x3daudio_dsp::guest_x3daudio_dsp_interpreter", "guest_x3daudio_dsp::guest_x3daudio_dsp_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "x3daudio1_7.dll",
+        symbol: "X3DAudioCalculate",
+        parameters: &[Parameter { name: "instance", kind: "ptr" }, Parameter { name: "listener", kind: "ptr" }, Parameter { name: "emitter", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "dsp_settings", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "nothing: the public contract returns void; invalid input is refused silently and counted in diagnostics with no guest memory written; matrix coefficients, delay times, LPF coefficients, reverb level, Doppler factor and emitter angle of the documented flags are supported",
+        reference: "x3daudio.h X3DAudioCalculate; Microsoft Learn, X3DAudioCalculate function",
+        tests: &["guest_x3daudio_dsp::guest_x3daudio_dsp_interpreter", "guest_x3daudio_dsp::guest_x3daudio_dsp_arm64_dbt"],
+    },
+    ServiceMetadata {
         library: "ntdll.dll",
         symbol: "NtQueryInformationProcess",
         parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "class", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "u32" }, Parameter { name: "returned", kind: "ptr" }],
@@ -28435,6 +28468,39 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: u32 = handlers::aux_get_num_devs(&mut context)?;
         Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("xapofx1_5.dll", "CreateFX", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::xapofx_create_fx(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("x3daudio1_7.dll", "X3DAudioInitialize", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.f32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::x3daudio_initialize(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("x3daudio1_7.dll", "X3DAudioCalculate", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::x3daudio_calculate(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(0)
     });
     let s = state.clone();
     registry.register_with_status("ntdll.dll", "NtQueryInformationProcess", ServiceStatus::Partial, move |args, cpu, memory| {

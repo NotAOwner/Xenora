@@ -2735,10 +2735,18 @@ it from. None of this has been compared with Windows.
 ## Guest audio path
 
 `xaudio2_9.dll` exposes bounded XAudio2 engine and voice objects, deferred
-operation sets, source/submix routing, validated linear PCM and Microsoft
-RIFF ADPCM. Voices and sends have the documented state variable filters, and
-voice effect chains accept a built-in volume meter and a built-in reverb, both
-original Xenora implementations; XAPOs implemented by a guest are refused.
+operation sets, source/submix routing, validated linear PCM, Microsoft
+RIFF ADPCM and IMA-ADPCM (`0x0011`, mono and stereo block decoding with
+strict validation and bounded corruption behaviour). Voices and sends have
+the documented state variable filters, and voice effect chains accept a
+built-in volume meter, a built-in reverb and the XAPOFX equalizer, echo and
+mastering limiter created through `xapofx1_5.dll!CreateFX`, all original
+Xenora implementations; XAPOs implemented by a guest are refused.
+`x3daudio1_7.dll` exposes `X3DAudioInitialize` and `X3DAudioCalculate`:
+spatial matrices, distance curves, cones, Doppler and low-pass coefficients
+for mono through 7.1 speaker masks, validated and oracle-checked; invalid
+input is refused silently because the public calculate contract returns
+void.
 The scheduled loader reads guest audio through its memory
 controller, renders 48 kHz stereo, and dispatches guest voice callbacks
 at playback boundaries. The limited WASAPI default render endpoint uses

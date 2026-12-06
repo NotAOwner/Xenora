@@ -72,6 +72,7 @@ retired prototype's fixture and coverage record is in
 - [Guest Direct3D 11 and DXBC execution](runtime/d3d11-dxbc.md) — Device and context COM interfaces, resources, bound SM5 execution on CPU and Metal, and DXGI presentation.
 - [Guest graphics command path](runtime/guest-graphics.md) — The guest-callable graphics ABI, translated instancing and mip sampling, indexed indirect commands, attachment readback and ordered resource destruction.
 - [Guest Direct2D and DirectWrite](runtime/d2d-dwrite.md) — The partial public Direct2D/DirectWrite COM interfaces, the clean-room OpenType parser and vector rasterizer, the synthetic font, DXGI surface interop and the presented-frame witness.
+- [X3DAudio spatialization, IMA-ADPCM and XAPOFX](runtime/x3daudio-dsp.md) — The bounded x3daudio1_7.dll spatial math, the IMA-ADPCM codec and the FXEQ/FXEcho/FXMasteringLimiter effects behind xapofx1_5.dll!CreateFX.
 - [Guest Windows Imaging Component (WIC)](runtime/wincodec.md) — CPU PNG, JPEG, BMP and DDS decoding, guest COM pixel conversion, scaling and bitmap lock contracts.
 - [Guest DXGI swapchains](runtime/dxgi-swapchain.md) — The partial public DXGI COM interfaces, headless window swapchains, resource lifetimes, latency credits and explicit reference/Metal presentation.
 - [Guest frame pipeline](runtime/guest-frame.md) — A synthetic Direct3D 12-shaped ABI with upload, default and readback heaps, constant buffer views and command lists, on the software reference and native Metal.

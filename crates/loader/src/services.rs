@@ -132,6 +132,7 @@ mod winrt;
 mod winrt_activation;
 mod winsock;
 mod wintrust;
+pub mod x3daudio;
 mod xapu_queue;
 mod xasync;
 pub mod xaudio2;
@@ -840,6 +841,7 @@ pub struct ServicesState {
     wasapi: Mutex<wasapi::Wasapi>,
     /// The XAudio2 objects of the guest process.
     xaudio2: Mutex<xaudio2::XAudio2>,
+    x3daudio: Mutex<x3daudio::X3daudio>,
     /// Static TLS templates of the initial package images, captured once the
     /// package preparation assigns the process-global indexes. Every created
     /// worker replicates them into independent per-thread storage; empty in
@@ -1090,6 +1092,7 @@ impl ServicesState {
             graphics: Arc::new(Mutex::new(crate::graphics::GraphicsContext::new())),
             wasapi: Mutex::default(),
             xaudio2: Mutex::default(),
+            x3daudio: Mutex::default(),
             static_tls_templates: std::sync::Arc::new(Mutex::default()),
         }
     }
@@ -1115,6 +1118,10 @@ impl ServicesState {
     /// The XAudio2 objects of the guest process.
     pub(crate) fn xaudio2(&self) -> std::sync::MutexGuard<'_, xaudio2::XAudio2> {
         self.xaudio2.lock().expect("XAudio2 state")
+    }
+
+    pub(crate) fn x3daudio(&self) -> std::sync::MutexGuard<'_, x3daudio::X3daudio> {
+        self.x3daudio.lock().expect("X3DAudio state")
     }
 
     /// The diagnostics of the XAudio2 model.
@@ -7361,6 +7368,63 @@ pub(crate) mod handlers {
             xenora_xaudio2::EffectKind::Reverb,
         );
         Ok(result as i32)
+    }
+
+    /// CreateFX of xapofx1_5.dll: one XAPOFX effect by class identifier.
+    pub fn xapofx_create_fx(
+        context: &mut ServiceContext<'_>,
+        clsid: u64,
+        effect: u64,
+        init_data: u64,
+        init_data_byte_size: u32,
+    ) -> Outcome<i32> {
+        let result = super::xaudio2_effects::create_fx(
+            context.state,
+            context.memory,
+            clsid,
+            effect,
+            init_data,
+            init_data_byte_size,
+        );
+        Ok(result as i32)
+    }
+
+    /// X3DAudioInitialize of x3daudio1_7.dll.
+    pub fn x3daudio_initialize(
+        context: &mut ServiceContext<'_>,
+        speaker_channel_mask: u32,
+        speed_of_sound: Float32,
+        instance: u64,
+    ) -> Outcome<i32> {
+        let result = super::x3daudio::initialize(
+            context.state,
+            context.memory,
+            speaker_channel_mask,
+            f32::from_bits(speed_of_sound.0),
+            instance,
+        );
+        Ok(result as i32)
+    }
+
+    /// X3DAudioCalculate of x3daudio1_7.dll.
+    pub fn x3daudio_calculate(
+        context: &mut ServiceContext<'_>,
+        instance: u64,
+        listener: u64,
+        emitter: u64,
+        flags: u32,
+        dsp_settings: u64,
+    ) -> Outcome<()> {
+        super::x3daudio::calculate_guest(
+            context.state,
+            context.memory,
+            instance,
+            listener,
+            emitter,
+            flags,
+            dsp_settings,
+        );
+        Ok(())
     }
 
     pub fn set_process_priority_boost(

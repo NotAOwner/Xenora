@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1420 |
+| Services with a declared ABI | 1423 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1405 |
-| Unique handler implementations | 1328 |
+| Generated adapters | 1408 |
+| Unique handler implementations | 1331 |
 | Implemented | 377 |
-| Partial | 1035 |
+| Partial | 1038 |
 | Stub | 8 |
-| Conformance-tested through guest dispatch | 1420 |
+| Conformance-tested through guest dispatch | 1423 |
 | API-set aliases (not services) | 1125 |
 | Independently accepted | 0 |
 
@@ -1408,6 +1408,9 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `winmm.dll!midiOutGetNumDevs` | `() -> u32` | implemented | never: no MIDI output device class is modelled |
 | `winmm.dll!midiInGetNumDevs` | `() -> u32` | implemented | never: no MIDI input device class is modelled |
 | `winmm.dll!auxGetNumDevs` | `() -> u32` | implemented | never: no auxiliary audio device class is modelled |
+| `xapofx1_5.dll!CreateFX` | `(clsid: ptr, effect: ptr, init_data: ptr, init_data_byte_size: u32) -> i32` | partial | REGDB_E_CLASSNOTREG for an unknown class identifier, E_POINTER for a null class or out pointer, E_INVALIDARG for malformed initialization data; the out pointer is nulled first; creates FXEQ, FXEcho, FXMasteringLimiter and FXReverb plus the XAudio 2.7 class identifier aliases |
+| `x3daudio1_7.dll!X3DAudioInitialize` | `(speaker_channel_mask: u32, speed_of_sound: f32, instance: ptr) -> i32` | partial | E_INVALIDARG for an unsupported speaker mask or a non-positive speed of sound, E_POINTER for a null or unwritable out pointer; supports mono, stereo, quad, surround, 5.1 and 7.1 masks |
+| `x3daudio1_7.dll!X3DAudioCalculate` | `(instance: ptr, listener: ptr, emitter: ptr, flags: u32, dsp_settings: ptr) -> void` | partial | nothing: the public contract returns void; invalid input is refused silently and counted in diagnostics with no guest memory written; matrix coefficients, delay times, LPF coefficients, reverb level, Doppler factor and emitter angle of the documented flags are supported |
 | `ntdll.dll!NtQueryInformationProcess` | `(process: handle, class: u32, output: ptr, length: u32, returned: ptr) -> u32` | partial | STATUS_INVALID_HANDLE, STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; bounded current guest classes 0,7,20,26,27,29,36 |
 | `ntdll.dll!NtSetInformationProcess` | `(process: handle, class: u32, input: ptr, length: u32) -> u32` | partial | STATUS_INVALID_HANDLE, STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; class 29 is guest-local metadata |
 | `ntdll.dll!NtQueryInformationThread` | `(thread: handle, class: u32, output: ptr, length: u32, returned: ptr) -> u32` | partial | STATUS_INVALID_HANDLE, STATUS_ACCESS_DENIED, STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; classes 0 and 9 for local threads |
