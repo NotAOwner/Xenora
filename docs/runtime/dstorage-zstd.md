@@ -26,9 +26,19 @@ Test vectors are deterministic files generated out-of-tree with the public
 `zstd` command-line tool and embedded in the repository. They cover empty,
 small, random-ish, multi-block/treeless, Huffman one-stream/four-stream,
 direct Huffman weights, checksummed frames, raw dictionaries and formatted
-dictionaries. The crate also runs an 8,192-case deterministic malformed-input
-corpus for truncation, mutation, invalid tables and resource-bomb shapes. The
-test-time generator is not a build or runtime dependency.
+dictionaries. Frame-header unit vectors explicitly cover all four
+frame-content-size field widths, including the two-byte `+256` rule, exact
+window-descriptor arithmetic and dictionary-ID field widths. A committed
+sequence vector completes the six `Offset_Value`/`ll0` repeat-offset shapes
+not all reached by ordinary compressor output, while handcrafted compressed
+blocks cover RLE sequence tables and independent LL/OF/ML table reuse;
+predefined and custom FSE modes are scanned in the CLI corpus. Deterministic
+hostile-input coverage comprises byte-by-byte truncation of the medium
+vector, 1,024 random-bitstream probes and 16,384 mutation/truncation/append
+cases. Parser unit vectors reject invalid FSE normalized sums, non-Kraft
+Huffman weights, bad backward-bitstream padding, window/block resource bombs
+and repeat offsets without history. The test-time generator is not a build or
+runtime dependency.
 
 ## COM resource and fence resolution
 
@@ -52,8 +62,11 @@ require exact equality with `uncompressed_size`. Texture-region writes use
 Xenora's tightly packed mip/slice backing layout, validate the public
 six-plane box against the selected mip extent and require exact byte counts.
 Multiple-subresources writes fill subresources in mip order from
-`FirstSubresource` and require exact total size. Reserved/tiled resources,
-GPU-private backing and the `TILES` destination remain unsupported.
+`FirstSubresource` and require exact total size. This validates descriptor
+shape and writable backing, but Xenora does not yet model the full D3D12
+barrier/state machine, so no `COPY_DEST` transition-state conformance claim is
+made. Reserved/tiled resources, GPU-private backing and the `TILES`
+destination remain unsupported.
 
 `IDStorageQueue::EnqueueSignal` first checks for a live COM `ID3D12Fence`;
 when present, completion at `Submit` advances that exact fence and fires all
@@ -66,21 +79,28 @@ falling through silently.
 
 The direct loader integration test creates synthetic COM objects through the
 same import dispatch used by guests. It writes Zstd payloads into an upload
-buffer, a texture region and multiple mip subresources, verifies the bytes
-through `ID3D12Resource::Map`, observes the exact COM fence value and Win32
-event, and covers checksum corruption, wrong COM type, texture bounds and a
+buffer, a texture region and multiple mip subresources, writes stored-block
+GDeflate payloads into a second live COM texture through texture-region and
+multiple-subresources destinations, verifies the bytes through
+`ID3D12Resource::Map`, observes the exact COM fence value and Win32 event, and
+covers checksum corruption, wrong COM type, texture bounds and a
 released-resource tombstone.
 
 The original freestanding PE32+ witness in
 `fixtures/pe/dstorage-zstd-d3d12/` writes compressed payloads to the synthetic
 `C:` drive, opens them through `IDStorageFile`, streams a 132096-byte
-multi-block Zstandard frame into a buffer, streams one mip through a texture
-region and the remaining mips through multiple subresources, waits on a real
-event signaled through a COM fence, verifies every texture and buffer byte,
-and then consumes the buffer in the existing original DXBC compute pipeline.
-It also covers a one-bit checksum corruption, an unaligned compressed file
-offset, an out-of-bounds texture box and a released resource. The same image
-passes locally on the ARM64 DBT and x86-64 interpreter at quanta 1 and 64.
+multi-block Zstandard frame into a buffer, streams one Zstandard mip through a
+texture region and the remaining mips through multiple subresources, repeats
+that texture-region/multiple-subresources coverage with stored-block GDeflate
+payloads into a second live COM texture, waits on a real event signaled
+through a COM fence, verifies every texture and buffer byte, and then consumes
+the buffer in the existing original DXBC compute pipeline. It also covers a
+one-bit checksum corruption through both `IDStorageStatusArray` and the queue
+error event, an unaligned compressed file offset, an out-of-bounds texture
+box, a live COM object of the wrong type and a released resource. The same
+image passes locally on the ARM64 DBT and x86-64 interpreter at quanta 1 and
+64. `build.sh --check` also authenticates deterministic regeneration of the
+stored-block GDeflate vectors shared by the direct test and PE witness.
 
 This is synthetic local evidence only. It does not claim bit-for-bit agreement
 with Microsoft DirectStorage beyond the public format and ABI surface used in

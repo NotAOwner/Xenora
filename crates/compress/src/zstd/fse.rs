@@ -236,6 +236,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn normalized_counts_must_sum_to_table_size() {
+        assert!(matches!(
+            FseTable::build(&[30, 1], 5),
+            Err(ZstdError::Corrupt)
+        ));
+        assert!(matches!(
+            FseTable::build(&[31, 2], 5),
+            Err(ZstdError::Corrupt)
+        ));
+    }
+
+    #[test]
     fn predefined_literals_table_matches_rfc_examples() {
         const COUNTS: [i16; 36] = [
             4, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 2, 1, 1,
