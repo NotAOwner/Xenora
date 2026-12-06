@@ -55,6 +55,7 @@ retired prototype's fixture and coverage record is in
 - [x86-64 instruction registry](cpu/instruction-registry.md) — Shared decoder, generated tables, semantics, native lowering and how to add a verified instruction form.
 - [Static CPU-coverage triage](diagnostics/import-audit/cpu-coverage.md) — Reproduce the frozen PE-byte blocker summary, distinguish first-in-traversal from lowest RVA, and hand observed groups to the right owners.
 - [Runtime service registry](runtime/registry.md), [typed service coverage](runtime/services.md) and the [live inventory](runtime/inventory.md) — Import resolution, typed Win64 adapters, manual registrations, aliases and status metadata.
+- [Toolhelp32 snapshots and PSAPI process inspection](runtime/psapi-toolhelp32.md) — Frozen process, thread, module and heap snapshots, the PSAPI module, memory, working-set and device-driver queries, their `K32` mirrors and the exact x64 structure contracts.
 - [DbgHelp PDB symbol and line resolution](runtime/dbghelp-pdb.md): MSF 7.0 databases authenticate guest symbols and source lines.
 - [Historical runtime recovery manifest](runtime/recovery-manifest.md) — File-by-file recovery status and remaining review boundaries.
 - [Guest DbgHelp diagnostics](runtime/dbghelp.md) — PE export symbols, AMD64 stack unwinding and bounded guest-only MDMP files.
@@ -65,6 +66,7 @@ retired prototype's fixture and coverage record is in
 - [COM base services](runtime/com.md) — Partial apartment, GUID, task allocation and class lookup behavior, with explicit object-model limits.
 - [Local TLS, certificates and Schannel SSPI](runtime/tls-x509-sspi.md) — Explicit session trust, X.509 chains, signed messages, Authenticode and memory-loopback TLS 1.2.
 - [Guest WinRT system classes](runtime/winrt-system.md) — Foundation, observable collections, storage, streams, JSON, URI and Gamepad.
+- [Guest asymmetric cryptography, key storage and PKCS#12](runtime/cng-ncrypt-pkcs12.md) — Bounded BCrypt asymmetric operations, explicit NCrypt profiles, PFX certificate associations, and CMS signing and encryption.
 - [Windows platform infrastructure](runtime/windows-platform-infrastructure.md) — HSTRING, bounded COM objects, WinRT activation/errors, CNG hashing, loopback networking, ETW registration and OLE Automation ownership limits.
 - [OLE Automation safe arrays](runtime/oleaut32-safearray.md) — Owned `SAFEARRAY` descriptors on the private OLE heap, the Win64 layout and documented dimension order, deep `BSTR` and `VARIANT` element ownership, lock, copy and redimension rules, `VT_ARRAY` variant handling, and the element types and limits Xenora refuses.
 - [Guest property store and PROPVARIANT helpers](runtime/propsys.md) — The `propsys.dll` property key text, the in-memory property store and its four COM interfaces, a bounded serialized property storage buffer, `PropVariantCopy`, `PropVariantClear` for `BSTR` and vectors, conversion and comparison, and the `VARIANT` bridge, with Xenora's own policy choices and the forms that stop the guest.
@@ -94,6 +96,7 @@ retired prototype's fixture and coverage record is in
 - [GDeflate tiled streams](runtime/gdeflate.md) — Bounded clean-room tiled-stream decoding, validation limits, vector provenance and non-goals.
 - [Guest audio runtime](runtime/xaudio2.md) — XAudio2 voices and deferred commands, PCM and ADPCM decoding, audio routing, guest callback scheduling, the native CoreAudio sink and the WASAPI render, loopback, synthetic capture and stream clock boundary.
 - [cabinet.dll compression](runtime/cabinet-compress.md) — Compression API services, MSZIP/XPRESS/XPRESS_HUFF/LZMS bounds, FDI extraction and provenance.
+- [ole32 structured storage](runtime/ole32-cfb.md) — Clean-room MS-CFB compound files, process-local storage/stream COM objects, transactions and memory-backed lock bytes.
 - [DirectStorage-style host streaming](runtime/directstorage.md) — Bounded host queues, a guest `dstorage.dll` memory-destination COM adapter, status/fence/event markers, cancellation, memory reads, LZ4 frame decompression and a bounded native Metal batch path, with explicit ABI exclusions.
 - [Host save containers](runtime/save.md) — Bounded local provider/container/blob persistence with atomic multi-blob updates, quotas, corruption detection, session-scoped namespaces and explicit cloud and guest-ABI limits.
 - [Deterministic local user profiles](runtime/profiles.md) — Host-only local profile fixtures, session-local IDs, gamertag components, handle lifecycle, persistent guest-profile settings and explicit Xbox Live/network limits.

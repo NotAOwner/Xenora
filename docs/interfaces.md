@@ -531,6 +531,18 @@ trust-control flags are explicitly unsupported, and the two data-file flags
 cannot be combined. This bounded behavior follows the public
 [LoadLibraryEx contract](https://learn.microsoft.com/windows/win32/api/libloaderapi/nf-libloaderapi-loadlibraryexa)
 and [FreeLibrary contract](https://learn.microsoft.com/windows/win32/api/libloaderapi/nf-libloaderapi-freelibrary).
+`CreateToolhelp32Snapshot` captures the process, thread, module and public-heap
+lists the flags request at the instant of the call, and the `Process32`,
+`Thread32`, `Module32` and `Heap32List` enumerations walk that frozen copy with
+the exact x64 structure sizes. `Toolhelp32ReadProcessMemory`, `Heap32First` and
+`Heap32Next` read live state instead, as documented. The typed `psapi.dll`
+surface and its `kernel32.dll!K32` mirrors answer the same synthetic process:
+process and module enumeration, module names and information, NT device paths
+for images and live file views, derived memory and performance counters,
+per-address working-set protection and the truthful empty kernel-driver and
+page-file lists. See
+[Toolhelp32 snapshots and PSAPI process inspection](runtime/psapi-toolhelp32.md).
+
 `GetProcAddress` answers direct guest addresses for dynamic-module exports.
 Every scheduled worker reserves a static TLS pointer array, even before the
 process has loaded any TLS-bearing DLL. Runtime module preparation chooses
@@ -4597,6 +4609,33 @@ held on the stack, the temporary buffers of the GCM path, or the HMAC secret
 kept by a CNG hash object. Guest memory owned by the caller is left alone.
 
 Sources: [BCryptEncrypt](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptencrypt), [BCryptDecrypt](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptdecrypt), [BCryptDeriveKeyPBKDF2](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptderivekeypbkdf2), [CNG property identifiers](https://learn.microsoft.com/en-us/windows/win32/seccng/cng-property-identifiers), [NIST SP 800-38A](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-38a.pdf), [RFC 8018](https://www.rfc-editor.org/rfc/rfc8018), [RFC 6070](https://www.rfc-editor.org/rfc/rfc6070) and [RFC 7914](https://www.rfc-editor.org/rfc/rfc7914).
+
+## Guest asymmetric CNG, NCrypt key storage and PKCS#12
+
+The dependency-free safe-Rust `xenora-cng` crate provides bounded
+RSA 2048/3072, ECDSA and ECDH P-256/P-384, X25519, hashes, key derivation
+and DER key/container codecs. The registered BCrypt asymmetric services
+use distinct provider, unfinalized/finalized key, and agreement-secret
+handles. Public RSA and fixed-curve ECC blobs follow the documented
+Win64 layouts; X25519 uses the RFC SPKI/PKCS#8 encoding and a synthetic
+provider selector.
+
+An explicitly retained `NcryptProfile` passed through
+`ServicesState::with_ncrypt_profile` owns the synthetic NCrypt software
+key storage across guest startups. A new service instance allocates its
+own handles. Named records, enumeration buffers, export permissions and
+usage permissions are bounded and validated. The authenticated
+`OpaqueTransport` format is profile-local; no host keychain, hardware
+provider or on-disk credential store is accessed.
+
+Crypt32 PFX import authenticates the archive before decryption, validates
+certificate-to-private-key association, and creates an ephemeral or
+named NCrypt association. Private operations enforce the admitted
+certificate and live key permissions. The bounded CMS signer supports
+a single SHA-256 RSA or P-256 signer, and the encryption path supports
+one RSA recipient and AES-256-CBC. All implementation bounds,
+unsupported formats, source links and evidence are collected in
+[Guest asymmetric cryptography, key storage and PKCS#12](runtime/cng-ncrypt-pkcs12.md).
 
 ## XNetworking connectivity, statistics, configuration and preferred-port queries
 
