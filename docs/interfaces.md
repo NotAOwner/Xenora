@@ -1435,6 +1435,20 @@ likewise refused rather than confused with `VirtualAlloc` ownership. The
 registrations remain partial; no Windows comparison, independent acceptance
 or game execution is claimed.
 
+### Win64 process environment and NTDLL services
+
+Each synthetic process owns a bounded PEB, loader list and normalized
+process-parameter record in guest memory. Main and worker x64 TEBs publish
+`GS:[0x30]` (self), `GS:[0x40]`/`GS:[0x48]` (client IDs), `GS:[0x58]`
+(static TLS array) and `GS:[0x60]` (PEB). The supported Windows 10 22H2
+layout presents the real rebased image, heap identity, version 10.0.19045,
+loaded image lists and process strings. Native queries and loader services
+share the existing guest memory/module lifecycle. The same metadata is
+visible in interpreter and DBT execution. See [Win64 process environment
+and native runtime ABI](runtime/peb-ntdll-abi.md) for fields, classes,
+references and bounds. These are synthetic desktop interfaces; Windows and
+Xbox runtime comparison remain unestablished.
+
 ### Structured exceptions and CPU faults
 
 `__C_specific_handler` is registered as a partial service for `ucrtbase.dll`,
@@ -2285,11 +2299,15 @@ adapters. Xenora models pool handles and their minimum/maximum metadata,
 the documented return finalizers for events, mutexes, semaphores, critical
 sections and runtime-loaded libraries. `CallbackMayRunLong` and
 `DisassociateCurrentThreadFromCallback` update bounded instance metadata.
-`CloseThreadpoolCleanupGroupMembers` either drains queued members before
-returning or, when cancellation is requested, cancels them deterministically and
-invokes their cancellation callbacks. The `Ex` timer/wait forms return whether a
-still-pending callback was recalled, and `DisassociateCurrentThreadFromCallback`
-completes the object's wait accounting before the callback's return finalizers.
+`CloseThreadpoolCleanupGroupMembers` remains blocked until running member
+callbacks finish; without cancellation it also waits for outstanding members,
+while cancellation removes callbacks that have not started. Closing prevents
+member timers from rearming, invokes cleanup callbacks as per-object destructors
+for current explicit members (and for still-pending simple submissions that were
+canceled), and releases member objects before returning. The `Ex` timer/wait forms return
+whether a still-pending callback was recalled. `DisassociateCurrentThreadFromCallback`
+completes the object's wait accounting before the callback's return finalizers,
+while the callback remains associated with its cleanup group until it returns.
 The environment manipulation operations remain inline guest-side helpers as on
 Windows; they are not invented kernel32 exports.
 
@@ -2312,19 +2330,19 @@ No Windows comparison, game execution, or independent acceptance is claimed.
 
 The program's module handle is the base address its image was loaded at.
 `GetModuleHandleA` and `GetModuleHandleW` return it for a null name, and
-otherwise recognize the built-in Kernel32, KernelBase and UCRT modules, the
-API sets registered for Kernel32 and the UCRT, and prepared guest modules
-admitted to the in-memory dynamic catalog. Names compare without case; `.dll`
-is appended to a name without a dot, while a trailing dot means exactly that
-extensionless name. Paths and the program's own file name are not recognized.
-Built-in handles are identities without an image.
+otherwise recognize the built-in Kernel32, KernelBase, UCRT and NTDLL
+identities, registered API sets, the program name, static package images and
+prepared guest modules admitted to the in-memory dynamic catalog. Names
+compare without case; `.dll` is appended to a name without a dot, while a
+trailing dot means exactly that extensionless name. Built-in handles are
+identities without an image and are absent from PEB loader lists.
 
 `GetModuleHandleExA` and `GetModuleHandleExW` also count a reference, pin the
 module, leave the count alone, or find the module by an address. Pinning cannot
 be combined with an unchanged count. The address may lie anywhere in the program's
 image or in a registered guest module's half-open image range; a built-in module
-contains only its handle. The program, Kernel32 and KernelBase stay loaded
-whatever the count; the UCRT is unloaded with its last reference unless it was
+contains only its handle. The program, static package images, Kernel32,
+KernelBase and NTDLL stay loaded for their owning process; the UCRT is unloaded with its last reference unless it was
 pinned. `FreeLibrary` releases only references that were counted.
 
 `K32GetModuleInformation`, and `GetModuleInformation` of `psapi.dll`, give the
@@ -4921,3 +4939,50 @@ parts and rebuilds stripped shader containers with fresh checksums. HLSL
 source compilation returns E_NOTIMPL with an optional diagnostic blob. See
 [DXBC shader bytecode and D3DCompiler](runtime/dxbc-sm5.md) for the
 supported binding layouts, execution limits, evidence and remaining research.
+
+
+## Guest Direct3D 11 device, context and DXBC execution
+
+The typed `d3d11.dll` exports create a process-local synthetic hardware
+device with an immediate context and optionally a windowed DXGI flip
+swapchain. Device and child resources use the public Win64 COM vtable order
+and checked, reference-counted guest identities. A separate IDXGIDevice
+interface identifies the same controlling device and shares its synthetic
+adapter/factory with the combined swapchain.
+
+Buffer and one-subresource texture storage support validated descriptors,
+views, private byte data, mapped guest transfers and synchronous copies and
+updates. The immediate context retains bindings and records conflicting
+read/write selections. DXBC shaders are checksummed and validated for the
+admitted SM5 profile; input layouts and adjacent shader signatures are checked
+at binding and execution. Draw and Dispatch preflight concrete snapshots on
+the CPU, generate trusted MSL for native execution, and commit only the
+exactly matching results. The loader supplies typed execution requests to
+the host backend, preserving the independent Metal crate. D3D11 logical
+swapchain buffer zero rotates through the live DXGI alias, and successful
+Present unbinds the presented render target.
+
+The [D3D11 runtime contract](runtime/d3d11-dxbc.md) lists the bounded resource,
+shader, raster, lifetime and presentation profiles and the local evidence.
+Unsupported methods and state combinations are refused explicitly.
+
+## Guest OLE Automation safe arrays
+
+`oleaut32.dll` exports the `SAFEARRAY` family as 25 typed runtime services.
+Descriptors and element storage are allocated on the OLE Automation private
+heap, recorded by descriptor address, and released only through the matching
+destructor. A guest compiled against `<oleauto.h>` reads `cDims`, `fFeatures`,
+`cbElements`, `cLocks`, `pvData` and `rgsabound[i]` directly, so the Win64
+layout is part of the contract: 24 bytes of header, then eight bytes per
+dimension.
+
+Element storage is deep-owned for `VT_BSTR` and `VT_VARIANT`, so
+`SafeArrayPutElement` duplicates and `SafeArrayGetElement` hands back a fresh
+`BSTR` or a copied `VARIANT`. Scalars copy `cbElements` bytes. `VariantClear`
+destroys an owned array, `VariantCopy` clones it and `VariantCopyInd`
+dereferences `VT_BYREF | VT_ARRAY` once before copying the array by value.
+Descriptors Xenora did not create are refused rather than interpreted.
+
+See [OLE Automation safe arrays](runtime/oleaut32-safearray.md) for the
+dimension-order rule, the supported element types, the 4096-descriptor, 16
+dimension and 16 MiB limits, the redimension semantics and the local evidence.

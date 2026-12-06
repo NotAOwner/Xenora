@@ -27,12 +27,19 @@ impl SessionSchedule {
     /// Reserve a process before its native worker begins. A starting process
     /// participates in the queue, so an idle parent cannot advance time past it.
     pub(crate) fn register(&self, pid: u32) -> bool {
+        self.register_with_ownership(pid).is_some()
+    }
+
+    /// Register a process and report whether this call inserted it. A nested
+    /// scheduler for the same process must be able to fail without cancelling
+    /// the registration owned by the scheduler that is already running.
+    pub(crate) fn register_with_ownership(&self, pid: u32) -> Option<bool> {
         let mut queue = self.queue.lock().expect("session process queue");
         if queue.processes.contains(&pid) {
-            return true;
+            return Some(false);
         }
         if queue.processes.len() >= MAX_PROCESSES {
-            return false;
+            return None;
         }
         if queue.processes.is_empty() {
             queue.deadlocked = false;
@@ -40,7 +47,7 @@ impl SessionSchedule {
         queue.processes.push_back(pid);
         queue.idle.clear();
         self.changed.notify_all();
-        true
+        Some(true)
     }
 
     pub(crate) fn registered(&self, pid: u32) -> bool {

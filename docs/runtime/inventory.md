@@ -12,12 +12,12 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 3156 |
-| Typed registry services | 1365 |
-| Manual code registrations | 1791 |
-| Canonical libraries | 90 |
-| Implemented | 526 |
-| Partial | 2547 |
+| Canonical services | 3502 |
+| Typed registry services | 1423 |
+| Manual code registrations | 2079 |
+| Canonical libraries | 92 |
+| Implemented | 546 |
+| Partial | 2873 |
 | Stub | 83 |
 | Data-import services | 24 |
 | Aliases of every kind | 1362 |
@@ -43,6 +43,7 @@ independent acceptance or compatibility claims.
 | <code>combase.dll</code> | <code>other</code> | 57 | 57 | 0 | 0 | 24 | 33 | 0 | 0 |
 | <code>crypt32.dll</code> | <code>other</code> | 22 | 22 | 0 | 0 | 0 | 22 | 0 | 0 |
 | <code>d2d1.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
+| <code>d3d11.dll</code> | <code>other</code> | 2 | 2 | 0 | 0 | 0 | 2 | 0 | 0 |
 | <code>d3d12.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>d3d12_xs.dll</code> | <code>other</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>d3dcompiler_47.dll</code> | <code>other</code> | 7 | 7 | 0 | 0 | 0 | 5 | 2 | 0 |
@@ -52,7 +53,7 @@ independent acceptance or compatibility claims.
 | <code>dxgi.dll</code> | <code>other</code> | 3 | 0 | 3 | 0 | 0 | 3 | 0 | 0 |
 | <code>gameinput.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>iphlpapi.dll</code> | <code>other</code> | 27 | 27 | 0 | 0 | 20 | 7 | 0 | 0 |
-| <code>kernel32.dll</code> | <code>windows-system</code> | 446 | 388 | 58 | 0 | 35 | 405 | 6 | 4 |
+| <code>kernel32.dll</code> | <code>windows-system</code> | 452 | 394 | 58 | 0 | 35 | 411 | 6 | 4 |
 | <code>libgcc_s_seh-1.dll</code> | <code>c++-support</code> | 1 | 0 | 1 | 0 | 1 | 0 | 0 | 0 |
 | <code>libhttpclient.gdk.dll</code> | <code>other</code> | 58 | 0 | 58 | 0 | 0 | 58 | 0 | 0 |
 | <code>libstdc++-6.dll</code> | <code>c++-support</code> | 18 | 3 | 15 | 0 | 15 | 3 | 0 | 0 |
@@ -64,8 +65,8 @@ independent acceptance or compatibility claims.
 | <code>msvcp140_atomic_wait.dll</code> | <code>other</code> | 12 | 12 | 0 | 0 | 3 | 9 | 0 | 0 |
 | <code>msvcp140_codecvt_ids.dll</code> | <code>other</code> | 4 | 4 | 0 | 4 | 0 | 4 | 0 | 0 |
 | <code>msvcrt.dll</code> | <code>c-runtime</code> | 39 | 30 | 9 | 7 | 13 | 26 | 0 | 7 |
-| <code>ntdll.dll</code> | <code>other</code> | 24 | 20 | 4 | 0 | 16 | 8 | 0 | 0 |
-| <code>oleaut32.dll</code> | <code>other</code> | 20 | 20 | 0 | 0 | 10 | 10 | 0 | 0 |
+| <code>ntdll.dll</code> | <code>other</code> | 49 | 45 | 4 | 0 | 16 | 33 | 0 | 0 |
+| <code>oleaut32.dll</code> | <code>other</code> | 45 | 45 | 0 | 0 | 30 | 15 | 0 | 0 |
 | <code>psapi.dll</code> | <code>windows-system</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>rpcrt4.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
 | <code>secur32.dll</code> | <code>other</code> | 13 | 13 | 0 | 0 | 0 | 13 | 0 | 0 |
@@ -92,6 +93,7 @@ independent acceptance or compatibility claims.
 | <code>xenora_bvh_fixture.dll</code> | <code>xenora-fixture</code> | 5 | 0 | 5 | 0 | 0 | 5 | 0 | 0 |
 | <code>xenora_com_objects.dll</code> | <code>xenora-fixture</code> | 23 | 0 | 23 | 0 | 0 | 23 | 0 | 0 |
 | <code>xenora_d2d1_internal.dll</code> | <code>xenora-fixture</code> | 109 | 0 | 109 | 0 | 0 | 109 | 0 | 0 |
+| <code>xenora_d3d11_internal.dll</code> | <code>xenora-fixture</code> | 288 | 0 | 288 | 0 | 0 | 288 | 0 | 0 |
 | <code>xenora_d3d12_xs_fixture.dll</code> | <code>xenora-fixture</code> | 10 | 0 | 10 | 0 | 0 | 10 | 0 | 0 |
 | <code>xenora_d3d_blob.dll</code> | <code>xenora-fixture</code> | 5 | 0 | 5 | 0 | 0 | 5 | 0 | 0 |
 | <code>xenora_d3dcompiler_internal.dll</code> | <code>xenora-fixture</code> | 45 | 0 | 45 | 0 | 0 | 45 | 0 | 0 |

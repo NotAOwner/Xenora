@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1365] = [
+pub static SERVICES: [ServiceMetadata; 1423] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -12445,7 +12445,7 @@ pub static SERVICES: [ServiceMetadata; 1365] = [
         result: "i32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "E_INVALIDARG for null or invalid by-reference input, DISP_E_BADVARTYPE for unsupported arrays/interface values, or E_OUTOFMEMORY; scalar and BSTR indirection is dereferenced recursively",
+        failure: "E_INVALIDARG for null or invalid by-reference input, DISP_E_BADVARTYPE for an unsupported interface value or an array descriptor Xenora did not create, or E_OUTOFMEMORY; scalar, BSTR and VT_ARRAY indirection is dereferenced and an array payload is copied by value; an owned array with a VT_BSTR cell holding a pointer Xenora did not allocate reports E_INVALIDARG instead of being copied",
         reference: "oleauto.h VariantCopyInd",
         tests: &["runtime_eventing_ole::oleautomation_bstr_variant_copy_clear_lifecycle"],
     },
@@ -13149,7 +13149,7 @@ pub static SERVICES: [ServiceMetadata; 1365] = [
         result: "i32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "E_INVALIDARG for null input or DISP_E_BADVARTYPE for foreign interface, array, vector, or by-reference forms whose ownership Xenora cannot prove",
+        failure: "E_INVALIDARG for null input, DISP_E_BADVARTYPE for a by-reference or vector form or for an array descriptor Xenora did not create, or DISP_E_ARRAYISLOCKED while an owned array is still locked; owned BSTR and SAFEARRAY payloads are released and Xenora interface pointers are released by reference count; an owned VT_BSTR array with a cell the guest replaced by a pointer Xenora did not allocate reports E_INVALIDARG, leaves that cell untouched and still clears the variant so it never keeps a released descriptor; a VT_VARIANT cell holding such a pointer stops the guest, as a direct VariantClear already does",
         reference: "oleauto.h VariantClear",
         tests: &["runtime_eventing_ole::oleautomation_bstr_variant_copy_clear_lifecycle"],
     },
@@ -13226,7 +13226,7 @@ pub static SERVICES: [ServiceMetadata; 1365] = [
         result: "i32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "E_INVALIDARG for null input/output or DISP_E_BADVARTYPE for foreign interface, array, vector, or by-reference forms; scalar payloads are copied bitwise, BSTRs deeply, and Xenora interfaces by reference count",
+        failure: "E_INVALIDARG for null input/output or DISP_E_BADVARTYPE for a foreign interface, vector or by-reference form, or for an array descriptor Xenora did not create; scalar payloads are copied bitwise, BSTRs and SAFEARRAYs deeply, and Xenora interfaces by reference count; an owned array with a VT_BSTR cell holding a pointer Xenora did not allocate reports E_INVALIDARG instead of being copied",
         reference: "oleauto.h VariantCopy",
         tests: &["runtime_eventing_ole::oleautomation_bstr_variant_copy_clear_lifecycle"],
     },
@@ -13240,6 +13240,281 @@ pub static SERVICES: [ServiceMetadata; 1365] = [
         failure: "never for null or owned strings; foreign non-null memory faults because ownership cannot be honored",
         reference: "oleauto.h SysReleaseString",
         tests: &["runtime_eventing_ole::oleautomation_bstr_variant_copy_clear_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayCreate",
+        parameters: &[Parameter { name: "vt", kind: "u32" }, Parameter { name: "c_dims", kind: "u32" }, Parameter { name: "bounds", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "null for VT_RECORD, VT_UNKNOWN, VT_DISPATCH, VT_DECIMAL, VT_EMPTY, VT_NULL, a zero or greater-than-16 dimension count, a zero element count in any dimension, more than 16 MiB of element storage, more than 4096 live descriptors, or allocation failure",
+        reference: "oleauto.h SafeArrayCreate and oaidl.h SAFEARRAY / SAFEARRAYBOUND",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access", "runtime_safearray::safearray_creation_limits_and_refusals"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayCreateEx",
+        parameters: &[Parameter { name: "vt", kind: "u32" }, Parameter { name: "c_dims", kind: "u32" }, Parameter { name: "bounds", kind: "ptr" }, Parameter { name: "extra", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "null on the same refusals as SafeArrayCreate; the record-information pointer is never dereferenced because VT_RECORD is refused",
+        reference: "oleauto.h SafeArrayCreateEx",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayCreateVector",
+        parameters: &[Parameter { name: "vt", kind: "u32" }, Parameter { name: "lower", kind: "i32" }, Parameter { name: "elements", kind: "u32" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "null on the same refusals as SafeArrayCreate; the descriptor is a one-dimensional array with the documented lower bound and element count",
+        reference: "oleauto.h SafeArrayCreateVector",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayCreateVectorEx",
+        parameters: &[Parameter { name: "vt", kind: "u32" }, Parameter { name: "lower", kind: "i32" }, Parameter { name: "elements", kind: "u32" }, Parameter { name: "extra", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "null on the same refusals as SafeArrayCreateVector; the extra pointer is never dereferenced because VT_RECORD is refused",
+        reference: "oleauto.h SafeArrayCreateVectorEx",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayAllocDescriptor",
+        parameters: &[Parameter { name: "c_dims", kind: "u32" }, Parameter { name: "out_array", kind: "out<8>" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_POINTER for a null output pointer or E_INVALIDARG for a zero or greater-than-16 dimension count, with E_OUTOFMEMORY when the descriptor cannot be allocated",
+        reference: "oleauto.h SafeArrayAllocDescriptor",
+        tests: &["runtime_safearray::safearray_alloc_descriptor_and_data_round_trip"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayAllocDescriptorEx",
+        parameters: &[Parameter { name: "vt", kind: "u32" }, Parameter { name: "c_dims", kind: "u32" }, Parameter { name: "out_array", kind: "out<8>" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_POINTER for a null output pointer, E_INVALIDARG for an unsupported element type or dimension count, or E_OUTOFMEMORY",
+        reference: "oleauto.h SafeArrayAllocDescriptorEx",
+        tests: &["runtime_safearray::safearray_alloc_descriptor_and_data_round_trip"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayAllocData",
+        parameters: &[Parameter { name: "array", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_INVALIDARG for a descriptor Xenora did not create, a zero cbElements or a zero element count, E_UNEXPECTED when data is already allocated, or E_OUTOFMEMORY",
+        reference: "oleauto.h SafeArrayAllocData",
+        tests: &["runtime_safearray::safearray_alloc_descriptor_and_data_round_trip"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayDestroy",
+        parameters: &[Parameter { name: "array", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_INVALIDARG for a descriptor Xenora did not create and DISP_E_ARRAYISLOCKED while cLocks is nonzero; owned BSTR and VARIANT cells are released before the buffer and descriptor; a VT_BSTR cell holding a pointer Xenora did not allocate reports E_INVALIDARG, with that cell left untouched while the buffer and descriptor are still released; a VT_VARIANT cell holding such a pointer stops the guest, as VariantClear already does outside an array",
+        reference: "oleauto.h SafeArrayDestroy",
+        tests: &["runtime_safearray::safearray_lifetime_locks_redim_and_error_codes"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayDestroyDescriptor",
+        parameters: &[Parameter { name: "array", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_INVALIDARG for a descriptor Xenora did not create and DISP_E_ARRAYISLOCKED while cLocks is nonzero; element storage the caller never freed stays allocated, as the documented split requires",
+        reference: "oleauto.h SafeArrayDestroyDescriptor",
+        tests: &["runtime_safearray::safearray_alloc_descriptor_and_data_round_trip", "runtime_safearray::safearray_lifetime_locks_redim_and_error_codes"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayDestroyData",
+        parameters: &[Parameter { name: "array", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_INVALIDARG for a descriptor Xenora did not create, DISP_E_ARRAYISLOCKED while cLocks is nonzero, or E_UNEXPECTED when no data is allocated; pvData is cleared; a VT_BSTR cell holding a pointer Xenora did not allocate reports E_INVALIDARG, with that cell left untouched while the buffer is released and pvData cleared; a VT_VARIANT cell holding such a pointer stops the guest, as VariantClear already does outside an array",
+        reference: "oleauto.h SafeArrayDestroyData",
+        tests: &["runtime_safearray::safearray_lifetime_locks_redim_and_error_codes"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayLock",
+        parameters: &[Parameter { name: "array", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_INVALIDARG for a descriptor Xenora did not create or E_UNEXPECTED when the descriptor holds no data; cLocks is mirrored into guest memory",
+        reference: "oleauto.h SafeArrayLock",
+        tests: &["runtime_safearray::safearray_lifetime_locks_redim_and_error_codes"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayUnlock",
+        parameters: &[Parameter { name: "array", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_INVALIDARG for a descriptor Xenora did not create or E_UNEXPECTED when cLocks is already zero",
+        reference: "oleauto.h SafeArrayUnlock",
+        tests: &["runtime_safearray::safearray_lifetime_locks_redim_and_error_codes"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayAccessData",
+        parameters: &[Parameter { name: "array", kind: "ptr" }, Parameter { name: "out_data", kind: "out<8>" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_POINTER for a null output pointer or the SafeArrayLock failures; the lock is taken before pvData is reported",
+        reference: "oleauto.h SafeArrayAccessData",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access", "runtime_safearray::safearray_lifetime_locks_redim_and_error_codes"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayUnaccessData",
+        parameters: &[Parameter { name: "array", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_INVALIDARG for a descriptor Xenora did not create or E_UNEXPECTED when cLocks is already zero",
+        reference: "oleauto.h SafeArrayUnaccessData",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access", "runtime_safearray::safearray_lifetime_locks_redim_and_error_codes"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayGetDim",
+        parameters: &[Parameter { name: "array", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "zero for a descriptor Xenora did not create, matching the documented answer for an invalid descriptor",
+        reference: "oleauto.h SafeArrayGetDim",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayGetElemsize",
+        parameters: &[Parameter { name: "array", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "zero for a descriptor Xenora did not create",
+        reference: "oleauto.h SafeArrayGetElemsize",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayGetVartype",
+        parameters: &[Parameter { name: "array", kind: "ptr" }, Parameter { name: "out_vt", kind: "out<2>" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_POINTER for a null output pointer, E_INVALIDARG for a descriptor Xenora did not create, or DISP_E_BADVARTYPE when FADF_HAVEVARTYPE is clear",
+        reference: "oleauto.h SafeArrayGetVartype",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayGetLBound",
+        parameters: &[Parameter { name: "array", kind: "ptr" }, Parameter { name: "dim", kind: "u32" }, Parameter { name: "out_bound", kind: "out<4>" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_POINTER for a null output pointer, E_INVALIDARG for a descriptor Xenora did not create, or DISP_E_BADINDEX for nDim outside 1..=cDims",
+        reference: "oleauto.h SafeArrayGetLBound",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayGetUBound",
+        parameters: &[Parameter { name: "array", kind: "ptr" }, Parameter { name: "dim", kind: "u32" }, Parameter { name: "out_bound", kind: "out<4>" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_POINTER for a null output pointer, E_INVALIDARG for a descriptor Xenora did not create, or DISP_E_BADINDEX for nDim outside 1..=cDims",
+        reference: "oleauto.h SafeArrayGetUBound",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayPtrOfIndex",
+        parameters: &[Parameter { name: "array", kind: "ptr" }, Parameter { name: "indices", kind: "ptr" }, Parameter { name: "out_data", kind: "out<8>" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_POINTER for a null output pointer, E_INVALIDARG for a null index vector or a descriptor Xenora did not create, DISP_E_BADINDEX for an out-of-range index and E_UNEXPECTED when no data is allocated",
+        reference: "oleauto.h SafeArrayPtrOfIndex",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayGetElement",
+        parameters: &[Parameter { name: "array", kind: "ptr" }, Parameter { name: "indices", kind: "ptr" }, Parameter { name: "value", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_POINTER for a null value pointer, E_INVALIDARG for a null index vector, a descriptor Xenora did not create or an element string Xenora does not own, DISP_E_BADINDEX for an out-of-range index, or DISP_E_BADVARTYPE from a refused VARIANT cell; BSTR and VARIANT cells are deep-copied",
+        reference: "oleauto.h SafeArrayGetElement",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access", "runtime_safearray::safearray_strings_variants_and_deep_copies"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayPutElement",
+        parameters: &[Parameter { name: "array", kind: "ptr" }, Parameter { name: "indices", kind: "ptr" }, Parameter { name: "value", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_POINTER for a null value pointer, E_INVALIDARG for a null index vector, a descriptor Xenora did not create or a foreign element string, DISP_E_BADINDEX for an out-of-range index, or DISP_E_BADVARTYPE from a refused VARIANT value; BSTR and VARIANT cells are duplicated and the replaced cell is released",
+        reference: "oleauto.h SafeArrayPutElement",
+        tests: &["runtime_safearray::safearray_scalar_creation_bounds_and_element_access", "runtime_safearray::safearray_strings_variants_and_deep_copies"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayCopy",
+        parameters: &[Parameter { name: "array", kind: "ptr" }, Parameter { name: "out_copy", kind: "out<8>" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_POINTER for a null output pointer, E_INVALIDARG for a descriptor Xenora did not create or E_OUTOFMEMORY; BSTR and VARIANT cells are deep-copied; a VT_BSTR source cell holding a pointer Xenora did not allocate reports E_INVALIDARG instead of being copied",
+        reference: "oleauto.h SafeArrayCopy",
+        tests: &["runtime_safearray::safearray_strings_variants_and_deep_copies"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayCopyData",
+        parameters: &[Parameter { name: "source", kind: "ptr" }, Parameter { name: "target", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_INVALIDARG for a descriptor Xenora did not create or a target whose element count, width or ownership class differs, or E_UNEXPECTED when either array holds no data; the replaced target cells are released; a VT_BSTR source cell holding a pointer Xenora did not allocate reports E_INVALIDARG instead of being copied, and one among the replaced target cells is reported as E_INVALIDARG after the new data is published",
+        reference: "oleauto.h SafeArrayCopyData",
+        tests: &["runtime_safearray::safearray_strings_variants_and_deep_copies"],
+    },
+    ServiceMetadata {
+        library: "oleaut32.dll",
+        symbol: "SafeArrayRedim",
+        parameters: &[Parameter { name: "array", kind: "ptr" }, Parameter { name: "new_bound", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Implemented,
+        aliases: &[],
+        failure: "E_INVALIDARG for a null bound or a descriptor Xenora did not create, DISP_E_ARRAYISLOCKED while cLocks is nonzero, E_UNEXPECTED when no data is allocated, or E_OUTOFMEMORY above 16 MiB; only the right-most bound changes and truncated BSTR or VARIANT cells are released; a preserved VT_BSTR cell holding a pointer Xenora did not allocate aborts before publication with E_INVALIDARG, while one in a truncated tail is reported as E_INVALIDARG after the new storage is already published, so the caller must re-read pvData; a VT_VARIANT cell holding such a pointer stops the guest, as VariantClear already does outside an array",
+        reference: "oleauto.h SafeArrayRedim",
+        tests: &["runtime_safearray::safearray_lifetime_locks_redim_and_error_codes"],
     },
     ServiceMetadata {
         library: "crypt32.dll",
@@ -13640,6 +13915,28 @@ pub static SERVICES: [ServiceMetadata; 1365] = [
         failure: "E_INVALIDARG for an unknown factory type, E_POINTER for a null IID or out pointer, E_NOINTERFACE for a foreign IID; the out pointer is nulled first; IDWriteFactory covers system font collection enumeration, VFS-bounded font file references, font faces, text formats and text layouts",
         reference: "dwrite.h DWriteCreateFactory",
         tests: &["guest_d2d_dwrite::guest_d2d_dwrite_interpreter", "guest_d2d_dwrite::guest_d2d_dwrite_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "d3d11.dll",
+        symbol: "D3D11CreateDevice",
+        parameters: &[Parameter { name: "adapter", kind: "ptr" }, Parameter { name: "driver_type", kind: "u32" }, Parameter { name: "software", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "feature_levels", kind: "ptr" }, Parameter { name: "level_count", kind: "u32" }, Parameter { name: "sdk_version", kind: "u32" }, Parameter { name: "device", kind: "ptr" }, Parameter { name: "feature", kind: "ptr" }, Parameter { name: "immediate", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HRESULT for unsupported driver, feature level or flags; invalid SDK, descriptor or output pointers; supports synthetic hardware device and immediate context objects",
+        reference: "d3d11.h D3D11CreateDevice",
+        tests: &["guest_d3d11_dxbc::d3d11_dxbc_interpreter", "guest_d3d11_dxbc::d3d11_dxbc_dbt"],
+    },
+    ServiceMetadata {
+        library: "d3d11.dll",
+        symbol: "D3D11CreateDeviceAndSwapChain",
+        parameters: &[Parameter { name: "adapter", kind: "ptr" }, Parameter { name: "driver_type", kind: "u32" }, Parameter { name: "software", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "feature_levels", kind: "ptr" }, Parameter { name: "level_count", kind: "u32" }, Parameter { name: "sdk_version", kind: "u32" }, Parameter { name: "desc", kind: "ptr" }, Parameter { name: "swapchain", kind: "ptr" }, Parameter { name: "device", kind: "ptr" }, Parameter { name: "feature", kind: "ptr" }, Parameter { name: "immediate", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "HRESULT for invalid creation arguments, unsupported swapchain profile or invalid guest output; admits the synthetic windowed DXGI flip chain",
+        reference: "d3d11.h D3D11CreateDeviceAndSwapChain",
+        tests: &["guest_d3d11_dxbc::d3d11_dxbc_interpreter", "guest_d3d11_dxbc::d3d11_dxbc_dbt"],
     },
     ServiceMetadata {
         library: "d2d1.dll",
@@ -15048,6 +15345,347 @@ pub static SERVICES: [ServiceMetadata; 1365] = [
         failure: "nothing: the public contract returns void; invalid input is refused silently and counted in diagnostics with no guest memory written; matrix coefficients, delay times, LPF coefficients, reverb level, Doppler factor and emitter angle of the documented flags are supported",
         reference: "x3daudio.h X3DAudioCalculate; Microsoft Learn, X3DAudioCalculate function",
         tests: &["guest_x3daudio_dsp::guest_x3daudio_dsp_interpreter", "guest_x3daudio_dsp::guest_x3daudio_dsp_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "NtQueryInformationProcess",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "class", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "u32" }, Parameter { name: "returned", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_HANDLE, STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; bounded current guest classes 0,7,20,26,27,29,36",
+        reference: "winternl.h NtQueryInformationProcess",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "NtSetInformationProcess",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "class", kind: "u32" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "length", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_HANDLE, STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; class 29 is guest-local metadata",
+        reference: "winternl.h NtSetInformationProcess",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "NtQueryInformationThread",
+        parameters: &[Parameter { name: "thread", kind: "handle" }, Parameter { name: "class", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "u32" }, Parameter { name: "returned", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_HANDLE, STATUS_ACCESS_DENIED, STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; classes 0 and 9 for local threads",
+        reference: "winternl.h NtQueryInformationThread",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "NtQuerySystemInformation",
+        parameters: &[Parameter { name: "class", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "u32" }, Parameter { name: "returned", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; synthetic classes 0,1,2,3,5",
+        reference: "winternl.h NtQuerySystemInformation",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "NtQueryVirtualMemory",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "address", kind: "ptr" }, Parameter { name: "class", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "u64" }, Parameter { name: "returned", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_HANDLE, STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; section names require tracked VFS backing",
+        reference: "ntifs.h NtQueryVirtualMemory",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "NtAllocateVirtualMemory",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "base", kind: "ptr" }, Parameter { name: "zero_bits", kind: "u64" }, Parameter { name: "size", kind: "ptr" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "protect", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "NTSTATUS for invalid pointers, address, protection and allocation type; zero_bits must be zero and allocation is guest-local",
+        reference: "ntifs.h NtAllocateVirtualMemory",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "NtFreeVirtualMemory",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "base", kind: "ptr" }, Parameter { name: "size", kind: "ptr" }, Parameter { name: "kind", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "NTSTATUS for invalid pointers, span or free type; only local guest memory",
+        reference: "ntifs.h NtFreeVirtualMemory",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "NtProtectVirtualMemory",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "base", kind: "ptr" }, Parameter { name: "size", kind: "ptr" }, Parameter { name: "protect", kind: "u32" }, Parameter { name: "old", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "NTSTATUS for invalid pointers, spans or protection; only local guest memory",
+        reference: "ntifs.h NtProtectVirtualMemory",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "RtlGetVersion",
+        parameters: &[Parameter { name: "version", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_PARAMETER for sizes other than 276 or 284, STATUS_ACCESS_VIOLATION for invalid memory",
+        reference: "wdm.h RtlGetVersion",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "RtlVerifyVersionInfo",
+        parameters: &[Parameter { name: "version", kind: "ptr" }, Parameter { name: "types", kind: "u32" }, Parameter { name: "conditions", kind: "u64" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_REVISION_MISMATCH for unsatisfied comparisons, STATUS_INVALID_PARAMETER for invalid sizes or masks, STATUS_ACCESS_VIOLATION for invalid memory",
+        reference: "wdm.h RtlVerifyVersionInfo",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "RtlPcToFileHeader",
+        parameters: &[Parameter { name: "pc", kind: "ptr" }, Parameter { name: "base", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "null for an address outside every mapped guest image; invalid output may fault",
+        reference: "rtl.h RtlPcToFileHeader",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "RtlNtStatusToDosError",
+        parameters: &[Parameter { name: "status", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "unmapped statuses produce ERROR_MR_MID_NOT_FOUND",
+        reference: "winternl.h RtlNtStatusToDosError",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "RtlInitUnicodeString",
+        parameters: &[Parameter { name: "destination", kind: "ptr" }, Parameter { name: "source", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest memory fault for invalid inputs; bounded counted UTF-16 descriptor",
+        reference: "wdm.h RtlInitUnicodeString",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "RtlInitAnsiString",
+        parameters: &[Parameter { name: "destination", kind: "ptr" }, Parameter { name: "source", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest memory fault for invalid inputs; bounded counted UTF-8 descriptor",
+        reference: "wdm.h RtlInitAnsiString",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "RtlCreateUnicodeString",
+        parameters: &[Parameter { name: "destination", kind: "ptr" }, Parameter { name: "source", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false on allocation or invalid input; memory faults for invalid descriptor writes",
+        reference: "ntifs.h RtlCreateUnicodeString",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "RtlFreeUnicodeString",
+        parameters: &[Parameter { name: "string", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest memory fault for invalid descriptor; releases owned RTL string allocations",
+        reference: "wdm.h RtlFreeUnicodeString",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "RtlCompareUnicodeString",
+        parameters: &[Parameter { name: "left", kind: "ptr" }, Parameter { name: "right", kind: "ptr" }, Parameter { name: "insensitive", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "invalid counted buffers may fault; bounded code-unit case folding",
+        reference: "wdm.h RtlCompareUnicodeString",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "RtlEqualUnicodeString",
+        parameters: &[Parameter { name: "left", kind: "ptr" }, Parameter { name: "right", kind: "ptr" }, Parameter { name: "insensitive", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "invalid counted buffers may fault; bounded code-unit case folding",
+        reference: "wdm.h RtlEqualUnicodeString",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "RtlUnicodeStringToAnsiString",
+        parameters: &[Parameter { name: "destination", kind: "ptr" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "allocate", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "NTSTATUS on invalid pointers, insufficient destination or failed bounded heap allocation; synthetic UTF-8 codepage",
+        reference: "wdm.h RtlUnicodeStringToAnsiString",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "RtlFreeAnsiString",
+        parameters: &[Parameter { name: "string", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "invalid descriptor may fault; releases owned RTL string allocations",
+        reference: "wdm.h RtlFreeAnsiString",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "LdrLoadDll",
+        parameters: &[Parameter { name: "path", kind: "ptr" }, Parameter { name: "flags", kind: "ptr" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "module", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "NTSTATUS for invalid input, unavailable module, failed initialization or unsupported flags; provisioned PE images only",
+        reference: "winternl.h public loader ABI and Microsoft loader documentation",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "LdrUnloadDll",
+        parameters: &[Parameter { name: "module", kind: "handle" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_HANDLE for an unknown handle; local reference-counted unload and detach",
+        reference: "winternl.h public loader ABI and Microsoft loader documentation",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "LdrGetDllHandle",
+        parameters: &[Parameter { name: "path", kind: "ptr" }, Parameter { name: "flags", kind: "ptr" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "module", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_DLL_NOT_FOUND, STATUS_ACCESS_VIOLATION or unsupported search options",
+        reference: "winternl.h public loader ABI and Microsoft loader documentation",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "LdrGetProcedureAddress",
+        parameters: &[Parameter { name: "module", kind: "handle" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "ordinal", kind: "u32" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_PROCEDURE_NOT_FOUND, STATUS_INVALID_HANDLE or STATUS_ACCESS_VIOLATION",
+        reference: "winternl.h public loader ABI and Microsoft loader documentation",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "LdrAddRefDll",
+        parameters: &[Parameter { name: "flags", kind: "u32" }, Parameter { name: "module", kind: "handle" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "NTSTATUS for unsupported flags, unavailable module or exhausted reference count",
+        reference: "winternl.h public loader ABI and Microsoft loader documentation",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CheckRemoteDebuggerPresent",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "output", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE or ERROR_NOACCESS; synthetic owned process handles only",
+        reference: "debugapi.h CheckRemoteDebuggerPresent",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "DisableThreadLibraryCalls",
+        parameters: &[Parameter { name: "module", kind: "handle" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false for invalid or static-TLS module; local PE thread notifications only",
+        reference: "libloaderapi.h DisableThreadLibraryCalls",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetCurrentDirectoryA",
+        parameters: &[Parameter { name: "capacity", kind: "u32" }, Parameter { name: "buffer", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "zero on invalid output; required size including NUL when undersized; synthetic VFS only",
+        reference: "processenv.h GetCurrentDirectoryA",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetCurrentDirectoryW",
+        parameters: &[Parameter { name: "capacity", kind: "u32" }, Parameter { name: "buffer", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "zero on invalid output; required size including NUL when undersized; synthetic VFS only",
+        reference: "processenv.h GetCurrentDirectoryW",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "SetCurrentDirectoryA",
+        parameters: &[Parameter { name: "path", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false for inaccessible or invalid directory within the synthetic VFS",
+        reference: "processenv.h SetCurrentDirectoryA",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "SetCurrentDirectoryW",
+        parameters: &[Parameter { name: "path", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false for inaccessible or invalid directory within the synthetic VFS",
+        reference: "processenv.h SetCurrentDirectoryW",
+        tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
     },
 ];
 
@@ -25969,6 +26607,234 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         Ok(0)
     });
     let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayCreate", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::safe_array_create(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayCreateEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::safe_array_create_ex(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayCreateVector", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::safe_array_create_vector(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayCreateVectorEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::safe_array_create_vector_ex(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayAllocDescriptor", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.out::<8>(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_alloc_descriptor(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayAllocDescriptorEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.out::<8>(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_alloc_descriptor_ex(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayAllocData", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_alloc_data(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayDestroy", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_destroy(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayDestroyDescriptor", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_destroy_descriptor(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayDestroyData", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_destroy_data(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayLock", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_lock(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayUnlock", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_unlock(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayAccessData", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.out::<8>(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_access_data(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayUnaccessData", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_unaccess_data(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayGetDim", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::safe_array_get_dim(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayGetElemsize", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::safe_array_get_elemsize(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayGetVartype", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.out::<2>(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_get_vartype(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayGetLBound", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.out::<4>(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_get_lbound(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayGetUBound", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.out::<4>(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_get_ubound(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayPtrOfIndex", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.out::<8>(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_ptr_of_index(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayGetElement", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_get_element(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayPutElement", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_put_element(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayCopy", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.out::<8>(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_copy(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayCopyData", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_copy_data(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("oleaut32.dll", "SafeArrayRedim", ServiceStatus::Implemented, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::safe_array_redim(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
     registry.register_with_status("crypt32.dll", "CryptBinaryToStringA", ServiceStatus::Partial, move |args, cpu, memory| {
         let call = Call::new(args, cpu, memory);
         let a0 = call.u64(0)?;
@@ -26338,6 +27204,42 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a2 = call.u64(2)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: i32 = handlers::dwrite_create_factory_typed(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3d11.dll", "D3D11CreateDevice", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u32(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let a9 = call.u64(9)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::d3d11_create_device(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("d3d11.dll", "D3D11CreateDeviceAndSwapChain", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u32(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let a9 = call.u64(9)?;
+        let a10 = call.u64(10)?;
+        let a11 = call.u64(11)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::d3d11_create_device_and_swapchain(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
@@ -27599,6 +28501,311 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let () = handlers::x3daudio_calculate(&mut context, a0, a1, a2, a3, a4)?;
         Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "NtQueryInformationProcess", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::nt_query_information_process(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "NtSetInformationProcess", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::nt_set_information_process(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "NtQueryInformationThread", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::nt_query_information_thread(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "NtQuerySystemInformation", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::nt_query_system_information(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "NtQueryVirtualMemory", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::nt_query_virtual_memory(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "NtAllocateVirtualMemory", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::nt_allocate_virtual_memory(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "NtFreeVirtualMemory", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::nt_free_virtual_memory(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "NtProtectVirtualMemory", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::nt_protect_virtual_memory(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "RtlGetVersion", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rtl_get_version(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "RtlVerifyVersionInfo", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rtl_verify_version_info(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "RtlPcToFileHeader", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::rtl_pc_to_file_header(&mut context, &module_context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "RtlNtStatusToDosError", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rtl_nt_status_to_dos_error(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "RtlInitUnicodeString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::rtl_init_unicode_string(&mut context, a0, a1)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "RtlInitAnsiString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::rtl_init_ansi_string(&mut context, a0, a1)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "RtlCreateUnicodeString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::rtl_create_unicode_string(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "RtlFreeUnicodeString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::rtl_free_unicode_string(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "RtlCompareUnicodeString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::rtl_compare_unicode_string(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "RtlEqualUnicodeString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::rtl_equal_unicode_string(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "RtlUnicodeStringToAnsiString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rtl_unicode_string_to_ansi_string(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "RtlFreeAnsiString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::rtl_free_ansi_string(&mut context, a0)?;
+        Ok(0)
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_callback_task("ntdll.dll", "LdrLoadDll", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::ldr_load_dll(&s, &module_context, memory, teb, scratch, a0, a1, a2, a3)
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_callback_task("ntdll.dll", "LdrUnloadDll", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::ldr_unload_dll(&s, &module_context, memory, teb, scratch, a0)
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "LdrGetDllHandle", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ldr_get_dll_handle(&mut context, &module_context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "LdrGetProcedureAddress", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ldr_get_procedure_address(&mut context, &module_context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "LdrAddRefDll", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ldr_add_ref_dll(&mut context, &module_context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CheckRemoteDebuggerPresent", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::check_remote_debugger_present(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "DisableThreadLibraryCalls", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::disable_thread_library_calls(&mut context, &module_context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetCurrentDirectoryA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_current_directory_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetCurrentDirectoryW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_current_directory_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SetCurrentDirectoryA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::set_current_directory_a(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SetCurrentDirectoryW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::set_current_directory_w(&mut context, a0)?;
+        Ok(result.place(cpu))
     });
     for service in &SERVICES {
         if registry.is_image_provider(service.library) { continue; }

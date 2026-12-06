@@ -372,14 +372,24 @@ fn lower(
                                 "structured resource has a one-word record",
                             ));
                         }
-                        emit(
-                            source,
-                            format_args!(
-                                "    if (a.x >= {word_count}u || b.x != 0u) valid = false;\n"
-                            ),
-                        );
-                        source.push_str("    uint4 result(valid ? input[a.x] : 0u);\n");
+                        if instruction.operands[3].kind == 30 {
+                            source.push_str("    if (a.x != tid.x || b.x != 0u) valid = false;\n    uint4 result(valid ? output[tid.x] : 0u);\n");
+                        } else {
+                            emit(
+                                source,
+                                format_args!(
+                                    "    if (a.x >= {word_count}u || b.x != 0u) valid = false;\n"
+                                ),
+                            );
+                            source.push_str("    uint4 result(valid ? input[a.x] : 0u);\n");
+                        }
                         destination(source, instruction, &instruction.operands[0], "result");
+                    }
+                    168 => {
+                        operand_variable(source, instruction, layout, 1, "a", true)?;
+                        operand_variable(source, instruction, layout, 2, "b", true)?;
+                        operand_variable(source, instruction, layout, 3, "c", true)?;
+                        source.push_str("    if (a.x != tid.x || b.x != 0u) valid = false;\n    if (valid) { output[tid.x] = c.x; written = true; }\n");
                     }
                     169..=177 => {
                         operand_variable(source, instruction, layout, 1, "a", true)?;
@@ -509,19 +519,66 @@ pub fn compute_msl(shader: &Shader, word_count: usize) -> Result<String, DxbcErr
     }
     let layout = interp::validate(shader)?;
     interp::validate_dispatch(&layout, word_count)?;
+    compute_source(shader, &layout, word_count, word_count, false)
+}
+
+/// Translate the bound compute profile to an exact one-dimensional dispatch.
+/// Bind distinct b0, t0 and initialized u0 buffers at Metal indices 0, 1
+/// and 2. The host must supply buffers of the validated extents and first
+/// execute the same snapshots through execute_compute_bound.
+pub fn compute_msl_bound(
+    shader: &Shader,
+    constant_words: usize,
+    structured_words: usize,
+    uav_words: usize,
+    groups: [u32; 3],
+) -> Result<String, DxbcError> {
+    if shader.stage != ShaderStage::Compute {
+        return Err(DxbcError::new(0, "expected compute shader"));
+    }
+    let layout = interp::validate_with_profile(shader, true)?;
+    let lanes = interp::validate_bound_dispatch(
+        &layout,
+        constant_words,
+        structured_words,
+        uav_words,
+        groups,
+    )?;
+    compute_source(shader, &layout, lanes, structured_words, true)
+}
+
+fn compute_source(
+    shader: &Shader,
+    layout: &Layout,
+    lane_count: usize,
+    structured_words: usize,
+    bound: bool,
+) -> Result<String, DxbcError> {
     let mut source = HEADER.to_string();
-    source.push_str("kernel void dxbc_compute(device const uint* input [[buffer(0)]], device uint* output [[buffer(1)]], uint3 tid [[thread_position_in_grid]], uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]], uint3 grid [[threads_per_grid]], uint3 group_size [[threads_per_threadgroup]]) {\n");
-    // The native word backend derives grid extent from actual bound input size.
-    // Reject a mismatched extent or group width uniformly before any access or barrier.
+    let parameters = if bound {
+        "device const uint* cb [[buffer(0)]], device const uint* input [[buffer(1)]], device uint* output [[buffer(2)]]"
+    } else {
+        "device const uint* input [[buffer(0)]], device uint* output [[buffer(1)]]"
+    };
     emit(
         &mut source,
         format_args!(
-            "  if (any(grid != uint3({word_count}u, 1u, 1u)) || any(group_size != uint3({}u, 1u, 1u))) return;\n",
+            "kernel void dxbc_compute({parameters}, uint3 tid [[thread_position_in_grid]], uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]], uint3 grid [[threads_per_grid]], uint3 group_size [[threads_per_threadgroup]]) {{\n"
+        ),
+    );
+    // Mismatched geometry is rejected uniformly before any access or barrier.
+    emit(
+        &mut source,
+        format_args!(
+            "  if (any(grid != uint3({lane_count}u, 1u, 1u)) || any(group_size != uint3({}u, 1u, 1u))) return;\n",
             layout.group
         ),
     );
-    source.push_str("  device const uint* cb = input;\n  bool written = false;\n");
-    registers(&mut source, &layout);
+    if !bound {
+        source.push_str("  device const uint* cb = input;\n");
+    }
+    source.push_str("  bool written = false;\n");
+    registers(&mut source, layout);
     if layout.tgsm != 0 {
         emit(
             &mut source,
@@ -531,7 +588,7 @@ pub fn compute_msl(shader: &Shader, word_count: usize) -> Result<String, DxbcErr
             ),
         );
     }
-    lower(shader, &layout, &mut source, word_count)?;
+    lower(shader, layout, &mut source, structured_words)?;
     source.push_str("  if (!valid || !written) output[tid.x] = 0xffffffffu;\n}\n");
     if source.len() > 64 * 1024 {
         return Err(DxbcError::new(
@@ -547,11 +604,29 @@ pub fn compute_msl(shader: &Shader, word_count: usize) -> Result<String, DxbcErr
 /// three-vector input and constant aperture. Fragment texture/sampler zero
 /// are point/clamp RGBA8. The caller validates concrete inputs on the CPU.
 pub fn graphics_msl(vertex: &Shader, pixel: &Shader) -> Result<String, DxbcError> {
+    graphics_msl_profile(vertex, pixel, false)
+}
+
+/// Translate a bounded triangle-list pipeline with separate vertex positions
+/// at buffer 0, attributes at buffer 1, and vertex CBV at buffer 2. The
+/// fragment texture/sampler bindings remain texture(0) and sampler(0).
+/// The caller supplies and validates attachments, state, and shader inputs.
+pub fn graphics_msl_bound(vertex: &Shader, pixel: &Shader) -> Result<String, DxbcError> {
+    graphics_msl_profile(vertex, pixel, true)
+}
+
+fn graphics_msl_profile(vertex: &Shader, pixel: &Shader, bound: bool) -> Result<String, DxbcError> {
     if vertex.stage != ShaderStage::Vertex || pixel.stage != ShaderStage::Pixel {
         return Err(DxbcError::new(0, "expected vertex and pixel stages"));
     }
     let vs = interp::validate(vertex)?;
     let ps = interp::validate(pixel)?;
+    if !bound && vs.cbv > 3 {
+        return Err(DxbcError::new(
+            0,
+            "legacy vertex constant aperture holds three vectors",
+        ));
+    }
     let mut source = HEADER.to_string();
     let interpolation = if ps.perspective {
         "center_perspective"
@@ -564,7 +639,16 @@ pub fn graphics_msl(vertex: &Shader, pixel: &Shader) -> Result<String, DxbcError
             "struct DxbcVertex {{ float4 position [[position]]; float4 varying [[{interpolation}]]; }};\n"
         ),
     );
-    source.push_str("vertex DxbcVertex dxbc_vertex(uint id [[vertex_id]], device const float4* positions [[buffer(0)]], device const float4* auxiliary [[buffer(1)]]) {\n  uint4 v[2] = { as_type<uint4>(positions[id]), as_type<uint4>(auxiliary[id]) };\n  device const uint* cb = (device const uint*)auxiliary;\n");
+    source.push_str("vertex DxbcVertex dxbc_vertex(uint id [[vertex_id]], device const float4* positions [[buffer(0)]], device const float4* auxiliary [[buffer(1)]]");
+    if bound {
+        source.push_str(", device const uint* cb [[buffer(2)]]");
+    }
+    source.push_str(
+        ") {\n  uint4 v[2] = { as_type<uint4>(positions[id]), as_type<uint4>(auxiliary[id]) };\n",
+    );
+    if !bound {
+        source.push_str("  device const uint* cb = (device const uint*)auxiliary;\n");
+    }
     registers(&mut source, &vs);
     lower(vertex, &vs, &mut source, 0)?;
     source.push_str("  if (!valid) return DxbcVertex{float4(0.0f), float4(0.0f)};\n  return DxbcVertex{as_type<float4>(o[0]), as_type<float4>(o[1])};\n}\n");

@@ -47,6 +47,7 @@ pub(crate) mod crypt32;
 mod cxx;
 mod cxx_abi;
 pub mod d2d1;
+pub mod d3d11;
 mod d3d12_xs_fixture;
 mod d3d_root_blob;
 mod d3dcompiler;
@@ -104,6 +105,7 @@ mod msvc_xtime;
 mod msvc_yarn;
 mod named_pipes;
 mod network;
+pub(crate) mod ntdll_abi;
 mod oleauto;
 mod platform_fixture;
 mod pointer;
@@ -163,7 +165,7 @@ use crate::memory::{
     SparsePageStorage, USER_MAX_END, USER_MIN_ADDRESS, VirtualError,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::Instant;
 
@@ -316,6 +318,7 @@ enum GuestObject {
         protection: u32,
         access: u64,
         section: Option<Arc<file_mapping::NamedMapping>>,
+        path: Option<Arc<str>>,
     },
     Job {
         state: jobs::JobHandle,
@@ -339,6 +342,7 @@ enum GuestObject {
 /// Process identity, exit status and wait signal shared by every handle.
 struct ChildProcess {
     id: u32,
+    parent_id: u32,
     status: AtomicU32,
     ended: AtomicBool,
     signal: Arc<Mutex<events::Waitable>>,
@@ -368,6 +372,7 @@ pub(super) struct MappingViewEntry {
     pub(super) length: u64,
     pub(super) _backing: Arc<Mutex<SparsePageStorage>>,
     _section: Option<Arc<file_mapping::NamedMapping>>,
+    pub(super) path: Option<Arc<str>>,
 }
 
 /// The live views of file mappings machine-wide: guest base address to
@@ -376,7 +381,6 @@ type MappingViews = BTreeMap<u64, MappingViewEntry>;
 
 #[derive(Default)]
 struct ObjectState {
-    priority: i32,
     active_screen_buffer: u64,
     last_handle: u64,
     handles: BTreeMap<u64, GuestObject>,
@@ -576,6 +580,7 @@ impl ObjectState {
     ) -> Arc<ChildProcess> {
         let child = Arc::new(ChildProcess {
             id: self.next_process_id(),
+            parent_id: self.active_process,
             status: AtomicU32::new(status),
             ended: AtomicBool::new(signaled),
             job: Arc::new(jobs::Process::new()),
@@ -632,6 +637,9 @@ pub struct ServicesState {
     pub clock: Arc<dyn Clock>,
     clock_origin: u64,
     pub process_id: u32,
+    parent_process_id: u32,
+    break_on_termination: AtomicBool,
+    main_thread_priority: AtomicI32,
     priority_boost_disabled: AtomicBool,
     pub thread_id: u32,
     /// Characteristics the guest is told it runs on. These are simulated and
@@ -673,6 +681,7 @@ pub struct ServicesState {
     /// Nothing here is global or shared between two `ServicesState` values.
     pub(crate) dstorage: Mutex<dstorage::DStorage>,
     pub(crate) d2d1: Mutex<d2d1::D2D1>,
+    pub(crate) d3d11: Mutex<d3d11::D3d11>,
     pub(crate) dwrite: Mutex<dwrite::DWrite>,
     pub(crate) dxgi: Mutex<dxgi::DxgiState>,
     pub(crate) wic: Mutex<wincodec::WicState>,
@@ -972,7 +981,10 @@ impl ServicesState {
             clock,
             priority_boost_disabled: AtomicBool::new(false),
             process_id: 0x4100, // Synthetic process ID
-            thread_id: 0x4104,  // Synthetic main thread ID
+            parent_process_id: 0,
+            break_on_termination: AtomicBool::new(false),
+            main_thread_priority: AtomicI32::new(0),
+            thread_id: 0x4104, // Synthetic main thread ID
             guest_profile: sysinfo::GuestSystemProfile::default(),
             objects: {
                 let objects = ObjectState {
@@ -1037,6 +1049,7 @@ impl ServicesState {
             eventing: Mutex::default(),
             dstorage: Mutex::default(),
             d2d1: Mutex::default(),
+            d3d11: Mutex::default(),
             dwrite: Mutex::default(),
             dxgi: Mutex::default(),
             wic: Mutex::default(),
@@ -1308,6 +1321,7 @@ impl ServicesState {
         // files the parent wrote are visible to the child and vice versa.
         Arc::new(ServicesState {
             process_id: pid,
+            parent_process_id: self.process_id,
             thread_id: pid + 4,
             objects: Arc::clone(&self.objects),
             session: Arc::clone(&self.session),
@@ -1793,6 +1807,7 @@ fn cell_memory(result: Result<u64, ExitReason>) -> Result<u64, MemoryError> {
 /// Register the services generated from `runtime/services.txt` and the
 /// hand-written fixture services.
 pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<ServicesState>) {
+    registry.process_state = Some(Arc::clone(&state));
     // Model the default terminate/abort path only, never return to the caller.
     let wave12_terminate = Arc::clone(&state);
     registry.register_with_status(
@@ -2018,6 +2033,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     errors::register(registry, &state);
     user32::register(registry, &state);
     dxgi::register(registry, &state);
+    d3d11::register(registry, &state);
     dwrite::register(registry, &state);
     d2d1::register(registry, &state);
     wincodec::register(registry, &state);
@@ -2386,6 +2402,17 @@ pub(crate) mod handlers {
         mf_create_aligned_memory_buffer, mf_create_file, mf_create_memory_buffer, mf_create_sample,
         mf_create_source_reader_from_byte_stream, mf_create_source_reader_from_url,
     };
+    pub(crate) use super::ntdll_abi::rtl::{
+        ldr_add_ref_dll, ldr_get_dll_handle, ldr_get_procedure_address, rtl_compare_unicode_string,
+        rtl_create_unicode_string, rtl_equal_unicode_string, rtl_free_ansi_string,
+        rtl_free_unicode_string, rtl_get_version, rtl_init_ansi_string, rtl_init_unicode_string,
+        rtl_nt_status_to_dos_error, rtl_unicode_string_to_ansi_string, rtl_verify_version_info,
+    };
+    pub(crate) use super::ntdll_abi::{
+        nt_allocate_virtual_memory, nt_free_virtual_memory, nt_protect_virtual_memory,
+        nt_query_information_process, nt_query_information_thread, nt_query_system_information,
+        nt_query_virtual_memory, nt_set_information_process,
+    };
     pub(crate) use super::secur32::{
         accept_security_context, acquire_credentials_handle_a, acquire_credentials_handle_w,
         apply_control_token, decrypt_message, delete_security_context, encrypt_message,
@@ -2403,10 +2430,61 @@ pub(crate) mod handlers {
     };
 
     pub(crate) use super::modules::{
-        get_module_file_name_a, get_module_file_name_w, get_module_handle_a,
-        get_module_handle_ex_a, get_module_handle_ex_w, get_module_handle_w, get_proc_address,
-        k32_get_module_information, rtl_pc_to_file_header,
+        disable_thread_library_calls, get_module_file_name_a, get_module_file_name_w,
+        get_module_handle_a, get_module_handle_ex_a, get_module_handle_ex_w, get_module_handle_w,
+        get_proc_address, k32_get_module_information, ldr_load_dll, ldr_unload_dll,
+        rtl_pc_to_file_header,
     };
+
+    pub fn get_current_directory_a(
+        context: &mut ServiceContext<'_>,
+        capacity: u32,
+        buffer: u64,
+    ) -> Outcome<u32> {
+        super::crt::get_current_directory_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            capacity,
+            buffer,
+            false,
+        )
+    }
+
+    pub fn get_current_directory_w(
+        context: &mut ServiceContext<'_>,
+        capacity: u32,
+        buffer: u64,
+    ) -> Outcome<u32> {
+        super::crt::get_current_directory_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            capacity,
+            buffer,
+            true,
+        )
+    }
+
+    pub fn set_current_directory_a(context: &mut ServiceContext<'_>, path: u64) -> Outcome<bool> {
+        super::crt::set_current_directory_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            path,
+            false,
+        )
+    }
+
+    pub fn set_current_directory_w(context: &mut ServiceContext<'_>, path: u64) -> Outcome<bool> {
+        super::crt::set_current_directory_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            path,
+            true,
+        )
+    }
 
     /// GetProcessHeap answers the process heap handle.
     pub fn get_process_heap(_context: &mut ServiceContext<'_>) -> Outcome<u64> {
@@ -2707,10 +2785,45 @@ pub(crate) mod handlers {
         super::errors::set_error_mode_typed(context.state, mode)
     }
 
-    /// IsDebuggerPresent answers false: no debugger is attached.
+    /// IsDebuggerPresent observes the synthetic guest PEB's debugger byte.
     pub fn is_debugger_present(context: &mut ServiceContext<'_>) -> Outcome<u64> {
-        let _ = context;
-        super::errors::is_debugger_present_typed()
+        let peb = crate::peb::address(context.memory);
+        if peb == 0 {
+            return super::errors::is_debugger_present_typed();
+        }
+        context
+            .memory
+            .read_u8(peb + 2)
+            .map(|value| u64::from(value != 0))
+            .map_err(ExitReason::MemoryFault)
+    }
+
+    /// CheckRemoteDebuggerPresent works on owned synthetic process handles.
+    pub fn check_remote_debugger_present(
+        context: &mut ServiceContext<'_>,
+        process: u64,
+        output: u64,
+    ) -> Outcome<bool> {
+        let debugged = if context.state.is_current_process(context.teb, process) {
+            is_debugger_present(context)? as u32
+        } else {
+            let objects = context.state.objects.lock().expect("guest object state");
+            if !matches!(
+                objects.owned_handle(process, context.state.process_id),
+                Some(GuestObject::ChildProcess(_))
+            ) {
+                return context.state.fail(context.teb, ERROR_INVALID_HANDLE, false);
+            }
+            0
+        };
+        if !context.memory.can_write(output, 4) {
+            return context.state.fail(context.teb, ERROR_NOACCESS, false);
+        }
+        context
+            .memory
+            .write_u32(output, debugged)
+            .map_err(ExitReason::MemoryFault)?;
+        Ok(true)
     }
 
     /// OutputDebugStringA drops the narrow text with no debugger attached.
@@ -3566,6 +3679,7 @@ pub(crate) mod handlers {
         string_from_guid2,
     };
     pub(crate) use super::d2d1::d2d1_create_factory_typed;
+    pub(crate) use super::d3d11::{d3d11_create_device, d3d11_create_device_and_swapchain};
     pub(crate) use super::dwrite::dwrite_create_factory_typed;
 
     pub(crate) use super::wincodec::{wic_convert_bitmap_source, wic_create_imaging_factory};
@@ -3610,6 +3724,17 @@ pub(crate) mod handlers {
         system_time_to_variant_time, variant_change_type, variant_change_type_ex, variant_clear,
         variant_copy, variant_copy_ind, variant_init, variant_time_to_dos_date_time,
         variant_time_to_system_time,
+    };
+
+    // OLE Automation array services.
+    pub(crate) use super::oleauto::safearray::{
+        safe_array_access_data, safe_array_alloc_data, safe_array_alloc_descriptor,
+        safe_array_alloc_descriptor_ex, safe_array_copy, safe_array_copy_data, safe_array_create,
+        safe_array_create_ex, safe_array_create_vector, safe_array_create_vector_ex,
+        safe_array_destroy, safe_array_destroy_data, safe_array_destroy_descriptor,
+        safe_array_get_dim, safe_array_get_element, safe_array_get_elemsize, safe_array_get_lbound,
+        safe_array_get_ubound, safe_array_get_vartype, safe_array_lock, safe_array_ptr_of_index,
+        safe_array_put_element, safe_array_redim, safe_array_unaccess_data, safe_array_unlock,
     };
 
     // Extended COM infrastructure services.
@@ -7407,7 +7532,7 @@ pub(crate) mod handlers {
                 .state
                 .fail(context.teb, error, THREAD_PRIORITY_ERROR_RETURN as i32);
         }
-        Ok(thread.priority)
+        Ok(context.state.main_thread_priority.load(Ordering::Relaxed))
     }
 
     pub fn set_thread_priority(
@@ -7420,7 +7545,7 @@ pub(crate) mod handlers {
             return context.state.fail(context.teb, ERROR_NOT_SUPPORTED, false);
         }
         let state = context.state;
-        let mut thread = state.objects.lock().expect("guest object state");
+        let thread = state.objects.lock().expect("guest object state");
         if let Err(error) = thread.check_access(handle, THREAD_SET_RIGHTS) {
             return state.fail(context.teb, error, false);
         }
@@ -7430,7 +7555,9 @@ pub(crate) mod handlers {
         if !matches!(priority, -15 | -2..=2 | 15) {
             return state.fail(context.teb, ERROR_INVALID_PARAMETER, false);
         }
-        thread.priority = priority;
+        state
+            .main_thread_priority
+            .store(priority, Ordering::Relaxed);
         Ok(true)
     }
 
@@ -9584,6 +9711,16 @@ pub(crate) mod handlers {
         kind: u32,
         handle: u64,
     ) -> Outcome<bool> {
+        if !matches!(
+            kind,
+            console::STD_INPUT | console::STD_OUTPUT | console::STD_ERROR
+        ) {
+            return context
+                .state
+                .fail(context.teb, ERROR_INVALID_PARAMETER, false);
+        }
+        crate::peb::set_standard_handle(context.memory, kind, handle)
+            .map_err(ExitReason::MemoryFault)?;
         let mut console = context.state.console();
         console.initialize();
         match kind {
@@ -9990,7 +10127,7 @@ pub(crate) mod handlers {
         }
     }
 
-    fn decode_virtual_protect(
+    pub(super) fn decode_virtual_protect(
         protect: u32,
         exec_error: u32,
     ) -> Result<(MemoryPermissions, bool), u32> {
@@ -10201,7 +10338,7 @@ pub(crate) mod handlers {
         }
     }
 
-    fn protect_value(permissions: MemoryPermissions) -> u32 {
+    pub(super) fn protect_value(permissions: MemoryPermissions) -> u32 {
         match (permissions.read, permissions.write, permissions.execute) {
             (false, false, false) => 0x01,
             (true, false, false) => 0x02,
@@ -10305,15 +10442,7 @@ pub(crate) mod handlers {
         if !context.memory.can_write(information.0, take) {
             return state.fail(context.teb, ERROR_INVALID_ADDRESS, 0);
         }
-        let mut bytes = [0u8; 48];
-        bytes[0..8].copy_from_slice(&region.base.to_le_bytes());
-        bytes[8..16].copy_from_slice(&region.allocation_base.to_le_bytes());
-        bytes[16..20].copy_from_slice(&region.allocation_protect.to_le_bytes());
-        // bytes 20..24 are PartitionId and its alignment padding; zero here.
-        bytes[24..32].copy_from_slice(&region.region_size.to_le_bytes());
-        bytes[32..36].copy_from_slice(&region.state.to_le_bytes());
-        bytes[36..40].copy_from_slice(&region.protect.to_le_bytes());
-        bytes[40..44].copy_from_slice(&region.kind.to_le_bytes());
+        let bytes = region.to_win64_bytes();
         if context
             .memory
             .write_bytes(information.0, &bytes[..take])

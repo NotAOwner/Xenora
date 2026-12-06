@@ -9492,7 +9492,7 @@ service oleaut32.dll SysReAllocStringLen(text: ptr, input: ptr, length: u32) -> 
 service oleaut32.dll VariantCopyInd(output: ptr, input: ptr) -> i32
     handler variant_copy_ind
     status partial
-    fails E_INVALIDARG for null or invalid by-reference input, DISP_E_BADVARTYPE for unsupported arrays/interface values, or E_OUTOFMEMORY; scalar and BSTR indirection is dereferenced recursively
+    fails E_INVALIDARG for null or invalid by-reference input, DISP_E_BADVARTYPE for an unsupported interface value or an array descriptor Xenora did not create, or E_OUTOFMEMORY; scalar, BSTR and VT_ARRAY indirection is dereferenced and an array payload is copied by value; an owned array with a VT_BSTR cell holding a pointer Xenora did not allocate reports E_INVALIDARG instead of being copied
     ref oleauto.h VariantCopyInd
     test runtime_eventing_ole::oleautomation_bstr_variant_copy_clear_lifecycle
 
@@ -9940,7 +9940,7 @@ service oleaut32.dll VariantInit(variant: ptr) -> void
 service oleaut32.dll VariantClear(variant: ptr) -> i32
     handler variant_clear
     status partial
-    fails E_INVALIDARG for null input or DISP_E_BADVARTYPE for foreign interface, array, vector, or by-reference forms whose ownership Xenora cannot prove
+    fails E_INVALIDARG for null input, DISP_E_BADVARTYPE for a by-reference or vector form or for an array descriptor Xenora did not create, or DISP_E_ARRAYISLOCKED while an owned array is still locked; owned BSTR and SAFEARRAY payloads are released and Xenora interface pointers are released by reference count; an owned VT_BSTR array with a cell the guest replaced by a pointer Xenora did not allocate reports E_INVALIDARG, leaves that cell untouched and still clears the variant so it never keeps a released descriptor; a VT_VARIANT cell holding such a pointer stops the guest, as a direct VariantClear already does
     ref oleauto.h VariantClear
     test runtime_eventing_ole::oleautomation_bstr_variant_copy_clear_lifecycle
 
@@ -9989,7 +9989,7 @@ service oleaut32.dll VariantChangeTypeEx(output: ptr, input: ptr, lcid: u32, fla
 service oleaut32.dll VariantCopy(output: ptr, input: ptr) -> i32
     handler variant_copy
     status partial
-    fails E_INVALIDARG for null input/output or DISP_E_BADVARTYPE for foreign interface, array, vector, or by-reference forms; scalar payloads are copied bitwise, BSTRs deeply, and Xenora interfaces by reference count
+    fails E_INVALIDARG for null input/output or DISP_E_BADVARTYPE for a foreign interface, vector or by-reference form, or for an array descriptor Xenora did not create; scalar payloads are copied bitwise, BSTRs and SAFEARRAYs deeply, and Xenora interfaces by reference count; an owned array with a VT_BSTR cell holding a pointer Xenora did not allocate reports E_INVALIDARG instead of being copied
     ref oleauto.h VariantCopy
     test runtime_eventing_ole::oleautomation_bstr_variant_copy_clear_lifecycle
 
@@ -9999,6 +9999,187 @@ service oleaut32.dll SysReleaseString(text: ptr) -> void
     fails never for null or owned strings; foreign non-null memory faults because ownership cannot be honored
     ref oleauto.h SysReleaseString
     test runtime_eventing_ole::oleautomation_bstr_variant_copy_clear_lifecycle
+
+service oleaut32.dll SafeArrayCreate(vt: u32, c_dims: u32, bounds: ptr) -> ptr
+    handler safe_array_create
+    status partial
+    fails null for VT_RECORD, VT_UNKNOWN, VT_DISPATCH, VT_DECIMAL, VT_EMPTY, VT_NULL, a zero or greater-than-16 dimension count, a zero element count in any dimension, more than 16 MiB of element storage, more than 4096 live descriptors, or allocation failure
+    ref oleauto.h SafeArrayCreate and oaidl.h SAFEARRAY / SAFEARRAYBOUND
+    test runtime_safearray::safearray_scalar_creation_bounds_and_element_access
+    test runtime_safearray::safearray_creation_limits_and_refusals
+
+service oleaut32.dll SafeArrayCreateEx(vt: u32, c_dims: u32, bounds: ptr, extra: ptr) -> ptr
+    handler safe_array_create_ex
+    status partial
+    fails null on the same refusals as SafeArrayCreate; the record-information pointer is never dereferenced because VT_RECORD is refused
+    ref oleauto.h SafeArrayCreateEx
+    test runtime_safearray::safearray_scalar_creation_bounds_and_element_access
+
+service oleaut32.dll SafeArrayCreateVector(vt: u32, lower: i32, elements: u32) -> ptr
+    handler safe_array_create_vector
+    status partial
+    fails null on the same refusals as SafeArrayCreate; the descriptor is a one-dimensional array with the documented lower bound and element count
+    ref oleauto.h SafeArrayCreateVector
+    test runtime_safearray::safearray_scalar_creation_bounds_and_element_access
+
+service oleaut32.dll SafeArrayCreateVectorEx(vt: u32, lower: i32, elements: u32, extra: ptr) -> ptr
+    handler safe_array_create_vector_ex
+    status partial
+    fails null on the same refusals as SafeArrayCreateVector; the extra pointer is never dereferenced because VT_RECORD is refused
+    ref oleauto.h SafeArrayCreateVectorEx
+    test runtime_safearray::safearray_scalar_creation_bounds_and_element_access
+
+service oleaut32.dll SafeArrayAllocDescriptor(c_dims: u32, out_array: out<8>) -> i32
+    handler safe_array_alloc_descriptor
+    status implemented
+    fails E_POINTER for a null output pointer or E_INVALIDARG for a zero or greater-than-16 dimension count, with E_OUTOFMEMORY when the descriptor cannot be allocated
+    ref oleauto.h SafeArrayAllocDescriptor
+    test runtime_safearray::safearray_alloc_descriptor_and_data_round_trip
+
+service oleaut32.dll SafeArrayAllocDescriptorEx(vt: u32, c_dims: u32, out_array: out<8>) -> i32
+    handler safe_array_alloc_descriptor_ex
+    status partial
+    fails E_POINTER for a null output pointer, E_INVALIDARG for an unsupported element type or dimension count, or E_OUTOFMEMORY
+    ref oleauto.h SafeArrayAllocDescriptorEx
+    test runtime_safearray::safearray_alloc_descriptor_and_data_round_trip
+
+service oleaut32.dll SafeArrayAllocData(array: ptr) -> i32
+    handler safe_array_alloc_data
+    status implemented
+    fails E_INVALIDARG for a descriptor Xenora did not create, a zero cbElements or a zero element count, E_UNEXPECTED when data is already allocated, or E_OUTOFMEMORY
+    ref oleauto.h SafeArrayAllocData
+    test runtime_safearray::safearray_alloc_descriptor_and_data_round_trip
+
+service oleaut32.dll SafeArrayDestroy(array: ptr) -> i32
+    handler safe_array_destroy
+    status implemented
+    fails E_INVALIDARG for a descriptor Xenora did not create and DISP_E_ARRAYISLOCKED while cLocks is nonzero; owned BSTR and VARIANT cells are released before the buffer and descriptor; a VT_BSTR cell holding a pointer Xenora did not allocate reports E_INVALIDARG, with that cell left untouched while the buffer and descriptor are still released; a VT_VARIANT cell holding such a pointer stops the guest, as VariantClear already does outside an array
+    ref oleauto.h SafeArrayDestroy
+    test runtime_safearray::safearray_lifetime_locks_redim_and_error_codes
+
+service oleaut32.dll SafeArrayDestroyDescriptor(array: ptr) -> i32
+    handler safe_array_destroy_descriptor
+    status implemented
+    fails E_INVALIDARG for a descriptor Xenora did not create and DISP_E_ARRAYISLOCKED while cLocks is nonzero; element storage the caller never freed stays allocated, as the documented split requires
+    ref oleauto.h SafeArrayDestroyDescriptor
+    test runtime_safearray::safearray_alloc_descriptor_and_data_round_trip
+    test runtime_safearray::safearray_lifetime_locks_redim_and_error_codes
+
+service oleaut32.dll SafeArrayDestroyData(array: ptr) -> i32
+    handler safe_array_destroy_data
+    status implemented
+    fails E_INVALIDARG for a descriptor Xenora did not create, DISP_E_ARRAYISLOCKED while cLocks is nonzero, or E_UNEXPECTED when no data is allocated; pvData is cleared; a VT_BSTR cell holding a pointer Xenora did not allocate reports E_INVALIDARG, with that cell left untouched while the buffer is released and pvData cleared; a VT_VARIANT cell holding such a pointer stops the guest, as VariantClear already does outside an array
+    ref oleauto.h SafeArrayDestroyData
+    test runtime_safearray::safearray_lifetime_locks_redim_and_error_codes
+
+service oleaut32.dll SafeArrayLock(array: ptr) -> i32
+    handler safe_array_lock
+    status implemented
+    fails E_INVALIDARG for a descriptor Xenora did not create or E_UNEXPECTED when the descriptor holds no data; cLocks is mirrored into guest memory
+    ref oleauto.h SafeArrayLock
+    test runtime_safearray::safearray_lifetime_locks_redim_and_error_codes
+
+service oleaut32.dll SafeArrayUnlock(array: ptr) -> i32
+    handler safe_array_unlock
+    status implemented
+    fails E_INVALIDARG for a descriptor Xenora did not create or E_UNEXPECTED when cLocks is already zero
+    ref oleauto.h SafeArrayUnlock
+    test runtime_safearray::safearray_lifetime_locks_redim_and_error_codes
+
+service oleaut32.dll SafeArrayAccessData(array: ptr, out_data: out<8>) -> i32
+    handler safe_array_access_data
+    status implemented
+    fails E_POINTER for a null output pointer or the SafeArrayLock failures; the lock is taken before pvData is reported
+    ref oleauto.h SafeArrayAccessData
+    test runtime_safearray::safearray_scalar_creation_bounds_and_element_access
+    test runtime_safearray::safearray_lifetime_locks_redim_and_error_codes
+
+service oleaut32.dll SafeArrayUnaccessData(array: ptr) -> i32
+    handler safe_array_unaccess_data
+    status implemented
+    fails E_INVALIDARG for a descriptor Xenora did not create or E_UNEXPECTED when cLocks is already zero
+    ref oleauto.h SafeArrayUnaccessData
+    test runtime_safearray::safearray_scalar_creation_bounds_and_element_access
+    test runtime_safearray::safearray_lifetime_locks_redim_and_error_codes
+
+service oleaut32.dll SafeArrayGetDim(array: ptr) -> u32
+    handler safe_array_get_dim
+    status implemented
+    fails zero for a descriptor Xenora did not create, matching the documented answer for an invalid descriptor
+    ref oleauto.h SafeArrayGetDim
+    test runtime_safearray::safearray_scalar_creation_bounds_and_element_access
+
+service oleaut32.dll SafeArrayGetElemsize(array: ptr) -> u32
+    handler safe_array_get_elemsize
+    status implemented
+    fails zero for a descriptor Xenora did not create
+    ref oleauto.h SafeArrayGetElemsize
+    test runtime_safearray::safearray_scalar_creation_bounds_and_element_access
+
+service oleaut32.dll SafeArrayGetVartype(array: ptr, out_vt: out<2>) -> i32
+    handler safe_array_get_vartype
+    status implemented
+    fails E_POINTER for a null output pointer, E_INVALIDARG for a descriptor Xenora did not create, or DISP_E_BADVARTYPE when FADF_HAVEVARTYPE is clear
+    ref oleauto.h SafeArrayGetVartype
+    test runtime_safearray::safearray_scalar_creation_bounds_and_element_access
+
+service oleaut32.dll SafeArrayGetLBound(array: ptr, dim: u32, out_bound: out<4>) -> i32
+    handler safe_array_get_lbound
+    status implemented
+    fails E_POINTER for a null output pointer, E_INVALIDARG for a descriptor Xenora did not create, or DISP_E_BADINDEX for nDim outside 1..=cDims
+    ref oleauto.h SafeArrayGetLBound
+    test runtime_safearray::safearray_scalar_creation_bounds_and_element_access
+
+service oleaut32.dll SafeArrayGetUBound(array: ptr, dim: u32, out_bound: out<4>) -> i32
+    handler safe_array_get_ubound
+    status implemented
+    fails E_POINTER for a null output pointer, E_INVALIDARG for a descriptor Xenora did not create, or DISP_E_BADINDEX for nDim outside 1..=cDims
+    ref oleauto.h SafeArrayGetUBound
+    test runtime_safearray::safearray_scalar_creation_bounds_and_element_access
+
+service oleaut32.dll SafeArrayPtrOfIndex(array: ptr, indices: ptr, out_data: out<8>) -> i32
+    handler safe_array_ptr_of_index
+    status implemented
+    fails E_POINTER for a null output pointer, E_INVALIDARG for a null index vector or a descriptor Xenora did not create, DISP_E_BADINDEX for an out-of-range index and E_UNEXPECTED when no data is allocated
+    ref oleauto.h SafeArrayPtrOfIndex
+    test runtime_safearray::safearray_scalar_creation_bounds_and_element_access
+
+service oleaut32.dll SafeArrayGetElement(array: ptr, indices: ptr, value: ptr) -> i32
+    handler safe_array_get_element
+    status implemented
+    fails E_POINTER for a null value pointer, E_INVALIDARG for a null index vector, a descriptor Xenora did not create or an element string Xenora does not own, DISP_E_BADINDEX for an out-of-range index, or DISP_E_BADVARTYPE from a refused VARIANT cell; BSTR and VARIANT cells are deep-copied
+    ref oleauto.h SafeArrayGetElement
+    test runtime_safearray::safearray_scalar_creation_bounds_and_element_access
+    test runtime_safearray::safearray_strings_variants_and_deep_copies
+
+service oleaut32.dll SafeArrayPutElement(array: ptr, indices: ptr, value: ptr) -> i32
+    handler safe_array_put_element
+    status implemented
+    fails E_POINTER for a null value pointer, E_INVALIDARG for a null index vector, a descriptor Xenora did not create or a foreign element string, DISP_E_BADINDEX for an out-of-range index, or DISP_E_BADVARTYPE from a refused VARIANT value; BSTR and VARIANT cells are duplicated and the replaced cell is released
+    ref oleauto.h SafeArrayPutElement
+    test runtime_safearray::safearray_scalar_creation_bounds_and_element_access
+    test runtime_safearray::safearray_strings_variants_and_deep_copies
+
+service oleaut32.dll SafeArrayCopy(array: ptr, out_copy: out<8>) -> i32
+    handler safe_array_copy
+    status implemented
+    fails E_POINTER for a null output pointer, E_INVALIDARG for a descriptor Xenora did not create or E_OUTOFMEMORY; BSTR and VARIANT cells are deep-copied; a VT_BSTR source cell holding a pointer Xenora did not allocate reports E_INVALIDARG instead of being copied
+    ref oleauto.h SafeArrayCopy
+    test runtime_safearray::safearray_strings_variants_and_deep_copies
+
+service oleaut32.dll SafeArrayCopyData(source: ptr, target: ptr) -> i32
+    handler safe_array_copy_data
+    status implemented
+    fails E_INVALIDARG for a descriptor Xenora did not create or a target whose element count, width or ownership class differs, or E_UNEXPECTED when either array holds no data; the replaced target cells are released; a VT_BSTR source cell holding a pointer Xenora did not allocate reports E_INVALIDARG instead of being copied, and one among the replaced target cells is reported as E_INVALIDARG after the new data is published
+    ref oleauto.h SafeArrayCopyData
+    test runtime_safearray::safearray_strings_variants_and_deep_copies
+
+service oleaut32.dll SafeArrayRedim(array: ptr, new_bound: ptr) -> i32
+    handler safe_array_redim
+    status implemented
+    fails E_INVALIDARG for a null bound or a descriptor Xenora did not create, DISP_E_ARRAYISLOCKED while cLocks is nonzero, E_UNEXPECTED when no data is allocated, or E_OUTOFMEMORY above 16 MiB; only the right-most bound changes and truncated BSTR or VARIANT cells are released; a preserved VT_BSTR cell holding a pointer Xenora did not allocate aborts before publication with E_INVALIDARG, while one in a truncated tail is reported as E_INVALIDARG after the new storage is already published, so the caller must re-read pvData; a VT_VARIANT cell holding such a pointer stops the guest, as VariantClear already does outside an array
+    ref oleauto.h SafeArrayRedim
+    test runtime_safearray::safearray_lifetime_locks_redim_and_error_codes
 
 service crypt32.dll CryptBinaryToStringA(binary: ptr, binary_len: u32, flags: u32, string: ptr, string_len: ptr) -> bool32
     handler crypt_binary_to_string_a
@@ -10287,6 +10468,22 @@ service dwrite.dll DWriteCreateFactory(factory_type: u32, iid: ptr, factory: ptr
     ref dwrite.h DWriteCreateFactory
     test guest_d2d_dwrite::guest_d2d_dwrite_interpreter
     test guest_d2d_dwrite::guest_d2d_dwrite_arm64_dbt
+
+service d3d11.dll D3D11CreateDevice(adapter: ptr, driver_type: u32, software: ptr, flags: u32, feature_levels: ptr, level_count: u32, sdk_version: u32, device: ptr, feature: ptr, immediate: ptr) -> i32
+    handler d3d11_create_device
+    status partial
+    fails HRESULT for unsupported driver, feature level or flags; invalid SDK, descriptor or output pointers; supports synthetic hardware device and immediate context objects
+    ref d3d11.h D3D11CreateDevice
+    test guest_d3d11_dxbc::d3d11_dxbc_interpreter
+    test guest_d3d11_dxbc::d3d11_dxbc_dbt
+
+service d3d11.dll D3D11CreateDeviceAndSwapChain(adapter: ptr, driver_type: u32, software: ptr, flags: u32, feature_levels: ptr, level_count: u32, sdk_version: u32, desc: ptr, swapchain: ptr, device: ptr, feature: ptr, immediate: ptr) -> i32
+    handler d3d11_create_device_and_swapchain
+    status partial
+    fails HRESULT for invalid creation arguments, unsupported swapchain profile or invalid guest output; admits the synthetic windowed DXGI flip chain
+    ref d3d11.h D3D11CreateDeviceAndSwapChain
+    test guest_d3d11_dxbc::d3d11_dxbc_interpreter
+    test guest_d3d11_dxbc::d3d11_dxbc_dbt
 
 service d2d1.dll D2D1CreateFactory(factory_type: u32, riid: ptr, options: ptr, factory: ptr) -> i32
     handler d2d1_create_factory_typed
@@ -11274,3 +11471,221 @@ service x3daudio1_7.dll X3DAudioCalculate(instance: ptr, listener: ptr, emitter:
     ref x3daudio.h X3DAudioCalculate; Microsoft Learn, X3DAudioCalculate function
     test guest_x3daudio_dsp::guest_x3daudio_dsp_interpreter
     test guest_x3daudio_dsp::guest_x3daudio_dsp_arm64_dbt
+
+# Synthetic native Win64 process environment, runtime, and loader ABI.
+service ntdll.dll NtQueryInformationProcess(process: handle, class: u32, output: ptr, length: u32, returned: ptr) -> u32
+    handler nt_query_information_process
+    status partial
+    fails STATUS_INVALID_HANDLE, STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; bounded current guest classes 0,7,20,26,27,29,36
+    ref winternl.h NtQueryInformationProcess
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service ntdll.dll NtSetInformationProcess(process: handle, class: u32, input: ptr, length: u32) -> u32
+    handler nt_set_information_process
+    status partial
+    fails STATUS_INVALID_HANDLE, STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; class 29 is guest-local metadata
+    ref winternl.h NtSetInformationProcess
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service ntdll.dll NtQueryInformationThread(thread: handle, class: u32, output: ptr, length: u32, returned: ptr) -> u32
+    handler nt_query_information_thread
+    status partial
+    fails STATUS_INVALID_HANDLE, STATUS_ACCESS_DENIED, STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; classes 0 and 9 for local threads
+    ref winternl.h NtQueryInformationThread
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service ntdll.dll NtQuerySystemInformation(class: u32, output: ptr, length: u32, returned: ptr) -> u32
+    handler nt_query_system_information
+    status partial
+    fails STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; synthetic classes 0,1,2,3,5
+    ref winternl.h NtQuerySystemInformation
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service ntdll.dll NtQueryVirtualMemory(process: handle, address: ptr, class: u32, output: ptr, length: u64, returned: ptr) -> u32
+    handler nt_query_virtual_memory
+    status partial
+    fails STATUS_INVALID_HANDLE, STATUS_INVALID_INFO_CLASS, STATUS_INFO_LENGTH_MISMATCH or STATUS_ACCESS_VIOLATION; section names require tracked VFS backing
+    ref ntifs.h NtQueryVirtualMemory
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service ntdll.dll NtAllocateVirtualMemory(process: handle, base: ptr, zero_bits: u64, size: ptr, kind: u32, protect: u32) -> u32
+    handler nt_allocate_virtual_memory
+    status partial
+    fails NTSTATUS for invalid pointers, address, protection and allocation type; zero_bits must be zero and allocation is guest-local
+    ref ntifs.h NtAllocateVirtualMemory
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service ntdll.dll NtFreeVirtualMemory(process: handle, base: ptr, size: ptr, kind: u32) -> u32
+    handler nt_free_virtual_memory
+    status partial
+    fails NTSTATUS for invalid pointers, span or free type; only local guest memory
+    ref ntifs.h NtFreeVirtualMemory
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service ntdll.dll NtProtectVirtualMemory(process: handle, base: ptr, size: ptr, protect: u32, old: ptr) -> u32
+    handler nt_protect_virtual_memory
+    status partial
+    fails NTSTATUS for invalid pointers, spans or protection; only local guest memory
+    ref ntifs.h NtProtectVirtualMemory
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service ntdll.dll RtlGetVersion(version: ptr) -> u32
+    handler rtl_get_version
+    status partial
+    fails STATUS_INVALID_PARAMETER for sizes other than 276 or 284, STATUS_ACCESS_VIOLATION for invalid memory
+    ref wdm.h RtlGetVersion
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service ntdll.dll RtlVerifyVersionInfo(version: ptr, types: u32, conditions: u64) -> u32
+    handler rtl_verify_version_info
+    status partial
+    fails STATUS_REVISION_MISMATCH for unsatisfied comparisons, STATUS_INVALID_PARAMETER for invalid sizes or masks, STATUS_ACCESS_VIOLATION for invalid memory
+    ref wdm.h RtlVerifyVersionInfo
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+module_service ntdll.dll RtlPcToFileHeader(pc: ptr, base: ptr) -> ptr
+    handler rtl_pc_to_file_header
+    status partial
+    fails null for an address outside every mapped guest image; invalid output may fault
+    ref rtl.h RtlPcToFileHeader
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service ntdll.dll RtlNtStatusToDosError(status: u32) -> u32
+    handler rtl_nt_status_to_dos_error
+    status partial
+    fails unmapped statuses produce ERROR_MR_MID_NOT_FOUND
+    ref winternl.h RtlNtStatusToDosError
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service ntdll.dll RtlInitUnicodeString(destination: ptr, source: ptr) -> void
+    handler rtl_init_unicode_string
+    status partial
+    fails guest memory fault for invalid inputs; bounded counted UTF-16 descriptor
+    ref wdm.h RtlInitUnicodeString
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service ntdll.dll RtlInitAnsiString(destination: ptr, source: ptr) -> void
+    handler rtl_init_ansi_string
+    status partial
+    fails guest memory fault for invalid inputs; bounded counted UTF-8 descriptor
+    ref wdm.h RtlInitAnsiString
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service ntdll.dll RtlCreateUnicodeString(destination: ptr, source: ptr) -> bool32
+    handler rtl_create_unicode_string
+    status partial
+    fails false on allocation or invalid input; memory faults for invalid descriptor writes
+    ref ntifs.h RtlCreateUnicodeString
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service ntdll.dll RtlFreeUnicodeString(string: ptr) -> void
+    handler rtl_free_unicode_string
+    status partial
+    fails guest memory fault for invalid descriptor; releases owned RTL string allocations
+    ref wdm.h RtlFreeUnicodeString
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service ntdll.dll RtlCompareUnicodeString(left: ptr, right: ptr, insensitive: u32) -> i32
+    handler rtl_compare_unicode_string
+    status partial
+    fails invalid counted buffers may fault; bounded code-unit case folding
+    ref wdm.h RtlCompareUnicodeString
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service ntdll.dll RtlEqualUnicodeString(left: ptr, right: ptr, insensitive: u32) -> bool32
+    handler rtl_equal_unicode_string
+    status partial
+    fails invalid counted buffers may fault; bounded code-unit case folding
+    ref wdm.h RtlEqualUnicodeString
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service ntdll.dll RtlUnicodeStringToAnsiString(destination: ptr, source: ptr, allocate: u32) -> u32
+    handler rtl_unicode_string_to_ansi_string
+    status partial
+    fails NTSTATUS on invalid pointers, insufficient destination or failed bounded heap allocation; synthetic UTF-8 codepage
+    ref wdm.h RtlUnicodeStringToAnsiString
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service ntdll.dll RtlFreeAnsiString(string: ptr) -> void
+    handler rtl_free_ansi_string
+    status partial
+    fails invalid descriptor may fault; releases owned RTL string allocations
+    ref wdm.h RtlFreeAnsiString
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+callback module_service ntdll.dll LdrLoadDll(path: ptr, flags: ptr, name: ptr, module: ptr) -> u32
+    handler ldr_load_dll
+    status partial
+    fails NTSTATUS for invalid input, unavailable module, failed initialization or unsupported flags; provisioned PE images only
+    ref winternl.h public loader ABI and Microsoft loader documentation
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+callback module_service ntdll.dll LdrUnloadDll(module: handle) -> u32
+    handler ldr_unload_dll
+    status partial
+    fails STATUS_INVALID_HANDLE for an unknown handle; local reference-counted unload and detach
+    ref winternl.h public loader ABI and Microsoft loader documentation
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+module_service ntdll.dll LdrGetDllHandle(path: ptr, flags: ptr, name: ptr, module: ptr) -> u32
+    handler ldr_get_dll_handle
+    status partial
+    fails STATUS_DLL_NOT_FOUND, STATUS_ACCESS_VIOLATION or unsupported search options
+    ref winternl.h public loader ABI and Microsoft loader documentation
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+module_service ntdll.dll LdrGetProcedureAddress(module: handle, name: ptr, ordinal: u32, output: ptr) -> u32
+    handler ldr_get_procedure_address
+    status partial
+    fails STATUS_PROCEDURE_NOT_FOUND, STATUS_INVALID_HANDLE or STATUS_ACCESS_VIOLATION
+    ref winternl.h public loader ABI and Microsoft loader documentation
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+module_service ntdll.dll LdrAddRefDll(flags: u32, module: handle) -> u32
+    handler ldr_add_ref_dll
+    status partial
+    fails NTSTATUS for unsupported flags, unavailable module or exhausted reference count
+    ref winternl.h public loader ABI and Microsoft loader documentation
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service kernel32.dll CheckRemoteDebuggerPresent(process: handle, output: ptr) -> bool32
+    handler check_remote_debugger_present
+    status partial
+    fails false with ERROR_INVALID_HANDLE or ERROR_NOACCESS; synthetic owned process handles only
+    ref debugapi.h CheckRemoteDebuggerPresent
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+module_service kernel32.dll DisableThreadLibraryCalls(module: handle) -> bool32
+    handler disable_thread_library_calls
+    status partial
+    fails false for invalid or static-TLS module; local PE thread notifications only
+    ref libloaderapi.h DisableThreadLibraryCalls
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service kernel32.dll GetCurrentDirectoryA(capacity: u32, buffer: ptr) -> u32
+    handler get_current_directory_a
+    status partial
+    fails zero on invalid output; required size including NUL when undersized; synthetic VFS only
+    ref processenv.h GetCurrentDirectoryA
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service kernel32.dll GetCurrentDirectoryW(capacity: u32, buffer: ptr) -> u32
+    handler get_current_directory_w
+    status partial
+    fails zero on invalid output; required size including NUL when undersized; synthetic VFS only
+    ref processenv.h GetCurrentDirectoryW
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service kernel32.dll SetCurrentDirectoryA(path: ptr) -> bool32
+    handler set_current_directory_a
+    status partial
+    fails false for inaccessible or invalid directory within the synthetic VFS
+    ref processenv.h SetCurrentDirectoryA
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
+
+service kernel32.dll SetCurrentDirectoryW(path: ptr) -> bool32
+    handler set_current_directory_w
+    status partial
+    fails false for inaccessible or invalid directory within the synthetic VFS
+    ref processenv.h SetCurrentDirectoryW
+    test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime

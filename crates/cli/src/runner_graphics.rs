@@ -95,6 +95,9 @@ pub fn install_metal_profiled(
     install_metal_backend(state, Some(profile))
 }
 
+#[path = "d3d11_metal_backend.rs"]
+mod d3d11_metal_backend;
+
 fn install_metal_backend(
     state: &ServicesState,
     profile: Option<Arc<MetalRenderProfile>>,
@@ -102,6 +105,7 @@ fn install_metal_backend(
     let flat_msl = compile_rgba_shader()?;
     let sampled_msl = compile_sampled_shader()?;
     let gpu = Arc::new(NativeCompute::new()?);
+    d3d11_metal_backend::install(state, Arc::clone(&gpu));
     let mut graphics = state
         .graphics
         .lock()

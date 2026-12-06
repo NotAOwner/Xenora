@@ -77,7 +77,7 @@ enum SliceEngine<'a> {
     Dbt(&'a mut DbtEngine),
     Interpreter {
         registry: &'a ImportRegistry,
-        state: &'a ServicesState,
+        state: Option<&'a ServicesState>,
         exit_latch: &'a Mutex<Option<u32>>,
     },
 }
@@ -104,7 +104,9 @@ impl SliceEngine<'_> {
                 exit_latch,
             } => {
                 let prior_exit = *exit_latch.lock().expect("interpreter exit latch");
-                if let Some(status) = prior_exit.or_else(|| state.exit_status()) {
+                if let Some(status) =
+                    prior_exit.or_else(|| state.and_then(ServicesState::exit_status))
+                {
                     return ExecutionResult {
                         instructions_executed: 0,
                         final_state: cpu.clone(),
@@ -167,6 +169,23 @@ impl SliceEngine<'_> {
             }
         }
     }
+}
+
+/// Execute one bounded unscheduled package initializer or shutdown callback
+/// through the same interpreter dispatch and exception path as the scheduler.
+/// Package cleanup deliberately runs even after the main process exit is latched.
+pub(crate) fn run_interpreted_callback_slice(
+    registry: &ImportRegistry,
+    cpu: &mut CpuState,
+    memory: &mut GuestMemory,
+    limit: usize,
+) -> ExecutionResult {
+    SliceEngine::Interpreter {
+        registry,
+        state: None,
+        exit_latch: &Mutex::new(None),
+    }
+    .run_slice(cpu, memory, limit)
 }
 
 /// A raw shared guest-memory pointer for the opt-in parallel runner. Every
@@ -281,7 +300,7 @@ impl Scheduler {
         self.run_with_engine(
             &mut SliceEngine::Interpreter {
                 registry,
-                state: &self.state,
+                state: Some(&self.state),
                 exit_latch: &self.interpreter_exit,
             },
             memory,
@@ -644,13 +663,13 @@ impl Scheduler {
     ) -> Result<ScheduleReport, ExitReason> {
         let pid = self.state.process_id;
         let session = &self.state.session_schedule;
-        if !session.register(pid) {
+        let Some(owns_session_registration) = session.register_with_ownership(pid) else {
             return Err(ExitReason::ServiceAbiViolation);
-        }
+        };
         session.claim(pid);
         self.state.activate_process();
         if !self.state.attach_job_memory(memory) {
-            if !self.state.managed_child {
+            if !self.state.managed_child && owns_session_registration {
                 session.leave(pid);
             }
             return Err(ExitReason::MemoryFault(
@@ -660,7 +679,7 @@ impl Scheduler {
         let main_id = match self.state.attach_scheduler(main, memory) {
             Ok(id) => id,
             Err(reason) => {
-                if !self.state.managed_child {
+                if !self.state.managed_child && owns_session_registration {
                     session.leave(pid);
                 }
                 return Err(reason);
@@ -740,7 +759,9 @@ impl Scheduler {
             {
                 self.state.cancel_session_children();
             }
-            session.leave(pid);
+            if owns_session_registration {
+                session.leave(pid);
+            }
             if root {
                 session.wait_empty();
                 self.state.activate_process();
@@ -1024,15 +1045,23 @@ impl Scheduler {
                 .expect("parallel guest memory lock");
             // SAFETY: the guard above is the shared-memory exclusion boundary.
             let memory = unsafe { &mut *memory.pointer };
-            match crate::services::threadpool::inject_ready(&self.state, registry, &mut cpu, memory)
-            {
-                Ok(injected) => threadpool_injected = injected,
-                Err(reason) => {
-                    return Stop::Outcome(Outcome::Fault {
-                        thread: id,
-                        reason,
-                        rip: cpu.rip,
-                    });
+            // DLL notification turns remain exclusive. Defer unrelated guest
+            // callbacks until TLS and DllMain have completed.
+            if modules.is_none_or(|modules| !modules.notifying()) {
+                match crate::services::threadpool::inject_ready(
+                    &self.state,
+                    registry,
+                    &mut cpu,
+                    memory,
+                ) {
+                    Ok(injected) => threadpool_injected = injected,
+                    Err(reason) => {
+                        return Stop::Outcome(Outcome::Fault {
+                            thread: id,
+                            reason,
+                            rip: cpu.rip,
+                        });
+                    }
                 }
             }
         }
@@ -1245,6 +1274,7 @@ impl Scheduler {
         // wait object a chance to run.
         let mut preinjected = false;
         if was_blocked
+            && modules.is_none_or(|modules| !modules.notifying())
             && let Some(registry) = engine.imports()
             && registry.is_service_trampoline(cpu.rip)
         {
@@ -1280,7 +1310,8 @@ impl Scheduler {
         if matches!(
             result.exit_reason,
             ExitReason::GuestBlocked | ExitReason::GuestYield
-        ) && let Some(registry) = engine.imports()
+        ) && modules.is_none_or(|modules| !modules.notifying())
+            && let Some(registry) = engine.imports()
         {
             match crate::services::threadpool::inject_ready(&self.state, registry, &mut cpu, memory)
             {

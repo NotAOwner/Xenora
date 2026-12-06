@@ -269,7 +269,11 @@ const RELATION_PROCESSOR_CORE: u32 = 0;
 const RELATION_NUMA_NODE: u32 = 1;
 const RELATION_PROCESSOR_PACKAGE: u32 = 3;
 const RELATION_ALL: u32 = 0xffff;
-const WIN32_NT_PLATFORM: u32 = 2;
+// One synthetic desktop version shared by Win32, NTDLL and the guest PEB.
+pub(crate) const GUEST_OS_MAJOR: u32 = 10;
+pub(crate) const GUEST_OS_MINOR: u32 = 0;
+pub(crate) const GUEST_OS_BUILD: u32 = 19045;
+pub(crate) const GUEST_OS_PLATFORM: u32 = 2;
 // SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX with a PROCESSOR_RELATIONSHIP
 // body of one group affinity: 8 bytes of head, then flags, efficiency
 // class, 20 reserved bytes, the group count and one 16-byte affinity.
@@ -727,11 +731,17 @@ fn get_version_ex_impl(
     if declared != core_size && declared != ex_size {
         return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
     }
-    memory.write_u32(address + 4, 10).map_err(fault)?;
-    memory.write_u32(address + 8, 0).map_err(fault)?;
-    memory.write_u32(address + 12, 19041).map_err(fault)?;
     memory
-        .write_u32(address + 16, WIN32_NT_PLATFORM)
+        .write_u32(address + 4, GUEST_OS_MAJOR)
+        .map_err(fault)?;
+    memory
+        .write_u32(address + 8, GUEST_OS_MINOR)
+        .map_err(fault)?;
+    memory
+        .write_u32(address + 12, GUEST_OS_BUILD)
+        .map_err(fault)?;
+    memory
+        .write_u32(address + 16, GUEST_OS_PLATFORM)
         .map_err(fault)?;
     // No service pack: the string is empty throughout.
     let pack = address + 20;
