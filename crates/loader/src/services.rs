@@ -108,19 +108,24 @@ mod msvc_xnotify;
 mod msvc_xtime;
 mod msvc_yarn;
 mod named_pipes;
+mod names;
+mod ncrypt;
 mod network;
 pub(crate) mod ntdll_abi;
+mod ole_storage;
 mod oleauto;
 mod platform_fixture;
 mod pointer;
 mod process;
 mod propsys;
+mod psapi;
 mod registry;
 mod secur32;
 mod session_namespace;
 pub(crate) mod session_schedule;
 mod setupapi;
 mod shell_paths;
+mod snapshot;
 mod startup_info;
 mod static_cxx;
 mod synch;
@@ -161,6 +166,7 @@ pub use files::overlay_mount::{
     MAX_PACKAGE_CACHED_BYTES, MAX_PACKAGE_CACHED_FILES, PACKAGE_DRIVE, PackageDriveConfig,
     PackageDriveError,
 };
+pub use ncrypt::NcryptProfile;
 pub use startup_info::{ProcessStartupInfo, StartupInfoError};
 pub use winmm::JoystickState;
 pub use xinput::{XInputBatteryChargeState, XInputBatteryState, XInputControllerState};
@@ -338,9 +344,9 @@ enum GuestObject {
         state: Arc<Mutex<files::PipeState>>,
         write: bool,
     },
-    /// A toolhelp snapshot of the machine's one process: no data, the
-    /// enumeration reads the live state.
-    Snapshot,
+    /// A toolhelp snapshot: the lists captured when the handle was created
+    /// and the cursors that walk them.
+    Snapshot(Arc<Mutex<snapshot::Snapshot>>),
     ConsoleBuffer(Arc<Mutex<console::ScreenBuffer>>),
     /// A handle to the machine's one process, opened through OpenProcess.
     Process,
@@ -351,6 +357,9 @@ enum GuestObject {
 struct ChildProcess {
     id: u32,
     parent_id: u32,
+    /// The image name the child was launched as; empty when the launch path
+    /// did not name one, in which case the parent's name stands in.
+    image_name: String,
     status: AtomicU32,
     ended: AtomicBool,
     signal: Arc<Mutex<events::Waitable>>,
@@ -585,10 +594,12 @@ impl ObjectState {
         handle: u64,
         status: u32,
         signaled: bool,
+        image_name: String,
     ) -> Arc<ChildProcess> {
         let child = Arc::new(ChildProcess {
             id: self.next_process_id(),
             parent_id: self.active_process,
+            image_name,
             status: AtomicU32::new(status),
             ended: AtomicBool::new(signaled),
             job: Arc::new(jobs::Process::new()),
@@ -646,6 +657,10 @@ pub struct ServicesState {
     clock_origin: u64,
     pub process_id: u32,
     parent_process_id: u32,
+    /// The highest committed byte count and private byte count this process
+    /// has reported, behind PeakWorkingSetSize and PeakPagefileUsage.
+    peak_working_set: AtomicU64,
+    peak_private_usage: AtomicU64,
     break_on_termination: AtomicBool,
     main_thread_priority: AtomicI32,
     priority_boost_disabled: AtomicBool,
@@ -683,6 +698,7 @@ pub struct ServicesState {
     pub(crate) com_ext: Mutex<com_ext::ComExt>,
     dbghelp: Mutex<dbghelp::DebugHelpState>,
     pub(crate) oleauto: Mutex<oleauto::OleAuto>,
+    pub(crate) ole_storage: Mutex<ole_storage::OleStorage>,
     /// The in-memory property stores and their guest-visible vtables.
     propsys: Mutex<propsys::PropSys>,
     pub(crate) network: Mutex<network::Network>,
@@ -757,6 +773,8 @@ pub struct ServicesState {
     /// token values come from a machine-wide atomic so a handle from one
     /// process can never equal a handle in another's table.
     pub(crate) cng: Mutex<advapi::CngState>,
+    pub(crate) ncrypt: Mutex<ncrypt::NcryptState>,
+    pub(crate) ncrypt_profile: NcryptProfile,
     pub(crate) crt_strtok_position: Mutex<u64>,
     /// The scan position of `wcstok` called with a null context, which is the
     /// path the UCRT header's `_wcstok` inline takes. The secure export and
@@ -880,6 +898,26 @@ struct ConsoleState {
     title: Vec<u16>,
 }
 
+/// The image name a process reports: the loaded executable's name, or the
+/// guest harness's conventional name when none was recorded. Toolhelp32,
+/// PSAPI and the module catalog must agree on this single fact.
+pub(super) fn process_handle_ok(state: &ServicesState, process: u64) -> bool {
+    if process == CURRENT_PROCESS {
+        return true;
+    }
+    let objects = state.objects.lock().expect("guest object state");
+    matches!(objects.handles.get(&process), Some(GuestObject::Process))
+}
+
+pub(super) fn image_name(state: &ServicesState) -> String {
+    let name = state.spawn_image_name();
+    if name.is_empty() {
+        "xenora-guest.exe".to_owned()
+    } else {
+        name
+    }
+}
+
 impl ServicesState {
     /// Install fixture bytes as a synthetic drive file for witnesses that
     /// load content through the guest file services.
@@ -989,6 +1027,18 @@ impl ConsoleState {
 }
 
 impl ServicesState {
+    /// Attach explicit protected profile storage before starting the guest.
+    /// Fresh processes have separate live handles even when sharing a profile.
+    pub fn with_ncrypt_profile(mut self, profile: NcryptProfile) -> Self {
+        self.ncrypt_profile = profile;
+        self
+    }
+
+    /// Return the owned synthetic key-storage profile for another startup.
+    pub fn ncrypt_profile(&self) -> NcryptProfile {
+        self.ncrypt_profile.clone()
+    }
+
     pub fn new(clock: Arc<dyn Clock>) -> Self {
         let objects_clock = Arc::clone(&clock);
         Self {
@@ -997,6 +1047,8 @@ impl ServicesState {
             priority_boost_disabled: AtomicBool::new(false),
             process_id: 0x4100, // Synthetic process ID
             parent_process_id: 0,
+            peak_working_set: AtomicU64::new(0),
+            peak_private_usage: AtomicU64::new(0),
             break_on_termination: AtomicBool::new(false),
             main_thread_priority: AtomicI32::new(0),
             thread_id: 0x4104, // Synthetic main thread ID
@@ -1026,6 +1078,8 @@ impl ServicesState {
             wintrust: Mutex::default(),
             cabinet: Mutex::default(),
             cng: Mutex::default(),
+            ncrypt: Mutex::default(),
+            ncrypt_profile: NcryptProfile::default(),
             crt_rand_legacy: crt_legacy::RandState::default(),
             crt_rand_ucrt: crt_legacy::RandState::default(),
             crt_umask: Mutex::new(0),
@@ -1061,6 +1115,7 @@ impl ServicesState {
             dbghelp: Mutex::default(),
             com_ext: Mutex::default(),
             oleauto: Mutex::default(),
+            ole_storage: Mutex::default(),
             propsys: Mutex::default(),
             network: Mutex::default(),
             eventing: Mutex::default(),
@@ -1252,7 +1307,7 @@ impl ServicesState {
         // At the object-table cap the fallback number keeps the CRT wait
         // working, one machine-limit over the documented count.
         let handle = objects.next_handle().unwrap_or(0x5100);
-        objects.insert_child_process(handle, status, true);
+        objects.insert_child_process(handle, status, true, String::new());
         self.spawn_children
             .lock()
             .expect("spawn children")
@@ -1383,6 +1438,7 @@ impl ServicesState {
             // binary, which is exactly the nested `sh` case.
             spawn_image: Mutex::new(self.spawn_image.lock().expect("spawn image").clone()),
             shares_object_table: true,
+            ncrypt_profile: self.ncrypt_profile.clone(),
             ..ServicesState::new(Arc::clone(&self.clock))
         })
     }
@@ -1442,6 +1498,27 @@ impl ServicesState {
 
     /// How many guest handles are open: kernel objects, WinHTTP objects,
     /// sockets and task queues, which are kept in four separate tables.
+    /// Record a working-set observation and answer the highest one seen.
+    pub(crate) fn record_working_set(&self, bytes: u64) -> u64 {
+        Self::record_peak(&self.peak_working_set, bytes)
+    }
+
+    /// Record a private-usage observation and answer the highest one seen.
+    pub(crate) fn record_private_usage(&self, bytes: u64) -> u64 {
+        Self::record_peak(&self.peak_private_usage, bytes)
+    }
+
+    fn record_peak(cell: &AtomicU64, bytes: u64) -> u64 {
+        let mut peak = cell.load(Ordering::Relaxed);
+        while bytes > peak {
+            match cell.compare_exchange_weak(peak, bytes, Ordering::Relaxed, Ordering::Relaxed) {
+                Ok(_) => return bytes,
+                Err(current) => peak = current,
+            }
+        }
+        peak
+    }
+
     pub fn open_handle_count(&self) -> usize {
         let objects = self
             .objects
@@ -1849,6 +1926,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     xuser::register(registry, &state);
     xgamesave::register(registry, &state);
     com_ext::register_object_methods(registry, &state);
+    ole_storage::register_object_methods(registry, &state);
     propsys::register_object_methods(registry, &state);
     winrt_system::register_object_methods(registry, &state);
     xaudio2::register(registry, &state);
@@ -1988,7 +2066,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
                     GuestObject::Search(_)
                     | GuestObject::Hid(_)
                     | GuestObject::FileMapping { .. }
-                    | GuestObject::Snapshot
+                    | GuestObject::Snapshot(_)
                     | GuestObject::ConsoleBuffer(_),
                 ) => {
                     return s.fail(cpu.gs_base, ERROR_NOT_SUPPORTED, 0);
@@ -2025,7 +2103,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
             GuestObject::Search(_)
             | GuestObject::Hid(_)
             | GuestObject::FileMapping { .. }
-            | GuestObject::Snapshot
+            | GuestObject::Snapshot(_)
             | GuestObject::ConsoleBuffer(_)
             | GuestObject::Process => unreachable!("these handles cannot be duplicated"),
         }
@@ -2413,6 +2491,11 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
 /// Implementations behind the generated adapters. A failure the guest can
 /// observe sets its last error; `Err` stops the guest.
 pub(crate) mod handlers {
+    pub(crate) use super::advapi::asymmetric::{
+        bcrypt_derive_key, bcrypt_destroy_secret, bcrypt_export_key, bcrypt_finalize_key_pair,
+        bcrypt_generate_key_pair, bcrypt_import_key_pair, bcrypt_secret_agreement,
+        bcrypt_sign_hash, bcrypt_verify_signature,
+    };
     pub(crate) use super::cabinet::{
         close_compressor, close_decompressor, compress, create_compressor, create_decompressor,
         decompress, fdi_copy, fdi_create, fdi_destroy, fdi_is_cabinet,
@@ -2424,6 +2507,12 @@ pub(crate) mod handlers {
         cert_get_name_string_w, cert_verify_certificate_chain_policy,
         crypt_verify_detached_message_signature, crypt_verify_message_signature,
         xenora_attach_tls_private_key,
+    };
+    pub(crate) use super::crypt32::{
+        crypt_acquire_certificate_private_key, crypt_decrypt_message, crypt_encrypt_message,
+        crypt_export_public_key_info_from_bcrypt_key_handle, crypt_find_certificate_key_prov_info,
+        crypt_import_public_key_info_ex2, crypt_sign_message, pfx_export_cert_store,
+        pfx_export_cert_store_ex, pfx_import_cert_store, pfx_is_pfx_blob, pfx_verify_password,
     };
     pub(crate) use super::d3dcompiler::{
         d3d_compile, d3d_compile2, d3d_create_blob, d3d_disassemble, d3d_get_blob_part,
@@ -2444,6 +2533,14 @@ pub(crate) mod handlers {
         mf_create_aligned_memory_buffer, mf_create_file, mf_create_memory_buffer, mf_create_sample,
         mf_create_source_reader_from_byte_stream, mf_create_source_reader_from_url,
     };
+    pub(crate) use super::ncrypt::{
+        ncrypt_create_persisted_key, ncrypt_decrypt, ncrypt_delete_key, ncrypt_derive_key,
+        ncrypt_encrypt, ncrypt_enum_algorithms, ncrypt_enum_keys, ncrypt_enum_storage_providers,
+        ncrypt_export_key, ncrypt_finalize_key, ncrypt_free_buffer, ncrypt_free_object,
+        ncrypt_get_property, ncrypt_import_key, ncrypt_is_alg_supported, ncrypt_is_key_handle,
+        ncrypt_open_key, ncrypt_open_storage_provider, ncrypt_secret_agreement,
+        ncrypt_set_property, ncrypt_sign_hash, ncrypt_translate_handle, ncrypt_verify_signature,
+    };
     pub(crate) use super::ntdll_abi::rtl::{
         ldr_add_ref_dll, ldr_get_dll_handle, ldr_get_procedure_address, rtl_compare_unicode_string,
         rtl_create_unicode_string, rtl_equal_unicode_string, rtl_free_ansi_string,
@@ -2454,6 +2551,13 @@ pub(crate) mod handlers {
         nt_allocate_virtual_memory, nt_free_virtual_memory, nt_protect_virtual_memory,
         nt_query_information_process, nt_query_information_thread, nt_query_system_information,
         nt_query_virtual_memory, nt_set_information_process,
+    };
+    pub(crate) use super::ole_storage::{
+        create_ilockbytes_on_hglobal, get_hglobal_from_ilockbytes, read_class_stg,
+        read_fmt_user_type_stg, stg_create_docfile, stg_create_docfile_on_ilockbytes,
+        stg_create_storage_ex, stg_is_storage_file, stg_is_storage_ilockbytes, stg_open_storage,
+        stg_open_storage_ex, stg_open_storage_on_ilockbytes, stg_set_times, write_class_stg,
+        write_fmt_user_type_stg,
     };
     pub(crate) use super::secur32::{
         accept_security_context, acquire_credentials_handle_a, acquire_credentials_handle_w,
@@ -2480,6 +2584,24 @@ pub(crate) mod handlers {
         get_module_handle_a, get_module_handle_ex_a, get_module_handle_ex_w, get_module_handle_w,
         get_proc_address, k32_get_module_information, ldr_load_dll, ldr_unload_dll,
         rtl_pc_to_file_header,
+    };
+
+    pub(crate) use super::psapi::{
+        empty_working_set, enum_device_drivers, enum_page_files, enum_process_modules,
+        enum_process_modules_ex, enum_processes, get_device_driver_base_name_a,
+        get_device_driver_base_name_w, get_device_driver_file_name_a,
+        get_device_driver_file_name_w, get_mapped_file_name_a, get_mapped_file_name_w,
+        get_module_base_name_a, get_module_base_name_w, get_module_file_name_ex_a,
+        get_module_file_name_ex_w, get_performance_info, get_process_image_file_name_a,
+        get_process_image_file_name_w, get_process_memory_info, get_ws_changes, get_ws_changes_ex,
+        initialize_process_for_ws_watch, query_working_set, query_working_set_ex,
+    };
+
+    pub(crate) use super::snapshot::{
+        create_toolhelp32_snapshot, heap32_first, heap32_list_first, heap32_list_next, heap32_next,
+        module32_first, module32_first_w, module32_next, module32_next_w, process32_first,
+        process32_first_w, process32_next, process32_next_w, thread32_first, thread32_next,
+        toolhelp32_read_process_memory,
     };
 
     pub fn get_current_directory_a(
@@ -4826,88 +4948,6 @@ pub(crate) mod handlers {
             derived,
             derived_length,
             flags,
-        )
-    }
-
-    /// CreateToolhelp32Snapshot opens the process enumeration.
-    pub fn create_toolhelp32_snapshot(
-        context: &mut ServiceContext<'_>,
-        flags: u64,
-        pid: u64,
-    ) -> Outcome<u64> {
-        let teb = context.teb;
-        super::process::create_toolhelp32_snapshot_typed(context.state, teb, flags, pid)
-    }
-
-    /// Process32FirstW packs the one process entry in the wide width.
-    pub fn process32_first_w(
-        context: &mut ServiceContext<'_>,
-        handle: u64,
-        entry: u64,
-    ) -> Outcome<u64> {
-        let teb = context.teb;
-        super::process::process32_typed(
-            context.state,
-            context.memory,
-            teb,
-            handle,
-            entry,
-            true,
-            true,
-        )
-    }
-
-    /// Process32NextW ends the one-process enumeration in the wide width.
-    pub fn process32_next_w(
-        context: &mut ServiceContext<'_>,
-        handle: u64,
-        entry: u64,
-    ) -> Outcome<u64> {
-        let teb = context.teb;
-        super::process::process32_typed(
-            context.state,
-            context.memory,
-            teb,
-            handle,
-            entry,
-            false,
-            true,
-        )
-    }
-
-    /// Process32First packs the one process entry in the narrow width.
-    pub fn process32_first(
-        context: &mut ServiceContext<'_>,
-        handle: u64,
-        entry: u64,
-    ) -> Outcome<u64> {
-        let teb = context.teb;
-        super::process::process32_typed(
-            context.state,
-            context.memory,
-            teb,
-            handle,
-            entry,
-            true,
-            false,
-        )
-    }
-
-    /// Process32Next ends the one-process enumeration in the narrow width.
-    pub fn process32_next(
-        context: &mut ServiceContext<'_>,
-        handle: u64,
-        entry: u64,
-    ) -> Outcome<u64> {
-        let teb = context.teb;
-        super::process::process32_typed(
-            context.state,
-            context.memory,
-            teb,
-            handle,
-            entry,
-            false,
-            false,
         )
     }
 

@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1633] = [
+pub static SERVICES: [ServiceMetadata; 1755] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -10616,10 +10616,11 @@ pub static SERVICES: [ServiceMetadata; 1633] = [
         parameters: &[Parameter { name: "output", kind: "ptr" }, Parameter { name: "algorithm", kind: "ptr" }, Parameter { name: "implementation", kind: "ptr" }, Parameter { name: "flags", kind: "u64" }],
         result: "u64",
         status: ServiceStatus::Partial,
+        // Also opens bounded RSA, named ECC, X25519 and KDF provider identifiers.
         aliases: &[],
         failure: "with STATUS_INVALID_PARAMETER for a null or unwritable output or an invalid provider name, STATUS_NOT_SUPPORTED for unknown or RNG-incompatible flags, STATUS_NOT_FOUND for anything but the documented RNG/hash spellings and STATUS_NO_MEMORY beyond the process table, exactly as documented",
         reference: "bcrypt.h BCryptOpenAlgorithmProvider",
-        tests: &["runtime_bcrypt::default_and_named_rng_providers_have_independent_lifetimes", "runtime_bcrypt::invalid_provider_arguments_leave_guest_memory_untouched"],
+        tests: &["runtime_bcrypt::default_and_named_rng_providers_have_independent_lifetimes", "runtime_bcrypt::invalid_provider_arguments_leave_guest_memory_untouched", "guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
     },
     ServiceMetadata {
         library: "bcrypt.dll",
@@ -10660,10 +10661,11 @@ pub static SERVICES: [ServiceMetadata; 1633] = [
         parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "input_length", kind: "u32" }, Parameter { name: "padding", kind: "ptr" }, Parameter { name: "iv", kind: "ptr" }, Parameter { name: "iv_length", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "output_length", kind: "u32" }, Parameter { name: "result", kind: "ptr" }, Parameter { name: "flags", kind: "u64" }],
         result: "u64",
         status: ServiceStatus::Partial,
+        // Finalized asymmetric RSA keys also accept PKCS1 and OAEP padding with exact transfer sizes.
         aliases: &[],
         failure: "STATUS_INVALID_PARAMETER for unknown flags, missing result storage, null input and output together, a pbIV that is not 16 bytes, is passed to ECB or is missing from a CBC or CFB operation, padding info outside GCM or, under GCM, nonzero flags, any pbIV, malformed authenticated cipher info or an unwritable tag; STATUS_INVALID_BUFFER_SIZE for an unpadded length that is not a multiple of the cipher block or CFB segment; STATUS_INVALID_HANDLE for a foreign key; STATUS_NOT_SUPPORTED for block padding under CFB or GCM without authenticated cipher info; STATUS_BUFFER_TOO_SMALL for a short ECB, CBC, CFB or GCM output; a null output answers the required ciphertext size",
         reference: "bcrypt.h BCryptEncrypt",
-        tests: &["runtime_bcrypt_gcm::bcrypt_aes_gcm_matches_published_nist_vectors", "runtime_bcrypt_aes::aes_modes_match_sp800_38a_vectors", "runtime_bcrypt_aes::block_padding_round_trips_and_rejects_corruption"],
+        tests: &["runtime_bcrypt_gcm::bcrypt_aes_gcm_matches_published_nist_vectors", "runtime_bcrypt_aes::aes_modes_match_sp800_38a_vectors", "runtime_bcrypt_aes::block_padding_round_trips_and_rejects_corruption", "guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
     },
     ServiceMetadata {
         library: "bcrypt.dll",
@@ -10671,10 +10673,11 @@ pub static SERVICES: [ServiceMetadata; 1633] = [
         parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "input_length", kind: "u32" }, Parameter { name: "padding", kind: "ptr" }, Parameter { name: "iv", kind: "ptr" }, Parameter { name: "iv_length", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "output_length", kind: "u32" }, Parameter { name: "result", kind: "ptr" }, Parameter { name: "flags", kind: "u64" }],
         result: "u64",
         status: ServiceStatus::Partial,
+        // Finalized asymmetric RSA keys validate PKCS1 and OAEP padding before guest output.
         aliases: &[],
         failure: "STATUS_AUTH_TAG_MISMATCH when a GCM tag does not verify and STATUS_DATA_ERROR for malformed PKCS#7 padding, both with no plaintext written; STATUS_INVALID_PARAMETER for unknown flags, missing result storage, null input and output together, a pbIV that is not 16 bytes, is passed to ECB or is missing when the answer depends on it, padding info outside GCM or, under GCM, nonzero flags, any pbIV, malformed authenticated cipher info or an unreadable tag; STATUS_INVALID_BUFFER_SIZE for a length that is not a multiple of the cipher block or CFB segment; STATUS_INVALID_HANDLE for a foreign key; STATUS_NOT_SUPPORTED for block padding under CFB or GCM without authenticated cipher info; STATUS_BUFFER_TOO_SMALL for a short output; a null output answers the required plaintext size",
         reference: "bcrypt.h BCryptDecrypt",
-        tests: &["runtime_bcrypt_gcm::bcrypt_aes_gcm_rejects_bad_modes_tags_and_buffers", "runtime_bcrypt_aes::aes_modes_match_sp800_38a_vectors", "runtime_bcrypt_aes::block_padding_round_trips_and_rejects_corruption"],
+        tests: &["runtime_bcrypt_gcm::bcrypt_aes_gcm_rejects_bad_modes_tags_and_buffers", "runtime_bcrypt_aes::aes_modes_match_sp800_38a_vectors", "runtime_bcrypt_aes::block_padding_round_trips_and_rejects_corruption", "guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
     },
     ServiceMetadata {
         library: "bcrypt.dll",
@@ -10682,10 +10685,11 @@ pub static SERVICES: [ServiceMetadata; 1633] = [
         parameters: &[Parameter { name: "key", kind: "handle" }],
         result: "u64",
         status: ServiceStatus::Implemented,
+        // Destroys pending or finalized asymmetric key handles as well.
         aliases: &[],
         failure: "STATUS_INVALID_HANDLE for a foreign or already destroyed key",
         reference: "bcrypt.h BCryptDestroyKey",
-        tests: &["runtime_bcrypt_gcm::bcrypt_aes_gcm_lifecycle_and_size_queries"],
+        tests: &["runtime_bcrypt_gcm::bcrypt_aes_gcm_lifecycle_and_size_queries", "guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
     },
     ServiceMetadata {
         library: "bcrypt.dll",
@@ -10712,57 +10716,178 @@ pub static SERVICES: [ServiceMetadata; 1633] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "CreateToolhelp32Snapshot",
-        parameters: &[Parameter { name: "flags", kind: "u64" }, Parameter { name: "pid", kind: "u64" }],
-        result: "u64",
+        parameters: &[Parameter { name: "flags", kind: "u32" }, Parameter { name: "pid", kind: "u32" }],
+        result: "handle",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "0 with ERROR_NOT_SUPPORTED for a snapshot kind other than the process enumeration, ERROR_INVALID_PARAMETER for a process id that is neither zero nor the one process, and ERROR_NOT_ENOUGH_MEMORY when no handle remains, exactly as documented",
+        failure: "INVALID_HANDLE_VALUE with ERROR_INVALID_PARAMETER for an unknown flag combination or a process id that is neither zero nor the one process, and ERROR_NOT_ENOUGH_MEMORY when no handle remains",
         reference: "tlhelp32.h CreateToolhelp32Snapshot",
-        tests: &["runtime_snapshot::the_snapshot_enumerates_the_one_process"],
+        tests: &["runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists"],
     },
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "Process32FirstW",
-        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "entry", kind: "ptr" }],
-        result: "u64",
+        parameters: &[Parameter { name: "snapshot", kind: "handle" }, Parameter { name: "entry", kind: "ptr" }],
+        result: "bool32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "0 with ERROR_INVALID_HANDLE for a handle that is not a snapshot, ERROR_NOACCESS for an unwritable entry and ERROR_BUFFER_OVERFLOW for a size field below the entry, exactly as documented",
+        failure: "0 with ERROR_INVALID_HANDLE for a handle that is not a live snapshot, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not the exact structure size, and ERROR_NO_MORE_FILES at the end of the captured list",
         reference: "tlhelp32.h Process32FirstW",
-        tests: &["runtime_snapshot::the_snapshot_enumerates_the_one_process"],
+        tests: &["runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists", "runtime_psapi_toolhelp::snapshot_iterators_validate_sizes_and_ends"],
     },
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "Process32NextW",
-        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "entry", kind: "ptr" }],
-        result: "u64",
+        parameters: &[Parameter { name: "snapshot", kind: "handle" }, Parameter { name: "entry", kind: "ptr" }],
+        result: "bool32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "0 with ERROR_INVALID_HANDLE for a handle that is not a snapshot and ERROR_NO_MORE_FILES always, since the machine's one process is the whole list, exactly as documented",
+        failure: "0 with ERROR_INVALID_HANDLE for a handle that is not a live snapshot, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not the exact structure size, and ERROR_NO_MORE_FILES at the end of the captured list",
         reference: "tlhelp32.h Process32NextW",
-        tests: &["runtime_snapshot::the_snapshot_enumerates_the_one_process"],
+        tests: &["runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists", "runtime_psapi_toolhelp::snapshot_iterators_validate_sizes_and_ends"],
     },
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "Process32First",
-        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "entry", kind: "ptr" }],
-        result: "u64",
+        parameters: &[Parameter { name: "snapshot", kind: "handle" }, Parameter { name: "entry", kind: "ptr" }],
+        result: "bool32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "0 with ERROR_INVALID_HANDLE for a handle that is not a snapshot, ERROR_NOACCESS for an unwritable entry and ERROR_BUFFER_OVERFLOW for a size field below the entry, exactly as documented",
+        failure: "0 with ERROR_INVALID_HANDLE for a handle that is not a live snapshot, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not the exact structure size, and ERROR_NO_MORE_FILES at the end of the captured list",
         reference: "tlhelp32.h Process32First",
-        tests: &["runtime_snapshot::the_snapshot_enumerates_the_one_process"],
+        tests: &["runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists", "runtime_psapi_toolhelp::snapshot_iterators_validate_sizes_and_ends"],
     },
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "Process32Next",
-        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "entry", kind: "ptr" }],
-        result: "u64",
+        parameters: &[Parameter { name: "snapshot", kind: "handle" }, Parameter { name: "entry", kind: "ptr" }],
+        result: "bool32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "0 with ERROR_INVALID_HANDLE for a handle that is not a snapshot and ERROR_NO_MORE_FILES always, since the machine's one process is the whole list, exactly as documented",
+        failure: "0 with ERROR_INVALID_HANDLE for a handle that is not a live snapshot, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not the exact structure size, and ERROR_NO_MORE_FILES at the end of the captured list",
         reference: "tlhelp32.h Process32Next",
-        tests: &["runtime_snapshot::the_snapshot_enumerates_the_one_process"],
+        tests: &["runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists", "runtime_psapi_toolhelp::snapshot_iterators_validate_sizes_and_ends"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "Thread32First",
+        parameters: &[Parameter { name: "snapshot", kind: "handle" }, Parameter { name: "entry", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_HANDLE for a handle that is not a live snapshot, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not 28, and ERROR_NO_MORE_FILES at the end of the captured thread list",
+        reference: "tlhelp32.h Thread32First",
+        tests: &["runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists", "runtime_psapi_toolhelp::snapshot_iterators_validate_sizes_and_ends"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "Thread32Next",
+        parameters: &[Parameter { name: "snapshot", kind: "handle" }, Parameter { name: "entry", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_HANDLE for a handle that is not a live snapshot, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not 28, and ERROR_NO_MORE_FILES at the end of the captured thread list",
+        reference: "tlhelp32.h Thread32Next",
+        tests: &["runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists", "runtime_psapi_toolhelp::snapshot_iterators_validate_sizes_and_ends"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "Module32FirstW",
+        parameters: &[Parameter { name: "snapshot", kind: "handle" }, Parameter { name: "entry", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_HANDLE for a handle that is not a live snapshot, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not the exact MODULEENTRY32 size, and ERROR_NO_MORE_FILES at the end of the captured module list",
+        reference: "tlhelp32.h Module32FirstW",
+        tests: &["runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists", "runtime_psapi_toolhelp::snapshot_iterators_validate_sizes_and_ends", "runtime_psapi_toolhelp::psapi_module_queries_agree_with_the_snapshot"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "Module32NextW",
+        parameters: &[Parameter { name: "snapshot", kind: "handle" }, Parameter { name: "entry", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_HANDLE for a handle that is not a live snapshot, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not the exact MODULEENTRY32 size, and ERROR_NO_MORE_FILES at the end of the captured module list",
+        reference: "tlhelp32.h Module32NextW",
+        tests: &["runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists", "runtime_psapi_toolhelp::snapshot_iterators_validate_sizes_and_ends", "runtime_psapi_toolhelp::psapi_module_queries_agree_with_the_snapshot"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "Module32First",
+        parameters: &[Parameter { name: "snapshot", kind: "handle" }, Parameter { name: "entry", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_HANDLE for a handle that is not a live snapshot, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not the exact MODULEENTRY32 size, and ERROR_NO_MORE_FILES at the end of the captured module list",
+        reference: "tlhelp32.h Module32First",
+        tests: &["runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists", "runtime_psapi_toolhelp::snapshot_iterators_validate_sizes_and_ends", "runtime_psapi_toolhelp::psapi_module_queries_agree_with_the_snapshot"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "Module32Next",
+        parameters: &[Parameter { name: "snapshot", kind: "handle" }, Parameter { name: "entry", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_HANDLE for a handle that is not a live snapshot, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not the exact MODULEENTRY32 size, and ERROR_NO_MORE_FILES at the end of the captured module list",
+        reference: "tlhelp32.h Module32Next",
+        tests: &["runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists", "runtime_psapi_toolhelp::snapshot_iterators_validate_sizes_and_ends", "runtime_psapi_toolhelp::psapi_module_queries_agree_with_the_snapshot"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "Heap32ListFirst",
+        parameters: &[Parameter { name: "snapshot", kind: "handle" }, Parameter { name: "list", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_HANDLE for a handle that is not a live snapshot, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not 32, and ERROR_NO_MORE_FILES when the snapshot captured no heap",
+        reference: "tlhelp32.h Heap32ListFirst",
+        tests: &["runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists", "runtime_psapi_toolhelp::snapshot_iterators_validate_sizes_and_ends"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "Heap32ListNext",
+        parameters: &[Parameter { name: "snapshot", kind: "handle" }, Parameter { name: "list", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_HANDLE for a handle that is not a live snapshot, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not 32, and ERROR_NO_MORE_FILES at the end of the captured heap list",
+        reference: "tlhelp32.h Heap32ListNext",
+        tests: &["runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists", "runtime_psapi_toolhelp::snapshot_iterators_validate_sizes_and_ends"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "Heap32First",
+        parameters: &[Parameter { name: "entry", kind: "ptr" }, Parameter { name: "pid", kind: "u32" }, Parameter { name: "heap", kind: "handle" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for a foreign process id or a heap that is not a public heap of this process, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not 56, and ERROR_NO_MORE_FILES for an empty heap",
+        reference: "tlhelp32.h Heap32First",
+        tests: &["runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists", "runtime_psapi_toolhelp::psapi_module_queries_agree_with_the_snapshot"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "Heap32Next",
+        parameters: &[Parameter { name: "entry", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for a heap that is not a public heap of this process, ERROR_NOACCESS for an unreadable entry, ERROR_BAD_LENGTH when dwSize is not 56, and ERROR_NO_MORE_FILES after the last block",
+        reference: "tlhelp32.h Heap32Next",
+        tests: &["runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists", "runtime_psapi_toolhelp::psapi_module_queries_agree_with_the_snapshot"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "Toolhelp32ReadProcessMemory",
+        parameters: &[Parameter { name: "pid", kind: "u32" }, Parameter { name: "base", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u64" }, Parameter { name: "read", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for a process id that is neither zero nor the one process, ERROR_NOACCESS for a null destination, and ERROR_PARTIAL_COPY when a range stops being readable, after reporting the readable prefix",
+        reference: "tlhelp32.h Toolhelp32ReadProcessMemory",
+        tests: &["runtime_psapi_toolhelp::toolhelp_memory_read_is_bounded"],
     },
     ServiceMetadata {
         library: "kernel32.dll",
@@ -11905,6 +12030,578 @@ pub static SERVICES: [ServiceMetadata; 1633] = [
         tests: &["modules::a_c_program_finds_itself_and_the_built_in_modules"],
     },
     ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "EnumProcesses",
+        parameters: &[Parameter { name: "list", kind: "ptr" }, Parameter { name: "cb", kind: "u32" }, Parameter { name: "needed", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll"],
+        failure: "0 with ERROR_NOACCESS for an unwritable required-size output; a short list buffer is filled with as many ids as fit and the required size is still reported, as documented",
+        reference: "psapi.h EnumProcesses",
+        tests: &["runtime_psapi_toolhelp::psapi_module_queries_agree_with_the_snapshot"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "EnumProcessModules",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "modules", kind: "ptr" }, Parameter { name: "cb", kind: "u32" }, Parameter { name: "needed", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process and ERROR_INSUFFICIENT_BUFFER when the buffer is shorter than the reported requirement; a null or zero-length buffer is a size query and succeeds",
+        reference: "psapi.h EnumProcessModules",
+        tests: &["runtime_psapi_toolhelp::psapi_module_queries_agree_with_the_snapshot"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "EnumProcessModulesEx",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "modules", kind: "ptr" }, Parameter { name: "cb", kind: "u32" }, Parameter { name: "needed", kind: "ptr" }, Parameter { name: "filter", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process and ERROR_INSUFFICIENT_BUFFER when the buffer is shorter than the reported requirement; a null or zero-length buffer is a size query and succeeds",
+        reference: "psapi.h EnumProcessModulesEx",
+        tests: &["runtime_psapi_toolhelp::psapi_module_queries_agree_with_the_snapshot"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "GetModuleBaseNameA",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "module", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "api-ms-win-core-psapi-ansi-l1-1-0.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process or an unknown module, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer; a short buffer is truncated with a terminator",
+        reference: "psapi.h GetModuleBaseNameA",
+        tests: &["runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "GetModuleBaseNameW",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "module", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process or an unknown module, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer; a short buffer is truncated with a terminator",
+        reference: "psapi.h GetModuleBaseNameW",
+        tests: &["runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "GetModuleFileNameExA",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "module", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "api-ms-win-core-psapi-ansi-l1-1-0.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process or an unknown module, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer; a short buffer is truncated with a terminator",
+        reference: "psapi.h GetModuleFileNameExA",
+        tests: &["runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "GetModuleFileNameExW",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "module", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process or an unknown module, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer; a short buffer is truncated with a terminator",
+        reference: "psapi.h GetModuleFileNameExW",
+        tests: &["runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "GetProcessImageFileNameA",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "api-ms-win-core-psapi-ansi-l1-1-0.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer; the path is the synthetic device path of the main image",
+        reference: "psapi.h GetProcessImageFileNameA",
+        tests: &["runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "GetProcessImageFileNameW",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer; the path is the synthetic device path of the main image",
+        reference: "psapi.h GetProcessImageFileNameW",
+        tests: &["runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "GetMappedFileNameA",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "address", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "api-ms-win-core-psapi-ansi-l1-1-0.dll"],
+        failure: "0 with ERROR_FILE_INVALID for an address outside every mapped view and image, ERROR_INVALID_HANDLE for a foreign process, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer",
+        reference: "psapi.h GetMappedFileNameA",
+        tests: &["runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "GetMappedFileNameW",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "address", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll"],
+        failure: "0 with ERROR_FILE_INVALID for an address outside every mapped view and image, ERROR_INVALID_HANDLE for a foreign process, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer",
+        reference: "psapi.h GetMappedFileNameW",
+        tests: &["runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "GetProcessMemoryInfo",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "counters", kind: "ptr" }, Parameter { name: "cb", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_INSUFFICIENT_BUFFER unless cb is exactly 72, 80 or 96, and ERROR_NOACCESS for an unwritable output",
+        reference: "psapi.h GetProcessMemoryInfo",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "GetPerformanceInfo",
+        parameters: &[Parameter { name: "information", kind: "ptr" }, Parameter { name: "cb", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll"],
+        failure: "0 with ERROR_INSUFFICIENT_BUFFER unless cb is exactly 104 and ERROR_NOACCESS for an unwritable output",
+        reference: "psapi.h GetPerformanceInfo",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "QueryWorkingSet",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "cb", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_NOACCESS for a null or unwritable buffer, and ERROR_BAD_LENGTH when the buffer is short, with the required entry count stored first",
+        reference: "psapi.h QueryWorkingSet",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "QueryWorkingSetEx",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "cb", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_BAD_LENGTH unless cb is a multiple of 16, and ERROR_NOACCESS for a null or unwritable buffer; an uncommitted page reports Valid=0 and Bad=1",
+        reference: "psapi.h QueryWorkingSetEx",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "EmptyWorkingSet",
+        parameters: &[Parameter { name: "process", kind: "handle" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process; the synthetic working set has no trimable pages, so success changes nothing",
+        reference: "psapi.h EmptyWorkingSet",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "InitializeProcessForWsWatch",
+        parameters: &[Parameter { name: "process", kind: "handle" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process; the watch window starts empty because no page faults are modeled",
+        reference: "psapi.h InitializeProcessForWsWatch",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "GetWsChanges",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "cb", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_BAD_LENGTH below 16 bytes and ERROR_NOACCESS for an unwritable buffer; the empty watch list is one zeroed record",
+        reference: "psapi.h GetWsChanges",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "GetWsChangesEx",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "cb", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_BAD_LENGTH when the input size is below 24 bytes and ERROR_NOACCESS for an unwritable size or record; the empty watch list is one zeroed record",
+        reference: "psapi.h GetWsChangesEx",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "EnumDeviceDrivers",
+        parameters: &[Parameter { name: "list", kind: "ptr" }, Parameter { name: "cb", kind: "u32" }, Parameter { name: "needed", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll"],
+        failure: "0 with ERROR_NOACCESS for an unwritable required-size output; the synthetic machine has no kernel-mode drivers, so the required size is zero and the call succeeds",
+        reference: "psapi.h EnumDeviceDrivers",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "GetDeviceDriverBaseNameA",
+        parameters: &[Parameter { name: "image", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "api-ms-win-core-psapi-ansi-l1-1-0.dll"],
+        failure: "0 with ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_INVALID_PARAMETER for every image base, because the driver enumeration is empty",
+        reference: "psapi.h GetDeviceDriverBaseNameA",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "GetDeviceDriverFileNameA",
+        parameters: &[Parameter { name: "image", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "api-ms-win-core-psapi-ansi-l1-1-0.dll"],
+        failure: "0 with ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_INVALID_PARAMETER for every image base, because the driver enumeration is empty",
+        reference: "psapi.h GetDeviceDriverFileNameA",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "GetDeviceDriverBaseNameW",
+        parameters: &[Parameter { name: "image", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll"],
+        failure: "0 with ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_INVALID_PARAMETER for every image base, because the driver enumeration is empty",
+        reference: "psapi.h GetDeviceDriverBaseNameW",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "GetDeviceDriverFileNameW",
+        parameters: &[Parameter { name: "image", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll"],
+        failure: "0 with ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_INVALID_PARAMETER for every image base, because the driver enumeration is empty",
+        reference: "psapi.h GetDeviceDriverFileNameW",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "EnumPageFilesA",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "parameter", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "api-ms-win-core-psapi-ansi-l1-1-0.dll"],
+        failure: "never fails; the synthetic paging file is a capacity policy, not a file object, so the enumeration is empty and the callback never runs",
+        reference: "psapi.h EnumPageFilesA",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "psapi.dll",
+        symbol: "EnumPageFilesW",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "parameter", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll"],
+        failure: "never fails; the synthetic paging file is a capacity policy, not a file object, so the enumeration is empty and the callback never runs",
+        reference: "psapi.h EnumPageFilesW",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32EnumProcesses",
+        parameters: &[Parameter { name: "list", kind: "ptr" }, Parameter { name: "cb", kind: "u32" }, Parameter { name: "needed", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "kernelbase.dll"],
+        failure: "0 with ERROR_NOACCESS for an unwritable required-size output; a short list buffer is filled with as many ids as fit and the required size is still reported, as documented",
+        reference: "psapi.h EnumProcesses",
+        tests: &["runtime_psapi_toolhelp::psapi_module_queries_agree_with_the_snapshot"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32EnumProcessModules",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "modules", kind: "ptr" }, Parameter { name: "cb", kind: "u32" }, Parameter { name: "needed", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "kernelbase.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process and ERROR_INSUFFICIENT_BUFFER when the buffer is shorter than the reported requirement; a null or zero-length buffer is a size query and succeeds",
+        reference: "psapi.h EnumProcessModules",
+        tests: &["runtime_psapi_toolhelp::psapi_module_queries_agree_with_the_snapshot"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32EnumProcessModulesEx",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "modules", kind: "ptr" }, Parameter { name: "cb", kind: "u32" }, Parameter { name: "needed", kind: "ptr" }, Parameter { name: "filter", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "kernelbase.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process and ERROR_INSUFFICIENT_BUFFER when the buffer is shorter than the reported requirement; a null or zero-length buffer is a size query and succeeds",
+        reference: "psapi.h EnumProcessModulesEx",
+        tests: &["runtime_psapi_toolhelp::psapi_module_queries_agree_with_the_snapshot"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32GetModuleBaseNameA",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "module", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "api-ms-win-core-psapi-ansi-l1-1-0.dll", "kernelbase.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process or an unknown module, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer; a short buffer is truncated with a terminator",
+        reference: "psapi.h GetModuleBaseNameA",
+        tests: &["runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32GetModuleBaseNameW",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "module", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "kernelbase.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process or an unknown module, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer; a short buffer is truncated with a terminator",
+        reference: "psapi.h GetModuleBaseNameW",
+        tests: &["runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32GetModuleFileNameExA",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "module", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "api-ms-win-core-psapi-ansi-l1-1-0.dll", "kernelbase.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process or an unknown module, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer; a short buffer is truncated with a terminator",
+        reference: "psapi.h GetModuleFileNameExA",
+        tests: &["runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32GetModuleFileNameExW",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "module", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "kernelbase.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process or an unknown module, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer; a short buffer is truncated with a terminator",
+        reference: "psapi.h GetModuleFileNameExW",
+        tests: &["runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32GetProcessImageFileNameA",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "api-ms-win-core-psapi-ansi-l1-1-0.dll", "kernelbase.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer; the path is the synthetic device path of the main image",
+        reference: "psapi.h GetProcessImageFileNameA",
+        tests: &["runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32GetProcessImageFileNameW",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "kernelbase.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer; the path is the synthetic device path of the main image",
+        reference: "psapi.h GetProcessImageFileNameW",
+        tests: &["runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32GetMappedFileNameA",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "address", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "api-ms-win-core-psapi-ansi-l1-1-0.dll", "kernelbase.dll"],
+        failure: "0 with ERROR_FILE_INVALID for an address outside every mapped view and image, ERROR_INVALID_HANDLE for a foreign process, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer",
+        reference: "psapi.h GetMappedFileNameA",
+        tests: &["runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32GetMappedFileNameW",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "address", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "kernelbase.dll"],
+        failure: "0 with ERROR_FILE_INVALID for an address outside every mapped view and image, ERROR_INVALID_HANDLE for a foreign process, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer",
+        reference: "psapi.h GetMappedFileNameW",
+        tests: &["runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32GetProcessMemoryInfo",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "counters", kind: "ptr" }, Parameter { name: "cb", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "kernelbase.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_INSUFFICIENT_BUFFER unless cb is exactly 72, 80 or 96, and ERROR_NOACCESS for an unwritable output",
+        reference: "psapi.h GetProcessMemoryInfo",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32GetPerformanceInfo",
+        parameters: &[Parameter { name: "information", kind: "ptr" }, Parameter { name: "cb", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "kernelbase.dll"],
+        failure: "0 with ERROR_INSUFFICIENT_BUFFER unless cb is exactly 104 and ERROR_NOACCESS for an unwritable output",
+        reference: "psapi.h GetPerformanceInfo",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32QueryWorkingSet",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "cb", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "kernelbase.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_NOACCESS for a null or unwritable buffer, and ERROR_BAD_LENGTH when the buffer is short, with the required entry count stored first",
+        reference: "psapi.h QueryWorkingSet",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32QueryWorkingSetEx",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "cb", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "kernelbase.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_BAD_LENGTH unless cb is a multiple of 16, and ERROR_NOACCESS for a null or unwritable buffer; an uncommitted page reports Valid=0 and Bad=1",
+        reference: "psapi.h QueryWorkingSetEx",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32EmptyWorkingSet",
+        parameters: &[Parameter { name: "process", kind: "handle" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "kernelbase.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process; the synthetic working set has no trimable pages, so success changes nothing",
+        reference: "psapi.h EmptyWorkingSet",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32InitializeProcessForWsWatch",
+        parameters: &[Parameter { name: "process", kind: "handle" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "kernelbase.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process; the watch window starts empty because no page faults are modeled",
+        reference: "psapi.h InitializeProcessForWsWatch",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32GetWsChanges",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "cb", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "kernelbase.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_BAD_LENGTH below 16 bytes and ERROR_NOACCESS for an unwritable buffer; the empty watch list is one zeroed record",
+        reference: "psapi.h GetWsChanges",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32GetWsChangesEx",
+        parameters: &[Parameter { name: "process", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "cb", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "kernelbase.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_BAD_LENGTH when the input size is below 24 bytes and ERROR_NOACCESS for an unwritable size or record; the empty watch list is one zeroed record",
+        reference: "psapi.h GetWsChangesEx",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32EnumDeviceDrivers",
+        parameters: &[Parameter { name: "list", kind: "ptr" }, Parameter { name: "cb", kind: "u32" }, Parameter { name: "needed", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "kernelbase.dll"],
+        failure: "0 with ERROR_NOACCESS for an unwritable required-size output; the synthetic machine has no kernel-mode drivers, so the required size is zero and the call succeeds",
+        reference: "psapi.h EnumDeviceDrivers",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32GetDeviceDriverBaseNameA",
+        parameters: &[Parameter { name: "image", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "api-ms-win-core-psapi-ansi-l1-1-0.dll", "kernelbase.dll"],
+        failure: "0 with ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_INVALID_PARAMETER for every image base, because the driver enumeration is empty",
+        reference: "psapi.h GetDeviceDriverBaseNameA",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32GetDeviceDriverFileNameA",
+        parameters: &[Parameter { name: "image", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "api-ms-win-core-psapi-ansi-l1-1-0.dll", "kernelbase.dll"],
+        failure: "0 with ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_INVALID_PARAMETER for every image base, because the driver enumeration is empty",
+        reference: "psapi.h GetDeviceDriverFileNameA",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32GetDeviceDriverBaseNameW",
+        parameters: &[Parameter { name: "image", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "kernelbase.dll"],
+        failure: "0 with ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_INVALID_PARAMETER for every image base, because the driver enumeration is empty",
+        reference: "psapi.h GetDeviceDriverBaseNameW",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32GetDeviceDriverFileNameW",
+        parameters: &[Parameter { name: "image", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "kernelbase.dll"],
+        failure: "0 with ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_INVALID_PARAMETER for every image base, because the driver enumeration is empty",
+        reference: "psapi.h GetDeviceDriverFileNameW",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32EnumPageFilesA",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "parameter", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "api-ms-win-core-psapi-ansi-l1-1-0.dll", "kernelbase.dll"],
+        failure: "never fails; the synthetic paging file is a capacity policy, not a file object, so the enumeration is empty and the callback never runs",
+        reference: "psapi.h EnumPageFilesA",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "K32EnumPageFilesW",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "parameter", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-psapi-l1-1-0.dll", "api-ms-win-core-psapi-obsolete-l1-1-0.dll", "kernelbase.dll"],
+        failure: "never fails; the synthetic paging file is a capacity policy, not a file object, so the enumeration is empty and the callback never runs",
+        reference: "psapi.h EnumPageFilesW",
+        tests: &["runtime_psapi_toolhelp::psapi_memory_and_working_set_queries"],
+    },
+    ServiceMetadata {
         library: "kernel32.dll",
         symbol: "GetProcAddress",
         parameters: &[Parameter { name: "module", kind: "handle" }, Parameter { name: "name", kind: "ptr" }],
@@ -12354,6 +13051,171 @@ pub static SERVICES: [ServiceMetadata; 1633] = [
         failure: "E_INVALIDARG for malformed inputs, RPC_E_NO_SYNC for a zero count, RPC_S_CALLPENDING on timeout; APC alertability and mutex abandonment are not modelled",
         reference: "combaseapi.h CoWaitForMultipleHandles",
         tests: &["runtime_com_extensions::com_wait_for_multiple_handles_reports_signaled_index_and_timeout"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "StgCreateDocfile",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "mode", kind: "u32" }, Parameter { name: "reserved", kind: "u32" }, Parameter { name: "storage", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STG_E_INVALIDNAME for malformed names, STG_E_ACCESSDENIED for read-only creation modes, STG_E_INVALIDHEADER for an existing non-compound file opened without STGM_CREATE; distributed sharing modes are not modeled",
+        reference: "objbase.h StgCreateDocfile",
+        tests: &["runtime_ole32_cfb::file_storage_create_is_detected_and_reopens"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "StgOpenStorage",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "priority", kind: "ptr" }, Parameter { name: "mode", kind: "u32" }, Parameter { name: "snb", kind: "ptr" }, Parameter { name: "reserved", kind: "u32" }, Parameter { name: "storage", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STG_E_FILENOTFOUND for a missing file, STG_E_INVALIDHEADER for a non-compound file, STG_E_INVALIDNAME for malformed names",
+        reference: "objbase.h StgOpenStorage",
+        tests: &["runtime_ole32_cfb::file_storage_create_is_detected_and_reopens"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "StgCreateStorageEx",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "mode", kind: "u32" }, Parameter { name: "format", kind: "u32" }, Parameter { name: "attrs", kind: "u32" }, Parameter { name: "options", kind: "ptr" }, Parameter { name: "security", kind: "ptr" }, Parameter { name: "riid", kind: "ptr" }, Parameter { name: "storage", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_NOINTERFACE when riid is not IID_IStorage, STG_E_INVALIDPARAMETER for an unsupported format, or the underlying compound-file errors",
+        reference: "objbase.h StgCreateStorageEx",
+        tests: &["runtime_ole32_cfb::file_storage_create_is_detected_and_reopens"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "StgOpenStorageEx",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "mode", kind: "u32" }, Parameter { name: "format", kind: "u32" }, Parameter { name: "attrs", kind: "u32" }, Parameter { name: "options", kind: "ptr" }, Parameter { name: "security", kind: "ptr" }, Parameter { name: "riid", kind: "ptr" }, Parameter { name: "storage", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_NOINTERFACE when riid is not IID_IStorage, STG_E_INVALIDPARAMETER for an unsupported format, or the underlying compound-file errors",
+        reference: "objbase.h StgOpenStorageEx",
+        tests: &["runtime_ole32_cfb::file_storage_create_is_detected_and_reopens"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "StgIsStorageFile",
+        parameters: &[Parameter { name: "name", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STG_E_FILENOTFOUND for a missing file and STG_E_INVALIDNAME for malformed names; S_FALSE for a valid non-compound file",
+        reference: "objbase.h StgIsStorageFile",
+        tests: &["runtime_ole32_cfb::missing_file_and_wrong_format_have_documented_results"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "CreateILockBytesOnHGlobal",
+        parameters: &[Parameter { name: "global", kind: "handle" }, Parameter { name: "delete_on_release", kind: "bool32" }, Parameter { name: "lock_bytes", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_POINTER for a null output, E_INVALIDARG for a foreign allocation or E_OUTOFMEMORY; initial HGlobal bytes are loaded and serialized images are mirrored back when capacity permits",
+        reference: "objbase.h CreateILockBytesOnHGlobal",
+        tests: &["runtime_ole32_cfb::hglobal_lockbytes_loads_initial_bytes_and_writes_back_compound_image"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "GetHGlobalFromILockBytes",
+        parameters: &[Parameter { name: "lock_bytes", kind: "ptr" }, Parameter { name: "global", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_POINTER for a null output or E_INVALIDARG for an object not created by CreateILockBytesOnHGlobal",
+        reference: "objbase.h GetHGlobalFromILockBytes",
+        tests: &["runtime_ole32_cfb::memory_lockbytes_storage_is_detected"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "StgCreateDocfileOnILockBytes",
+        parameters: &[Parameter { name: "lock_bytes", kind: "ptr" }, Parameter { name: "mode", kind: "u32" }, Parameter { name: "reserved", kind: "u32" }, Parameter { name: "storage", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STG_E_ACCESSDENIED for read-only creation modes or the underlying compound-file errors",
+        reference: "objbase.h StgCreateDocfileOnILockBytes",
+        tests: &["runtime_ole32_cfb::memory_lockbytes_storage_is_detected"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "StgOpenStorageOnILockBytes",
+        parameters: &[Parameter { name: "lock_bytes", kind: "ptr" }, Parameter { name: "priority", kind: "ptr" }, Parameter { name: "mode", kind: "u32" }, Parameter { name: "snb", kind: "ptr" }, Parameter { name: "reserved", kind: "u32" }, Parameter { name: "storage", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STG_E_INVALIDHEADER for bytes that are not a compound file",
+        reference: "objbase.h StgOpenStorageOnILockBytes",
+        tests: &["runtime_ole32_cfb::memory_lockbytes_storage_is_detected"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "StgIsStorageILockBytes",
+        parameters: &[Parameter { name: "lock_bytes", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for a foreign object; S_FALSE for valid non-compound bytes",
+        reference: "objbase.h StgIsStorageILockBytes",
+        tests: &["runtime_ole32_cfb::memory_lockbytes_storage_is_detected"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "WriteClassStg",
+        parameters: &[Parameter { name: "storage", kind: "ptr" }, Parameter { name: "clsid", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STG_E_ACCESSDENIED on a read-only storage or E_INVALIDARG for a foreign object",
+        reference: "objidl.h WriteClassStg",
+        tests: &["runtime_ole32_cfb::class_id_round_trips_on_file_storage"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "ReadClassStg",
+        parameters: &[Parameter { name: "storage", kind: "ptr" }, Parameter { name: "clsid", kind: "out<16>" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_POINTER for a null output or E_INVALIDARG for a foreign object",
+        reference: "objidl.h ReadClassStg",
+        tests: &["runtime_ole32_cfb::class_id_round_trips_on_file_storage"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "WriteFmtUserTypeStg",
+        parameters: &[Parameter { name: "storage", kind: "ptr" }, Parameter { name: "format", kind: "u32" }, Parameter { name: "user_type", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for a null or oversized numeric clipboard format input and STG_E_ACCESSDENIED on read-only storage",
+        reference: "objidl.h WriteFmtUserTypeStg",
+        tests: &["runtime_ole32_cfb::fmt_user_type_compobj_round_trips_and_uses_task_memory"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "ReadFmtUserTypeStg",
+        parameters: &[Parameter { name: "storage", kind: "ptr" }, Parameter { name: "format", kind: "ptr" }, Parameter { name: "user_type", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STG_E_NOTFOUND when no CompObj stream exists or STG_E_READFAULT for malformed presentation-cache bytes",
+        reference: "objidl.h ReadFmtUserTypeStg",
+        tests: &["runtime_ole32_cfb::fmt_user_type_compobj_round_trips_and_uses_task_memory"],
+    },
+    ServiceMetadata {
+        library: "ole32.dll",
+        symbol: "StgSetTimes",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "creation_time", kind: "ptr" }, Parameter { name: "access_time", kind: "ptr" }, Parameter { name: "modified_time", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STG_E_FILENOTFOUND for a missing file or STG_E_INVALIDNAME for malformed names",
+        reference: "objbase.h StgSetTimes",
+        tests: &["runtime_ole32_cfb::file_storage_create_is_detected_and_reopens"],
     },
     ServiceMetadata {
         library: "combase.dll",
@@ -18001,6 +18863,501 @@ pub static SERVICES: [ServiceMetadata; 1633] = [
         failure: "E_INVALIDARG for a null pointer, with the output nulled; E_OUTOFMEMORY when the task allocator fails; the guest frees the copy with CoTaskMemFree; exists because the SDK inline InitPropVariantFromString calls it, as propsys.dll exports no such function",
         reference: "https://learn.microsoft.com/en-us/windows/win32/api/shlwapi/nf-shlwapi-shstrdupw",
         tests: &["runtime_propsys::sh_str_dup_w_allocates_from_the_task_heap", "guest_propsys::guest_propsys_interpreter", "guest_propsys::guest_propsys_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "bcrypt.dll",
+        symbol: "BCryptGenerateKeyPair",
+        parameters: &[Parameter { name: "algorithm_handle", kind: "handle" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "bits", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        // creates a pending RSA-2048/3072, ECDSA/ECDH P-256/P-384 or X25519 key handle
+        aliases: &[],
+        failure: "STATUS_INVALID_PARAMETER for unsupported size or arguments, STATUS_INVALID_HANDLE for a foreign provider",
+        reference: "bcrypt.h BCryptGenerateKeyPair",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "bcrypt.dll",
+        symbol: "BCryptFinalizeKeyPair",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_HANDLE for foreign or already finalized handles, STATUS_INVALID_PARAMETER for flags",
+        reference: "bcrypt.h BCryptFinalizeKeyPair",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "bcrypt.dll",
+        symbol: "BCryptImportKeyPair",
+        parameters: &[Parameter { name: "algorithm_handle", kind: "handle" }, Parameter { name: "import_key", kind: "handle" }, Parameter { name: "blob_type", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "input_length", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_PARAMETER for malformed or incompatible blobs, STATUS_INVALID_HANDLE for foreign provider",
+        reference: "bcrypt.h BCryptImportKeyPair",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "bcrypt.dll",
+        symbol: "BCryptExportKey",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "export_key", kind: "handle" }, Parameter { name: "blob_type", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "output_length", kind: "u32" }, Parameter { name: "result", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_HANDLE for stale or pending key, STATUS_BUFFER_TOO_SMALL with exact required size",
+        reference: "bcrypt.h BCryptExportKey",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "bcrypt.dll",
+        symbol: "BCryptSignHash",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "padding", kind: "ptr" }, Parameter { name: "digest", kind: "ptr" }, Parameter { name: "digest_len", kind: "u32" }, Parameter { name: "signature", kind: "ptr" }, Parameter { name: "signature_len", kind: "u32" }, Parameter { name: "result", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_HANDLE for stale or unfinalized key, STATUS_INVALID_PARAMETER for incompatible padding or digest",
+        reference: "bcrypt.h BCryptSignHash",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "bcrypt.dll",
+        symbol: "BCryptVerifySignature",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "padding", kind: "ptr" }, Parameter { name: "digest", kind: "ptr" }, Parameter { name: "digest_len", kind: "u32" }, Parameter { name: "signature", kind: "ptr" }, Parameter { name: "signature_len", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_SIGNATURE for a signature mismatch, STATUS_INVALID_HANDLE for stale or pending key",
+        reference: "bcrypt.h BCryptVerifySignature",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "bcrypt.dll",
+        symbol: "BCryptSecretAgreement",
+        parameters: &[Parameter { name: "private", kind: "handle" }, Parameter { name: "public", kind: "handle" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_PARAMETER for incompatible algorithms or invalid agreement, STATUS_INVALID_HANDLE for stale or pending key",
+        reference: "bcrypt.h BCryptSecretAgreement",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "bcrypt.dll",
+        symbol: "BCryptDestroySecret",
+        parameters: &[Parameter { name: "secret", kind: "handle" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_HANDLE for a stale or foreign secret",
+        reference: "bcrypt.h BCryptDestroySecret",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "bcrypt.dll",
+        symbol: "BCryptDeriveKey",
+        parameters: &[Parameter { name: "secret", kind: "handle" }, Parameter { name: "kdf", kind: "ptr" }, Parameter { name: "params", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "u32" }, Parameter { name: "result", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        // supports HASH, HMAC, HKDF, SP800_56A_CONCAT and the synthetic counter-HMAC agreement convenience
+        aliases: &[],
+        failure: "STATUS_INVALID_HANDLE for a stale secret, STATUS_INVALID_PARAMETER for malformed descriptors, STATUS_NOT_SUPPORTED for unimplemented parameters",
+        reference: "bcrypt.h BCryptDeriveKey",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptOpenStorageProvider",
+        parameters: &[Parameter { name: "out", kind: "ptr" }, Parameter { name: "provider", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptOpenStorageProvider",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptEnumStorageProviders",
+        parameters: &[Parameter { name: "count", kind: "ptr" }, Parameter { name: "list", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptEnumStorageProviders",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptIsAlgSupported",
+        parameters: &[Parameter { name: "provider", kind: "handle" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptIsAlgSupported",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptEnumAlgorithms",
+        parameters: &[Parameter { name: "provider", kind: "handle" }, Parameter { name: "operations", kind: "u32" }, Parameter { name: "count", kind: "ptr" }, Parameter { name: "list", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptEnumAlgorithms",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptCreatePersistedKey",
+        parameters: &[Parameter { name: "provider", kind: "handle" }, Parameter { name: "out", kind: "ptr" }, Parameter { name: "alg", kind: "ptr" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "legacy", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptCreatePersistedKey",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptOpenKey",
+        parameters: &[Parameter { name: "provider", kind: "handle" }, Parameter { name: "out", kind: "ptr" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "legacy", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptOpenKey",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptFinalizeKey",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptFinalizeKey",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptDeleteKey",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptDeleteKey",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptFreeObject",
+        parameters: &[Parameter { name: "object", kind: "handle" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptFreeObject",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptFreeBuffer",
+        parameters: &[Parameter { name: "address", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptFreeBuffer",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptGetProperty",
+        parameters: &[Parameter { name: "object", kind: "handle" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "u32" }, Parameter { name: "result", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptGetProperty",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptSetProperty",
+        parameters: &[Parameter { name: "object", kind: "handle" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "length", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptSetProperty",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptImportKey",
+        parameters: &[Parameter { name: "provider", kind: "handle" }, Parameter { name: "import_key", kind: "handle" }, Parameter { name: "kind", kind: "ptr" }, Parameter { name: "params", kind: "ptr" }, Parameter { name: "out", kind: "ptr" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "length", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptImportKey",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptExportKey",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "export_key", kind: "handle" }, Parameter { name: "kind", kind: "ptr" }, Parameter { name: "params", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "u32" }, Parameter { name: "result", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptExportKey",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptIsKeyHandle",
+        parameters: &[Parameter { name: "key", kind: "handle" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid key handle",
+        reference: "ncrypt.h NCryptIsKeyHandle",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptTranslateHandle",
+        parameters: &[Parameter { name: "provider", kind: "ptr" }, Parameter { name: "key", kind: "ptr" }, Parameter { name: "legacy_provider", kind: "handle" }, Parameter { name: "legacy_key", kind: "handle" }, Parameter { name: "legacy_spec", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Stub,
+        aliases: &[],
+        failure: "NTE_NOT_SUPPORTED",
+        reference: "ncrypt.h NCryptTranslateHandle",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptSignHash",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "padding", kind: "ptr" }, Parameter { name: "digest", kind: "ptr" }, Parameter { name: "digest_len", kind: "u32" }, Parameter { name: "signature", kind: "ptr" }, Parameter { name: "signature_len", kind: "u32" }, Parameter { name: "result", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptSignHash",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptVerifySignature",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "padding", kind: "ptr" }, Parameter { name: "digest", kind: "ptr" }, Parameter { name: "digest_len", kind: "u32" }, Parameter { name: "signature", kind: "ptr" }, Parameter { name: "signature_len", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptVerifySignature",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptEncrypt",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "input_len", kind: "u32" }, Parameter { name: "padding", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "output_len", kind: "u32" }, Parameter { name: "result", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptEncrypt",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptDecrypt",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "input_len", kind: "u32" }, Parameter { name: "padding", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "output_len", kind: "u32" }, Parameter { name: "result", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptDecrypt",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptSecretAgreement",
+        parameters: &[Parameter { name: "private", kind: "handle" }, Parameter { name: "public", kind: "handle" }, Parameter { name: "out", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptSecretAgreement",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptDeriveKey",
+        parameters: &[Parameter { name: "secret", kind: "handle" }, Parameter { name: "kdf", kind: "ptr" }, Parameter { name: "params", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "u32" }, Parameter { name: "result", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptDeriveKey",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptEnumKeys",
+        parameters: &[Parameter { name: "provider", kind: "handle" }, Parameter { name: "scope", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "enum_state", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters or exhaustion",
+        reference: "ncrypt.h NCryptEnumKeys",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "PFXIsPFXBlob",
+        parameters: &[Parameter { name: "blob", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        // recognizes bounded DER PFX with password-integrity envelope
+        aliases: &[],
+        failure: "FALSE for invalid blob pointer, malformed DER or unsupported PFX envelope",
+        reference: "wincrypt.h PFXIsPFXBlob",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "PFXVerifyPassword",
+        parameters: &[Parameter { name: "blob", kind: "ptr" }, Parameter { name: "pwd", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE for invalid password MAC, unsupported hash, malformed blob, or flags",
+        reference: "wincrypt.h PFXVerifyPassword",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "PFXImportCertStore",
+        parameters: &[Parameter { name: "blob", kind: "ptr" }, Parameter { name: "pwd", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "handle",
+        status: ServiceStatus::Partial,
+        // imports bounded RSA or P-256 key and certificate bags into local stores, with ephemeral or one-key named NCrypt storage
+        aliases: &[],
+        failure: "null for failed integrity, unsupported bags or flags, invalid private key or unmatched certificate",
+        reference: "wincrypt.h PFXImportCertStore",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "PFXExportCertStoreEx",
+        parameters: &[Parameter { name: "store", kind: "handle" }, Parameter { name: "blob", kind: "ptr" }, Parameter { name: "pwd", kind: "ptr" }, Parameter { name: "reserved", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        // emits authenticated PBES2 AES-256-CBC private-key bags and certificate bags respecting export policy
+        aliases: &[],
+        failure: "FALSE for invalid arguments, insufficient output or required but unavailable private keys",
+        reference: "wincrypt.h PFXExportCertStoreEx",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "PFXExportCertStore",
+        parameters: &[Parameter { name: "store", kind: "handle" }, Parameter { name: "blob", kind: "ptr" }, Parameter { name: "pwd", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE for invalid arguments, insufficient output or required but unavailable private keys",
+        reference: "wincrypt.h PFXExportCertStore",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "CryptAcquireCertificatePrivateKey",
+        parameters: &[Parameter { name: "cert", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "reserved", kind: "ptr" }, Parameter { name: "key_out", kind: "ptr" }, Parameter { name: "spec_out", kind: "ptr" }, Parameter { name: "free_out", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        // returns caller-owned NCrypt handle for an associated local private key
+        aliases: &[],
+        failure: "FALSE for invalid arguments or missing certificate private key",
+        reference: "wincrypt.h CryptAcquireCertificatePrivateKey",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "CryptFindCertificateKeyProvInfo",
+        parameters: &[Parameter { name: "cert", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "reserved", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE for missing named provider or invalid context",
+        reference: "wincrypt.h CryptFindCertificateKeyProvInfo",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "CryptImportPublicKeyInfoEx2",
+        parameters: &[Parameter { name: "encoding", kind: "u32" }, Parameter { name: "info", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "aux", kind: "ptr" }, Parameter { name: "out", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        // imports RSA or P-256/P-384 subject public key information as a BCrypt key
+        aliases: &[],
+        failure: "FALSE for invalid or unsupported certificate public key information",
+        reference: "wincrypt.h CryptImportPublicKeyInfoEx2",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "CryptSignMessage",
+        parameters: &[Parameter { name: "para", kind: "ptr" }, Parameter { name: "detached", kind: "bool32" }, Parameter { name: "count", kind: "u32" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "lengths", kind: "ptr" }, Parameter { name: "out", kind: "ptr" }, Parameter { name: "out_len", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        // produces bounded SHA-256 RSA or P-256 SignedData with attached or detached data and a single certificate
+        aliases: &[],
+        failure: "FALSE for malformed signer information, unsupported flags or algorithms, missing private key or short output",
+        reference: "wincrypt.h CryptSignMessage",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "CryptExportPublicKeyInfoFromBCryptKeyHandle",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "encoding", kind: "u32" }, Parameter { name: "requested_oid", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "aux", kind: "ptr" }, Parameter { name: "out", kind: "ptr" }, Parameter { name: "out_len", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        // exports public OID, parameters and key bits in a caller-owned Win64 certificate public-key information buffer
+        aliases: &[],
+        failure: "FALSE for unknown handle, incompatible requested OID, flags or short output",
+        reference: "wincrypt.h CryptExportPublicKeyInfoFromBCryptKeyHandle",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "CryptEncryptMessage",
+        parameters: &[Parameter { name: "para", kind: "ptr" }, Parameter { name: "count", kind: "u32" }, Parameter { name: "recipients", kind: "ptr" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "len", kind: "u32" }, Parameter { name: "out", kind: "ptr" }, Parameter { name: "out_len", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        // emits one-recipient CMS EnvelopedData with RSA PKCS1 key transport and AES-256-CBC
+        aliases: &[],
+        failure: "FALSE for invalid recipient, unsupported flags or encryption algorithm, or short output",
+        reference: "wincrypt.h CryptEncryptMessage",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "CryptDecryptMessage",
+        parameters: &[Parameter { name: "para", kind: "ptr" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "len", kind: "u32" }, Parameter { name: "out", kind: "ptr" }, Parameter { name: "out_len", kind: "ptr" }, Parameter { name: "cert_out", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        // decrypts bounded DER one-recipient EnvelopedData through the matching certificate store NCrypt association
+        aliases: &[],
+        failure: "FALSE for malformed data, incorrect content padding, unavailable private key, unsupported algorithms or short output",
+        reference: "wincrypt.h CryptDecryptMessage",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
     },
 ];
 
@@ -26604,13 +27961,14 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let result: u64 = handlers::bcrypt_close_algorithm_provider(&mut context, a0, a1)?;
         Ok(result.place(cpu))
     });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
     let s = state.clone();
     registry.register_with_status("kernel32.dll", "CreateToolhelp32Snapshot", ServiceStatus::Partial, move |args, cpu, memory| {
         let call = Call::new(args, cpu, memory);
-        let a0 = call.u64(0)?;
-        let a1 = call.u64(1)?;
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
-        let result: u64 = handlers::create_toolhelp32_snapshot(&mut context, a0, a1)?;
+        let result: u64 = handlers::create_toolhelp32_snapshot(&mut context, &module_context, a0, a1)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
@@ -26619,7 +27977,7 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a0 = call.u64(0)?;
         let a1 = call.u64(1)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
-        let result: u64 = handlers::process32_first_w(&mut context, a0, a1)?;
+        let result: bool = handlers::process32_first_w(&mut context, a0, a1)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
@@ -26628,7 +27986,7 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a0 = call.u64(0)?;
         let a1 = call.u64(1)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
-        let result: u64 = handlers::process32_next_w(&mut context, a0, a1)?;
+        let result: bool = handlers::process32_next_w(&mut context, a0, a1)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
@@ -26637,7 +27995,7 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a0 = call.u64(0)?;
         let a1 = call.u64(1)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
-        let result: u64 = handlers::process32_first(&mut context, a0, a1)?;
+        let result: bool = handlers::process32_first(&mut context, a0, a1)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
@@ -26646,7 +28004,109 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a0 = call.u64(0)?;
         let a1 = call.u64(1)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
-        let result: u64 = handlers::process32_next(&mut context, a0, a1)?;
+        let result: bool = handlers::process32_next(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "Thread32First", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::thread32_first(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "Thread32Next", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::thread32_next(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "Module32FirstW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::module32_first_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "Module32NextW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::module32_next_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "Module32First", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::module32_first(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "Module32Next", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::module32_next(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "Heap32ListFirst", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::heap32_list_first(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "Heap32ListNext", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::heap32_list_next(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "Heap32First", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::heap32_first(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "Heap32Next", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::heap32_next(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "Toolhelp32ReadProcessMemory", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::toolhelp32_read_process_memory(&mut context, a0, a1, a2, a3, a4)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
@@ -27781,6 +29241,546 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let result: bool = handlers::k32_get_module_information(&mut context, &module_context, a0, a1, a2, a3)?;
         Ok(result.place(cpu))
     });
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "EnumProcesses", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::enum_processes(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "EnumProcessModules", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::enum_process_modules(&mut context, &module_context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "EnumProcessModulesEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::enum_process_modules_ex(&mut context, &module_context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "GetModuleBaseNameA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_module_base_name_a(&mut context, &module_context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "GetModuleBaseNameW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_module_base_name_w(&mut context, &module_context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "GetModuleFileNameExA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_module_file_name_ex_a(&mut context, &module_context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "GetModuleFileNameExW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_module_file_name_ex_w(&mut context, &module_context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "GetProcessImageFileNameA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_process_image_file_name_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "GetProcessImageFileNameW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_process_image_file_name_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "GetMappedFileNameA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_mapped_file_name_a(&mut context, &module_context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "GetMappedFileNameW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_mapped_file_name_w(&mut context, &module_context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "GetProcessMemoryInfo", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::get_process_memory_info(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "GetPerformanceInfo", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::get_performance_info(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "QueryWorkingSet", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::query_working_set(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "QueryWorkingSetEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::query_working_set_ex(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "EmptyWorkingSet", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::empty_working_set(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "InitializeProcessForWsWatch", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::initialize_process_for_ws_watch(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "GetWsChanges", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::get_ws_changes(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "GetWsChangesEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::get_ws_changes_ex(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "EnumDeviceDrivers", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::enum_device_drivers(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "GetDeviceDriverBaseNameA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_device_driver_base_name_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "GetDeviceDriverFileNameA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_device_driver_file_name_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "GetDeviceDriverBaseNameW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_device_driver_base_name_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "GetDeviceDriverFileNameW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_device_driver_file_name_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "EnumPageFilesA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::enum_page_files(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("psapi.dll", "EnumPageFilesW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::enum_page_files(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32EnumProcesses", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::enum_processes(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32EnumProcessModules", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::enum_process_modules(&mut context, &module_context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32EnumProcessModulesEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::enum_process_modules_ex(&mut context, &module_context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32GetModuleBaseNameA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_module_base_name_a(&mut context, &module_context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32GetModuleBaseNameW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_module_base_name_w(&mut context, &module_context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32GetModuleFileNameExA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_module_file_name_ex_a(&mut context, &module_context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32GetModuleFileNameExW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_module_file_name_ex_w(&mut context, &module_context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32GetProcessImageFileNameA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_process_image_file_name_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32GetProcessImageFileNameW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_process_image_file_name_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32GetMappedFileNameA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_mapped_file_name_a(&mut context, &module_context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let module_context = crate::services::modules::ModuleServiceContext::new(registry);
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32GetMappedFileNameW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_mapped_file_name_w(&mut context, &module_context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32GetProcessMemoryInfo", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::get_process_memory_info(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32GetPerformanceInfo", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::get_performance_info(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32QueryWorkingSet", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::query_working_set(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32QueryWorkingSetEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::query_working_set_ex(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32EmptyWorkingSet", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::empty_working_set(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32InitializeProcessForWsWatch", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::initialize_process_for_ws_watch(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32GetWsChanges", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::get_ws_changes(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32GetWsChangesEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::get_ws_changes_ex(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32EnumDeviceDrivers", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::enum_device_drivers(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32GetDeviceDriverBaseNameA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_device_driver_base_name_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32GetDeviceDriverFileNameA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_device_driver_file_name_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32GetDeviceDriverBaseNameW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_device_driver_base_name_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32GetDeviceDriverFileNameW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_device_driver_file_name_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32EnumPageFilesA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::enum_page_files(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "K32EnumPageFilesW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::enum_page_files(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
     let module_context = crate::services::modules::ModuleServiceContext::new(registry);
     let s = state.clone();
     registry.register_with_status("kernel32.dll", "GetProcAddress", ServiceStatus::Partial, move |args, cpu, memory| {
@@ -28197,6 +30197,168 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a4 = call.u64(4)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: i32 = handlers::co_wait_for_multiple_handles(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "StgCreateDocfile", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::stg_create_docfile(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "StgOpenStorage", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::stg_open_storage(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "StgCreateStorageEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::stg_create_storage_ex(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "StgOpenStorageEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::stg_open_storage_ex(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "StgIsStorageFile", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::stg_is_storage_file(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "CreateILockBytesOnHGlobal", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.bool32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::create_ilockbytes_on_hglobal(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "GetHGlobalFromILockBytes", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_hglobal_from_ilockbytes(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "StgCreateDocfileOnILockBytes", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::stg_create_docfile_on_ilockbytes(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "StgOpenStorageOnILockBytes", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::stg_open_storage_on_ilockbytes(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "StgIsStorageILockBytes", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::stg_is_storage_ilockbytes(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "WriteClassStg", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::write_class_stg(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "ReadClassStg", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.out::<16>(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::read_class_stg(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "WriteFmtUserTypeStg", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::write_fmt_user_type_stg(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "ReadFmtUserTypeStg", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::read_fmt_user_type_stg(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ole32.dll", "StgSetTimes", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::stg_set_times(&mut context, a0, a1, a2, a3)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
@@ -33383,6 +35545,530 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a1 = call.u64(1)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: i32 = handlers::sh_str_dup_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("bcrypt.dll", "BCryptGenerateKeyPair", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::bcrypt_generate_key_pair(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("bcrypt.dll", "BCryptFinalizeKeyPair", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::bcrypt_finalize_key_pair(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("bcrypt.dll", "BCryptImportKeyPair", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u32(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::bcrypt_import_key_pair(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("bcrypt.dll", "BCryptExportKey", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u32(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::bcrypt_export_key(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("bcrypt.dll", "BCryptSignHash", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u32(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::bcrypt_sign_hash(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("bcrypt.dll", "BCryptVerifySignature", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u32(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::bcrypt_verify_signature(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("bcrypt.dll", "BCryptSecretAgreement", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::bcrypt_secret_agreement(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("bcrypt.dll", "BCryptDestroySecret", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::bcrypt_destroy_secret(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("bcrypt.dll", "BCryptDeriveKey", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u32(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::bcrypt_derive_key(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptOpenStorageProvider", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_open_storage_provider(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptEnumStorageProviders", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_enum_storage_providers(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptIsAlgSupported", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_is_alg_supported(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptEnumAlgorithms", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_enum_algorithms(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptCreatePersistedKey", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_create_persisted_key(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptOpenKey", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_open_key(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptFinalizeKey", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_finalize_key(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptDeleteKey", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_delete_key(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptFreeObject", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_free_object(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptFreeBuffer", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_free_buffer(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptGetProperty", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_get_property(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptSetProperty", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_set_property(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptImportKey", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u32(6)?;
+        let a7 = call.u32(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_import_key(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptExportKey", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u32(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_export_key(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptIsKeyHandle", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::ncrypt_is_key_handle(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptTranslateHandle", ServiceStatus::Stub, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_translate_handle(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptSignHash", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u32(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_sign_hash(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptVerifySignature", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u32(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_verify_signature(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptEncrypt", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u32(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_encrypt(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptDecrypt", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u32(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_decrypt(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptSecretAgreement", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_secret_agreement(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptDeriveKey", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u32(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_derive_key(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptEnumKeys", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_enum_keys(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "PFXIsPFXBlob", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::pfx_is_pfx_blob(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "PFXVerifyPassword", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::pfx_verify_password(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "PFXImportCertStore", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::pfx_import_cert_store(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "PFXExportCertStoreEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::pfx_export_cert_store_ex(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "PFXExportCertStore", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::pfx_export_cert_store(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "CryptAcquireCertificatePrivateKey", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::crypt_acquire_certificate_private_key(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "CryptFindCertificateKeyProvInfo", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::crypt_find_certificate_key_prov_info(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "CryptImportPublicKeyInfoEx2", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::crypt_import_public_key_info_ex2(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "CryptSignMessage", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.bool32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::crypt_sign_message(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "CryptExportPublicKeyInfoFromBCryptKeyHandle", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::crypt_export_public_key_info_from_bcrypt_key_handle(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "CryptEncryptMessage", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::crypt_encrypt_message(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "CryptDecryptMessage", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::crypt_decrypt_message(&mut context, a0, a1, a2, a3, a4, a5)?;
         Ok(result.place(cpu))
     });
     for service in &SERVICES {

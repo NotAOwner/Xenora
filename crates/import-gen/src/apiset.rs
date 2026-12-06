@@ -99,6 +99,7 @@ pub fn get_api_sets_for_canonical(canonical: &str) -> &'static [&'static str] {
             "api-ms-win-core-rtlsupport-l1-2-1.dll",
             "api-ms-win-core-rtlsupport-l1-2-2.dll",
             "api-ms-win-core-psapi-l1-1-0.dll",
+            "api-ms-win-core-psapi-ansi-l1-1-0.dll",
             "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
             "api-ms-win-core-file-l1-1-0.dll",
             "api-ms-win-core-file-l2-1-0.dll",
@@ -162,8 +163,11 @@ pub fn get_api_sets_for_canonical(canonical: &str) -> &'static [&'static str] {
         ],
         // PSAPI's unprefixed exports share these API-set module names with
         // kernel32's K32-prefixed exports. Individual aliases remain explicit.
+        // The ANSI set carries the narrow module-name exports; Microsoft's
+        // "Windows API sets" page lists it beside the supported PSAPI set.
         "psapi.dll" => &[
             "api-ms-win-core-psapi-l1-1-0.dll",
+            "api-ms-win-core-psapi-ansi-l1-1-0.dll",
             "api-ms-win-core-psapi-obsolete-l1-1-0.dll",
         ],
         "advapi32.dll" => &[

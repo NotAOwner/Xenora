@@ -667,7 +667,7 @@ pub(super) fn spawnve(
                 set_errno(memory, teb, 12)?;
                 return Ok(u64::MAX);
             };
-            let process = objects.insert_child_process(handle, 259, false);
+            let process = objects.insert_child_process(handle, 259, false, String::new());
             if state.job_process.inherit_job(&process.job).is_err() {
                 process.complete(process.job.requested_exit().unwrap_or(3));
                 objects.handles.remove(&handle);
