@@ -37,6 +37,7 @@ const STG_E_FILENOTFOUND: u64 = 0x8003_0002;
 const STG_E_NOTFOUND: u64 = 0x8003_00f5;
 const STG_E_REVERTED: u64 = 0x8003_0102;
 const STG_E_INVALIDHEADER: u64 = 0x8003_00fb;
+const STG_E_INVALIDPARAMETER: u64 = 0x8003_0057;
 const OUT: u64 = SCRATCH + 0x40;
 const OBJECT: u64 = SCRATCH;
 const PATH: u64 = SCRATCH + 0x100;
@@ -599,6 +600,20 @@ fn storage_ex_stgoptions_creates_and_reopens_version4() {
             "StgCreateStorageEx",
             &[PATH, 0x1002, 2, 0, options, 0, iid, OUT]
         ),
+        STG_E_INVALIDPARAMETER
+    );
+    assert_eq!(
+        guest.call(
+            "StgCreateStorageEx",
+            &[PATH, 0x1002, 4, 0, options, 0, iid, OUT]
+        ),
+        STG_E_INVALIDPARAMETER
+    );
+    assert_eq!(
+        guest.call(
+            "StgCreateStorageEx",
+            &[PATH, 0x1002, 5, 0, options, 0, iid, OUT]
+        ),
         S_OK
     );
     let storage = guest.u64_at(OUT);
@@ -607,7 +622,7 @@ fn storage_ex_stgoptions_creates_and_reopens_version4() {
 
     write_wide(&mut guest, PATH, "C:\\ole32-v4.cfb");
     assert_eq!(
-        guest.call("StgOpenStorageEx", &[PATH, 2, 2, 0, 0, 0, iid, OUT]),
+        guest.call("StgOpenStorageEx", &[PATH, 2, 5, 0, 0, 0, iid, OUT]),
         S_OK
     );
     let reopened = guest.u64_at(OUT);

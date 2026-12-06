@@ -339,13 +339,13 @@ static unsigned int fmt_v4_test(void) {
     u32 format = 0;
     wide(path, "C:\\olecf-v4.cfb");
     wide(user_type, "Xenora Document");
-    if (StgCreateStorageEx(path, STGM_CREATE | STGM_READWRITE, 2, 0, &options, 0, &iid_storage, &root) != S_OK || !root) return 90;
+    if (StgCreateStorageEx(path, STGM_CREATE | STGM_READWRITE, 5, 0, &options, 0, &iid_storage, &root) != S_OK || !root) return 90;
     if (WriteFmtUserTypeStg(root, 3, user_type) != S_OK) return 91;
     if (ReadFmtUserTypeStg(root, &format, &read_type) != S_OK || format != 3 || !read_type) return 92;
     if (!wide_equal(read_type, user_type)) return 93;
     CoTaskMemFree(read_type);
     root->lpVtbl->Release(root);
-    if (StgOpenStorageEx(path, STGM_READ, 2, 0, 0, 0, &iid_storage, &root) != S_OK || !root) return 94;
+    if (StgOpenStorageEx(path, STGM_READ, 5, 0, 0, 0, &iid_storage, &root) != S_OK || !root) return 94;
     root->lpVtbl->Release(root);
     return 0;
 }

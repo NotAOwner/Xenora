@@ -45,7 +45,7 @@ const STGM_READWRITE: u32 = 2;
 const STGM_CREATE: u32 = 0x1000;
 const STGM_TRANSACTED: u32 = 0x0001_0000;
 const STGFMT_STORAGE: u32 = 0;
-const STGFMT_DOCFILE: u32 = 2;
+const STGFMT_DOCFILE: u32 = 5;
 const STGFMT_ANY: u32 = 4;
 const MODULE: &str = "xenora_ole32_objects.dll";
 
@@ -573,7 +573,7 @@ pub(crate) fn stg_create_storage_ex(
     if riid == 0 || read_guid(context.memory, riid)? != IID_STORAGE {
         return Ok(E_NOINTERFACE);
     }
-    if !matches!(format, STGFMT_STORAGE | STGFMT_DOCFILE | STGFMT_ANY) {
+    if !matches!(format, STGFMT_STORAGE | STGFMT_DOCFILE) {
         return Ok(STG_E_INVALIDPARAMETER);
     }
     let mut version = Version::V3;
