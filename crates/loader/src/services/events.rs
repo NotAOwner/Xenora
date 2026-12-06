@@ -1261,3 +1261,19 @@ mod tests {
         );
     }
 }
+
+/// Signal a guest event object by handle, for subsystems (D3D12 fences)
+/// that complete waits outside the syscall layer. Unknown handles are
+/// ignored, matching a fence that outlives its event.
+pub(super) fn set_event(state: &ServicesState, handle: u64) {
+    let objects = state.objects.lock().expect("guest object state");
+    if let Some(GuestObject::Waitable { state: event, .. }) =
+        objects.owned_handle(handle, state.process_id)
+        && let Ok(mut waitable) = event.lock()
+        && let Waitable::Event { signaled, .. } = &mut *waitable
+    {
+        *signaled = true;
+        drop(waitable);
+        state.hooks.signal();
+    }
+}

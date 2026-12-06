@@ -48,6 +48,7 @@ mod cxx;
 mod cxx_abi;
 pub mod d2d1;
 pub mod d3d11;
+mod d3d12;
 mod d3d12_xs_fixture;
 mod d3d_root_blob;
 mod d3dcompiler;
@@ -682,6 +683,7 @@ pub struct ServicesState {
     pub(crate) dstorage: Mutex<dstorage::DStorage>,
     pub(crate) d2d1: Mutex<d2d1::D2D1>,
     pub(crate) d3d11: Mutex<d3d11::D3d11>,
+    pub(crate) d3d12: Mutex<d3d12::D3d12>,
     pub(crate) dwrite: Mutex<dwrite::DWrite>,
     pub(crate) dxgi: Mutex<dxgi::DxgiState>,
     pub(crate) wic: Mutex<wincodec::WicState>,
@@ -1050,6 +1052,7 @@ impl ServicesState {
             dstorage: Mutex::default(),
             d2d1: Mutex::default(),
             d3d11: Mutex::default(),
+            d3d12: Mutex::default(),
             dwrite: Mutex::default(),
             dxgi: Mutex::default(),
             wic: Mutex::default(),
@@ -2034,6 +2037,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     user32::register(registry, &state);
     dxgi::register(registry, &state);
     d3d11::register(registry, &state);
+    d3d12::register(registry, &state);
     dwrite::register(registry, &state);
     d2d1::register(registry, &state);
     wincodec::register(registry, &state);
