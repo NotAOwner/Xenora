@@ -833,9 +833,9 @@ impl D3d12 {
             }
             "CreateRootSignature" => {
                 // (nodeMask, blob, length, riid, out)
-                let blob = arg(args, memory, 1)?;
-                let length = arg(args, memory, 2)?;
-                let out = arg(args, memory, 4)?;
+                let blob = arg(args, memory, 2)?;
+                let length = arg(args, memory, 3)?;
+                let out = arg(args, memory, 5)?;
                 put64(memory, out, 0)?;
                 if blob == 0 || length == 0 || length > 64 * 1024 {
                     return Err(E_INVALIDARG);
@@ -927,18 +927,18 @@ impl D3d12 {
                 // must fail the guest loudly rather than silently.
                 let resource = arg(args, memory, 1)?;
                 let dest = arg(args, memory, 3)?;
-                self.view_write(memory, resource, 2, dest, arg(args, memory, 2)?)?;
+                self.view_write(memory, resource, 0, dest, arg(args, memory, 2)?)?;
                 Ok(S_OK)
             }
             "CreateUnorderedAccessView" => {
                 let resource = arg(args, memory, 1)?;
                 let dest = arg(args, memory, 4)?;
-                self.view_write(memory, resource, 3, dest, arg(args, memory, 2)?)?;
+                self.view_write(memory, resource, 2, dest, arg(args, memory, 2)?)?;
                 Ok(S_OK)
             }
             "CreateConstantBufferView" => {
-                let resource_guess = arg(args, memory, 2)?; // desc
-                let dest = arg(args, memory, 3)?;
+                let resource_guess = arg(args, memory, 1)?; // desc
+                let dest = arg(args, memory, 2)?;
                 // Desc: BufferLocation u64, SizeInBytes u32.
                 if resource_guess == 0 {
                     return Err(E_POINTER);
@@ -1569,8 +1569,8 @@ impl D3d12 {
                 }
                 Binding::Descriptor { kind, .. } => {
                     let gpuva = match kind {
-                        1 => direct_cbv.get(&index).copied(),
-                        2 => direct_srv.get(&index).copied(),
+                        2 => direct_cbv.get(&index).copied(),
+                        3 => direct_srv.get(&index).copied(),
                         _ => direct_uav.get(&index).copied(),
                     };
                     if let Some(gpuva) = gpuva {
@@ -1594,7 +1594,8 @@ impl D3d12 {
                         };
                         let _ = base;
                         match kind {
-                            2 => srv_words = bytes,
+                            3 => srv_words = bytes,
+                            2 => constant_words = bytes,
                             _ => {
                                 uav_words = bytes;
                                 uav_resource = Some(resource_address);
@@ -1626,10 +1627,10 @@ impl D3d12 {
                                     _ => None,
                                 })?;
                                 // Barrier validation per role.
-                                if view.kind == 3 && r.state & STATE_UNORDERED_ACCESS == 0 {
+                                if view.kind == 2 && r.state & STATE_UNORDERED_ACCESS == 0 {
                                     return Err(E_FAIL);
                                 }
-                                if view.kind == 2
+                                if view.kind == 0
                                     && r.state & (STATE_NON_PIXEL_SRV | STATE_PIXEL_SRV) == 0
                                 {
                                     return Err(E_FAIL);
@@ -1643,7 +1644,7 @@ impl D3d12 {
                             };
                             match view.kind {
                                 1 => constant_words = words,
-                                2 => srv_words = words,
+                                0 => srv_words = words,
                                 _ => {
                                     uav_words = words;
                                     uav_resource = Some(view.resource);
@@ -1806,8 +1807,8 @@ impl D3d12 {
                         continue; // UAV/aliasing barriers are admitted no-ops here.
                     }
                     let resource = memory.read_u64(base + 8).map_err(|_| E_POINTER)?;
-                    let before = memory.read_u32(base + 24).map_err(|_| E_POINTER)?;
-                    let after = memory.read_u32(base + 28).map_err(|_| E_POINTER)?;
+                    let before = memory.read_u32(base + 20).map_err(|_| E_POINTER)?;
+                    let after = memory.read_u32(base + 24).map_err(|_| E_POINTER)?;
                     transitions.push((resource, before, after));
                 }
                 push!(Command::Barrier(transitions))
@@ -2081,7 +2082,6 @@ mod tests {
                     &mut self.memory,
                     Iface::Device,
                     Kind::Device(Device {
-                        feature_level: 0xc000,
                         debug: false,
                         next_gpuva: 0x1_0000_0000,
                     }),

@@ -44,20 +44,27 @@ PE32+ witness remains open work below.
 
 ## Verification so far
 
-- Four host-side integration tests drive the real service dispatch
-  (`invoke`) end to end: object creation on all heap types, map/write/unmap
-  round trips, copy execution through the queue with fence completion,
-  allocator lifecycle enforcement, `Map` rejection on `DEFAULT` heaps and
-  barrier-violation failure of an invalid copy. All pass; the suite also
-  re-derives the argument-index bugs the tests caught during development.
-- The compute execution core is the same `execute_compute_bound` interpreter
-  path the D3D11 witness validates on both CPU engines.
+- `fixtures/pe/d3d12-runtime/witness.exe` is an original freestanding PE32+
+  guest (Clang/LLD, reproducible `--check`). It drives the real public
+  surface: debug layer, device, command objects, an RTS0 root signature,
+  a compute pipeline state (with damaged-bytecode rejection), committed
+  resources on all three heap types, upload through `Map`, the exact
+  barrier sequence, a one-group DXBC compute dispatch with root constants
+  and direct root SRV/UAV descriptors, copy-back into a readback heap,
+  queue signal plus `SetEventOnCompletion` waited through a real guest
+  event, and exact verification of all four output words. Negative probes
+  cover `Map` on `DEFAULT`, executing an open list and resetting a busy
+  allocator. The witness passes on the x86-64 interpreter and the ARM64
+  DBT at quanta 1 and 64 (two harness tests, green).
+- The witness caught real defects during development: three argument
+  indexing bugs, the transition-barrier struct offsets and the
+  root-descriptor aperture mapping, each fixed at the root.
+- Four host-side integration tests drive the same dispatch end to end
+  for the copy pipeline, allocator lifecycle and barrier-violation
+  diagnostics.
 
 ## Honest gaps (not implemented in this slice)
 
-- No PE32+ guest witness yet: the end-to-end proof is host-side through the
-  same dispatch the trampolines use, not through a compiled guest binary on
-  the interpreter/DBT.
 - No graphics pipeline state objects, drawing, render/depth targets,
   viewports or swapchain integration (`IDXGISwapChain3` for D3D12 queues).
 - No Metal execution path: dispatches run on the CPU reference interpreter
