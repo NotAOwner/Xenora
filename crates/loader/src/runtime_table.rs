@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1633] = [
+pub static SERVICES: [ServiceMetadata; 1677] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -10616,10 +10616,11 @@ pub static SERVICES: [ServiceMetadata; 1633] = [
         parameters: &[Parameter { name: "output", kind: "ptr" }, Parameter { name: "algorithm", kind: "ptr" }, Parameter { name: "implementation", kind: "ptr" }, Parameter { name: "flags", kind: "u64" }],
         result: "u64",
         status: ServiceStatus::Partial,
+        // Also opens bounded RSA, named ECC, X25519 and KDF provider identifiers.
         aliases: &[],
         failure: "with STATUS_INVALID_PARAMETER for a null or unwritable output or an invalid provider name, STATUS_NOT_SUPPORTED for unknown or RNG-incompatible flags, STATUS_NOT_FOUND for anything but the documented RNG/hash spellings and STATUS_NO_MEMORY beyond the process table, exactly as documented",
         reference: "bcrypt.h BCryptOpenAlgorithmProvider",
-        tests: &["runtime_bcrypt::default_and_named_rng_providers_have_independent_lifetimes", "runtime_bcrypt::invalid_provider_arguments_leave_guest_memory_untouched"],
+        tests: &["runtime_bcrypt::default_and_named_rng_providers_have_independent_lifetimes", "runtime_bcrypt::invalid_provider_arguments_leave_guest_memory_untouched", "guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
     },
     ServiceMetadata {
         library: "bcrypt.dll",
@@ -10660,10 +10661,11 @@ pub static SERVICES: [ServiceMetadata; 1633] = [
         parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "input_length", kind: "u32" }, Parameter { name: "padding", kind: "ptr" }, Parameter { name: "iv", kind: "ptr" }, Parameter { name: "iv_length", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "output_length", kind: "u32" }, Parameter { name: "result", kind: "ptr" }, Parameter { name: "flags", kind: "u64" }],
         result: "u64",
         status: ServiceStatus::Partial,
+        // Finalized asymmetric RSA keys also accept PKCS1 and OAEP padding with exact transfer sizes.
         aliases: &[],
         failure: "STATUS_INVALID_PARAMETER for unknown flags, missing result storage, null input and output together, a pbIV that is not 16 bytes, is passed to ECB or is missing from a CBC or CFB operation, padding info outside GCM or, under GCM, nonzero flags, any pbIV, malformed authenticated cipher info or an unwritable tag; STATUS_INVALID_BUFFER_SIZE for an unpadded length that is not a multiple of the cipher block or CFB segment; STATUS_INVALID_HANDLE for a foreign key; STATUS_NOT_SUPPORTED for block padding under CFB or GCM without authenticated cipher info; STATUS_BUFFER_TOO_SMALL for a short ECB, CBC, CFB or GCM output; a null output answers the required ciphertext size",
         reference: "bcrypt.h BCryptEncrypt",
-        tests: &["runtime_bcrypt_gcm::bcrypt_aes_gcm_matches_published_nist_vectors", "runtime_bcrypt_aes::aes_modes_match_sp800_38a_vectors", "runtime_bcrypt_aes::block_padding_round_trips_and_rejects_corruption"],
+        tests: &["runtime_bcrypt_gcm::bcrypt_aes_gcm_matches_published_nist_vectors", "runtime_bcrypt_aes::aes_modes_match_sp800_38a_vectors", "runtime_bcrypt_aes::block_padding_round_trips_and_rejects_corruption", "guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
     },
     ServiceMetadata {
         library: "bcrypt.dll",
@@ -10671,10 +10673,11 @@ pub static SERVICES: [ServiceMetadata; 1633] = [
         parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "input_length", kind: "u32" }, Parameter { name: "padding", kind: "ptr" }, Parameter { name: "iv", kind: "ptr" }, Parameter { name: "iv_length", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "output_length", kind: "u32" }, Parameter { name: "result", kind: "ptr" }, Parameter { name: "flags", kind: "u64" }],
         result: "u64",
         status: ServiceStatus::Partial,
+        // Finalized asymmetric RSA keys validate PKCS1 and OAEP padding before guest output.
         aliases: &[],
         failure: "STATUS_AUTH_TAG_MISMATCH when a GCM tag does not verify and STATUS_DATA_ERROR for malformed PKCS#7 padding, both with no plaintext written; STATUS_INVALID_PARAMETER for unknown flags, missing result storage, null input and output together, a pbIV that is not 16 bytes, is passed to ECB or is missing when the answer depends on it, padding info outside GCM or, under GCM, nonzero flags, any pbIV, malformed authenticated cipher info or an unreadable tag; STATUS_INVALID_BUFFER_SIZE for a length that is not a multiple of the cipher block or CFB segment; STATUS_INVALID_HANDLE for a foreign key; STATUS_NOT_SUPPORTED for block padding under CFB or GCM without authenticated cipher info; STATUS_BUFFER_TOO_SMALL for a short output; a null output answers the required plaintext size",
         reference: "bcrypt.h BCryptDecrypt",
-        tests: &["runtime_bcrypt_gcm::bcrypt_aes_gcm_rejects_bad_modes_tags_and_buffers", "runtime_bcrypt_aes::aes_modes_match_sp800_38a_vectors", "runtime_bcrypt_aes::block_padding_round_trips_and_rejects_corruption"],
+        tests: &["runtime_bcrypt_gcm::bcrypt_aes_gcm_rejects_bad_modes_tags_and_buffers", "runtime_bcrypt_aes::aes_modes_match_sp800_38a_vectors", "runtime_bcrypt_aes::block_padding_round_trips_and_rejects_corruption", "guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
     },
     ServiceMetadata {
         library: "bcrypt.dll",
@@ -10682,10 +10685,11 @@ pub static SERVICES: [ServiceMetadata; 1633] = [
         parameters: &[Parameter { name: "key", kind: "handle" }],
         result: "u64",
         status: ServiceStatus::Implemented,
+        // Destroys pending or finalized asymmetric key handles as well.
         aliases: &[],
         failure: "STATUS_INVALID_HANDLE for a foreign or already destroyed key",
         reference: "bcrypt.h BCryptDestroyKey",
-        tests: &["runtime_bcrypt_gcm::bcrypt_aes_gcm_lifecycle_and_size_queries"],
+        tests: &["runtime_bcrypt_gcm::bcrypt_aes_gcm_lifecycle_and_size_queries", "guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
     },
     ServiceMetadata {
         library: "bcrypt.dll",
@@ -18001,6 +18005,501 @@ pub static SERVICES: [ServiceMetadata; 1633] = [
         failure: "E_INVALIDARG for a null pointer, with the output nulled; E_OUTOFMEMORY when the task allocator fails; the guest frees the copy with CoTaskMemFree; exists because the SDK inline InitPropVariantFromString calls it, as propsys.dll exports no such function",
         reference: "https://learn.microsoft.com/en-us/windows/win32/api/shlwapi/nf-shlwapi-shstrdupw",
         tests: &["runtime_propsys::sh_str_dup_w_allocates_from_the_task_heap", "guest_propsys::guest_propsys_interpreter", "guest_propsys::guest_propsys_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "bcrypt.dll",
+        symbol: "BCryptGenerateKeyPair",
+        parameters: &[Parameter { name: "algorithm_handle", kind: "handle" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "bits", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        // creates a pending RSA-2048/3072, ECDSA/ECDH P-256/P-384 or X25519 key handle
+        aliases: &[],
+        failure: "STATUS_INVALID_PARAMETER for unsupported size or arguments, STATUS_INVALID_HANDLE for a foreign provider",
+        reference: "bcrypt.h BCryptGenerateKeyPair",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "bcrypt.dll",
+        symbol: "BCryptFinalizeKeyPair",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_HANDLE for foreign or already finalized handles, STATUS_INVALID_PARAMETER for flags",
+        reference: "bcrypt.h BCryptFinalizeKeyPair",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "bcrypt.dll",
+        symbol: "BCryptImportKeyPair",
+        parameters: &[Parameter { name: "algorithm_handle", kind: "handle" }, Parameter { name: "import_key", kind: "handle" }, Parameter { name: "blob_type", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "input_length", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_PARAMETER for malformed or incompatible blobs, STATUS_INVALID_HANDLE for foreign provider",
+        reference: "bcrypt.h BCryptImportKeyPair",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "bcrypt.dll",
+        symbol: "BCryptExportKey",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "export_key", kind: "handle" }, Parameter { name: "blob_type", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "output_length", kind: "u32" }, Parameter { name: "result", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_HANDLE for stale or pending key, STATUS_BUFFER_TOO_SMALL with exact required size",
+        reference: "bcrypt.h BCryptExportKey",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "bcrypt.dll",
+        symbol: "BCryptSignHash",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "padding", kind: "ptr" }, Parameter { name: "digest", kind: "ptr" }, Parameter { name: "digest_len", kind: "u32" }, Parameter { name: "signature", kind: "ptr" }, Parameter { name: "signature_len", kind: "u32" }, Parameter { name: "result", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_HANDLE for stale or unfinalized key, STATUS_INVALID_PARAMETER for incompatible padding or digest",
+        reference: "bcrypt.h BCryptSignHash",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "bcrypt.dll",
+        symbol: "BCryptVerifySignature",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "padding", kind: "ptr" }, Parameter { name: "digest", kind: "ptr" }, Parameter { name: "digest_len", kind: "u32" }, Parameter { name: "signature", kind: "ptr" }, Parameter { name: "signature_len", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_SIGNATURE for a signature mismatch, STATUS_INVALID_HANDLE for stale or pending key",
+        reference: "bcrypt.h BCryptVerifySignature",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "bcrypt.dll",
+        symbol: "BCryptSecretAgreement",
+        parameters: &[Parameter { name: "private", kind: "handle" }, Parameter { name: "public", kind: "handle" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_PARAMETER for incompatible algorithms or invalid agreement, STATUS_INVALID_HANDLE for stale or pending key",
+        reference: "bcrypt.h BCryptSecretAgreement",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "bcrypt.dll",
+        symbol: "BCryptDestroySecret",
+        parameters: &[Parameter { name: "secret", kind: "handle" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "STATUS_INVALID_HANDLE for a stale or foreign secret",
+        reference: "bcrypt.h BCryptDestroySecret",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "bcrypt.dll",
+        symbol: "BCryptDeriveKey",
+        parameters: &[Parameter { name: "secret", kind: "handle" }, Parameter { name: "kdf", kind: "ptr" }, Parameter { name: "params", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "u32" }, Parameter { name: "result", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        // supports HASH, HMAC, HKDF, SP800_56A_CONCAT and the synthetic counter-HMAC agreement convenience
+        aliases: &[],
+        failure: "STATUS_INVALID_HANDLE for a stale secret, STATUS_INVALID_PARAMETER for malformed descriptors, STATUS_NOT_SUPPORTED for unimplemented parameters",
+        reference: "bcrypt.h BCryptDeriveKey",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptOpenStorageProvider",
+        parameters: &[Parameter { name: "out", kind: "ptr" }, Parameter { name: "provider", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptOpenStorageProvider",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptEnumStorageProviders",
+        parameters: &[Parameter { name: "count", kind: "ptr" }, Parameter { name: "list", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptEnumStorageProviders",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptIsAlgSupported",
+        parameters: &[Parameter { name: "provider", kind: "handle" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptIsAlgSupported",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptEnumAlgorithms",
+        parameters: &[Parameter { name: "provider", kind: "handle" }, Parameter { name: "operations", kind: "u32" }, Parameter { name: "count", kind: "ptr" }, Parameter { name: "list", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptEnumAlgorithms",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptCreatePersistedKey",
+        parameters: &[Parameter { name: "provider", kind: "handle" }, Parameter { name: "out", kind: "ptr" }, Parameter { name: "alg", kind: "ptr" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "legacy", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptCreatePersistedKey",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptOpenKey",
+        parameters: &[Parameter { name: "provider", kind: "handle" }, Parameter { name: "out", kind: "ptr" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "legacy", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptOpenKey",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptFinalizeKey",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptFinalizeKey",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptDeleteKey",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptDeleteKey",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptFreeObject",
+        parameters: &[Parameter { name: "object", kind: "handle" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptFreeObject",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptFreeBuffer",
+        parameters: &[Parameter { name: "address", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptFreeBuffer",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptGetProperty",
+        parameters: &[Parameter { name: "object", kind: "handle" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "u32" }, Parameter { name: "result", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptGetProperty",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptSetProperty",
+        parameters: &[Parameter { name: "object", kind: "handle" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "length", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptSetProperty",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptImportKey",
+        parameters: &[Parameter { name: "provider", kind: "handle" }, Parameter { name: "import_key", kind: "handle" }, Parameter { name: "kind", kind: "ptr" }, Parameter { name: "params", kind: "ptr" }, Parameter { name: "out", kind: "ptr" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "length", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptImportKey",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptExportKey",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "export_key", kind: "handle" }, Parameter { name: "kind", kind: "ptr" }, Parameter { name: "params", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "u32" }, Parameter { name: "result", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptExportKey",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptIsKeyHandle",
+        parameters: &[Parameter { name: "key", kind: "handle" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid key handle",
+        reference: "ncrypt.h NCryptIsKeyHandle",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptTranslateHandle",
+        parameters: &[Parameter { name: "provider", kind: "ptr" }, Parameter { name: "key", kind: "ptr" }, Parameter { name: "legacy_provider", kind: "handle" }, Parameter { name: "legacy_key", kind: "handle" }, Parameter { name: "legacy_spec", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Stub,
+        aliases: &[],
+        failure: "NTE_NOT_SUPPORTED",
+        reference: "ncrypt.h NCryptTranslateHandle",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptSignHash",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "padding", kind: "ptr" }, Parameter { name: "digest", kind: "ptr" }, Parameter { name: "digest_len", kind: "u32" }, Parameter { name: "signature", kind: "ptr" }, Parameter { name: "signature_len", kind: "u32" }, Parameter { name: "result", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptSignHash",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptVerifySignature",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "padding", kind: "ptr" }, Parameter { name: "digest", kind: "ptr" }, Parameter { name: "digest_len", kind: "u32" }, Parameter { name: "signature", kind: "ptr" }, Parameter { name: "signature_len", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptVerifySignature",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptEncrypt",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "input_len", kind: "u32" }, Parameter { name: "padding", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "output_len", kind: "u32" }, Parameter { name: "result", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptEncrypt",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptDecrypt",
+        parameters: &[Parameter { name: "key", kind: "handle" }, Parameter { name: "input", kind: "ptr" }, Parameter { name: "input_len", kind: "u32" }, Parameter { name: "padding", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "output_len", kind: "u32" }, Parameter { name: "result", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptDecrypt",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptSecretAgreement",
+        parameters: &[Parameter { name: "private", kind: "handle" }, Parameter { name: "public", kind: "handle" }, Parameter { name: "out", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptSecretAgreement",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptDeriveKey",
+        parameters: &[Parameter { name: "secret", kind: "handle" }, Parameter { name: "kdf", kind: "ptr" }, Parameter { name: "params", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "length", kind: "u32" }, Parameter { name: "result", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation",
+        reference: "ncrypt.h NCryptDeriveKey",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "ncrypt.dll",
+        symbol: "NCryptEnumKeys",
+        parameters: &[Parameter { name: "provider", kind: "handle" }, Parameter { name: "scope", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "enum_state", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "SECURITY_STATUS NTE error for invalid handle, parameters or exhaustion",
+        reference: "ncrypt.h NCryptEnumKeys",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "PFXIsPFXBlob",
+        parameters: &[Parameter { name: "blob", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        // recognizes bounded DER PFX with password-integrity envelope
+        aliases: &[],
+        failure: "FALSE for invalid blob pointer, malformed DER or unsupported PFX envelope",
+        reference: "wincrypt.h PFXIsPFXBlob",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "PFXVerifyPassword",
+        parameters: &[Parameter { name: "blob", kind: "ptr" }, Parameter { name: "pwd", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE for invalid password MAC, unsupported hash, malformed blob, or flags",
+        reference: "wincrypt.h PFXVerifyPassword",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "PFXImportCertStore",
+        parameters: &[Parameter { name: "blob", kind: "ptr" }, Parameter { name: "pwd", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "handle",
+        status: ServiceStatus::Partial,
+        // imports bounded RSA or P-256 key and certificate bags into local stores, with ephemeral or one-key named NCrypt storage
+        aliases: &[],
+        failure: "null for failed integrity, unsupported bags or flags, invalid private key or unmatched certificate",
+        reference: "wincrypt.h PFXImportCertStore",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "PFXExportCertStoreEx",
+        parameters: &[Parameter { name: "store", kind: "handle" }, Parameter { name: "blob", kind: "ptr" }, Parameter { name: "pwd", kind: "ptr" }, Parameter { name: "reserved", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        // emits authenticated PBES2 AES-256-CBC private-key bags and certificate bags respecting export policy
+        aliases: &[],
+        failure: "FALSE for invalid arguments, insufficient output or required but unavailable private keys",
+        reference: "wincrypt.h PFXExportCertStoreEx",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "PFXExportCertStore",
+        parameters: &[Parameter { name: "store", kind: "handle" }, Parameter { name: "blob", kind: "ptr" }, Parameter { name: "pwd", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE for invalid arguments, insufficient output or required but unavailable private keys",
+        reference: "wincrypt.h PFXExportCertStore",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "CryptAcquireCertificatePrivateKey",
+        parameters: &[Parameter { name: "cert", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "reserved", kind: "ptr" }, Parameter { name: "key_out", kind: "ptr" }, Parameter { name: "spec_out", kind: "ptr" }, Parameter { name: "free_out", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        // returns caller-owned NCrypt handle for an associated local private key
+        aliases: &[],
+        failure: "FALSE for invalid arguments or missing certificate private key",
+        reference: "wincrypt.h CryptAcquireCertificatePrivateKey",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "CryptFindCertificateKeyProvInfo",
+        parameters: &[Parameter { name: "cert", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "reserved", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE for missing named provider or invalid context",
+        reference: "wincrypt.h CryptFindCertificateKeyProvInfo",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "CryptImportPublicKeyInfoEx2",
+        parameters: &[Parameter { name: "encoding", kind: "u32" }, Parameter { name: "info", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "aux", kind: "ptr" }, Parameter { name: "out", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        // imports RSA or P-256/P-384 subject public key information as a BCrypt key
+        aliases: &[],
+        failure: "FALSE for invalid or unsupported certificate public key information",
+        reference: "wincrypt.h CryptImportPublicKeyInfoEx2",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "CryptSignMessage",
+        parameters: &[Parameter { name: "para", kind: "ptr" }, Parameter { name: "detached", kind: "bool32" }, Parameter { name: "count", kind: "u32" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "lengths", kind: "ptr" }, Parameter { name: "out", kind: "ptr" }, Parameter { name: "out_len", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        // produces bounded SHA-256 RSA or P-256 SignedData with attached or detached data and a single certificate
+        aliases: &[],
+        failure: "FALSE for malformed signer information, unsupported flags or algorithms, missing private key or short output",
+        reference: "wincrypt.h CryptSignMessage",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "CryptExportPublicKeyInfoFromBCryptKeyHandle",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "encoding", kind: "u32" }, Parameter { name: "requested_oid", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "aux", kind: "ptr" }, Parameter { name: "out", kind: "ptr" }, Parameter { name: "out_len", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        // exports public OID, parameters and key bits in a caller-owned Win64 certificate public-key information buffer
+        aliases: &[],
+        failure: "FALSE for unknown handle, incompatible requested OID, flags or short output",
+        reference: "wincrypt.h CryptExportPublicKeyInfoFromBCryptKeyHandle",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "CryptEncryptMessage",
+        parameters: &[Parameter { name: "para", kind: "ptr" }, Parameter { name: "count", kind: "u32" }, Parameter { name: "recipients", kind: "ptr" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "len", kind: "u32" }, Parameter { name: "out", kind: "ptr" }, Parameter { name: "out_len", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        // emits one-recipient CMS EnvelopedData with RSA PKCS1 key transport and AES-256-CBC
+        aliases: &[],
+        failure: "FALSE for invalid recipient, unsupported flags or encryption algorithm, or short output",
+        reference: "wincrypt.h CryptEncryptMessage",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "crypt32.dll",
+        symbol: "CryptDecryptMessage",
+        parameters: &[Parameter { name: "para", kind: "ptr" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "len", kind: "u32" }, Parameter { name: "out", kind: "ptr" }, Parameter { name: "out_len", kind: "ptr" }, Parameter { name: "cert_out", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        // decrypts bounded DER one-recipient EnvelopedData through the matching certificate store NCrypt association
+        aliases: &[],
+        failure: "FALSE for malformed data, incorrect content padding, unavailable private key, unsupported algorithms or short output",
+        reference: "wincrypt.h CryptDecryptMessage",
+        tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
     },
 ];
 
@@ -33383,6 +33882,530 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a1 = call.u64(1)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: i32 = handlers::sh_str_dup_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("bcrypt.dll", "BCryptGenerateKeyPair", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::bcrypt_generate_key_pair(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("bcrypt.dll", "BCryptFinalizeKeyPair", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::bcrypt_finalize_key_pair(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("bcrypt.dll", "BCryptImportKeyPair", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u32(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::bcrypt_import_key_pair(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("bcrypt.dll", "BCryptExportKey", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u32(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::bcrypt_export_key(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("bcrypt.dll", "BCryptSignHash", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u32(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::bcrypt_sign_hash(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("bcrypt.dll", "BCryptVerifySignature", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u32(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::bcrypt_verify_signature(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("bcrypt.dll", "BCryptSecretAgreement", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::bcrypt_secret_agreement(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("bcrypt.dll", "BCryptDestroySecret", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::bcrypt_destroy_secret(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("bcrypt.dll", "BCryptDeriveKey", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u32(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::bcrypt_derive_key(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptOpenStorageProvider", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_open_storage_provider(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptEnumStorageProviders", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_enum_storage_providers(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptIsAlgSupported", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_is_alg_supported(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptEnumAlgorithms", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_enum_algorithms(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptCreatePersistedKey", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_create_persisted_key(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptOpenKey", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_open_key(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptFinalizeKey", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_finalize_key(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptDeleteKey", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_delete_key(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptFreeObject", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_free_object(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptFreeBuffer", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_free_buffer(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptGetProperty", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_get_property(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptSetProperty", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_set_property(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptImportKey", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u32(6)?;
+        let a7 = call.u32(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_import_key(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptExportKey", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u32(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_export_key(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptIsKeyHandle", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::ncrypt_is_key_handle(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptTranslateHandle", ServiceStatus::Stub, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_translate_handle(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptSignHash", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u32(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_sign_hash(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptVerifySignature", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u32(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_verify_signature(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptEncrypt", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u32(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_encrypt(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptDecrypt", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u32(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_decrypt(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptSecretAgreement", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_secret_agreement(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptDeriveKey", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u32(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_derive_key(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ncrypt.dll", "NCryptEnumKeys", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::ncrypt_enum_keys(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "PFXIsPFXBlob", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::pfx_is_pfx_blob(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "PFXVerifyPassword", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::pfx_verify_password(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "PFXImportCertStore", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::pfx_import_cert_store(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "PFXExportCertStoreEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::pfx_export_cert_store_ex(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "PFXExportCertStore", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::pfx_export_cert_store(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "CryptAcquireCertificatePrivateKey", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::crypt_acquire_certificate_private_key(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "CryptFindCertificateKeyProvInfo", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::crypt_find_certificate_key_prov_info(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "CryptImportPublicKeyInfoEx2", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::crypt_import_public_key_info_ex2(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "CryptSignMessage", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.bool32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::crypt_sign_message(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "CryptExportPublicKeyInfoFromBCryptKeyHandle", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::crypt_export_public_key_info_from_bcrypt_key_handle(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "CryptEncryptMessage", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::crypt_encrypt_message(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("crypt32.dll", "CryptDecryptMessage", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::crypt_decrypt_message(&mut context, a0, a1, a2, a3, a4, a5)?;
         Ok(result.place(cpu))
     });
     for service in &SERVICES {

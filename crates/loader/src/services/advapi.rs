@@ -11,6 +11,9 @@
 
 mod bcrypt;
 
+pub(crate) use bcrypt::asymmetric;
+pub(crate) use bcrypt::asymmetric::{bcrypt_import_public_key, bcrypt_key_material};
+
 pub(crate) use bcrypt::{
     CngState, bcrypt_close_algorithm_provider_typed, bcrypt_create_hash_typed,
     bcrypt_decrypt_typed, bcrypt_derive_key_pbkdf2_typed, bcrypt_destroy_hash_typed,
