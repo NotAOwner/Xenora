@@ -21,6 +21,11 @@ use crate::runtime::ServiceContext;
 use std::collections::BTreeMap;
 use std::sync::{Arc, MutexGuard};
 
+mod mmio;
+mod wave;
+pub(crate) use mmio::*;
+pub(crate) use wave::*;
+
 type Outcome<T> = Result<T, ExitReason>;
 
 /// `timeapi.h` `TIMERR_NOERROR`.
@@ -138,6 +143,8 @@ pub(crate) struct WinmmState {
     timers: BTreeMap<u32, MultimediaTimer>,
     next_timer_id: u32,
     joysticks: [Option<JoystickState>; JOYSTICKS],
+    wave: wave::WaveState,
+    mmio: mmio::MmioState,
 }
 
 impl WinmmState {
@@ -417,14 +424,14 @@ pub(crate) fn joy_get_pos_ex(context: &mut ServiceContext<'_>, id: u32, info: u6
     Ok(JOYERR_NOERROR)
 }
 
-/// `waveOutGetNumDevs`: no waveform-audio output device class is modelled.
+/// `waveOutGetNumDevs`: one synthetic stereo output device.
 pub(crate) fn wave_out_get_num_devs(_context: &mut ServiceContext<'_>) -> Outcome<u32> {
-    Ok(0)
+    Ok(1)
 }
 
-/// `waveInGetNumDevs`: no waveform-audio input device class is modelled.
+/// `waveInGetNumDevs`: one synthetic capture device.
 pub(crate) fn wave_in_get_num_devs(_context: &mut ServiceContext<'_>) -> Outcome<u32> {
-    Ok(0)
+    Ok(1)
 }
 
 /// `midiOutGetNumDevs`: no MIDI output device class is modelled.

@@ -12317,37 +12317,382 @@ service winmm.dll joyGetPosEx(id: u32, info: ptr) -> u32
 service winmm.dll waveOutGetNumDevs() -> u32
     handler wave_out_get_num_devs
     status implemented
-    fails never: no waveform-audio output device class is modelled
+    fails never: one synthetic waveform-output device
     ref mmeapi.h waveOutGetNumDevs
-    test winmm::wave_counts_report_no_devices
+    test winmm::wave_counts_report_synthetic_devices
 
 service winmm.dll waveInGetNumDevs() -> u32
     handler wave_in_get_num_devs
     status implemented
-    fails never: no waveform-audio input device class is modelled
+    fails never: one synthetic waveform-input device
     ref mmeapi.h waveInGetNumDevs
-    test winmm::wave_counts_report_no_devices
+    test winmm::wave_counts_report_synthetic_devices
 
 service winmm.dll midiOutGetNumDevs() -> u32
     handler midi_out_get_num_devs
     status implemented
     fails never: no MIDI output device class is modelled
     ref mmeapi.h midiOutGetNumDevs
-    test winmm::wave_counts_report_no_devices
+    test winmm::wave_counts_report_synthetic_devices
 
 service winmm.dll midiInGetNumDevs() -> u32
     handler midi_in_get_num_devs
     status implemented
     fails never: no MIDI input device class is modelled
     ref mmeapi.h midiInGetNumDevs
-    test winmm::wave_counts_report_no_devices
+    test winmm::wave_counts_report_synthetic_devices
 
 service winmm.dll auxGetNumDevs() -> u32
     handler aux_get_num_devs
     status implemented
     fails never: no auxiliary audio device class is modelled
     ref mmeapi.h auxGetNumDevs
-    test winmm::wave_counts_report_no_devices
+    test winmm::wave_counts_report_synthetic_devices
+
+# Synthetic DirectSound and waveform audio; bounded read-only RIFF/MMIO.
+
+service winmm.dll waveOutGetDevCapsA(device: u64, caps: ptr, size: u32) -> u32
+    handler wave_out_get_dev_caps_a
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutGetDevCapsA
+    test runtime_dsound_winmm::wave_caps_volume_and_reset
+
+service winmm.dll waveOutGetDevCapsW(device: u64, caps: ptr, size: u32) -> u32
+    handler wave_out_get_dev_caps_w
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutGetDevCapsW
+    test runtime_dsound_winmm::wave_caps_volume_and_reset
+
+callback winmm.dll waveOutOpen(out: ptr, device: u64, format: ptr, callback: u64, instance: u64, flags: u32) -> u32
+    handler wave_out_open
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutOpen
+    test winmm::wave_output_fifo_advances_and_calls_completion
+
+callback winmm.dll waveOutClose(handle: ptr) -> u32
+    handler wave_out_close
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutClose
+    test winmm::wave_output_fifo_advances_and_calls_completion
+
+service winmm.dll waveOutPrepareHeader(handle: ptr, header: ptr, size: u32) -> u32
+    handler wave_out_prepare_header
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutPrepareHeader
+    test winmm::wave_output_fifo_advances_and_calls_completion
+
+service winmm.dll waveOutUnprepareHeader(handle: ptr, header: ptr, size: u32) -> u32
+    handler wave_out_unprepare_header
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutUnprepareHeader
+    test winmm::wave_output_fifo_advances_and_calls_completion
+
+callback winmm.dll waveOutWrite(handle: ptr, header: ptr, size: u32) -> u32
+    handler wave_out_write
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutWrite
+    test winmm::wave_output_fifo_advances_and_calls_completion
+
+callback winmm.dll waveOutReset(handle: ptr) -> u32
+    handler wave_out_reset
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutReset
+    test runtime_dsound_winmm::wave_caps_volume_and_reset
+
+callback winmm.dll waveOutGetPosition(handle: ptr, time: ptr, size: u32) -> u32
+    handler wave_out_get_position
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutGetPosition
+    test winmm::wave_output_fifo_advances_and_calls_completion
+
+callback winmm.dll waveOutPause(handle: ptr) -> u32
+    handler wave_out_pause
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutPause
+    test winmm::wave_output_fifo_advances_and_calls_completion
+
+callback winmm.dll waveOutRestart(handle: ptr) -> u32
+    handler wave_out_restart
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutRestart
+    test winmm::wave_output_fifo_advances_and_calls_completion
+
+service winmm.dll waveOutSetVolume(handle: ptr, volume: u32) -> u32
+    handler wave_out_set_volume
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutSetVolume
+    test runtime_dsound_winmm::wave_caps_volume_and_reset
+
+service winmm.dll waveOutGetVolume(handle: ptr, volume: ptr) -> u32
+    handler wave_out_get_volume
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutGetVolume
+    test runtime_dsound_winmm::wave_caps_volume_and_reset
+
+service winmm.dll waveOutGetErrorTextA(error: u32, text: ptr, count: u32) -> u32
+    handler wave_out_get_error_text_a
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutGetErrorTextA
+    test runtime_dsound_winmm::wave_caps_volume_and_reset
+
+service winmm.dll waveOutGetErrorTextW(error: u32, text: ptr, count: u32) -> u32
+    handler wave_out_get_error_text_w
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutGetErrorTextW
+    test runtime_dsound_winmm::wave_caps_volume_and_reset
+
+service winmm.dll waveInGetDevCapsA(device: u64, caps: ptr, size: u32) -> u32
+    handler wave_in_get_dev_caps_a
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveInGetDevCapsA
+    test runtime_dsound_winmm::wave_caps_volume_and_reset
+
+service winmm.dll waveInGetDevCapsW(device: u64, caps: ptr, size: u32) -> u32
+    handler wave_in_get_dev_caps_w
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveInGetDevCapsW
+    test runtime_dsound_winmm::wave_caps_volume_and_reset
+
+callback winmm.dll waveInOpen(out: ptr, device: u64, format: ptr, callback: u64, instance: u64, flags: u32) -> u32
+    handler wave_in_open
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveInOpen
+    test winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header
+
+callback winmm.dll waveInClose(handle: ptr) -> u32
+    handler wave_in_close
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveInClose
+    test winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header
+
+service winmm.dll waveInPrepareHeader(handle: ptr, header: ptr, size: u32) -> u32
+    handler wave_in_prepare_header
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveInPrepareHeader
+    test winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header
+
+service winmm.dll waveInUnprepareHeader(handle: ptr, header: ptr, size: u32) -> u32
+    handler wave_in_unprepare_header
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveInUnprepareHeader
+    test winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header
+
+callback winmm.dll waveInAddBuffer(handle: ptr, header: ptr, size: u32) -> u32
+    handler wave_in_add_buffer
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveInAddBuffer
+    test winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header
+
+callback winmm.dll waveInReset(handle: ptr) -> u32
+    handler wave_in_reset
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveInReset
+    test runtime_dsound_winmm::wave_caps_volume_and_reset
+
+callback winmm.dll waveInGetPosition(handle: ptr, time: ptr, size: u32) -> u32
+    handler wave_in_get_position
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveInGetPosition
+    test runtime_dsound_winmm::wave_caps_volume_and_reset
+
+callback winmm.dll waveInStart(handle: ptr) -> u32
+    handler wave_in_start
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveInStart
+    test winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header
+
+callback winmm.dll waveInStop(handle: ptr) -> u32
+    handler wave_in_stop
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveInStop
+    test winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header
+
+service winmm.dll mmioOpenA(name: ptr, info: ptr, flags: u32) -> ptr
+    handler mmio_open_a
+    status partial
+    fails null handle on invalid path, mode, memory range, or resource limit
+    ref mmiscapi.h mmioOpenA
+    test runtime_dsound_winmm::mmio_ansi_and_fourcc
+
+service winmm.dll mmioOpenW(name: ptr, info: ptr, flags: u32) -> ptr
+    handler mmio_open_w
+    status partial
+    fails null handle on invalid path, mode, memory range, or resource limit
+    ref mmiscapi.h mmioOpenW
+    test winmm::mmio_memory_navigation_checks_padding_and_parent_bounds
+
+service winmm.dll mmioClose(handle: ptr, flags: u32) -> u32
+    handler mmio_close
+    status partial
+    fails MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks
+    ref mmiscapi.h mmioClose
+    test winmm::mmio_memory_navigation_checks_padding_and_parent_bounds
+
+service winmm.dll mmioDescend(handle: ptr, child: ptr, parent: ptr, flags: u32) -> u32
+    handler mmio_descend
+    status partial
+    fails MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks
+    ref mmiscapi.h mmioDescend
+    test winmm::mmio_memory_navigation_checks_padding_and_parent_bounds
+
+service winmm.dll mmioAscend(handle: ptr, chunk: ptr, flags: u32) -> u32
+    handler mmio_ascend
+    status partial
+    fails MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks
+    ref mmiscapi.h mmioAscend
+    test winmm::mmio_memory_navigation_checks_padding_and_parent_bounds
+
+service winmm.dll mmioRead(handle: ptr, output: ptr, count: i32) -> i32
+    handler mmio_read
+    status partial
+    fails -1 for invalid handle, pointer, count or offset
+    ref mmiscapi.h mmioRead
+    test winmm::mmio_memory_navigation_checks_padding_and_parent_bounds
+
+service winmm.dll mmioSeek(handle: ptr, offset: i32, origin: i32) -> i32
+    handler mmio_seek
+    status partial
+    fails -1 for invalid handle, pointer, count or offset
+    ref mmiscapi.h mmioSeek
+    test winmm::mmio_memory_navigation_checks_padding_and_parent_bounds
+
+service winmm.dll mmioGetInfo(handle: ptr, info: ptr, flags: u32) -> u32
+    handler mmio_get_info
+    status partial
+    fails MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks
+    ref mmiscapi.h mmioGetInfo
+    test winmm::mmio_memory_navigation_checks_padding_and_parent_bounds
+
+service winmm.dll mmioSetInfo(handle: ptr, info: ptr, flags: u32) -> u32
+    handler mmio_set_info
+    status partial
+    fails MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks
+    ref mmiscapi.h mmioSetInfo
+    test winmm::mmio_memory_navigation_checks_padding_and_parent_bounds
+
+service winmm.dll mmioAdvance(handle: ptr, info: ptr, flags: u32) -> u32
+    handler mmio_advance
+    status partial
+    fails MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks
+    ref mmiscapi.h mmioAdvance
+    test runtime_dsound_winmm::mmio_ansi_and_fourcc
+
+service winmm.dll mmioStringToFOURCCA(text: ptr, flags: u32) -> u32
+    handler mmio_string_to_fourcc_a
+    status partial
+    fails 0 for invalid string or flags
+    ref mmiscapi.h mmioStringToFOURCCA
+    test runtime_dsound_winmm::mmio_ansi_and_fourcc
+
+service winmm.dll mmioStringToFOURCCW(text: ptr, flags: u32) -> u32
+    handler mmio_string_to_fourcc_w
+    status partial
+    fails 0 for invalid string or flags
+    ref mmiscapi.h mmioStringToFOURCCW
+    test runtime_dsound_winmm::mmio_ansi_and_fourcc
+
+service dsound.dll DirectSoundCreate(device: ptr, output: ptr, outer: ptr) -> u32
+    handler direct_sound_create
+    status partial
+    fails DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid device, output, aggregation or bounded-object exhaustion
+    ref dsound.h DirectSoundCreate
+    test runtime_dsound_winmm::directsound_exports_and_device_ids
+
+service dsound.dll DirectSoundCreate8(device: ptr, output: ptr, outer: ptr) -> u32
+    handler direct_sound_create8
+    status partial
+    fails DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid device, output, aggregation or bounded-object exhaustion
+    ref dsound.h DirectSoundCreate8
+    test runtime_dsound_winmm::directsound_exports_and_device_ids
+
+service dsound.dll DirectSoundCaptureCreate(device: ptr, output: ptr, outer: ptr) -> u32
+    handler direct_sound_capture_create
+    status partial
+    fails DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid device, output, aggregation or bounded-object exhaustion
+    ref dsound.h DirectSoundCaptureCreate
+    test runtime_dsound_winmm::directsound_exports_and_device_ids
+
+service dsound.dll DirectSoundCaptureCreate8(device: ptr, output: ptr, outer: ptr) -> u32
+    handler direct_sound_capture_create8
+    status partial
+    fails DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid device, output, aggregation or bounded-object exhaustion
+    ref dsound.h DirectSoundCaptureCreate8
+    test runtime_dsound_winmm::directsound_exports_and_device_ids
+
+callback dsound.dll DirectSoundEnumerateA(procedure: ptr, context: ptr) -> u32
+    handler direct_sound_enumerate_a
+    status partial
+    fails DSERR_INVALIDPARAM for invalid callback or DSERR_OUTOFMEMORY for exhausted scratch memory
+    ref dsound.h DirectSoundEnumerateA
+    test runtime_dsound_winmm::directsound_exports_and_device_ids
+
+callback dsound.dll DirectSoundEnumerateW(procedure: ptr, context: ptr) -> u32
+    handler direct_sound_enumerate_w
+    status partial
+    fails DSERR_INVALIDPARAM for invalid callback or DSERR_OUTOFMEMORY for exhausted scratch memory
+    ref dsound.h DirectSoundEnumerateW
+    test runtime_dsound_winmm::directsound_exports_and_device_ids
+
+callback dsound.dll DirectSoundCaptureEnumerateA(procedure: ptr, context: ptr) -> u32
+    handler direct_sound_capture_enumerate_a
+    status partial
+    fails DSERR_INVALIDPARAM for invalid callback or DSERR_OUTOFMEMORY for exhausted scratch memory
+    ref dsound.h DirectSoundCaptureEnumerateA
+    test runtime_dsound_winmm::directsound_exports_and_device_ids
+
+callback dsound.dll DirectSoundCaptureEnumerateW(procedure: ptr, context: ptr) -> u32
+    handler direct_sound_capture_enumerate_w
+    status partial
+    fails DSERR_INVALIDPARAM for invalid callback or DSERR_OUTOFMEMORY for exhausted scratch memory
+    ref dsound.h DirectSoundCaptureEnumerateW
+    test runtime_dsound_winmm::directsound_exports_and_device_ids
+
+service dsound.dll GetDeviceID(source: ptr, destination: ptr) -> u32
+    handler get_device_id
+    status partial
+    fails E_POINTER for invalid input or output span
+    ref dsound.h GetDeviceID
+    test runtime_dsound_winmm::directsound_exports_and_device_ids
+
+service dsound.dll DirectSoundFullDuplexCreate(capture: ptr, render: ptr, capture_desc: ptr, render_desc: ptr, window: ptr, level: u32, output: ptr, capture_output: ptr, render_output: ptr, outer: ptr) -> u32
+    handler direct_sound_full_duplex_create
+    status partial
+    fails DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid descriptors, aggregation or bounded-object exhaustion
+    ref dsound.h DirectSoundFullDuplexCreate
+    test runtime_dsound_winmm::directsound_exports_and_device_ids
+
+service dsound.dll DirectSoundFullDuplexCreate8(capture: ptr, render: ptr, capture_desc: ptr, render_desc: ptr, window: ptr, level: u32, output: ptr, capture_output: ptr, render_output: ptr, outer: ptr) -> u32
+    handler direct_sound_full_duplex_create8
+    status partial
+    fails DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid descriptors, aggregation or bounded-object exhaustion
+    ref dsound.h DirectSoundFullDuplexCreate8
+    test runtime_dsound_winmm::directsound_exports_and_device_ids
 
 service xapofx1_5.dll CreateFX(clsid: ptr, effect: ptr, init_data: ptr, init_data_byte_size: u32) -> i32
     handler xapofx_create_fx

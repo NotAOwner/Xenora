@@ -31,6 +31,7 @@ reproducible tests, not by estimated game compatibility percentages.
 | guest-exception-memory | arm64 macOS | implemented | guest-veh-pageguard-passed | not-applicable | A | Synthetic bounded vectored-handler chains and guard pages on one local host. No debugger, Windows Error Reporting, Windows comparison, Xbox execution or commercial-title compatibility; PAGE_EXECUTE_WRITECOPY remains unsupported. Independent acceptance remains pending. |
 | guest-dbghelp | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | Current synthetic process and calling thread only; export tables, no PDB/DWARF or external symbol sources; flat AMD64 stack addresses, no custom unwind callbacks; up to 256 KiB captured stack and 1 MiB dump, only a writable synthetic C: file handle. Windows/Xbox comparison and commercial game execution unsupported; independent maintainer acceptance pending. |
 | guest-audio-path | arm64 macOS | implemented | native-guest-audio-suite-passed | verified on Apple M1 Max | A | Bounded Windows audio interfaces and codecs. Voice and send filters, a built-in volume meter and reverb, and WASAPI event-driven buffering, stream clock, render loopback and synthetic capture are covered by local CPU tests only, outside the native claims of this row, and were not compared with Windows or Xbox audio. No XAPOs implemented by a guest, host microphone capture, exclusive mode, XMA1 decoding, physical waveform measurement or Xbox execution. XMA2 headless evidence is recorded separately. Independent acceptance remains pending. |
+| guest-dsound-winmm | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dsp-oracle-and-dual-engine-witness-passed | not-applicable | A | Separate 48 kHz stereo legacy mix, 10 ms DirectSound state boundaries, one synthetic waveform output and input device, synthetic loopback or silence capture, bounded RIFF streams and original DSP approximations. No physical audio, host microphone, Windows/Xbox comparison or commercial game execution. Independent maintainer acceptance remains pending. |
 | guest-xma2-audio | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-codec-oracle-and-dual-engine-witness-passed | not-applicable | A | Packet-aligned logical extents are limited to 64 MiB and 64 queued physical fragments, with grouped fragment callbacks, bounded decoder seeks and canonical mono/stereo/quad/5.1 source layouts. Unknown transform flags and nonzero codec trim in source voices are refused. Generic WMA Pro frame decoding requires container configuration. Synthetic public-format evidence only; no Windows/Xbox comparison, native device measurement or commercial game compatibility. Independent maintainer acceptance remains pending. |
 | guest-winhttp-async | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | Original witness uses cleartext loopback peers. Transfers run on the calling guest thread without worker threads, so a call returns after its I/O and a transfer in progress cannot be cancelled. No progress notifications, proxy, Windows or Xbox comparison or commercial game execution; independent maintainer acceptance pending. |
 | guest-winhttp-tls-winsock | arm64 macOS, original PE32+ x86-64 guest | partial | local-dbt-and-interpreter-witness-passed | not-applicable | A | Synthetic localhost WinHTTP peers and process-local Winsock sockets. No certificate-ignore flags, online revocation, external routes, general network-provider behavior, or independent TLS interoperability. Async WinHTTP transfers run on the calling guest thread. Windows and Xbox comparison, game execution and independent maintainer acceptance remain pending. |
@@ -462,6 +463,17 @@ the host microphone. An original PE32+ program passed locally under the
 interpreter and under the ARM64 translator with a deterministic clock. Nothing
 was run on a native audio device for these features or compared with Windows or
 Xbox, and independent acceptance is pending (#2899).
+
+## Guest DirectSound and waveform audio
+
+The [DirectSound and WinMM runtime](runtime/dsound-winmm.md) supports a bounded
+headless stereo legacy mix, synthetic capture, circular PCM buffers, spatial
+controls, effect parameters, waveform callbacks and RIFF navigation. Local
+evidence includes independent Python analytical vectors and an original
+PE32+ witness on the interpreter and ARM64 translator at quanta one and
+sixty-four (`CLAIM-GUEST-DSOUND-WINMM`, class A). Windows equivalence, physical
+audio output and capture, Xbox hardware and commercial game execution remain
+unverified. Independent maintainer acceptance is pending (#3005).
 
 ## Guest XMA2 compressed audio
 

@@ -58,6 +58,7 @@ mod datetime;
 mod dbghelp;
 mod delayload;
 mod dinput8;
+pub mod dsound;
 mod dstorage;
 pub mod dwrite;
 mod dxgi;
@@ -81,6 +82,7 @@ mod hid;
 mod http_request;
 mod iocp;
 pub(crate) mod jobs;
+mod legacy_audio;
 mod locale;
 mod media_foundation;
 mod mf_attributes;
@@ -721,6 +723,7 @@ pub struct ServicesState {
     pub(crate) dxgi: Mutex<dxgi::DxgiState>,
     pub(crate) wic: Mutex<wincodec::WicState>,
     user32_windows: Arc<Mutex<user32::WindowState>>,
+    user32_messages: Arc<Mutex<user32::MessageState>>,
     pub(crate) winrt: Mutex<winrt::WinRt>,
     winrt_system: Mutex<winrt_system::System>,
     startup: Mutex<startup_info::StartupState>,
@@ -857,6 +860,8 @@ pub struct ServicesState {
     crt_startup: Mutex<crt_startup::CrtStartup>,
     winhttp: Mutex<winhttp::WinHttpHandles>,
     winmm: Mutex<winmm::WinmmState>,
+    dsound: Mutex<dsound::DirectSound>,
+    legacy_audio: Mutex<legacy_audio::LegacyAudio>,
     xinput: Mutex<xinput::Slots>,
     pub(crate) xusers: Mutex<xuser::XUsers>,
     pub(crate) xgamesaves: Mutex<xgamesave::XGameSaves>,
@@ -1140,6 +1145,7 @@ impl ServicesState {
             dxgi: Mutex::default(),
             wic: Mutex::default(),
             user32_windows: Arc::default(),
+            user32_messages: Arc::default(),
             winrt: Mutex::default(),
             winrt_system: Mutex::default(),
             threads: Mutex::default(),
@@ -1160,6 +1166,8 @@ impl ServicesState {
             crt_startup: Mutex::default(),
             winhttp: Mutex::default(),
             winmm: Mutex::default(),
+            dsound: Mutex::default(),
+            legacy_audio: Mutex::default(),
             xinput: Mutex::default(),
             xusers: Mutex::default(),
             xgamesaves: Mutex::default(),
@@ -1944,6 +1952,8 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     winrt_system::register_object_methods(registry, &state);
     xaudio2::register(registry, &state);
     wasapi::register(registry, &state);
+    dsound::register(registry, &state);
+    legacy_audio::register(registry, &state);
     bink_workers::register(registry);
     bink_playback_fixture::register(registry, &state);
     apu_memory::register(registry);
@@ -2591,6 +2601,24 @@ pub(crate) mod handlers {
     pub(crate) use super::wintrust::win_verify_trust;
 
     pub(crate) use super::delayload::{resolve_delay_loaded_api, resolve_delay_loads_from_dll};
+
+    pub(crate) use super::dsound::{
+        direct_sound_capture_create, direct_sound_capture_create8,
+        direct_sound_capture_enumerate_a, direct_sound_capture_enumerate_w, direct_sound_create,
+        direct_sound_create8, direct_sound_enumerate_a, direct_sound_enumerate_w,
+        direct_sound_full_duplex_create, direct_sound_full_duplex_create8, get_device_id,
+    };
+    pub(crate) use super::winmm::{
+        mmio_advance, mmio_ascend, mmio_close, mmio_descend, mmio_get_info, mmio_open_a,
+        mmio_open_w, mmio_read, mmio_seek, mmio_set_info, mmio_string_to_fourcc_a,
+        mmio_string_to_fourcc_w, wave_in_add_buffer, wave_in_close, wave_in_get_dev_caps_a,
+        wave_in_get_dev_caps_w, wave_in_get_position, wave_in_open, wave_in_prepare_header,
+        wave_in_reset, wave_in_start, wave_in_stop, wave_in_unprepare_header, wave_out_close,
+        wave_out_get_dev_caps_a, wave_out_get_dev_caps_w, wave_out_get_error_text_a,
+        wave_out_get_error_text_w, wave_out_get_position, wave_out_get_volume, wave_out_open,
+        wave_out_pause, wave_out_prepare_header, wave_out_reset, wave_out_restart,
+        wave_out_set_volume, wave_out_unprepare_header, wave_out_write,
+    };
 
     pub(crate) use super::winmm::{
         aux_get_num_devs, joy_get_pos_ex, midi_in_get_num_devs, midi_out_get_num_devs,

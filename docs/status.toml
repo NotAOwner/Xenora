@@ -207,6 +207,18 @@ limitations = "Bounded Windows audio interfaces and codecs. Voice and send filte
 test = "cargo test --locked -p xenora-loader --test guest_audio_stream; explicit CoreAudio tests in guest_xaudio2_callbacks and guest_audio_stream; local CPU tests guest_wasapi_capture and wasapi_services"
 
 [[feature]]
+id = "guest-dsound-winmm"
+implementation = "implemented"
+correctness = "local-dsp-oracle-and-dual-engine-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-DSOUND-WINMM"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "Bounded DirectSound render and capture COM objects, circular PCM including 5.1 fold-down, deferred spatial controls and effect parameters, synthetic WinMM waveform queues and notifications, and VFS or memory RIFF/MMIO navigation"
+metal_mapping = "Not applicable; headless CPU audio and synthetic guest clock"
+limitations = "Separate 48 kHz stereo legacy mix, 10 ms DirectSound state boundaries, one synthetic waveform output and input device, synthetic loopback or silence capture, bounded RIFF streams and original DSP approximations. No physical audio, host microphone, Windows/Xbox comparison or commercial game execution. Independent maintainer acceptance remains pending."
+test = "cargo test --locked -p xenora-dsound; cargo test --locked -p xenora-loader --test guest_dsound_winmm --test runtime_dsound_winmm --test winmm"
+
+[[feature]]
 id = "guest-xma2-audio"
 implementation = "implemented"
 correctness = "local-codec-oracle-and-dual-engine-witness-passed"
