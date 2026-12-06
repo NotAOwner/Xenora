@@ -235,7 +235,12 @@ pub(super) fn set_environment_variable_typed(
         }
         Some(value.into_owned())
     };
+    let previous = state.environment_variable_value(&name);
     state.set_environment_variable(&name, value.as_deref());
+    if let Err(error) = crate::peb::refresh_environment(memory, state) {
+        state.set_environment_variable(&name, previous.as_deref());
+        return Err(ExitReason::MemoryFault(error));
+    }
     Ok(1)
 }
 

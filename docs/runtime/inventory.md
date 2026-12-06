@@ -12,12 +12,12 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 3153 |
-| Typed registry services | 1362 |
+| Canonical services | 3184 |
+| Typed registry services | 1393 |
 | Manual code registrations | 1791 |
 | Canonical libraries | 88 |
 | Implemented | 526 |
-| Partial | 2544 |
+| Partial | 2575 |
 | Stub | 83 |
 | Data-import services | 24 |
 | Aliases of every kind | 1362 |
@@ -52,7 +52,7 @@ independent acceptance or compatibility claims.
 | <code>dxgi.dll</code> | <code>other</code> | 3 | 0 | 3 | 0 | 0 | 3 | 0 | 0 |
 | <code>gameinput.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>iphlpapi.dll</code> | <code>other</code> | 27 | 27 | 0 | 0 | 20 | 7 | 0 | 0 |
-| <code>kernel32.dll</code> | <code>windows-system</code> | 446 | 388 | 58 | 0 | 35 | 405 | 6 | 4 |
+| <code>kernel32.dll</code> | <code>windows-system</code> | 452 | 394 | 58 | 0 | 35 | 411 | 6 | 4 |
 | <code>libgcc_s_seh-1.dll</code> | <code>c++-support</code> | 1 | 0 | 1 | 0 | 1 | 0 | 0 | 0 |
 | <code>libhttpclient.gdk.dll</code> | <code>other</code> | 58 | 0 | 58 | 0 | 0 | 58 | 0 | 0 |
 | <code>libstdc++-6.dll</code> | <code>c++-support</code> | 18 | 3 | 15 | 0 | 15 | 3 | 0 | 0 |
@@ -64,7 +64,7 @@ independent acceptance or compatibility claims.
 | <code>msvcp140_atomic_wait.dll</code> | <code>other</code> | 12 | 12 | 0 | 0 | 3 | 9 | 0 | 0 |
 | <code>msvcp140_codecvt_ids.dll</code> | <code>other</code> | 4 | 4 | 0 | 4 | 0 | 4 | 0 | 0 |
 | <code>msvcrt.dll</code> | <code>c-runtime</code> | 39 | 30 | 9 | 7 | 13 | 26 | 0 | 7 |
-| <code>ntdll.dll</code> | <code>other</code> | 24 | 20 | 4 | 0 | 16 | 8 | 0 | 0 |
+| <code>ntdll.dll</code> | <code>other</code> | 49 | 45 | 4 | 0 | 16 | 33 | 0 | 0 |
 | <code>oleaut32.dll</code> | <code>other</code> | 20 | 20 | 0 | 0 | 10 | 10 | 0 | 0 |
 | <code>psapi.dll</code> | <code>windows-system</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>rpcrt4.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 1 | 0 | 0 | 0 |

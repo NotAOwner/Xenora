@@ -144,7 +144,8 @@ pub(crate) enum RunState {
 }
 
 pub(crate) struct GuestThread {
-    teb: u64,
+    pub(super) teb: u64,
+    pub(super) start_address: u64,
     static_tls_array: Option<u64>,
     /// Taken by the scheduler while the thread runs.
     pub(crate) cpu: Option<CpuState>,
@@ -582,6 +583,7 @@ impl ServicesState {
             self.thread_id,
             GuestThread {
                 teb: main.gs_base,
+                start_address: main.rip,
                 static_tls_array: main
                     .gs_base
                     .checked_add(crate::startup::TEB_TLS_POINTER)
@@ -594,6 +596,7 @@ impl ServicesState {
                 object: Arc::new(Mutex::new(Waitable::Thread {
                     id: self.thread_id,
                     exit_code: None,
+                    start_address: main.rip,
                 })),
                 slot: None,
                 allocations: Vec::new(),
@@ -986,6 +989,14 @@ impl ServicesState {
                 .and_then(|()| memory.write_u64(rsp, THREAD_RETURN))
                 .and_then(|()| {
                     prepare_worker_static_tls(memory, base, &tls_templates, &mut allocations)
+                })
+                .and_then(|()| {
+                    crate::peb::write_thread_identity(
+                        memory,
+                        base + TEB_OFFSET,
+                        self.process_id,
+                        id,
+                    )
                 });
             if mapped.is_ok() {
                 prepared = Some((slot, base, rsp, allocations));
@@ -1012,6 +1023,7 @@ impl ServicesState {
         let object = Arc::new(Mutex::new(Waitable::Thread {
             id,
             exit_code: None,
+            start_address: request.start,
         }));
         objects.insert_handle(
             handle,
@@ -1030,6 +1042,7 @@ impl ServicesState {
             id,
             GuestThread {
                 teb: base + TEB_OFFSET,
+                start_address: request.start,
                 static_tls_array: Some(base + TEB_OFFSET + TEB_SIZE),
                 cpu: Some(cpu),
                 run: RunState::Ready,

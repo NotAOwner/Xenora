@@ -2254,6 +2254,7 @@ fn windows_form(vfs_path: &str) -> String {
 }
 
 const ENOENT: u32 = 2;
+const ERROR_PATH_NOT_FOUND: u32 = 3;
 
 fn read_crt_string(memory: &GuestMemory, address: u64, limit: u64) -> Result<String, MemoryError> {
     let mut bytes = Vec::new();
@@ -2317,14 +2318,23 @@ pub(super) fn crt_chdir(
     path: u64,
 ) -> Result<u64, ExitReason> {
     let input = read_crt_string(memory, path, 260).map_err(ExitReason::MemoryFault)?;
-    // The working directory stays on the synthetic drive: a name on the
-    // package drive resolves to no directory here.
+    let Some(resolved) = existing_directory(state, &input) else {
+        set_errno(memory, teb, ENOENT)?;
+        return Ok(u64::from(u32::MAX));
+    };
+    crate::peb::set_directory(memory, &windows_form(&resolved)).map_err(ExitReason::MemoryFault)?;
+    state.crt_streams().set_working_directory(resolved);
+    Ok(0)
+}
+
+fn existing_directory(state: &ServicesState, input: &str) -> Option<String> {
+    // The working directory stays on the synthetic drive.
     let resolved = {
         let streams = state.crt_streams();
         streams
-            .package_drive_name(&input)
+            .package_drive_name(input)
             .is_none()
-            .then(|| resolve_directory(&streams.working_directory(), &input))
+            .then(|| resolve_directory(&streams.working_directory(), input))
     };
     let exists = resolved.as_ref().is_some_and(|resolved| {
         resolved.is_empty() || {
@@ -2332,12 +2342,70 @@ pub(super) fn crt_chdir(
             objects.directories.contains(resolved)
         }
     });
-    let Some(resolved) = resolved.filter(|_| exists) else {
-        set_errno(memory, teb, ENOENT)?;
-        return Ok(u64::from(u32::MAX));
+    resolved.filter(|_| exists)
+}
+
+pub(super) fn get_current_directory_typed(
+    state: &ServicesState,
+    memory: &mut GuestMemory,
+    teb: u64,
+    capacity: u32,
+    buffer: u64,
+    wide: bool,
+) -> Result<u32, ExitReason> {
+    let form = windows_form(&state.crt_streams().working_directory());
+    let (bytes, count) = if wide {
+        let units: Vec<_> = form.encode_utf16().chain([0]).collect();
+        let count = units.len() as u32;
+        (
+            units
+                .into_iter()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>(),
+            count,
+        )
+    } else {
+        let mut bytes = form.into_bytes();
+        bytes.push(0);
+        let count = bytes.len() as u32;
+        (bytes, count)
     };
+    if capacity < count {
+        return Ok(count);
+    }
+    if memory.write_bytes(buffer, &bytes).is_err() {
+        return state.fail(teb, super::ERROR_NOACCESS, 0);
+    }
+    Ok(count - 1)
+}
+
+pub(super) fn set_current_directory_typed(
+    state: &ServicesState,
+    memory: &mut GuestMemory,
+    teb: u64,
+    path: u64,
+    wide: bool,
+) -> Result<bool, ExitReason> {
+    let name = if wide {
+        super::files::read_guest_path(memory, path)
+    } else {
+        super::files::read_guest_path_a(memory, path)
+    };
+    let name = match name {
+        Ok(Some(name)) => name,
+        Ok(None) => return state.fail(teb, super::ERROR_INVALID_PARAMETER, false),
+        Err(_) => return state.fail(teb, super::ERROR_NOACCESS, false),
+    };
+    let name = name.strip_prefix("c:").unwrap_or(&name);
+    if name.contains(':') || name.starts_with("\\\\") {
+        return state.fail(teb, ERROR_PATH_NOT_FOUND, false);
+    }
+    let Some(resolved) = existing_directory(state, name) else {
+        return state.fail(teb, ERROR_PATH_NOT_FOUND, false);
+    };
+    crate::peb::set_directory(memory, &windows_form(&resolved)).map_err(ExitReason::MemoryFault)?;
     state.crt_streams().set_working_directory(resolved);
-    Ok(0)
+    Ok(true)
 }
 
 /// The console key input stops the guest honestly: the machine's console
