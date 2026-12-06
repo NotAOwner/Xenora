@@ -25,6 +25,7 @@ const MAX_OBJECTS: usize = 4096;
 
 // Resource states of the public documentation.
 pub(crate) const STATE_COMMON: u32 = 0;
+const STATE_RENDER_TARGET: u32 = 0x4;
 const STATE_UNORDERED_ACCESS: u32 = 0x8;
 const STATE_NON_PIXEL_SRV: u32 = 0x40;
 const STATE_PIXEL_SRV: u32 = 0x80;
@@ -440,7 +441,42 @@ enum Command {
         index: u32,
         gpuva: u64,
     },
+    SetGraphicsConstants {
+        index: u32,
+        values: Vec<u32>,
+        offset: u32,
+    },
+    VertexBuffers {
+        start_slot: u32,
+        /// (gpuva, size bytes, stride bytes) per bound slot.
+        views: Vec<(u64, u32, u32)>,
+    },
+    Topology(u32),
+    Viewports(Vec<[f32; 6]>),
+    RenderTargets {
+        handles: Vec<u64>,
+    },
+    ClearRenderTarget {
+        handle: u64,
+        color: [f32; 4],
+    },
+    Draw {
+        vertices: u32,
+        start: u32,
+    },
+    CopyTexture {
+        dst_resource: u64,
+        dst_buffer: bool,
+        footprint: (u64, u32, u32, u32),
+        src_resource: u64,
+        src_buffer: bool,
+        src_footprint: (u64, u32, u32, u32),
+    },
 }
+
+/// Decoded texture copy location: resource, linear-buffer flag and the
+/// placed-footprint tuple (offset, width, height, row pitch).
+type CopyLocation = (u64, bool, (u64, u32, u32, u32));
 
 struct Queue {}
 
@@ -461,6 +497,25 @@ struct Pso {
     compute: bool,
     root: u64,
     shader: Vec<u8>,
+    /// Graphics pipeline state; empty `vs` marks the compute-only form.
+    vs: Vec<u8>,
+    ps: Vec<u8>,
+    input_elements: Vec<InputElement>,
+    num_rts: u32,
+    rtv_format: u32,
+    cull_mode: u32,
+    front_ccw: bool,
+    write_mask: u8,
+}
+
+/// One decoded input-assembler element of a graphics pipeline.
+#[derive(Clone)]
+struct InputElement {
+    semantic: String,
+    semantic_index: u32,
+    format: u32,
+    slot: u32,
+    offset: u32,
 }
 
 enum Kind {
@@ -884,12 +939,147 @@ impl D3d12 {
                         compute: true,
                         root,
                         shader,
+                        vs: Vec::new(),
+                        ps: Vec::new(),
+                        input_elements: Vec::new(),
+                        num_rts: 0,
+                        rtv_format: 0,
+                        cull_mode: 0,
+                        front_ccw: false,
+                        write_mask: 0,
                     }),
                 )?;
                 put64(memory, out, pso)?;
                 Ok(S_OK)
             }
-            "CreateGraphicsPipelineState" => Err(E_NOTIMPL),
+            "CreateGraphicsPipelineState" => {
+                // (desc, riid, out) — field offsets follow the documented
+                // x64 layout of D3D12_GRAPHICS_PIPELINE_STATE_DESC and are
+                // pinned by static assertions in the witness fixture.
+                let desc = arg(args, memory, 1)?;
+                let out = arg(args, memory, 3)?;
+                put64(memory, out, 0)?;
+                if desc == 0 {
+                    return Err(E_POINTER);
+                }
+                let root = memory.read_u64(desc).map_err(|_| E_POINTER)?;
+                self.kind(root, |kind| match kind {
+                    Kind::RootSig(sig) => Some(sig),
+                    _ => None,
+                })?;
+                let read_shader = |offset: u64| -> Result<Vec<u8>, u64> {
+                    let ptr = memory.read_u64(desc + offset).map_err(|_| E_POINTER)?;
+                    let len = memory.read_u64(desc + offset + 8).map_err(|_| E_POINTER)?;
+                    if ptr == 0 || len == 0 || len > 1024 * 1024 {
+                        return Err(E_INVALIDARG);
+                    }
+                    let mut bytes = vec![0u8; len as usize];
+                    memory.read_bytes(ptr, &mut bytes).map_err(|_| E_POINTER)?;
+                    Ok(bytes)
+                };
+                let vs = read_shader(8)?;
+                let ps = read_shader(24)?;
+                let parse_stage = |bytes: &[u8],
+                                   stage: xenora_dxbc::decode::ShaderStage|
+                 -> Result<
+                    Vec<xenora_dxbc::container::SignatureParameter>,
+                    u64,
+                > {
+                    let container = xenora_dxbc::container::Container::parse(bytes)
+                        .map_err(|_| E_INVALIDARG)?;
+                    let shader = container.shader().map_err(|_| E_INVALIDARG)?;
+                    if shader.stage != stage {
+                        return Err(E_INVALIDARG);
+                    }
+                    xenora_dxbc::interp::validate_graphics_stage(&shader).map_err(|_| E_NOTIMPL)?;
+                    container.input_signature().map_err(|_| E_INVALIDARG)
+                };
+                let vs_inputs = parse_stage(&vs, xenora_dxbc::decode::ShaderStage::Vertex)?;
+                parse_stage(&ps, xenora_dxbc::decode::ShaderStage::Pixel)?;
+                // Input layout: pointer at desc+552, count at desc+560; each
+                // element is 32 bytes at the documented x64 layout.
+                let layout_ptr = memory.read_u64(desc + 552).map_err(|_| E_POINTER)?;
+                let layout_count = memory.read_u32(desc + 560).map_err(|_| E_POINTER)?;
+                if layout_count > 32 || (layout_count > 0 && layout_ptr == 0) {
+                    return Err(E_INVALIDARG);
+                }
+                let mut elements = Vec::new();
+                for n in 0..layout_count as u64 {
+                    let base = layout_ptr + n * 32;
+                    let name_ptr = memory.read_u64(base).map_err(|_| E_POINTER)?;
+                    if name_ptr == 0 {
+                        return Err(E_INVALIDARG);
+                    }
+                    let mut semantic = String::new();
+                    for byte in 0..64u64 {
+                        let c = memory.read_u8(name_ptr + byte).map_err(|_| E_POINTER)?;
+                        if c == 0 {
+                            break;
+                        }
+                        semantic.push(c as char);
+                    }
+                    elements.push(InputElement {
+                        semantic,
+                        semantic_index: memory.read_u32(base + 8).map_err(|_| E_POINTER)?,
+                        format: memory.read_u32(base + 12).map_err(|_| E_POINTER)?,
+                        slot: memory.read_u32(base + 16).map_err(|_| E_POINTER)?,
+                        offset: memory.read_u32(base + 20).map_err(|_| E_POINTER)?,
+                    });
+                }
+                // Every vertex-shader input must be fed by exactly one
+                // element; the documented mismatch diagnostic is creation
+                // failure, not a draw-time surprise.
+                for input in &vs_inputs {
+                    if input.system_value != 0 {
+                        continue;
+                    }
+                    if !elements.iter().any(|e| {
+                        e.semantic_index == input.semantic_index
+                            && e.semantic.eq_ignore_ascii_case(&input.name)
+                    }) {
+                        return Err(E_INVALIDARG);
+                    }
+                }
+                let num_rts = memory.read_u32(desc + 576).map_err(|_| E_POINTER)?;
+                if num_rts == 0 || num_rts > 1 {
+                    return Err(E_NOTIMPL);
+                }
+                let rtv_format = memory.read_u32(desc + 580).map_err(|_| E_POINTER)?;
+                if !matches!(rtv_format, 28 | 87) {
+                    return Err(E_NOTIMPL);
+                }
+                let topology_type = memory.read_u32(desc + 572).map_err(|_| E_POINTER)?;
+                if topology_type != 3 {
+                    // Triangle lists only in this bounded slice.
+                    return Err(E_NOTIMPL);
+                }
+                let cull_mode = memory.read_u32(desc + 456).map_err(|_| E_POINTER)?;
+                let front_ccw = memory.read_u32(desc + 460).map_err(|_| E_POINTER)? != 0;
+                let write_mask = memory.read_u8(desc + 164).map_err(|_| E_POINTER)?;
+                if memory.read_u32(desc + 496).map_err(|_| E_POINTER)? != 0 {
+                    // DepthEnable: depth rasterization is outside this slice.
+                    return Err(E_NOTIMPL);
+                }
+                let pso = self.create(
+                    memory,
+                    Iface::Pso,
+                    Kind::Pso(Pso {
+                        compute: false,
+                        root,
+                        shader: Vec::new(),
+                        vs,
+                        ps,
+                        input_elements: elements,
+                        num_rts,
+                        rtv_format,
+                        cull_mode,
+                        front_ccw,
+                        write_mask,
+                    }),
+                )?;
+                put64(memory, out, pso)?;
+                Ok(S_OK)
+            }
             "CreateDescriptorHeap" => {
                 // (desc, riid, out) — desc: type u32, count u32, flags u32.
                 let desc = arg(args, memory, 1)?;
@@ -952,8 +1142,31 @@ impl D3d12 {
                 self.view_write(memory, resource, 1, dest, 0)?;
                 Ok(S_OK)
             }
-            "CreateRenderTargetView"
-            | "CreateDepthStencilView"
+            "CreateRenderTargetView" => {
+                // (resource, desc, destHandle) — the view targets RTV heaps;
+                // a null desc admits the documented default first-mip view.
+                let resource = arg(args, memory, 1)?;
+                let dest = arg(args, memory, 3)?;
+                {
+                    let r = self.kind(resource, |k| match k {
+                        Kind::Resource(r) => Some(r),
+                        _ => None,
+                    })?;
+                    if r.dimension_buffer || !matches!(r.format, 28 | 87) {
+                        return Err(E_INVALIDARG);
+                    }
+                }
+                let heap_address = dest & !0xffff;
+                let index = ((dest & 0xffff) / 32) as u32;
+                match self.live_mut(heap_address).map(|object| &mut object.kind) {
+                    Some(Kind::Heap(heap)) if heap.heap_type == HEAP_RTV && index < heap.count => {
+                        heap.entries.insert(index, View { resource, kind: 3 });
+                        Ok(S_OK)
+                    }
+                    _ => Err(E_INVALIDARG),
+                }
+            }
+            "CreateDepthStencilView"
             | "CreateSampler"
             | "CopyDescriptors"
             | "CopyDescriptorsSimple" => Ok(S_OK),
@@ -1364,6 +1577,11 @@ impl D3d12 {
         let mut direct_cbv: BTreeMap<u32, u64> = BTreeMap::new();
         let mut direct_srv: BTreeMap<u32, u64> = BTreeMap::new();
         let mut direct_uav: BTreeMap<u32, u64> = BTreeMap::new();
+        let mut graphics_constants: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        let mut vertex_buffers: BTreeMap<u32, (u64, u32, u32)> = BTreeMap::new();
+        let mut topology: u32 = 0;
+        let mut viewport: Option<[f32; 6]> = None;
+        let mut render_targets: Vec<u64> = Vec::new();
         for command in commands {
             match command {
                 Command::Barrier(transitions) => {
@@ -1458,7 +1676,460 @@ impl D3d12 {
                         address,
                     )?;
                 }
+                Command::SetGraphicsConstants {
+                    index,
+                    values,
+                    offset,
+                } => {
+                    let entry = graphics_constants.entry(index).or_default();
+                    let slot = offset as usize;
+                    if entry.len() < slot + values.len() {
+                        entry.resize(slot + values.len(), 0);
+                    }
+                    entry[slot..slot + values.len()].copy_from_slice(&values);
+                }
+                Command::VertexBuffers { start_slot, views } => {
+                    for (n, view) in views.iter().enumerate() {
+                        vertex_buffers.insert(start_slot + n as u32, *view);
+                    }
+                }
+                Command::Topology(value) => topology = value,
+                Command::Viewports(values) => viewport = values.first().copied(),
+                Command::RenderTargets { handles } => render_targets = handles,
+                Command::ClearRenderTarget { handle, color } => {
+                    self.execute_clear_rt(handle, color)?;
+                }
+                Command::Draw { vertices, start } => {
+                    self.execute_draw(
+                        pso.ok_or(E_FAIL)?,
+                        vertices,
+                        start,
+                        &graphics_constants,
+                        &vertex_buffers,
+                        topology,
+                        viewport.ok_or(E_FAIL)?,
+                        &render_targets,
+                    )?;
+                }
+                Command::CopyTexture {
+                    dst_resource,
+                    dst_buffer,
+                    footprint,
+                    src_resource,
+                    src_buffer,
+                    src_footprint,
+                } => {
+                    self.execute_copy_texture(
+                        dst_resource,
+                        dst_buffer,
+                        footprint,
+                        src_resource,
+                        src_buffer,
+                        src_footprint,
+                    )?;
+                }
             }
+        }
+        Ok(())
+    }
+
+    /// Resolve a descriptor handle to its view, validating heap and type.
+    fn view_at(&self, handle: u64) -> Result<(u64, u32), u64> {
+        let heap_address = handle & !0xffff;
+        let index = ((handle & 0xffff) / 32) as u32;
+        let heap = self.kind(heap_address, |k| match k {
+            Kind::Heap(h) => Some(h),
+            _ => None,
+        })?;
+        heap.entries
+            .get(&index)
+            .map(|view| (view.resource, view.kind))
+            .ok_or(E_INVALIDARG)
+    }
+
+    fn execute_clear_rt(&mut self, handle: u64, color: [f32; 4]) -> Result<(), u64> {
+        let (resource, _kind) = self.view_at(handle)?;
+        let r = self.kind(resource, |k| match k {
+            Kind::Resource(r) => Some(r),
+            _ => None,
+        })?;
+        if r.state != STATE_RENDER_TARGET {
+            return Err(E_FAIL);
+        }
+        if r.dimension_buffer || r.width == 0 || r.height == 0 {
+            return Err(E_INVALIDARG);
+        }
+        let pixel: [u8; 4] = std::array::from_fn(|n| (color[n].clamp(0.0, 1.0) * 255.0) as u8);
+        let swizzled = if r.format == 87 {
+            [pixel[2], pixel[1], pixel[0], pixel[3]]
+        } else {
+            pixel
+        };
+        let count = r.width as usize * r.height as usize;
+        let bytes = swizzled.repeat(count);
+        let r = self.kind(resource, |k| match k {
+            Kind::Resource(r) => Some(r),
+            _ => None,
+        })?;
+        if r.bytes.len() != bytes.len() {
+            return Err(E_INVALIDARG);
+        }
+        if let Kind::Resource(r) = &mut self.live_mut(resource).ok_or(E_INVALIDARG)?.kind {
+            r.bytes = bytes;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn execute_draw(
+        &mut self,
+        pso: u64,
+        vertices: u32,
+        start: u32,
+        graphics_constants: &BTreeMap<u32, Vec<u32>>,
+        vertex_buffers: &BTreeMap<u32, (u64, u32, u32)>,
+        topology: u32,
+        viewport: [f32; 6],
+        render_targets: &[u64],
+    ) -> Result<(), u64> {
+        use xenora_dxbc::interp::{
+            AlphaBlend, BlendState, CullMode, RasterInputs, RasterState, SamplerState, render_bound,
+        };
+        if vertices == 0 {
+            return Ok(());
+        }
+        if vertices > 1023 || !vertices.is_multiple_of(3) || topology != 4 {
+            return Err(E_NOTIMPL);
+        }
+        let (
+            root,
+            vs_bytes,
+            ps_bytes,
+            elements,
+            rtv_format,
+            cull_mode,
+            front_ccw,
+            write_mask,
+            num_rts,
+        ) = {
+            let pso = self.kind(pso, |kind| match kind {
+                Kind::Pso(p) => Some(p),
+                _ => None,
+            })?;
+            if pso.compute {
+                return Err(E_INVALIDARG);
+            }
+            (
+                pso.root,
+                pso.vs.clone(),
+                pso.ps.clone(),
+                pso.input_elements.clone(),
+                pso.rtv_format,
+                pso.cull_mode,
+                pso.front_ccw,
+                pso.write_mask,
+                pso.num_rts,
+            )
+        };
+        let signature = self
+            .kind(root, |kind| match kind {
+                Kind::RootSig(sig) => Some(sig),
+                _ => None,
+            })?
+            .clone();
+        if render_targets.len() != num_rts as usize {
+            return Err(E_INVALIDARG);
+        }
+        let [rt_handle] = render_targets else {
+            return Err(E_INVALIDARG);
+        };
+        let (rt_resource, _) = self.view_at(*rt_handle)?;
+        let (width, height, format) = {
+            let r = self.kind(rt_resource, |k| match k {
+                Kind::Resource(r) => Some(r),
+                _ => None,
+            })?;
+            if r.state != STATE_RENDER_TARGET {
+                return Err(E_FAIL);
+            }
+            if r.dimension_buffer || r.width == 0 || r.width > 512 || r.height > 512 {
+                return Err(E_INVALIDARG);
+            }
+            if r.format != rtv_format {
+                return Err(E_INVALIDARG);
+            }
+            (r.width as usize, r.height as usize, r.format)
+        };
+        // Gather input-assembler streams: signature register zero is the
+        // position stream, register one the auxiliary stream.
+        let container = xenora_dxbc::container::Container::parse(&vs_bytes).map_err(|_| E_FAIL)?;
+        let vs_inputs = container.input_signature().map_err(|_| E_FAIL)?;
+        let count = vertices as usize;
+        let mut streams = [
+            vec![[0.0f32, 0.0, 0.0, 1.0]; count],
+            vec![[0.0f32, 0.0, 0.0, 1.0]; count],
+        ];
+        if elements.len() > 2 {
+            return Err(E_NOTIMPL);
+        }
+        for element in &elements {
+            let input = vs_inputs
+                .iter()
+                .find(|input| {
+                    input.system_value == 0
+                        && input.semantic_index == element.semantic_index
+                        && input.name.eq_ignore_ascii_case(&element.semantic)
+                })
+                .ok_or(E_INVALIDARG)?;
+            let stream = streams.get_mut(input.register as usize).ok_or(E_NOTIMPL)?;
+            let width_bytes = match element.format {
+                2 => 16usize,
+                6 => 12,
+                16 => 8,
+                28 | 41 | 42 => 4,
+                _ => return Err(E_NOTIMPL),
+            };
+            let (gpuva, size, stride) = *vertex_buffers.get(&element.slot).ok_or(E_INVALIDARG)?;
+            if stride as usize != 0 && (stride as usize) < element.offset as usize + width_bytes {
+                return Err(E_INVALIDARG);
+            }
+            let vb_resource = self.resource_by_gpuva(gpuva)?;
+            let data = {
+                let r = self.kind(vb_resource, |k| match k {
+                    Kind::Resource(r) => Some(r),
+                    _ => None,
+                })?;
+                let base = (gpuva - r.gpuva) as usize;
+                if size as usize > r.bytes.len().saturating_sub(base) {
+                    return Err(E_INVALIDARG);
+                }
+                r.bytes[base..base + size as usize].to_vec()
+            };
+            for (out, n) in stream.iter_mut().zip(0..count) {
+                let vertex = start as usize + n;
+                let offset = vertex
+                    .checked_mul(stride as usize)
+                    .and_then(|v| v.checked_add(element.offset as usize))
+                    .ok_or(E_INVALIDARG)?;
+                let bytes = data.get(offset..offset + width_bytes).ok_or(E_INVALIDARG)?;
+                let mut value = [0.0f32, 0.0, 0.0, 1.0];
+                match element.format {
+                    2 | 6 | 16 | 41 => {
+                        let components = width_bytes / 4;
+                        for (c, chunk) in
+                            bytes.as_chunks::<4>().0.iter().take(components).enumerate()
+                        {
+                            value[c] = f32::from_bits(u32::from_le_bytes(*chunk));
+                        }
+                    }
+                    28 => {
+                        for (c, byte) in bytes.iter().take(4).enumerate() {
+                            value[c] = f32::from(*byte) / 255.0;
+                        }
+                    }
+                    42 => {
+                        value[0] = f32::from_bits(u32::from_le_bytes(
+                            bytes[0..4].try_into().expect("uint"),
+                        ));
+                        value[3] = 1.0;
+                    }
+                    _ => return Err(E_NOTIMPL),
+                }
+                *out = value;
+            }
+        }
+        // Vertex constants arrive through the graphics root constants, per
+        // the root signature parameters in order.
+        let mut cbv_words: Vec<u32> = Vec::new();
+        for (index, parameter) in signature.parameters.iter().enumerate() {
+            if let crate::root_signature_codec::Binding::Constants { count, .. } =
+                &parameter.binding
+            {
+                let bound = graphics_constants
+                    .get(&(index as u32))
+                    .cloned()
+                    .unwrap_or_default();
+                cbv_words.extend(bound.iter().take(*count as usize));
+                while cbv_words.len() < *count as usize {
+                    cbv_words.push(0);
+                }
+            }
+        }
+        let color = {
+            let r = self.kind(rt_resource, |k| match k {
+                Kind::Resource(r) => Some(r),
+                _ => None,
+            })?;
+            let mut bytes = r.bytes.clone();
+            if format == 87 {
+                for pixel in bytes.as_chunks_mut::<4>().0 {
+                    pixel.swap(0, 2);
+                }
+            }
+            bytes
+        };
+        let inputs = RasterInputs {
+            vertices: &streams[0],
+            auxiliary: &streams[1],
+            vertex_cbv: &cbv_words,
+            extent: [width, height],
+            color: &color,
+            depth: None,
+            texture: None,
+        };
+        let cull = match cull_mode {
+            1 => CullMode::None,
+            2 => CullMode::Front,
+            3 => CullMode::Back,
+            _ => return Err(E_INVALIDARG),
+        };
+        let raster = RasterState {
+            viewport,
+            scissor: None,
+            cull,
+            front_counter_clockwise: front_ccw,
+            depth_compare: None,
+            depth_write: false,
+            blend: BlendState {
+                enabled: false,
+                write_mask,
+                alpha: AlphaBlend::OneZero,
+            },
+            sampler: SamplerState {
+                filter: xenora_dxbc::interp::Filter::Point,
+                address_u: xenora_dxbc::interp::AddressMode::Clamp,
+                address_v: xenora_dxbc::interp::AddressMode::Clamp,
+            },
+        };
+        let vs = container.shader().map_err(|_| E_FAIL)?;
+        let ps_container =
+            xenora_dxbc::container::Container::parse(&ps_bytes).map_err(|_| E_FAIL)?;
+        let ps = ps_container.shader().map_err(|_| E_FAIL)?;
+        let result = render_bound(&vs, &ps, &inputs, &raster).map_err(|_| E_FAIL)?;
+        let mut bytes = result.color;
+        if format == 87 {
+            for pixel in bytes.as_chunks_mut::<4>().0 {
+                pixel.swap(0, 2);
+            }
+        }
+        if let Kind::Resource(r) = &mut self.live_mut(rt_resource).ok_or(E_INVALIDARG)?.kind {
+            if r.bytes.len() != bytes.len() {
+                return Err(E_FAIL);
+            }
+            r.bytes = bytes;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn execute_copy_texture(
+        &mut self,
+        dst_resource: u64,
+        dst_buffer: bool,
+        footprint: (u64, u32, u32, u32),
+        src_resource: u64,
+        src_buffer: bool,
+        src_footprint: (u64, u32, u32, u32),
+    ) -> Result<(), u64> {
+        // Bounded to full copies between a tightly packed texture and a
+        // linear buffer footprint with the documented 256-byte row pitch.
+        if dst_buffer == src_buffer {
+            return Err(E_NOTIMPL);
+        }
+        let (texture, buffer, pitch, width, height, to_buffer) = if dst_buffer {
+            let (offset, w, h, row_pitch) = footprint;
+            let _ = src_footprint;
+            (src_resource, dst_resource, (offset, row_pitch), w, h, true)
+        } else {
+            let (offset, w, h, row_pitch) = src_footprint;
+            (dst_resource, src_resource, (offset, row_pitch), w, h, false)
+        };
+        let (tw, th, tex_state) = {
+            let r = self.kind(texture, |k| match k {
+                Kind::Resource(r) => Some(r),
+                _ => None,
+            })?;
+            if r.dimension_buffer {
+                return Err(E_INVALIDARG);
+            }
+            (r.width as usize, r.height as usize, r.state)
+        };
+        if width as usize != tw || height as usize != th {
+            return Err(E_NOTIMPL);
+        }
+        let required = if to_buffer {
+            STATE_COPY_SOURCE
+        } else {
+            STATE_COPY_DEST
+        };
+        if tex_state != required {
+            return Err(E_FAIL);
+        }
+        let (offset, row_pitch) = pitch;
+        let row_bytes = tw * 4;
+        if row_pitch as usize != 0 && (row_pitch as usize) < row_bytes {
+            return Err(E_INVALIDARG);
+        }
+        let pitch = if row_pitch == 0 {
+            row_bytes
+        } else {
+            row_pitch as usize
+        };
+        let texture_bytes = {
+            let r = self.kind(texture, |k| match k {
+                Kind::Resource(r) => Some(r),
+                _ => None,
+            })?;
+            r.bytes.clone()
+        };
+        let total = offset as usize + pitch * th.max(1);
+        let buffer_len = {
+            let r = self.kind(buffer, |k| match k {
+                Kind::Resource(r) => Some(r),
+                _ => None,
+            })?;
+            if !r.dimension_buffer {
+                return Err(E_INVALIDARG);
+            }
+            r.bytes.len()
+        };
+        if total > buffer_len + pitch - row_bytes && th > 0 {
+            // The last row carries no padding.
+            if offset as usize + pitch * (th - 1) + row_bytes > buffer_len {
+                return Err(E_INVALIDARG);
+            }
+        }
+        let buffer_bytes = {
+            let r = self.kind(buffer, |k| match k {
+                Kind::Resource(r) => Some(r),
+                _ => None,
+            })?;
+            r.bytes.clone()
+        };
+        let mut texture_out = texture_bytes.clone();
+        let mut buffer_out = buffer_bytes.clone();
+        for row in 0..th {
+            let tex_at = row * row_bytes;
+            let buf_at = offset as usize + row * pitch;
+            if to_buffer {
+                let end = buf_at + row_bytes;
+                if end > buffer_out.len() {
+                    return Err(E_INVALIDARG);
+                }
+                buffer_out[buf_at..end].copy_from_slice(&texture_bytes[tex_at..tex_at + row_bytes]);
+            } else {
+                let end = buf_at + row_bytes;
+                if end > buffer_bytes.len() {
+                    return Err(E_INVALIDARG);
+                }
+                texture_out[tex_at..tex_at + row_bytes].copy_from_slice(&buffer_bytes[buf_at..end]);
+            }
+        }
+        if let Kind::Resource(r) = &mut self.live_mut(texture).ok_or(E_INVALIDARG)?.kind {
+            r.bytes = texture_out;
+        }
+        if let Kind::Resource(r) = &mut self.live_mut(buffer).ok_or(E_INVALIDARG)?.kind {
+            r.bytes = buffer_out;
         }
         Ok(())
     }
@@ -1739,7 +2410,6 @@ impl D3d12 {
                 Ok(S_OK)
             }
             "SetPipelineState" => push!(Command::SetPipeline(arg(args, memory, 1)?)),
-            "SetComputeRootSignature" => push!(Command::SetComputeRoot(arg(args, memory, 1)?)),
             "SetComputeRoot32BitConstant" => push!(Command::SetConstant {
                 index: arg(args, memory, 1)? as u32,
                 value: arg(args, memory, 2)? as u32,
@@ -1824,21 +2494,161 @@ impl D3d12 {
                 dst: arg(args, memory, 1)?,
                 src: arg(args, memory, 2)?,
             }),
-            "CopyTextureRegion"
-            | "ClearRenderTargetView"
-            | "ClearDepthStencilView"
-            | "DrawInstanced"
+            "SetGraphicsRootSignature" | "SetComputeRootSignature" => {
+                push!(Command::SetComputeRoot(arg(args, memory, 1)?))
+            }
+            "SetGraphicsRoot32BitConstants" => {
+                let index = arg(args, memory, 1)? as u32;
+                let count = arg(args, memory, 2)? as usize;
+                let data = arg(args, memory, 3)?;
+                let offset = arg(args, memory, 4)? as u32;
+                if count > 64 || data == 0 {
+                    return Err(E_INVALIDARG);
+                }
+                let mut values = Vec::with_capacity(count);
+                for n in 0..count {
+                    values.push(
+                        memory
+                            .read_u32(data + n as u64 * 4)
+                            .map_err(|_| E_POINTER)?,
+                    );
+                }
+                push!(Command::SetGraphicsConstants {
+                    index,
+                    values,
+                    offset,
+                })
+            }
+            "IASetVertexBuffers" => {
+                let start_slot = arg(args, memory, 1)? as u32;
+                let count = arg(args, memory, 2)? as usize;
+                let array = arg(args, memory, 3)?;
+                if count > 8 || (count > 0 && array == 0) {
+                    return Err(E_INVALIDARG);
+                }
+                let mut views = Vec::with_capacity(count);
+                for n in 0..count {
+                    // D3D12_VERTEX_BUFFER_VIEW: GPUVA u64, size u32, stride u32.
+                    let base = array + n as u64 * 16;
+                    views.push((
+                        memory.read_u64(base).map_err(|_| E_POINTER)?,
+                        memory.read_u32(base + 8).map_err(|_| E_POINTER)?,
+                        memory.read_u32(base + 12).map_err(|_| E_POINTER)?,
+                    ));
+                }
+                push!(Command::VertexBuffers { start_slot, views })
+            }
+            "IASetPrimitiveTopology" => push!(Command::Topology(arg(args, memory, 1)? as u32)),
+            "RSSetViewports" => {
+                let count = arg(args, memory, 1)? as usize;
+                let array = arg(args, memory, 2)?;
+                if count != 1 || array == 0 {
+                    return Err(E_NOTIMPL);
+                }
+                let mut viewport = [0.0f32; 6];
+                for (n, word) in viewport.iter_mut().enumerate() {
+                    *word = f32::from_bits(
+                        memory
+                            .read_u32(array + n as u64 * 4)
+                            .map_err(|_| E_POINTER)?,
+                    );
+                }
+                push!(Command::Viewports(vec![viewport]))
+            }
+            "OMSetRenderTargets" => {
+                let count = arg(args, memory, 1)? as usize;
+                let array = arg(args, memory, 2)?;
+                // RTsSingleHandle (arg 3) and the DSV pointer (arg 4) are
+                // outside this slice; a null depth pointer is required.
+                if count != 1 || array == 0 || arg(args, memory, 4)? != 0 {
+                    return Err(E_NOTIMPL);
+                }
+                let handle = memory.read_u64(array).map_err(|_| E_POINTER)?;
+                push!(Command::RenderTargets {
+                    handles: vec![handle],
+                })
+            }
+            "ClearRenderTargetView" => {
+                let handle = arg(args, memory, 1)?;
+                let colors = arg(args, memory, 2)?;
+                if colors == 0 {
+                    return Err(E_POINTER);
+                }
+                let mut color = [0.0f32; 4];
+                for (n, word) in color.iter_mut().enumerate() {
+                    *word = f32::from_bits(
+                        memory
+                            .read_u32(colors + n as u64 * 4)
+                            .map_err(|_| E_POINTER)?,
+                    );
+                }
+                push!(Command::ClearRenderTarget { handle, color })
+            }
+            "DrawInstanced" => {
+                let vertices = arg(args, memory, 1)? as u32;
+                let instances = arg(args, memory, 2)? as u32;
+                if instances != 1 {
+                    return Err(E_NOTIMPL);
+                }
+                push!(Command::Draw {
+                    vertices,
+                    start: arg(args, memory, 3)? as u32,
+                })
+            }
+            "CopyTextureRegion" => {
+                // (dst, x, y, z, src, box) — bounded to full-resource copies
+                // between a texture subresource and a linear buffer footprint.
+                let dst = arg(args, memory, 1)?;
+                let src = arg(args, memory, 5)?;
+                if dst == 0 || src == 0 {
+                    return Err(E_POINTER);
+                }
+                if arg(args, memory, 2)? != 0
+                    || arg(args, memory, 3)? != 0
+                    || arg(args, memory, 4)? != 0
+                    || arg(args, memory, 6)? != 0
+                {
+                    return Err(E_NOTIMPL);
+                }
+                let read_location = |at: u64| -> Result<CopyLocation, u64> {
+                    let resource = memory.read_u64(at).map_err(|_| E_POINTER)?;
+                    let location_type = memory.read_u32(at + 8).map_err(|_| E_POINTER)?;
+                    if location_type == 2 {
+                        // Placed footprint: offset u64 @16, format @24,
+                        // width @28, height @32, depth @36, row pitch @40.
+                        Ok((
+                            resource,
+                            true,
+                            (
+                                memory.read_u64(at + 16).map_err(|_| E_POINTER)?,
+                                memory.read_u32(at + 28).map_err(|_| E_POINTER)?,
+                                memory.read_u32(at + 32).map_err(|_| E_POINTER)?,
+                                memory.read_u32(at + 40).map_err(|_| E_POINTER)?,
+                            ),
+                        ))
+                    } else if location_type == 1 {
+                        Ok((resource, false, (0, 0, 0, 0)))
+                    } else {
+                        Err(E_NOTIMPL)
+                    }
+                };
+                let (dst_resource, dst_buffer, footprint) = read_location(dst)?;
+                let (src_resource, src_buffer, src_footprint) = read_location(src)?;
+                push!(Command::CopyTexture {
+                    dst_resource,
+                    dst_buffer,
+                    footprint,
+                    src_resource,
+                    src_buffer,
+                    src_footprint,
+                })
+            }
+            "ClearDepthStencilView"
             | "DrawIndexedInstanced"
-            | "IASetVertexBuffers"
             | "IASetIndexBuffer"
-            | "IASetPrimitiveTopology"
-            | "RSSetViewports"
             | "RSSetScissorRects"
-            | "OMSetRenderTargets"
             | "SetDescriptorHeaps"
-            | "SetGraphicsRootSignature"
             | "SetGraphicsRoot32BitConstant"
-            | "SetGraphicsRoot32BitConstants"
             | "SetGraphicsRootDescriptorTable"
             | "SetGraphicsRootConstantBufferView"
             | "SetGraphicsRootShaderResourceView"
@@ -2079,8 +2889,7 @@ mod tests {
             // Map a guid location and argument registers via direct invoke of
             // the exported path is test-only; use the object create helper
             // through the same code path the export uses.
-            let device = self
-                .d3d12
+            self.d3d12
                 .create(
                     &mut self.memory,
                     Iface::Device,
@@ -2089,8 +2898,7 @@ mod tests {
                         next_gpuva: 0x1_0000_0000,
                     }),
                 )
-                .expect("device");
-            device
+                .expect("device")
         }
 
         fn committed_buffer(&mut self, device: u64, heap_type: u32, size: u64, state: u32) -> u64 {
@@ -2138,8 +2946,8 @@ mod tests {
 
         // Resources: upload srv, default uav target written by copy for the
         // readback verification.
-        let upload = guest.committed_buffer(device, HEAP_UPLOAD, 256, STATE_GENERIC_READ as u32);
-        let readback = guest.committed_buffer(device, HEAP_READBACK, 256, STATE_COPY_DEST as u32);
+        let upload = guest.committed_buffer(device, HEAP_UPLOAD, 256, STATE_GENERIC_READ);
+        let readback = guest.committed_buffer(device, HEAP_READBACK, 256, STATE_COPY_DEST);
 
         // Map the upload heap and write input words.
         guest
@@ -2157,7 +2965,7 @@ mod tests {
             .unwrap();
 
         // Map on a DEFAULT heap must fail.
-        let default_res = guest.committed_buffer(device, HEAP_DEFAULT, 256, STATE_COMMON as u32);
+        let default_res = guest.committed_buffer(device, HEAP_DEFAULT, 256, STATE_COMMON);
         let bad = guest.call(Iface::Resource, "Map", &[default_res, 0, 0, 0x9208]);
         assert_eq!(bad, Err(E_INVALIDARG));
 
@@ -2231,7 +3039,7 @@ mod tests {
     fn barrier_violation_fails_the_copy() {
         let mut guest = Guest::new();
         let device = guest.create_device();
-        let upload = guest.committed_buffer(device, HEAP_UPLOAD, 256, STATE_GENERIC_READ as u32);
+        let upload = guest.committed_buffer(device, HEAP_UPLOAD, 256, STATE_GENERIC_READ);
         // A default-heap resource in COMMON state admits copies; move it to
         // RENDER_TARGET instead, where copies are a documented violation.
         let target = guest.committed_buffer(device, HEAP_DEFAULT, 256, 0x4u32);

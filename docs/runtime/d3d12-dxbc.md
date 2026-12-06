@@ -19,14 +19,33 @@ what is implemented, how the Win64 COM ABI is handled, and what remains open.
 - `ID3D12Resource`: `Map`/`Unmap` restricted to upload and readback heaps
   (`DEFAULT` fails with `E_INVALIDARG` as documented), synthetic 256-aligned
   GPU virtual addresses, `GetDesc`/`GetGPUVirtualAddress`.
+- `ID3D12Device::CreateGraphicsPipelineState`: eager DXBC validation of
+  the vertex and pixel stages through `validate_graphics_stage`, input
+  layout elements decoded from guest memory and validated against the
+  vertex-shader input signature (a mismatched layout fails creation, as
+  documented), rasterizer cull/front-face state, render-target formats
+  and the render-target write mask. The desc-struct offsets are pinned
+  by static assertions in the witness fixture at the documented x64
+  layout. `CreateRenderTargetView` writes views into `RTV` heaps.
 - `ID3D12GraphicsCommandList`: recording of pipeline/root/constant/table/
   direct bindings, `ResourceBarrier` transitions, buffer copies and
-  `Dispatch`; `Close`/`Reset` lifecycle.
+  `Dispatch`; `Close`/`Reset` lifecycle. Graphics recording covers
+  `OMSetRenderTargets`, `RSSetViewports`, `ClearRenderTargetView`,
+  `IASetVertexBuffers`, `IASetPrimitiveTopology`, graphics root constants,
+  `DrawInstanced` and `CopyTextureRegion` for full-resource copies between
+  a texture and a linear buffer footprint at the documented row pitch.
 - `ID3D12CommandQueue::ExecuteCommandLists` validates that lists are closed,
   validates barrier before-states and copy/dispatch resource states, runs
   compute dispatches through `xenora_dxbc::interp::execute_compute_bound`
   with constant/SRV/UAV apertures bound per the root signature, applies
   copies, and retires allocators. `Signal`/`Wait` ordering is enforced.
+  Graphics execution gathers input-assembler streams from the bound
+  vertex buffers per the input layout, runs the vertex and pixel stages
+  through `xenora_dxbc::interp::render_bound` with root constant buffers
+  bound per the root signature, and commits the rasterized color output
+  to the render-target resource — with the barrier state machine enforced
+  (`RENDER_TARGET` for drawing and clearing, `COPY_SOURCE`/`COPY_DEST`
+  for texture copies).
 - `ID3D12Fence`: CPU and queue signals with `SetEventOnCompletion` wired to
   real guest event objects so `WaitForSingleObject` wakes waiters.
 
@@ -58,9 +77,17 @@ which the witness does not yet exercise.
   and direct root SRV/UAV descriptors, copy-back into a readback heap,
   queue signal plus `SetEventOnCompletion` waited through a real guest
   event, and exact verification of all four output words. Negative probes
-  cover `Map` on `DEFAULT`, executing an open list and resetting a busy
-  allocator. The witness passes on the x86-64 interpreter and the ARM64
-  DBT at quanta 1 and 64 (two harness tests, green).
+  cover `Map` on `DEFAULT`, executing an open list, resetting a busy
+  allocator and a graphics input layout that mismatches the shader
+  signature. The witness then creates a graphics pipeline state from
+  original vertex/pixel DXBC (assembled by the fixture generator),
+  renders one constant-color triangle through the input assembler with
+  a root-constant vertex transform, clears, copies the render target
+  through `CopyTextureRegion` at pitch 256 and verifies exact pixels —
+  the covered center carries the magenta vertex color while the corner
+  keeps the opaque-black clear. The witness passes on the x86-64
+  interpreter and the ARM64 DBT at quanta 1 and 64 (two harness tests,
+  green).
 - The witness caught real defects during development: three argument
   indexing bugs, the transition-barrier struct offsets and the
   root-descriptor aperture mapping, each fixed at the root.
@@ -70,11 +97,12 @@ which the witness does not yet exercise.
 
 ## Honest gaps (not implemented in this slice)
 
-- No graphics pipeline state objects, drawing, render/depth targets,
-  viewports or swapchain integration (`IDXGISwapChain3` for D3D12 queues).
-- No Metal execution path: dispatches run on the CPU reference interpreter
-  only.
-- Textures are admitted as allocations but copy-footprint subresource
-  layouts are only partially honoured; sampler heaps and static samplers
-  are accepted but not yet bound.
+- Graphics is a bounded slice: one render target, no depth/stencil
+  rasterization, no indexed or instanced draws, no scissor, no blending
+  (write mask honoured), no pixel-shader textures or samplers, and
+  `CopyTextureRegion` admits only full-resource copies. No swapchain
+  integration (`IDXGISwapChain3` for D3D12 queues) or present rotation.
+- No Metal execution path: dispatches and draws run on the CPU reference
+  interpreter only.
+- Sampler heaps and static samplers are accepted but not yet bound.
 These gaps are tracked in issue #2963 and define the follow-up slices.

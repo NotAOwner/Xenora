@@ -59,10 +59,71 @@ struct Barrier {
     Obj *resource;
     u32 subresource, before, after, pad;
 };
+struct InputElement {
+    const char *semantic;
+    u32 index, format, slot, offset, slot_class, step;
+};
+struct RtBlend {
+    u32 blend_enable, logic_op_enable, src, dest, op, src_a, dest_a, op_a, logic_op;
+    u8 write_mask, pad[3];
+};
+// D3D12_GRAPHICS_PIPELINE_STATE_DESC at the documented x64 layout; the
+// static assertions pin every offset the runtime parses.
+struct GraphicsPso {
+    Obj *root;
+    const void *vs; u64 vs_len;
+    const void *ps; u64 ps_len;
+    const void *ds; u64 ds_len;
+    const void *hs; u64 hs_len;
+    const void *gs; u64 gs_len;
+    u64 so_decl; u32 so_entries, so_pad; u64 so_strides; u32 so_numstrides, so_rast;
+    u32 alpha_to_coverage, independent_blend;
+    struct RtBlend rt[8];
+    u32 sample_mask;
+    u32 fill, cull, front_ccw;
+    int depth_bias; float bias_clamp, slope_bias;
+    u32 depth_clip, msaa, aa_line, forced_samples, conservative;
+    u32 depth_enable, depth_write, depth_func, stencil_enable;
+    u8 stencil_read, stencil_write; u16 ds_pad;
+    u32 front[4], back[4];
+    u32 align_pad;
+    const void *input_elements;
+    u32 input_count, il_pad;
+    u32 strip_cut, topology_type, num_rts;
+    u32 rtv_formats[8];
+    u32 dsv_format, sample_count, sample_quality, node_mask, nm_pad;
+    u64 cached_ptr, cached_len;
+    u32 flags, end_pad;
+};
+#define OFF(t, m) __builtin_offsetof(t, m)
+_Static_assert(OFF(struct GraphicsPso, vs) == 8, "vs offset");
+_Static_assert(OFF(struct GraphicsPso, ps) == 24, "ps offset");
+_Static_assert(OFF(struct GraphicsPso, cull) == 456, "cull offset");
+_Static_assert(OFF(struct GraphicsPso, front_ccw) == 460, "front ccw offset");
+_Static_assert(OFF(struct GraphicsPso, depth_enable) == 496, "depth enable offset");
+_Static_assert(OFF(struct GraphicsPso, rt[0].write_mask) == 164, "write mask offset");
+_Static_assert(OFF(struct GraphicsPso, input_elements) == 552, "input layout offset");
+_Static_assert(OFF(struct GraphicsPso, input_count) == 560, "input count offset");
+_Static_assert(OFF(struct GraphicsPso, topology_type) == 572, "topology offset");
+_Static_assert(OFF(struct GraphicsPso, num_rts) == 576, "num rts offset");
+_Static_assert(OFF(struct GraphicsPso, rtv_formats) == 580, "rtv formats offset");
+_Static_assert(sizeof(struct InputElement) == 32, "input element stride");
+struct TexCopyLoc {
+    Obj *res; u32 type, pad;
+    u64 offset; u32 format, width, height, depth, rowpitch;
+};
+struct VbView { u64 gpuva; u32 size, stride; };
 
 static void *memset(void *d, int c, u64 n) {
     u8 *p = d;
     while (n--) *p++ = (u8)c;
+    return d;
+}
+
+void *memcpy(void *d, const void *s, u64 n) {
+    u8 *p = d;
+    const u8 *q = s;
+    while (n--) *p++ = *q++;
     return d;
 }
 
@@ -203,6 +264,149 @@ int entry(void) {
     CHECK(result != 0);
     for (u32 i = 0; i < 4; ++i) CHECK(result[i] == expect[i]);
     CALL(readback, 9, 0ULL, 0ULL);
+
+    // ---- Graphics pipeline: one triangle through the input assembler,
+    // vertex constant transform, rasterization and readback. ----
+    Obj *groot = 0;
+    OK(CALL(dev, 16, 0ULL, graphics_rts0_blob, (u64)sizeof(graphics_rts0_blob), &iid_root, &groot));
+    CHECK(groot != 0);
+    static const char sem_pos[] = "POSITION";
+    static const char sem_col[] = "COLOR";
+    static struct InputElement elements[2] = {
+        {sem_pos, 0, 2, 0, 0, 0, 0},
+        {sem_col, 0, 2, 0, 16, 0, 0},
+    };
+    struct GraphicsPso gpso;
+    memset(&gpso, 0, sizeof(gpso));
+    gpso.root = groot;
+    gpso.vs = vertex_dxbc;
+    gpso.vs_len = sizeof(vertex_dxbc);
+    gpso.ps = pixel_dxbc;
+    gpso.ps_len = sizeof(pixel_dxbc);
+    gpso.input_elements = elements;
+    gpso.input_count = 2;
+    gpso.topology_type = 3;
+    gpso.num_rts = 1;
+    gpso.rtv_formats[0] = 28;
+    gpso.cull = 1; // no culling
+    gpso.rt[0].write_mask = 15;
+    gpso.sample_mask = 0xffffffffu;
+    gpso.sample_count = 1;
+    Obj *gpso_obj = 0;
+    OK(CALL(dev, 10, &gpso, &iid_pso, &gpso_obj)); // CreateGraphicsPipelineState
+    CHECK(gpso_obj != 0);
+    // Negative: a layout element missing from the shader signature fails.
+    static const char sem_bogus[] = "TEXCOORD";
+    static struct InputElement bad_elements[1] = {{sem_bogus, 0, 2, 0, 0, 0, 0}};
+    struct GraphicsPso bad_gpso = gpso;
+    bad_gpso.input_elements = bad_elements;
+    bad_gpso.input_count = 1;
+    Obj *greject = 0;
+    CHECK(HR(CALL(dev, 10, &bad_gpso, &iid_pso, &greject)) != 0 && greject == 0);
+
+    // 64x64 RGBA8 render target on the DEFAULT heap, initially COMMON.
+    struct ResourceDesc tex;
+    memset(&tex, 0, sizeof(tex));
+    tex.dimension = 2;
+    tex.width = 64;
+    tex.height = 64;
+    tex.depth = 1;
+    tex.mips = 1;
+    tex.format = 28;
+    tex.sample_count = 1;
+    Obj *rt = 0;
+    OK(CALL(dev, 27, &default_heap, 0ULL, &tex, 0ULL, 0ULL, &iid_resource, &rt));
+    CHECK(rt != 0);
+    struct HeapDesc rtvh = {2, 1, 0, 0};
+    Obj *rtv_heap = 0;
+    OK(CALL(dev, 14, &rtvh, &iid_heap, &rtv_heap));
+    CHECK(rtv_heap != 0);
+    u64 rtv_cpu = CALL(rtv_heap, 9, 0ULL);
+    CHECK(rtv_cpu != 0);
+    CALL(dev, 20, (u64)rt, 0ULL, rtv_cpu); // CreateRenderTargetView
+
+    // Readback buffer for the copied texture rows: pitch 256 times 64 rows.
+    struct ResourceDesc bigbuf = buf;
+    bigbuf.width = 16384;
+    Obj *texreadback = 0;
+    OK(CALL(dev, 27, &readback_heap, 0ULL, &bigbuf, 0x400ULL, 0ULL, &iid_resource, &texreadback));
+    CHECK(texreadback != 0);
+
+    // Interleaved vertex buffer on the upload heap: position float4 plus
+    // constant magenta color float4 per vertex, stride 32.
+    struct ResourceDesc vb_desc = buf;
+    vb_desc.width = 96;
+    Obj *vb = 0;
+    OK(CALL(dev, 27, &upload_heap, 0ULL, &vb_desc, 0x40ULL, 0ULL, &iid_resource, &vb));
+    CHECK(vb != 0);
+    float *vdata = 0;
+    OK(CALL(vb, 8, 0ULL, 0ULL, &vdata));
+    CHECK(vdata != 0);
+    float positions[3][4] = {
+        {-0.5f, -0.5f, 0.5f, 1.0f},
+        {0.5f, -0.5f, 0.5f, 1.0f},
+        {0.0f, 0.5f, 0.5f, 1.0f},
+    };
+    for (u32 v = 0; v < 3; ++v) {
+        for (u32 c = 0; c < 4; ++c) vdata[v * 8 + c] = positions[v][c];
+        vdata[v * 8 + 4] = 1.0f;
+        vdata[v * 8 + 5] = 0.0f;
+        vdata[v * 8 + 6] = 1.0f;
+        vdata[v * 8 + 7] = 1.0f;
+    }
+    CALL(vb, 9, 0ULL, 0ULL); // Unmap
+
+    // Fresh allocator and list: barrier to RENDER_TARGET, clear, draw.
+    Obj *alloc2 = 0, *list2 = 0;
+    OK(CALL(dev, 9, 0ULL, &iid_allocator, &alloc2));
+    OK(CALL(dev, 12, 0ULL, 0ULL, alloc2, 0ULL, &iid_list, &list2));
+    CHECK(alloc2 != 0 && list2 != 0);
+    struct Barrier to_rt = {0, 0, rt, 0, 0, 0x4, 0}; // COMMON -> RENDER_TARGET
+    CALL(list2, 26, 1ULL, &to_rt);
+    CALL(list2, 25, (u64)gpso_obj); // SetPipelineState
+    CALL(list2, 30, (u64)groot); // SetGraphicsRootSignature
+    u64 rts_arr[1] = {rtv_cpu};
+    CALL(list2, 46, 1ULL, rts_arr, 0ULL, 0ULL); // OMSetRenderTargets
+    float vp[6] = {0.0f, 0.0f, 64.0f, 64.0f, 0.0f, 1.0f};
+    CALL(list2, 21, 1ULL, vp); // RSSetViewports
+    float clear[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    CALL(list2, 48, rtv_cpu, clear, 0ULL, 0ULL); // ClearRenderTargetView
+    float transform[8] = {0.1f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    CALL(list2, 36, 0ULL, 8ULL, transform, 0ULL); // SetGraphicsRoot32BitConstants
+    u64 vbva = CALL(vb, 11, 0ULL);
+    CHECK(vbva != 0);
+    struct VbView vbview = {vbva, 96, 32};
+    CALL(list2, 44, 0ULL, 1ULL, &vbview); // IASetVertexBuffers
+    CALL(list2, 20, 4ULL); // IASetPrimitiveTopology triangle list
+    CALL(list2, 12, 3ULL, 1ULL, 0ULL, 0ULL); // DrawInstanced(3,1,0,0)
+    struct Barrier to_copy = {0, 0, rt, 0, 0x4, 0x200, 0}; // RENDER_TARGET -> COPY_SOURCE
+    CALL(list2, 26, 1ULL, &to_copy);
+    struct TexCopyLoc dstloc = {texreadback, 2, 0, 0, 28, 64, 64, 1, 256};
+    struct TexCopyLoc srcloc;
+    memset(&srcloc, 0, sizeof(srcloc));
+    srcloc.res = rt;
+    srcloc.type = 1;
+    CALL(list2, 16, &dstloc, 0ULL, 0ULL, 0ULL, &srcloc, 0ULL); // CopyTextureRegion
+    OK(CALL(list2, 9, 0ULL)); // Close
+
+    Obj *lists2[1] = {list2};
+    OK(CALL(queue, 10, 1ULL, lists2)); // ExecuteCommandLists
+    OK(CALL(queue, 14, (u64)fence, 2ULL));
+    u64 event2 = CreateEventW(0, 0, 0, 0);
+    CHECK(event2 != 0);
+    OK(CALL(fence, 9, 2ULL, event2));
+    CHECK(WaitForSingleObject(event2, 5000) == 0);
+    CloseHandle(event2);
+
+    // The triangle covers the center; the clear color is black-opaque.
+    u8 *pixels = 0;
+    OK(CALL(texreadback, 8, 0ULL, 0ULL, &pixels));
+    CHECK(pixels != 0);
+    u8 *center = pixels + 32 * 256 + 32 * 4;
+    CHECK(center[0] == 0xff && center[1] == 0x00 && center[2] == 0xff && center[3] == 0xff);
+    u8 *corner = pixels + 2 * 256 + 2 * 4;
+    CHECK(corner[0] == 0x00 && corner[1] == 0x00 && corner[2] == 0x00 && corner[3] == 0xff);
+    CALL(texreadback, 9, 0ULL, 0ULL);
 
     ExitProcess(66);
     return 66;
