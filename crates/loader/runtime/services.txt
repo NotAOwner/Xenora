@@ -12226,19 +12226,33 @@ service d3dcompiler_47.dll D3DDisassemble(src: ptr, size: u64, flags: u32, comme
     ref d3dcompiler.h D3DDisassemble
     test guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines
 
-service d3dcompiler_47.dll D3DCompile(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, code: ptr, errors: ptr) -> u32
+callback d3dcompiler_47.dll D3DCompile(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, code: ptr, errors: ptr) -> u32
     handler d3d_compile
-    status stub
-    fails E_NOTIMPL with an optional error blob for unsupported HLSL compilation
+    status partial
+    fails E_INVALIDARG or E_POINTER for invalid inputs, E_NOTIMPL for unsupported targets, E_FAIL with an optional diagnostic blob for HLSL errors or bounded guest ID3DInclude failures
     ref d3dcompiler.h D3DCompile
-    test guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines
+    test guest_d3dcompiler_hlsl::original_hlsl_guest_on_both_engines
 
-service d3dcompiler_47.dll D3DCompile2(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, secondary_flags: u32, secondary: ptr, secondary_size: u64, code: ptr, errors: ptr) -> u32
+callback d3dcompiler_47.dll D3DCompile2(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, secondary_flags: u32, secondary: ptr, secondary_size: u64, code: ptr, errors: ptr) -> u32
     handler d3d_compile2
-    status stub
-    fails E_NOTIMPL with an optional error blob for unsupported HLSL compilation
+    status partial
+    fails E_INVALIDARG or E_POINTER for invalid inputs, E_NOTIMPL for unsupported targets, E_FAIL with an optional diagnostic blob for HLSL errors or bounded guest ID3DInclude failures
     ref d3dcompiler.h D3DCompile2
-    test guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines
+    test guest_d3dcompiler_hlsl::original_hlsl_guest_on_both_engines
+
+callback d3dcompiler_47.dll D3DCompileFromFile(file_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, code: ptr, errors: ptr) -> u32
+    handler d3d_compile_from_file
+    status partial
+    fails E_INVALIDARG for a missing file or invalid argument, E_NOTIMPL for unsupported targets, E_FAIL with an optional diagnostic blob for HLSL errors or bounded guest ID3DInclude failures
+    ref d3dcompiler.h D3DCompileFromFile
+    test guest_d3dcompiler_hlsl::original_hlsl_guest_on_both_engines
+
+callback d3dcompiler_47.dll D3DPreprocess(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, code: ptr, errors: ptr) -> u32
+    handler d3d_preprocess
+    status partial
+    fails E_INVALIDARG or E_POINTER for invalid inputs, E_FAIL with an optional diagnostic blob for preprocessing errors or bounded guest ID3DInclude failures
+    ref d3dcompiler.h D3DPreprocess
+    test guest_d3dcompiler_hlsl::original_hlsl_guest_on_both_engines
 
 # Multimedia time, timers, joystick snapshots and wave-device counts
 # (winmm.dll). The multimedia clock is the injected guest clock; due timer

@@ -76,6 +76,7 @@ retired prototype's fixture and coverage record is in
 - [Guest GDI32 device contexts and USER32 painting](runtime/gdi32.md) — Device contexts, bitmap transfers, regions, paths, text and window invalidation.
 - [USER32 windows and posted messages](runtime/thread-messages.md) — Headless guest windows, procedure callbacks, per-thread queues and lifecycle limits.
 - [DXBC shader bytecode and D3DCompiler](runtime/dxbc-sm5.md) — Bounded SM4/5 decoding, SM5 CPU and Metal execution, and guest shader reflection.
+- [Bounded HLSL Shader Model 5 compiler](runtime/hlsl-compiler.md) — Clean-room textual HLSL subset, guest compile/preprocess services, include callbacks and fresh-bytecode D3D11 execution.
 - [Public DXIL Shader Model 6](shaders/dxil-sm6.md) — LLVM bitstream decoding, typed SSA validation, bounded CPU and native Metal profiles.
 - [Guest Direct3D 9 and Shader Model 3 on Metal](runtime/d3d9-sm3.md) — Original bytecode, fixed-function shaders, COM devices and resources, native instancing, state blocks and DXVA2 device-manager lifecycle.
 - [Guest Direct3D 11 and DXBC](runtime/d3d11-dxbc.md) — Bounded device and context interfaces, resource transfers, deferred command lists, 3D compute, instancing, multiple render targets, depth/stencil, mip and shadow sampling, and native readback evidence.

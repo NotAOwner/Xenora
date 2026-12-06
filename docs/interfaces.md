@@ -5131,10 +5131,15 @@ compute and raster primitives provide integration-test readback.
 The public `d3dcompiler_47.dll` subset creates guest-owned ID3DBlob objects,
 reflects admitted shaders through ID3D11ShaderReflection and
 ID3D12ShaderReflection, emits deterministic disassembly, selects public blob
-parts and rebuilds stripped shader containers with fresh checksums. HLSL
-source compilation returns E_NOTIMPL with an optional diagnostic blob. See
-[DXBC shader bytecode and D3DCompiler](runtime/dxbc-sm5.md) for the
-supported binding layouts, execution limits, evidence and remaining research.
+parts and rebuilds stripped shader containers with fresh checksums. The
+separate `xenora-hlsl` crate compiles a bounded clean-room textual HLSL
+subset for `vs_5_0`, `ps_5_0` and `cs_5_0`; the compile and preprocess
+services support macros, synthetic-drive includes and real guest
+`ID3DInclude` callbacks. Unsupported language forms and targets remain
+explicit errors. See [DXBC shader bytecode and D3DCompiler](runtime/dxbc-sm5.md)
+and the [bounded HLSL compiler contract](runtime/hlsl-compiler.md) for the
+supported binding layouts, language profile, execution limits, evidence and
+remaining research.
 
 
 ## Guest Direct3D 9, Shader Model 3 and DXVA2

@@ -2530,8 +2530,8 @@ pub(crate) mod handlers {
         pfx_export_cert_store_ex, pfx_import_cert_store, pfx_is_pfx_blob, pfx_verify_password,
     };
     pub(crate) use super::d3dcompiler::{
-        d3d_compile, d3d_compile2, d3d_create_blob, d3d_disassemble, d3d_get_blob_part,
-        d3d_reflect, d3d_strip_shader,
+        d3d_compile, d3d_compile_from_file, d3d_compile2, d3d_create_blob, d3d_disassemble,
+        d3d_get_blob_part, d3d_preprocess, d3d_reflect, d3d_strip_shader,
     };
     pub(crate) use super::dinput8::direct_input8_create;
     pub(crate) use super::hid::{

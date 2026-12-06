@@ -219,10 +219,11 @@ static void test_operations(void) {
     CHECK(D3DStripShader(damaged,sizeof(damaged),2,&blob)==E_INVALIDARG && !blob,100);
     const char hlsl[]="float4 main() : SV_Target { return 1; }";
     Object *error=0;
-    CHECK(D3DCompile(hlsl,sizeof(hlsl)-1,0,0,0,"main","ps_5_0",0,0,&blob,&error)==E_NOTIMPL && !blob && error,101);
-    CHECK(blob_ptr(error) && contains((const char *)blob_ptr(error),"unsupported") && release(error)==0,102);
-    CHECK(D3DCompile2(hlsl,sizeof(hlsl)-1,0,0,0,"main","ps_5_0",0,0,0,0,0,&blob,&error)==E_NOTIMPL && !blob && error,103);
-    CHECK(release(error)==0,104);
+    CHECK(D3DCompile(hlsl,sizeof(hlsl)-1,0,0,0,"main","ps_5_0",0,0,&blob,&error)==S_OK && blob,101);
+    CHECK(D3DReflect(blob_ptr(blob),blob_len(blob),&iid12,&r)==S_OK && r,102);
+    CHECK(release(r)==0 && release(blob)==0,103);
+    CHECK(D3DCompile2(hlsl,sizeof(hlsl)-1,0,0,0,"main","gs_5_0",0,0,0,0,0,&blob,&error)==E_NOTIMPL && !blob && error,104);
+    CHECK(blob_ptr(error) && contains((const char *)blob_ptr(error),"unsupported") && release(error)==0,105);
 }
 void entry(void) {
     test_blob(); test_compute(); test_graphics(); test_operations();
