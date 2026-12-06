@@ -122,6 +122,7 @@ mod process;
 mod propsys;
 mod psapi;
 mod registry;
+mod rpc;
 mod secur32;
 mod session_namespace;
 pub(crate) mod session_schedule;
@@ -705,6 +706,9 @@ pub struct ServicesState {
     propsys: Mutex<propsys::PropSys>,
     pub(crate) network: Mutex<network::Network>,
     pub(crate) eventing: Mutex<eventing::Eventing>,
+    pub(crate) rpc_binding: Mutex<rpc::binding::BindingState>,
+    pub(crate) rpc_context: Mutex<rpc::context::ContextState>,
+    pub(crate) rpc_mes: Mutex<rpc::mes::MesState>,
     /// The process-local DirectStorage COM objects and host queue factory.
     /// Nothing here is global or shared between two `ServicesState` values.
     pub(crate) dstorage: Mutex<dstorage::DStorage>,
@@ -1123,6 +1127,9 @@ impl ServicesState {
             propsys: Mutex::default(),
             network: Mutex::default(),
             eventing: Mutex::default(),
+            rpc_binding: Mutex::default(),
+            rpc_context: Mutex::default(),
+            rpc_mes: Mutex::default(),
             dstorage: Mutex::default(),
             d2d1: Mutex::default(),
             d3d11: Mutex::default(),
@@ -2523,8 +2530,8 @@ pub(crate) mod handlers {
         pfx_export_cert_store_ex, pfx_import_cert_store, pfx_is_pfx_blob, pfx_verify_password,
     };
     pub(crate) use super::d3dcompiler::{
-        d3d_compile, d3d_compile2, d3d_create_blob, d3d_disassemble, d3d_get_blob_part,
-        d3d_reflect, d3d_strip_shader,
+        d3d_compile, d3d_compile_from_file, d3d_compile2, d3d_create_blob, d3d_disassemble,
+        d3d_get_blob_part, d3d_preprocess, d3d_reflect, d3d_strip_shader,
     };
     pub(crate) use super::dinput8::direct_input8_create;
     pub(crate) use super::hid::{
@@ -3893,8 +3900,13 @@ pub(crate) mod handlers {
     pub(crate) use super::eventing::{
         event_activity_id_control, event_enabled, event_provider_enabled, event_register,
         event_set_information, event_unregister, event_write, event_write_string,
-        event_write_transfer, uuid_create,
+        event_write_transfer,
     };
+
+    // Process-local DCE/RPC, NDR and MES services.
+    pub(crate) use super::rpc::binding::*;
+    pub(crate) use super::rpc::context::*;
+    pub(crate) use super::rpc::*;
 
     // Controlled networking and IP Helper services.
     pub(crate) use super::network::{

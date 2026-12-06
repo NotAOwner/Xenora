@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1770 |
+| Services with a declared ABI | 1845 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1755 |
-| Unique handler implementations | 1648 |
+| Generated adapters | 1830 |
+| Unique handler implementations | 1723 |
 | Implemented | 377 |
-| Partial | 1384 |
-| Stub | 9 |
-| Conformance-tested through guest dispatch | 1770 |
+| Partial | 1461 |
+| Stub | 7 |
+| Conformance-tested through guest dispatch | 1845 |
 | API-set aliases (not services) | 1270 |
 | Independently accepted | 0 |
 
@@ -1492,8 +1492,10 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `d3dcompiler_47.dll!D3DGetBlobPart` | `(src: ptr, size: u64, part: u32, flags: u32, out: ptr) -> u32` | partial | E_INVALIDARG for unavailable or unsupported public parts, E_POINTER for invalid pointers |
 | `d3dcompiler_47.dll!D3DStripShader` | `(src: ptr, size: u64, flags: u32, out: ptr) -> u32` | partial | E_INVALIDARG for malformed bytecode or unknown flags, E_NOTIMPL for test-blob classification of unknown parts, E_POINTER for invalid pointers |
 | `d3dcompiler_47.dll!D3DDisassemble` | `(src: ptr, size: u64, flags: u32, comments: ptr, out: ptr) -> u32` | partial | HRESULT for malformed bytecode, unsupported flags or invalid pointers |
-| `d3dcompiler_47.dll!D3DCompile` | `(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, code: ptr, errors: ptr) -> u32` | stub | E_NOTIMPL with an optional error blob for unsupported HLSL compilation |
-| `d3dcompiler_47.dll!D3DCompile2` | `(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, secondary_flags: u32, secondary: ptr, secondary_size: u64, code: ptr, errors: ptr) -> u32` | stub | E_NOTIMPL with an optional error blob for unsupported HLSL compilation |
+| `d3dcompiler_47.dll!D3DCompile` | `(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, code: ptr, errors: ptr) -> u32` | partial | E_INVALIDARG or E_POINTER for invalid inputs, E_NOTIMPL for unsupported targets, E_FAIL with an optional diagnostic blob for HLSL errors or bounded guest ID3DInclude failures |
+| `d3dcompiler_47.dll!D3DCompile2` | `(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, secondary_flags: u32, secondary: ptr, secondary_size: u64, code: ptr, errors: ptr) -> u32` | partial | E_INVALIDARG or E_POINTER for invalid inputs, E_NOTIMPL for unsupported targets, E_FAIL with an optional diagnostic blob for HLSL errors or bounded guest ID3DInclude failures |
+| `d3dcompiler_47.dll!D3DCompileFromFile` | `(file_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, code: ptr, errors: ptr) -> u32` | partial | E_INVALIDARG for a missing file or invalid argument, E_NOTIMPL for unsupported targets, E_FAIL with an optional diagnostic blob for HLSL errors or bounded guest ID3DInclude failures |
+| `d3dcompiler_47.dll!D3DPreprocess` | `(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, code: ptr, errors: ptr) -> u32` | partial | E_INVALIDARG or E_POINTER for invalid inputs, E_FAIL with an optional diagnostic blob for preprocessing errors or bounded guest ID3DInclude failures |
 | `winmm.dll!timeGetTime` | `() -> u32` | implemented | never: the injected clock always answers |
 | `winmm.dll!timeGetSystemTime` | `(time: ptr, size: u32) -> u32` | implemented | TIMERR_STRUCT (129) when size is smaller than sizeof(MMTIME) (deliberately stricter than Windows and Wine, which return 0 for any size); guest fault on a time it cannot write |
 | `winmm.dll!timeGetDevCaps` | `(caps: ptr, size: u32) -> u32` | partial | TIMERR_NOCANDO (97) for a null caps or a size smaller than sizeof(TIMECAPS); guest fault on a caps it cannot write |
@@ -1789,3 +1791,76 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `crypt32.dll!CryptExportPublicKeyInfoFromBCryptKeyHandle` | `(handle: handle, encoding: u32, requested_oid: ptr, flags: u32, aux: ptr, out: ptr, out_len: ptr) -> bool32` | partial | FALSE for unknown handle, incompatible requested OID, flags or short output |
 | `crypt32.dll!CryptEncryptMessage` | `(para: ptr, count: u32, recipients: ptr, data: ptr, len: u32, out: ptr, out_len: ptr) -> bool32` | partial | FALSE for invalid recipient, unsupported flags or encryption algorithm, or short output |
 | `crypt32.dll!CryptDecryptMessage` | `(para: ptr, data: ptr, len: u32, out: ptr, out_len: ptr, cert_out: ptr) -> bool32` | partial | FALSE for malformed data, incorrect content padding, unavailable private key, unsupported algorithms or short output |
+| `rpcrt4.dll!RpcBindingCopy` | `(handle: ptr, output: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcBindingFree` | `(input: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcBindingFromStringBindingA` | `(input: ptr, output: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcBindingFromStringBindingW` | `(input: ptr, output: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcBindingInqObject` | `(handle: ptr, output: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcBindingReset` | `(handle: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcBindingSetObject` | `(handle: ptr, object: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcBindingToStringBindingA` | `(handle: ptr, output: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcBindingToStringBindingW` | `(handle: ptr, output: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcBindingVectorFree` | `(input: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcEpRegisterA` | `(interface: ptr, bindings: ptr, objects: ptr, annotation: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcEpRegisterW` | `(interface: ptr, bindings: ptr, objects: ptr, annotation: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcEpResolveBinding` | `(handle: ptr, interface: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcEpUnregister` | `(interface: ptr, bindings: ptr, objects: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcMgmtStopServerListening` | `(handle: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcMgmtWaitServerListen` | `() -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcServerInqBindings` | `(output: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcServerListen` | `(minimum: u32, maximum: u32, dont_wait: u32) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcServerRegisterIf` | `(interface: ptr, manager_type: ptr, manager_epv: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcServerRegisterIf2` | `(interface: ptr, manager_type: ptr, manager_epv: ptr, flags: u32, max_calls: u32, max_rpc_size: u32, callback: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcServerRegisterIf3` | `(interface: ptr, manager_type: ptr, manager_epv: ptr, flags: u32, max_calls: u32, max_rpc_size: u32, callback: ptr, security_descriptor: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcServerRegisterIfEx` | `(interface: ptr, manager_type: ptr, manager_epv: ptr, flags: u32, max_calls: u32, callback: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcServerUnregisterIf` | `(interface: ptr, manager_type: ptr, wait: u32) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcServerUnregisterIfEx` | `(interface: ptr, manager_type: ptr, rundown: i32) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcServerUseProtseqEpA` | `(protocol: ptr, max_calls: u32, endpoint: ptr, security_descriptor: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcServerUseProtseqEpW` | `(protocol: ptr, max_calls: u32, endpoint: ptr, security_descriptor: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcStringBindingComposeA` | `(object: ptr, protocol: ptr, address: ptr, endpoint: ptr, options: ptr, output: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcStringBindingComposeW` | `(object: ptr, protocol: ptr, address: ptr, endpoint: ptr, options: ptr, output: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcStringBindingParseA` | `(input: ptr, object: ptr, protocol: ptr, address: ptr, endpoint: ptr, options: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcStringBindingParseW` | `(input: ptr, object: ptr, protocol: ptr, address: ptr, endpoint: ptr, options: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcStringFreeA` | `(output: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!RpcStringFreeW` | `(output: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!UuidCompare` | `(left: ptr, right: ptr, status: ptr) -> i32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!UuidCreateNil` | `(output: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!UuidCreateSequential` | `(output: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!UuidEqual` | `(left: ptr, right: ptr, status: ptr) -> i32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!UuidFromStringA` | `(input: ptr, output: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!UuidFromStringW` | `(input: ptr, output: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!UuidHash` | `(input: ptr, status: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!UuidIsNil` | `(input: ptr, status: ptr) -> i32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!UuidToStringA` | `(input: ptr, output: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!UuidToStringW` | `(input: ptr, output: ptr) -> u32` | partial | explicit RPC status for unsupported arguments or bounded resources |
+| `rpcrt4.dll!MesEncodeIncrementalHandleCreate` | `(user: ptr, allocate: ptr, write: ptr, handle: ptr) -> u32` | partial | explicit RPC status for invalid handles, style, operation or storage |
+| `rpcrt4.dll!MesDecodeIncrementalHandleCreate` | `(user: ptr, read: ptr, handle: ptr) -> u32` | partial | explicit RPC status for invalid handles, style, operation or storage |
+| `rpcrt4.dll!MesIncrementalHandleReset` | `(handle: handle, user: ptr, allocate: ptr, write: ptr, read: ptr, operation: u32) -> u32` | partial | explicit RPC status for invalid handles, style, operation or storage |
+| `rpcrt4.dll!MesEncodeFixedBufferHandleCreate` | `(buffer: ptr, size: u32, encoded: ptr, handle: ptr) -> u32` | partial | explicit RPC status for invalid handles, style, operation or storage |
+| `rpcrt4.dll!MesDecodeBufferHandleCreate` | `(buffer: ptr, size: u32, handle: ptr) -> u32` | partial | explicit RPC status for invalid handles, style, operation or storage |
+| `rpcrt4.dll!MesEncodeDynBufferHandleCreate` | `(buffer: ptr, encoded: ptr, handle: ptr) -> u32` | partial | explicit RPC status for invalid handles, style, operation or storage |
+| `rpcrt4.dll!MesBufferHandleReset` | `(handle: handle, style: u32, operation: u32, buffer: ptr, size: u32, encoded: ptr) -> u32` | partial | explicit RPC status for invalid handles, style, operation or storage |
+| `rpcrt4.dll!MesHandleFree` | `(handle: handle) -> u32` | partial | explicit RPC status for invalid handles, style, operation or storage |
+| `rpcrt4.dll!MesInqProcEncodingId` | `(handle: handle, interface: ptr, procnum: ptr) -> u32` | partial | explicit RPC status for invalid handles, unknown procedure identities or invalid buffers |
+| `rpcrt4.dll!NdrMesSimpleTypeAlignSize` | `(handle: handle) -> u64` | partial | RPC status, or guest SEH for invalid type descriptors and buffers |
+| `rpcrt4.dll!NdrMesTypeAlignSize2` | `(handle: handle, pickling: ptr, stub: ptr, format: ptr, object: ptr) -> u64` | partial | RPC status, or guest SEH for invalid type descriptors and buffers |
+| `rpcrt4.dll!NdrMesTypeAlignSize3` | `(handle: handle, pickling: ptr, proxy: ptr, offsets: ptr, index: u32, object: ptr) -> u64` | partial | RPC status, or guest SEH for invalid type descriptors and buffers |
+| `rpcrt4.dll!NdrMesSimpleTypeEncode` | `(handle: handle, stub: ptr, object: ptr, size: u32) -> void` | partial | guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile |
+| `rpcrt4.dll!NdrMesSimpleTypeDecode` | `(handle: handle, object: ptr, size: u32) -> void` | partial | guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile |
+| `rpcrt4.dll!NdrMesTypeEncode2` | `(handle: handle, pickling: ptr, stub: ptr, format: ptr, object: ptr) -> void` | partial | guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile |
+| `rpcrt4.dll!NdrMesTypeDecode2` | `(handle: handle, pickling: ptr, stub: ptr, format: ptr, object: ptr) -> void` | partial | guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile |
+| `rpcrt4.dll!NdrMesTypeEncode3` | `(handle: handle, pickling: ptr, proxy: ptr, offsets: ptr, index: u32, object: ptr) -> void` | partial | guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile |
+| `rpcrt4.dll!NdrMesTypeDecode3` | `(handle: handle, pickling: ptr, proxy: ptr, offsets: ptr, index: u32, object: ptr) -> void` | partial | guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile |
+| `rpcrt4.dll!NdrMesProcEncodeDecode2` | `(handle: handle, stub: ptr, format: ptr, ...) -> u64` | partial | guest SEH for invalid DCE ES procedure metadata, encoding identity, handle or buffer |
+| `rpcrt4.dll!NdrMesProcEncodeDecode3` | `(handle: handle, proxy: ptr, procnum: u32, ret: ptr, ...) -> u64` | partial | guest SEH for invalid DCE ES procedure metadata, encoding identity, handle or buffer |
+| `rpcrt4.dll!NdrClientCall2` | `(stub: ptr, format: ptr, ...) -> u64` | partial | guest SEH for malformed metadata, binding, syntax, server or bounded NDR data |
+| `rpcrt4.dll!NdrClientCall3` | `(proxy: ptr, procnum: u32, ret: ptr, ...) -> u64` | partial | guest SEH for malformed metadata, binding, syntax, server or bounded NDR data |
+| `rpcrt4.dll!NdrServerCall2` | `(message: ptr) -> void` | partial | guest SEH for malformed RPC_MESSAGE, binding, syntax or bounded NDR data |
+| `rpcrt4.dll!NdrServerCallNdr64` | `(message: ptr) -> void` | partial | guest SEH for malformed RPC_MESSAGE, binding, syntax or bounded NDR data |
+| `rpcrt4.dll!NDRCContextBinding` | `(context: ptr) -> handle` | partial | guest SEH for stale or malformed process-local context identities |
+| `rpcrt4.dll!NDRCContextMarshall` | `(context: ptr, buffer: ptr) -> void` | partial | guest SEH for stale or malformed process-local context identities |
+| `rpcrt4.dll!NDRCContextUnmarshall` | `(context: ptr, binding: handle, buffer: ptr, drep: u32) -> void` | partial | guest SEH for stale or malformed process-local context identities |
+| `rpcrt4.dll!RpcSsDestroyClientContext` | `(context: ptr) -> void` | partial | guest SEH for stale or malformed process-local context identities |
+| `rpcrt4.dll!I_RpcMapWin32Status` | `(code: u32) -> i32` | partial | maps the admitted public status values; unknown values map to STATUS_UNSUCCESSFUL |
+| `rpcrt4.dll!RpcRaiseException` | `(code: u32) -> void` | partial | raises the requested noncontinuable guest SEH exception |
+| `rpcrt4.dll!RpcExceptionFilter` | `(code: u32) -> i32` | partial | returns the documented fatal or non-fatal disposition |

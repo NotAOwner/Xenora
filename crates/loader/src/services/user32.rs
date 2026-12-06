@@ -489,6 +489,15 @@ pub(super) fn dxgi_client_extent(state: &ServicesState, hwnd: u64) -> Option<[u3
     windows.live_window(hwnd).map(geometry::dxgi_client_extent)
 }
 
+pub(super) fn dxgi_resize_client(
+    state: &ServicesState,
+    teb: u64,
+    hwnd: u64,
+    extent: [u32; 2],
+) -> Result<Option<(u64, [u64; 4])>, u32> {
+    geometry::dxgi_resize_client(state, teb, hwnd, extent)
+}
+
 pub(super) fn dxgi_primary_monitor() -> u64 {
     geometry::PRIMARY_MONITOR
 }

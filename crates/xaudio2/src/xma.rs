@@ -11,13 +11,18 @@
 //! with a 15-bit length prefix counted in bits including the prefix itself.
 //!
 //! This module restructures packets into exact frame bitstreams. It performs
-//! no audio decoding: the WMA Pro bitstream inside each frame is opaque. The
+//! no audio decoding itself: the WMA Pro bitstream inside each frame is opaque
+//! here and can be passed to `crate::xma_decoder::XmaDecoder`. The
 //! format facts are an original implementation informed by the public
 //! reverse-engineered reading in FFmpeg's LGPL `wmaprodec.c`; no code was
 //! copied. Correctness evidence is synthetic spec-conformant streams built by
 //! the test encoder in this crate, not Xbox encoder output.
 
 use std::fmt;
+
+#[path = "xma_reader.rs"]
+mod reader;
+pub use reader::XmaPacketReader;
 
 /// Bytes in one XMA2 packet.
 pub const XMA_PACKET_BYTES: usize = 2048;
@@ -164,6 +169,16 @@ fn read_bits(bytes: &[u8], bit_pos: usize, count: usize) -> u32 {
     value
 }
 
+/// Copy an exact bit range into initially zeroed output (both MSB-first).
+/// All ranges are checked against packet and declared frame lengths by the caller.
+fn copy_bits(source: &[u8], source_bit: usize, target: &mut [u8], target_bit: usize, count: usize) {
+    for n in 0..count {
+        let bit = read_bits(source, source_bit + n, 1) as u8;
+        let index = target_bit + n;
+        target[index / 8] |= bit << (7 - index % 8);
+    }
+}
+
 /// Returns whether every bit in `[start, end)` is zero, scanning whole bytes
 /// directly instead of bit by bit.
 fn bits_all_zero(bytes: &[u8], start: usize, end: usize) -> bool {
@@ -203,20 +218,6 @@ fn padding_is_zero(bytes: &[u8], start: usize, end: usize) -> bool {
     bits_all_zero(bytes, last_byte * 8, end)
 }
 
-/// Copies `count` bits starting at `bit_pos` into a fresh most-significant-bit
-/// first byte vector.
-fn copy_bits(bytes: &[u8], bit_pos: usize, count: usize) -> Vec<u8> {
-    let mut out = vec![0u8; count.div_ceil(8)];
-    for offset in 0..count {
-        let bit = bit_pos + offset;
-        let set = (bytes[bit / 8] >> (7 - (bit % 8))) & 1;
-        if set != 0 {
-            out[offset / 8] |= 1 << (7 - (offset % 8));
-        }
-    }
-    out
-}
-
 /// Fully restructured XMA2 data extent.
 pub struct Xma2Data {
     streams: Vec<XmaStream>,
@@ -231,46 +232,22 @@ impl Xma2Data {
     /// frame bitstream: continuation bit counts, per-packet frame-start counts
     /// and interleave chains must all agree before any frame is exposed.
     pub fn parse(data: &[u8], num_streams: usize) -> XmaResult<Self> {
-        if data.is_empty() {
-            return Err(XmaError::InvalidExtent("the data extent is empty"));
-        }
-        if data.len() > XMA_MAX_INPUT_BYTES {
-            return Err(XmaError::InvalidExtent("the data extent exceeds 64 MiB"));
-        }
-        if !data.len().is_multiple_of(XMA_PACKET_BYTES) {
-            return Err(XmaError::InvalidExtent(
-                "the data extent is not a multiple of 2,048 bytes",
-            ));
-        }
-        if num_streams == 0 || num_streams > XMA_MAX_STREAMS {
-            return Err(XmaError::InvalidExtent("the stream count is out of range"));
-        }
-        let packet_count = data.len() / XMA_PACKET_BYTES;
-        if packet_count < num_streams {
-            return Err(XmaError::InvalidInterleave(
-                "fewer packets than streams: every stream needs an initial packet",
-            ));
-        }
-
-        let mut headers = Vec::with_capacity(packet_count);
-        for index in 0..packet_count {
-            headers.push(XmaPacketHeader::parse(
-                &data[index * XMA_PACKET_BYTES..(index + 1) * XMA_PACKET_BYTES],
-            )?);
-        }
-
-        let owners = assign_packets(&headers, num_streams)?;
+        let mut reader = XmaPacketReader::new(data.len(), num_streams)?;
         let mut streams = Vec::with_capacity(num_streams);
         for stream in 0..num_streams {
-            let packets: Vec<usize> = owners
-                .iter()
-                .enumerate()
-                .filter_map(|(packet, &owner)| (owner == stream).then_some(packet))
-                .collect();
-            let frames = reassemble_stream(data, &headers, &packets)?;
+            let mut frames = Vec::new();
+            while let Some(frame) = reader.next_frame(stream, |offset, out| {
+                let bytes = data
+                    .get(offset..offset + out.len())
+                    .ok_or(XmaError::InvalidExtent("packet outside data extent"))?;
+                out.copy_from_slice(bytes);
+                Ok(())
+            })? {
+                frames.push(frame);
+            }
             streams.push(XmaStream {
                 stream,
-                packets,
+                packets: reader.packet_indices(stream),
                 frames,
             });
         }
@@ -281,135 +258,6 @@ impl Xma2Data {
     pub fn streams(&self) -> &[XmaStream] {
         &self.streams
     }
-}
-
-/// Assigns every file-order packet to exactly one stream following the public
-/// skip-chain rule: stream `s` starts at packet `s`, and a packet whose header
-/// skips `k` packets chains to the file-order index `current + 1 + k`.
-fn assign_packets(headers: &[XmaPacketHeader], num_streams: usize) -> XmaResult<Vec<usize>> {
-    let mut next_index = vec![0usize; num_streams];
-    for (stream, slot) in next_index.iter_mut().enumerate() {
-        *slot = stream;
-    }
-    let mut owners = vec![usize::MAX; headers.len()];
-    for packet in 0..headers.len() {
-        let matches: Vec<usize> = (0..num_streams)
-            .filter(|&stream| next_index[stream] == packet)
-            .collect();
-        let [owner] = matches[..] else {
-            return Err(XmaError::InvalidInterleave(
-                "packet ownership is ambiguous or missing",
-            ));
-        };
-        owners[packet] = owner;
-        next_index[owner] = packet + 1 + usize::from(headers[packet].skip_packets);
-    }
-    Ok(owners)
-}
-
-/// Reassembles one stream's continuous payload bitstream and extracts frames,
-/// cross-validating the redundant header facts at every packet boundary.
-fn reassemble_stream(
-    data: &[u8],
-    headers: &[XmaPacketHeader],
-    packets: &[usize],
-) -> XmaResult<Vec<XmaFrame>> {
-    // Concatenate payload bits in chain order. The bit vector is byte-packed
-    // because each payload is a whole number of bytes after the 32-bit header.
-    let payload_bytes = packets.len() * (XMA_PACKET_BYTES - 4);
-    let mut payload = Vec::with_capacity(payload_bytes);
-    for &packet in packets {
-        let start = packet * XMA_PACKET_BYTES + 4;
-        payload.extend_from_slice(&data[start..start + XMA_PACKET_BYTES - 4]);
-    }
-    let total_bits = payload.len() * 8;
-
-    // Compute the payload bit offset at which each chain packet begins.
-    let packet_bit_offset = |chain_index: usize| chain_index * XMA_PACKET_PAYLOAD_BITS;
-
-    let mut frames: Vec<(usize, XmaFrame)> = Vec::new();
-    let mut pos = 0usize;
-    while pos < total_bits {
-        // A frame needs at least its length prefix. Fewer than fifteen
-        // trailing bits can only be padding: a zero length prefix is itself
-        // fifteen zero bits, so any all-zero tail shorter than that is a
-        // truncated padding marker and cannot carry frame data.
-        if total_bits - pos < XMA_FRAME_LENGTH_BITS {
-            if padding_is_zero(&payload, pos, total_bits) {
-                break;
-            }
-            return Err(XmaError::InvalidFrames(
-                "trailing bits are too short for a length prefix or padding",
-            ));
-        }
-        let bit_len = read_bits(&payload, pos, XMA_FRAME_LENGTH_BITS) as usize;
-        if bit_len == 0 {
-            // End of stream: the zero prefix and every following payload bit
-            // in this stream must be zero padding, validated bit-exactly.
-            if !padding_is_zero(&payload, pos, total_bits) {
-                return Err(XmaError::InvalidFrames(
-                    "nonzero payload bits follow the end-of-stream padding",
-                ));
-            }
-            break;
-        }
-        if bit_len < XMA_FRAME_LENGTH_BITS {
-            return Err(XmaError::InvalidFrames(
-                "frame length is shorter than its own prefix",
-            ));
-        }
-        if pos + bit_len > total_bits {
-            return Err(XmaError::InvalidFrames(
-                "frame length overruns the stream bitstream",
-            ));
-        }
-        let frame_start = pos;
-        frames.push((
-            frame_start,
-            XmaFrame {
-                index: frames.len() as u32,
-                bit_len: bit_len as u16,
-                bytes: copy_bits(&payload, pos, bit_len),
-            },
-        ));
-        pos += bit_len;
-    }
-
-    if frames.is_empty() {
-        return Err(XmaError::InvalidFrames("stream contains no frames"));
-    }
-
-    // Cross-validate the redundant header facts packet by packet.
-    for (chain_index, &packet) in packets.iter().enumerate() {
-        let header = headers[packet];
-        let base = packet_bit_offset(chain_index);
-        let end = base + XMA_PACKET_PAYLOAD_BITS;
-
-        let mut frame_start_count = 0u8;
-        let mut prev_bits_at_base = 0usize;
-        for &(start, ref frame) in &frames {
-            let frame_end = start + usize::from(frame.bit_len);
-            if start >= base && start < end {
-                frame_start_count += 1;
-            }
-            if start < base && frame_end > base {
-                // The count covers the leading payload bits of this packet
-                // belonging to the continued frame, capped at the packet end.
-                prev_bits_at_base = frame_end.min(end) - base;
-            }
-        }
-        if usize::from(header.prev_frame_bits) != prev_bits_at_base {
-            return Err(XmaError::InvalidFrames(
-                "packet continuation bit count disagrees with the frame bitstream",
-            ));
-        }
-        if header.frames_beginning != frame_start_count {
-            return Err(XmaError::InvalidFrames(
-                "packet frame-start count disagrees with the frame bitstream",
-            ));
-        }
-    }
-    Ok(frames.into_iter().map(|(_, frame)| frame).collect())
 }
 
 #[cfg(test)]
@@ -450,7 +298,11 @@ mod tests {
         assert_eq!(read_bits(&bytes, 0, 1), 1);
         assert_eq!(read_bits(&bytes, 1, 3), 0b011);
         assert_eq!(read_bits(&bytes, 4, 8), 0b0011_0100);
-        assert_eq!(copy_bits(&bytes, 0, 15), [0b1011_0011, 0b0100_0000]);
-        assert_eq!(copy_bits(&bytes, 3, 5), [0b10011 << 3]);
+        let mut first = [0; 2];
+        copy_bits(&bytes, 0, &mut first, 0, 15);
+        assert_eq!(first, [0b1011_0011, 0b0100_0000]);
+        let mut second = [0; 1];
+        copy_bits(&bytes, 3, &mut second, 0, 5);
+        assert_eq!(second, [0b10011 << 3]);
     }
 }

@@ -12226,19 +12226,33 @@ service d3dcompiler_47.dll D3DDisassemble(src: ptr, size: u64, flags: u32, comme
     ref d3dcompiler.h D3DDisassemble
     test guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines
 
-service d3dcompiler_47.dll D3DCompile(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, code: ptr, errors: ptr) -> u32
+callback d3dcompiler_47.dll D3DCompile(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, code: ptr, errors: ptr) -> u32
     handler d3d_compile
-    status stub
-    fails E_NOTIMPL with an optional error blob for unsupported HLSL compilation
+    status partial
+    fails E_INVALIDARG or E_POINTER for invalid inputs, E_NOTIMPL for unsupported targets, E_FAIL with an optional diagnostic blob for HLSL errors or bounded guest ID3DInclude failures
     ref d3dcompiler.h D3DCompile
-    test guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines
+    test guest_d3dcompiler_hlsl::original_hlsl_guest_on_both_engines
 
-service d3dcompiler_47.dll D3DCompile2(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, secondary_flags: u32, secondary: ptr, secondary_size: u64, code: ptr, errors: ptr) -> u32
+callback d3dcompiler_47.dll D3DCompile2(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, secondary_flags: u32, secondary: ptr, secondary_size: u64, code: ptr, errors: ptr) -> u32
     handler d3d_compile2
-    status stub
-    fails E_NOTIMPL with an optional error blob for unsupported HLSL compilation
+    status partial
+    fails E_INVALIDARG or E_POINTER for invalid inputs, E_NOTIMPL for unsupported targets, E_FAIL with an optional diagnostic blob for HLSL errors or bounded guest ID3DInclude failures
     ref d3dcompiler.h D3DCompile2
-    test guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines
+    test guest_d3dcompiler_hlsl::original_hlsl_guest_on_both_engines
+
+callback d3dcompiler_47.dll D3DCompileFromFile(file_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, code: ptr, errors: ptr) -> u32
+    handler d3d_compile_from_file
+    status partial
+    fails E_INVALIDARG for a missing file or invalid argument, E_NOTIMPL for unsupported targets, E_FAIL with an optional diagnostic blob for HLSL errors or bounded guest ID3DInclude failures
+    ref d3dcompiler.h D3DCompileFromFile
+    test guest_d3dcompiler_hlsl::original_hlsl_guest_on_both_engines
+
+callback d3dcompiler_47.dll D3DPreprocess(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, code: ptr, errors: ptr) -> u32
+    handler d3d_preprocess
+    status partial
+    fails E_INVALIDARG or E_POINTER for invalid inputs, E_FAIL with an optional diagnostic blob for preprocessing errors or bounded guest ID3DInclude failures
+    ref d3dcompiler.h D3DPreprocess
+    test guest_d3dcompiler_hlsl::original_hlsl_guest_on_both_engines
 
 # Multimedia time, timers, joystick snapshots and wave-device counts
 # (winmm.dll). The multimedia clock is the injected guest clock; due timer
@@ -14713,3 +14727,520 @@ service crypt32.dll CryptDecryptMessage(para: ptr, data: ptr, len: u32, out: ptr
     note decrypts bounded DER one-recipient EnvelopedData through the matching certificate store NCrypt association
     ref wincrypt.h CryptDecryptMessage
     test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+# Process-local DCE/RPC and NDR serialization.
+
+service rpcrt4.dll RpcBindingCopy(handle: ptr, output: ptr) -> u32
+    handler rpc_binding_copy
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcBindingCopy
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcBindingFree(input: ptr) -> u32
+    handler rpc_binding_free
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcBindingFree
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcBindingFromStringBindingA(input: ptr, output: ptr) -> u32
+    handler rpc_binding_from_string_binding_a
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcBindingFromStringBindingA
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcBindingFromStringBindingW(input: ptr, output: ptr) -> u32
+    handler rpc_binding_from_string_binding_w
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcBindingFromStringBindingW
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcBindingInqObject(handle: ptr, output: ptr) -> u32
+    handler rpc_binding_inq_object
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcBindingInqObject
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcBindingReset(handle: ptr) -> u32
+    handler rpc_binding_reset
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcBindingReset
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcBindingSetObject(handle: ptr, object: ptr) -> u32
+    handler rpc_binding_set_object
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcBindingSetObject
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcBindingToStringBindingA(handle: ptr, output: ptr) -> u32
+    handler rpc_binding_to_string_binding_a
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcBindingToStringBindingA
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcBindingToStringBindingW(handle: ptr, output: ptr) -> u32
+    handler rpc_binding_to_string_binding_w
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcBindingToStringBindingW
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcBindingVectorFree(input: ptr) -> u32
+    handler rpc_binding_vector_free
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcBindingVectorFree
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcEpRegisterA(interface: ptr, bindings: ptr, objects: ptr, annotation: ptr) -> u32
+    handler rpc_ep_register_a
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcEpRegisterA
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcEpRegisterW(interface: ptr, bindings: ptr, objects: ptr, annotation: ptr) -> u32
+    handler rpc_ep_register_w
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcEpRegisterW
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcEpResolveBinding(handle: ptr, interface: ptr) -> u32
+    handler rpc_ep_resolve_binding
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcEpResolveBinding
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcEpUnregister(interface: ptr, bindings: ptr, objects: ptr) -> u32
+    handler rpc_ep_unregister
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcEpUnregister
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcMgmtStopServerListening(handle: ptr) -> u32
+    handler rpc_mgmt_stop_server_listening
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcMgmtStopServerListening
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+    test runtime_rpcrt4_ndr::rpc_listen_scheduler_stop_and_retry
+
+service rpcrt4.dll RpcMgmtWaitServerListen() -> u32
+    handler rpc_mgmt_wait_server_listen
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcMgmtWaitServerListen
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+    test runtime_rpcrt4_ndr::rpc_listen_scheduler_stop_and_retry
+
+service rpcrt4.dll RpcServerInqBindings(output: ptr) -> u32
+    handler rpc_server_inq_bindings
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcServerInqBindings
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcServerListen(minimum: u32, maximum: u32, dont_wait: u32) -> u32
+    handler rpc_server_listen
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcServerListen
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+    test runtime_rpcrt4_ndr::rpc_listen_scheduler_stop_and_retry
+
+service rpcrt4.dll RpcServerRegisterIf(interface: ptr, manager_type: ptr, manager_epv: ptr) -> u32
+    handler rpc_server_register_if
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcServerRegisterIf
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcServerRegisterIf2(interface: ptr, manager_type: ptr, manager_epv: ptr, flags: u32, max_calls: u32, max_rpc_size: u32, callback: ptr) -> u32
+    handler rpc_server_register_if2
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcServerRegisterIf2
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcServerRegisterIf3(interface: ptr, manager_type: ptr, manager_epv: ptr, flags: u32, max_calls: u32, max_rpc_size: u32, callback: ptr, security_descriptor: ptr) -> u32
+    handler rpc_server_register_if3
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcServerRegisterIf3
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcServerRegisterIfEx(interface: ptr, manager_type: ptr, manager_epv: ptr, flags: u32, max_calls: u32, callback: ptr) -> u32
+    handler rpc_server_register_if_ex
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcServerRegisterIfEx
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcServerUnregisterIf(interface: ptr, manager_type: ptr, wait: u32) -> u32
+    handler rpc_server_unregister_if
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcServerUnregisterIf
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcServerUnregisterIfEx(interface: ptr, manager_type: ptr, rundown: i32) -> u32
+    handler rpc_server_unregister_if_ex
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcServerUnregisterIfEx
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcServerUseProtseqEpA(protocol: ptr, max_calls: u32, endpoint: ptr, security_descriptor: ptr) -> u32
+    handler rpc_server_use_protseq_ep_a
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcServerUseProtseqEpA
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcServerUseProtseqEpW(protocol: ptr, max_calls: u32, endpoint: ptr, security_descriptor: ptr) -> u32
+    handler rpc_server_use_protseq_ep_w
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcServerUseProtseqEpW
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcStringBindingComposeA(object: ptr, protocol: ptr, address: ptr, endpoint: ptr, options: ptr, output: ptr) -> u32
+    handler rpc_string_binding_compose_a
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcStringBindingComposeA
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcStringBindingComposeW(object: ptr, protocol: ptr, address: ptr, endpoint: ptr, options: ptr, output: ptr) -> u32
+    handler rpc_string_binding_compose_w
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcStringBindingComposeW
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcStringBindingParseA(input: ptr, object: ptr, protocol: ptr, address: ptr, endpoint: ptr, options: ptr) -> u32
+    handler rpc_string_binding_parse_a
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcStringBindingParseA
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcStringBindingParseW(input: ptr, object: ptr, protocol: ptr, address: ptr, endpoint: ptr, options: ptr) -> u32
+    handler rpc_string_binding_parse_w
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcStringBindingParseW
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcStringFreeA(output: ptr) -> u32
+    handler rpc_string_free_a
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcStringFreeA
+    test runtime_rpcrt4_ndr::uuid_and_string_variants
+
+service rpcrt4.dll RpcStringFreeW(output: ptr) -> u32
+    handler rpc_string_free_w
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcStringFreeW
+    test runtime_rpcrt4_ndr::uuid_fields_and_string_ownership
+
+service rpcrt4.dll UuidCompare(left: ptr, right: ptr, status: ptr) -> i32
+    handler uuid_compare
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h UuidCompare
+    test runtime_rpcrt4_ndr::uuid_fields_and_string_ownership
+
+service rpcrt4.dll UuidCreateNil(output: ptr) -> u32
+    handler uuid_create_nil
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h UuidCreateNil
+    test runtime_rpcrt4_ndr::uuid_fields_and_string_ownership
+
+service rpcrt4.dll UuidCreateSequential(output: ptr) -> u32
+    handler uuid_create_sequential
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h UuidCreateSequential
+    test runtime_rpcrt4_ndr::uuid_and_string_variants
+
+service rpcrt4.dll UuidEqual(left: ptr, right: ptr, status: ptr) -> i32
+    handler uuid_equal
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h UuidEqual
+    test runtime_rpcrt4_ndr::uuid_and_string_variants
+
+service rpcrt4.dll UuidFromStringA(input: ptr, output: ptr) -> u32
+    handler uuid_from_string_a
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h UuidFromStringA
+    test runtime_rpcrt4_ndr::uuid_fields_and_string_ownership
+
+service rpcrt4.dll UuidFromStringW(input: ptr, output: ptr) -> u32
+    handler uuid_from_string_w
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h UuidFromStringW
+    test runtime_rpcrt4_ndr::uuid_and_string_variants
+
+service rpcrt4.dll UuidHash(input: ptr, status: ptr) -> u32
+    handler uuid_hash
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h UuidHash
+    test runtime_rpcrt4_ndr::uuid_and_string_variants
+    note Win64 USHORT result is zero-extended in the service register.
+
+service rpcrt4.dll UuidIsNil(input: ptr, status: ptr) -> i32
+    handler uuid_is_nil
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h UuidIsNil
+    test runtime_rpcrt4_ndr::uuid_fields_and_string_ownership
+
+service rpcrt4.dll UuidToStringA(input: ptr, output: ptr) -> u32
+    handler uuid_to_string_a
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h UuidToStringA
+    test runtime_rpcrt4_ndr::uuid_and_string_variants
+
+service rpcrt4.dll UuidToStringW(input: ptr, output: ptr) -> u32
+    handler uuid_to_string_w
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h UuidToStringW
+    test runtime_rpcrt4_ndr::uuid_fields_and_string_ownership
+
+service rpcrt4.dll MesEncodeIncrementalHandleCreate(user: ptr, allocate: ptr, write: ptr, handle: ptr) -> u32
+    handler mes_encode_incremental_handle_create
+    status partial
+    fails explicit RPC status for invalid handles, style, operation or storage
+    ref midles.h MesEncodeIncrementalHandleCreate
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+service rpcrt4.dll MesDecodeIncrementalHandleCreate(user: ptr, read: ptr, handle: ptr) -> u32
+    handler mes_decode_incremental_handle_create
+    status partial
+    fails explicit RPC status for invalid handles, style, operation or storage
+    ref midles.h MesDecodeIncrementalHandleCreate
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+service rpcrt4.dll MesIncrementalHandleReset(handle: handle, user: ptr, allocate: ptr, write: ptr, read: ptr, operation: u32) -> u32
+    handler mes_incremental_handle_reset
+    status partial
+    fails explicit RPC status for invalid handles, style, operation or storage
+    ref midles.h MesIncrementalHandleReset
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+service rpcrt4.dll MesEncodeFixedBufferHandleCreate(buffer: ptr, size: u32, encoded: ptr, handle: ptr) -> u32
+    handler mes_encode_fixed_buffer_handle_create
+    status partial
+    fails explicit RPC status for invalid handles, style, operation or storage
+    ref midles.h MesEncodeFixedBufferHandleCreate
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+service rpcrt4.dll MesDecodeBufferHandleCreate(buffer: ptr, size: u32, handle: ptr) -> u32
+    handler mes_decode_buffer_handle_create
+    status partial
+    fails explicit RPC status for invalid handles, style, operation or storage
+    ref midles.h MesDecodeBufferHandleCreate
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+service rpcrt4.dll MesEncodeDynBufferHandleCreate(buffer: ptr, encoded: ptr, handle: ptr) -> u32
+    handler mes_encode_dyn_buffer_handle_create
+    status partial
+    fails explicit RPC status for invalid handles, style, operation or storage
+    ref midles.h MesEncodeDynBufferHandleCreate
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+service rpcrt4.dll MesBufferHandleReset(handle: handle, style: u32, operation: u32, buffer: ptr, size: u32, encoded: ptr) -> u32
+    handler mes_buffer_handle_reset
+    status partial
+    fails explicit RPC status for invalid handles, style, operation or storage
+    ref midles.h MesBufferHandleReset
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+service rpcrt4.dll MesHandleFree(handle: handle) -> u32
+    handler mes_handle_free
+    status partial
+    fails explicit RPC status for invalid handles, style, operation or storage
+    ref midles.h MesHandleFree
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback rpcrt4.dll MesInqProcEncodingId(handle: handle, interface: ptr, procnum: ptr) -> u32
+    handler mes_inq_proc_encoding_id
+    status partial
+    fails explicit RPC status for invalid handles, unknown procedure identities or invalid buffers
+    ref midles.h MesInqProcEncodingId
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+service rpcrt4.dll NdrMesSimpleTypeAlignSize(handle: handle) -> u64
+    handler ndr_mes_simple_type_align_size
+    status partial
+    fails RPC status, or guest SEH for invalid type descriptors and buffers
+    ref midles.h NdrMesSimpleTypeAlignSize
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+service rpcrt4.dll NdrMesTypeAlignSize2(handle: handle, pickling: ptr, stub: ptr, format: ptr, object: ptr) -> u64
+    handler ndr_mes_type_align_size2
+    status partial
+    fails RPC status, or guest SEH for invalid type descriptors and buffers
+    ref midles.h NdrMesTypeAlignSize2
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+service rpcrt4.dll NdrMesTypeAlignSize3(handle: handle, pickling: ptr, proxy: ptr, offsets: ptr, index: u32, object: ptr) -> u64
+    handler ndr_mes_type_align_size3
+    status partial
+    fails RPC status, or guest SEH for invalid type descriptors and buffers
+    ref midles.h NdrMesTypeAlignSize3
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback rpcrt4.dll NdrMesSimpleTypeEncode(handle: handle, stub: ptr, object: ptr, size: u32) -> void
+    handler ndr_mes_simple_type_encode
+    status partial
+    fails guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile
+    ref midles.h NdrMesSimpleTypeEncode
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback rpcrt4.dll NdrMesSimpleTypeDecode(handle: handle, object: ptr, size: u32) -> void
+    handler ndr_mes_simple_type_decode
+    status partial
+    fails guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile
+    ref midles.h NdrMesSimpleTypeDecode
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback rpcrt4.dll NdrMesTypeEncode2(handle: handle, pickling: ptr, stub: ptr, format: ptr, object: ptr) -> void
+    handler ndr_mes_type_encode2
+    status partial
+    fails guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile
+    ref midles.h NdrMesTypeEncode2
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback rpcrt4.dll NdrMesTypeDecode2(handle: handle, pickling: ptr, stub: ptr, format: ptr, object: ptr) -> void
+    handler ndr_mes_type_decode2
+    status partial
+    fails guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile
+    ref midles.h NdrMesTypeDecode2
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback rpcrt4.dll NdrMesTypeEncode3(handle: handle, pickling: ptr, proxy: ptr, offsets: ptr, index: u32, object: ptr) -> void
+    handler ndr_mes_type_encode3
+    status partial
+    fails guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile
+    ref midles.h NdrMesTypeEncode3
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback rpcrt4.dll NdrMesTypeDecode3(handle: handle, pickling: ptr, proxy: ptr, offsets: ptr, index: u32, object: ptr) -> void
+    handler ndr_mes_type_decode3
+    status partial
+    fails guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile
+    ref midles.h NdrMesTypeDecode3
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback_variadic rpcrt4.dll NdrMesProcEncodeDecode2(handle: handle, stub: ptr, format: ptr) -> u64
+    handler ndr_mes_proc_encode_decode2
+    status partial
+    fails guest SEH for invalid DCE ES procedure metadata, encoding identity, handle or buffer
+    ref midles.h NdrMesProcEncodeDecode2
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback_variadic rpcrt4.dll NdrMesProcEncodeDecode3(handle: handle, proxy: ptr, procnum: u32, ret: ptr) -> u64
+    handler ndr_mes_proc_encode_decode3
+    status partial
+    fails guest SEH for invalid DCE ES procedure metadata, encoding identity, handle or buffer
+    ref midles.h NdrMesProcEncodeDecode3
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback_variadic rpcrt4.dll NdrClientCall2(stub: ptr, format: ptr) -> u64
+    handler ndr_client_call2
+    status partial
+    fails guest SEH for malformed metadata, binding, syntax, server or bounded NDR data
+    ref rpcndr.h NdrClientCall2
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback_variadic rpcrt4.dll NdrClientCall3(proxy: ptr, procnum: u32, ret: ptr) -> u64
+    handler ndr_client_call3
+    status partial
+    fails guest SEH for malformed metadata, binding, syntax, server or bounded NDR data
+    ref rpcndr.h NdrClientCall3
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback rpcrt4.dll NdrServerCall2(message: ptr) -> void
+    handler ndr_server_call2
+    status partial
+    fails guest SEH for malformed RPC_MESSAGE, binding, syntax or bounded NDR data
+    ref rpcndr.h NdrServerCall2
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback rpcrt4.dll NdrServerCallNdr64(message: ptr) -> void
+    handler ndr_server_call_ndr64
+    status partial
+    fails guest SEH for malformed RPC_MESSAGE, binding, syntax or bounded NDR data
+    ref rpcndr.h NdrServerCallNdr64
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+service rpcrt4.dll NDRCContextBinding(context: ptr) -> handle
+    handler ndrc_context_binding
+    status partial
+    fails guest SEH for stale or malformed process-local context identities
+    ref rpcndr.h NDRCContextBinding
+    test runtime_rpcrt4_ndr::context_wire_identity_and_exception_status
+
+service rpcrt4.dll NDRCContextMarshall(context: ptr, buffer: ptr) -> void
+    handler ndrc_context_marshall
+    status partial
+    fails guest SEH for stale or malformed process-local context identities
+    ref rpcndr.h NDRCContextMarshall
+    test runtime_rpcrt4_ndr::context_wire_identity_and_exception_status
+
+service rpcrt4.dll NDRCContextUnmarshall(context: ptr, binding: handle, buffer: ptr, drep: u32) -> void
+    handler ndrc_context_unmarshall
+    status partial
+    fails guest SEH for stale or malformed process-local context identities
+    ref rpcndr.h NDRCContextUnmarshall
+    test runtime_rpcrt4_ndr::context_wire_identity_and_exception_status
+
+service rpcrt4.dll RpcSsDestroyClientContext(context: ptr) -> void
+    handler rpc_ss_destroy_client_context
+    status partial
+    fails guest SEH for stale or malformed process-local context identities
+    ref rpcndr.h RpcSsDestroyClientContext
+    test runtime_rpcrt4_ndr::context_wire_identity_and_exception_status
+
+service rpcrt4.dll I_RpcMapWin32Status(code: u32) -> i32
+    handler i_rpc_map_win32_status
+    status partial
+    fails maps the admitted public status values; unknown values map to STATUS_UNSUCCESSFUL
+    ref rpcdcep.h I_RpcMapWin32Status
+    test runtime_rpcrt4_ndr::context_wire_identity_and_exception_status
+
+service rpcrt4.dll RpcRaiseException(code: u32) -> void
+    handler rpc_raise_exception
+    status partial
+    fails raises the requested noncontinuable guest SEH exception
+    ref rpcdce.h RpcRaiseException
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+service rpcrt4.dll RpcExceptionFilter(code: u32) -> i32
+    handler rpc_exception_filter
+    status partial
+    fails returns the documented fatal or non-fatal disposition
+    ref rpcdce.h RpcExceptionFilter
+    test runtime_rpcrt4_ndr::context_wire_identity_and_exception_status
