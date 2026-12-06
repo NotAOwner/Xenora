@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1423] = [
+pub static SERVICES: [ServiceMetadata; 1441] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -3331,9 +3331,20 @@ pub static SERVICES: [ServiceMetadata; 1423] = [
         result: "i32",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-com-l1-1-0.dll", "api-ms-win-core-com-l1-1-1.dll", "ole32.dll"],
-        failure: "stops the guest for a null pointer, array, vector and by-reference forms, VT_BSTR, VT_UNKNOWN and VT_DISPATCH; their results or release paths are not modelled",
+        failure: "stops the guest for a null pointer, array and by-reference forms, vectors of element types outside the CA* set Xenora models, VT_UNKNOWN and VT_DISPATCH; faults the guest for a BSTR, string or element block the matching allocator does not own; E_INVALIDARG for a descriptor stored inside its own element block",
         reference: "propidl.h PROPVARIANT and PropVariantClear",
-        tests: &["prop_variant_clear_clears_values_and_frees_task_strings"],
+        tests: &["prop_variant_clear_clears_values_and_frees_task_strings", "runtime_propsys::prop_variant_clear_releases_bstr_and_vectors", "guest_propsys::guest_propsys_interpreter", "guest_propsys::guest_propsys_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "combase.dll",
+        symbol: "PropVariantCopy",
+        parameters: &[Parameter { name: "destination", kind: "ptr" }, Parameter { name: "source", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &["ole32.dll"],
+        failure: "E_INVALIDARG for a null pointer or a null string, GUID or element pointer; E_OUTOFMEMORY when an allocation fails, with the destination set to VT_EMPTY; stops the guest for array, by-reference and interface-valued forms and vectors of element types outside the CA* set; strings longer than 1048576 units and vectors longer than 1048576 elements stop the guest",
+        reference: "https://learn.microsoft.com/en-us/windows/win32/api/propidl/nf-propidl-propvariantcopy",
+        tests: &["runtime_propsys::prop_variant_copy_is_deep_for_owned_types", "guest_propsys::guest_propsys_interpreter", "guest_propsys::guest_propsys_arm64_dbt"],
     },
     ServiceMetadata {
         library: "libstdc++-6.dll",
@@ -15687,6 +15698,193 @@ pub static SERVICES: [ServiceMetadata; 1423] = [
         reference: "processenv.h SetCurrentDirectoryW",
         tests: &["guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime"],
     },
+    ServiceMetadata {
+        library: "propsys.dll",
+        symbol: "PSPropertyKeyFromString",
+        parameters: &[Parameter { name: "text", kind: "ptr" }, Parameter { name: "key", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for a null pointer or text that is not exactly \"{GUID} pid\" with a decimal pid up to 4294967295, with the key zeroed; invalid guest pointers fault",
+        reference: "https://learn.microsoft.com/en-us/windows/win32/api/propsys/nf-propsys-pspropertykeyfromstring",
+        tests: &["runtime_propsys::property_key_text_parses_and_formats", "guest_propsys::guest_propsys_interpreter", "guest_propsys::guest_propsys_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "propsys.dll",
+        symbol: "PSStringFromPropertyKey",
+        parameters: &[Parameter { name: "key", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "units", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for a null pointer; HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) when the buffer cannot hold the text and its terminator, with the buffer unchanged; invalid guest pointers fault",
+        reference: "https://learn.microsoft.com/en-us/windows/win32/api/propsys/nf-propsys-psstringfrompropertykey",
+        tests: &["runtime_propsys::property_key_text_parses_and_formats", "guest_propsys::guest_propsys_interpreter", "guest_propsys::guest_propsys_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "propsys.dll",
+        symbol: "PSCreateMemoryPropertyStore",
+        parameters: &[Parameter { name: "iid", kind: "ptr" }, Parameter { name: "store", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_POINTER for a null output, E_INVALIDARG for a null IID, E_NOINTERFACE for an interface other than IUnknown, IPropertyStore, IPropertyStoreCapabilities, INamedPropertyStore and IPersistSerializedPropStorage, with the output nulled; E_OUTOFMEMORY when the vtable cannot be allocated; calling through a released store stops the guest",
+        reference: "https://learn.microsoft.com/en-us/windows/win32/api/propsys/nf-propsys-pscreatememorypropertystore",
+        tests: &["runtime_propsys::memory_property_store_interfaces_and_lifetime", "runtime_propsys::property_store_methods_cover_values_names_and_flags", "guest_propsys::guest_propsys_interpreter", "guest_propsys::guest_propsys_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "propsys.dll",
+        symbol: "PSGetPropertyFromPropertyStorage",
+        parameters: &[Parameter { name: "storage", kind: "ptr" }, Parameter { name: "size", kind: "u32" }, Parameter { name: "key", kind: "ptr" }, Parameter { name: "value", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for a null pointer or zero size; STG_E_INVALIDHEADER for a truncated or malformed buffer; E_NOTIMPL for a valid buffer holding a type Xenora does not model; E_OUTOFMEMORY above 16 MiB; a property the buffer lacks reads as VT_EMPTY; only buffers whose layout Xenora's own IPersistSerializedPropStorage produces are guaranteed, as the buffer is opaque in the public documentation",
+        reference: "https://learn.microsoft.com/en-us/windows/win32/api/propsys/nf-propsys-psgetpropertyfrompropertystorage",
+        tests: &["runtime_propsys::serialized_storage_round_trips_and_refuses_damage", "guest_propsys::guest_propsys_interpreter", "guest_propsys::guest_propsys_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "propsys.dll",
+        symbol: "PropVariantCompareEx",
+        parameters: &[Parameter { name: "left", kind: "ptr" }, Parameter { name: "right", kind: "ptr" }, Parameter { name: "unit", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "stops the guest for a flag or unit Learn does not define, an operand type Learn does not list as comparable (CLSID, blob, non-empty vectors), malformed operands and the forms PropVariantCopy refuses; DIGITSASNUMBERS-style locale collation is not reproduced",
+        reference: "https://learn.microsoft.com/en-us/windows/win32/api/propvarutil/nf-propvarutil-propvariantcompareex",
+        tests: &["runtime_propsys::prop_variant_compare_orders_documented_cases", "guest_propsys::guest_propsys_interpreter", "guest_propsys::guest_propsys_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "propsys.dll",
+        symbol: "PropVariantChangeType",
+        parameters: &[Parameter { name: "destination", kind: "ptr" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "vt", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for a null pointer; DISP_E_TYPEMISMATCH, DISP_E_OVERFLOW or DISP_E_BADVARTYPE (Xenora's choice, Learn names none) with the destination set to VT_EMPTY unless it is the source; stops the guest for any flag other than PVCHF_DEFAULT; target types other than I2, I4, I8, UI2, UI4, UI8, R8, BOOL, LPWSTR, BSTR, FILETIME, DATE and CLSID answer DISP_E_BADVARTYPE",
+        reference: "https://learn.microsoft.com/en-us/windows/win32/api/propvarutil/nf-propvarutil-propvariantchangetype",
+        tests: &["runtime_propsys::prop_variant_change_type_converts_and_range_checks", "guest_propsys::guest_propsys_interpreter", "guest_propsys::guest_propsys_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "propsys.dll",
+        symbol: "PropVariantToInt32",
+        parameters: &[Parameter { name: "value", kind: "ptr" }, Parameter { name: "result", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for a null pointer; the DISP_E_* codes of PropVariantChangeType with the result zeroed",
+        reference: "https://learn.microsoft.com/en-us/windows/win32/api/propvarutil/nf-propvarutil-propvarianttoint32",
+        tests: &["runtime_propsys::prop_variant_to_scalars_coerce_and_zero_on_failure", "guest_propsys::guest_propsys_interpreter", "guest_propsys::guest_propsys_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "propsys.dll",
+        symbol: "PropVariantToUInt32",
+        parameters: &[Parameter { name: "value", kind: "ptr" }, Parameter { name: "result", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for a null pointer; the DISP_E_* codes of PropVariantChangeType with the result zeroed",
+        reference: "https://learn.microsoft.com/en-us/windows/win32/api/propvarutil/nf-propvarutil-propvarianttouint32",
+        tests: &["runtime_propsys::prop_variant_to_scalars_coerce_and_zero_on_failure", "guest_propsys::guest_propsys_interpreter", "guest_propsys::guest_propsys_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "propsys.dll",
+        symbol: "PropVariantToInt64",
+        parameters: &[Parameter { name: "value", kind: "ptr" }, Parameter { name: "result", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for a null pointer; the DISP_E_* codes of PropVariantChangeType with the result zeroed",
+        reference: "https://learn.microsoft.com/en-us/windows/win32/api/propvarutil/nf-propvarutil-propvarianttoint64",
+        tests: &["runtime_propsys::prop_variant_to_scalars_coerce_and_zero_on_failure", "guest_propsys::guest_propsys_interpreter", "guest_propsys::guest_propsys_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "propsys.dll",
+        symbol: "PropVariantToDouble",
+        parameters: &[Parameter { name: "value", kind: "ptr" }, Parameter { name: "result", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for a null pointer; the DISP_E_* codes of PropVariantChangeType with the result zeroed",
+        reference: "https://learn.microsoft.com/en-us/windows/win32/api/propvarutil/nf-propvarutil-propvarianttodouble",
+        tests: &["runtime_propsys::prop_variant_to_scalars_coerce_and_zero_on_failure", "guest_propsys::guest_propsys_interpreter", "guest_propsys::guest_propsys_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "propsys.dll",
+        symbol: "PropVariantToBoolean",
+        parameters: &[Parameter { name: "value", kind: "ptr" }, Parameter { name: "result", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for a null pointer; the DISP_E_* codes of PropVariantChangeType with the result zeroed; the four-byte BOOL is 1 or 0",
+        reference: "https://learn.microsoft.com/en-us/windows/win32/api/propvarutil/nf-propvarutil-propvarianttoboolean",
+        tests: &["runtime_propsys::prop_variant_to_scalars_coerce_and_zero_on_failure", "guest_propsys::guest_propsys_interpreter", "guest_propsys::guest_propsys_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "propsys.dll",
+        symbol: "PropVariantToStringAlloc",
+        parameters: &[Parameter { name: "value", kind: "ptr" }, Parameter { name: "text", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for a null pointer; DISP_E_TYPEMISMATCH for a blob or VT_NULL; E_OUTOFMEMORY when the task allocator fails; the output is nulled first and the guest frees the text with CoTaskMemFree",
+        reference: "https://learn.microsoft.com/en-us/windows/win32/api/propvarutil/nf-propvarutil-propvarianttostringalloc",
+        tests: &["runtime_propsys::prop_variant_to_string_alloc_formats_values", "guest_propsys::guest_propsys_interpreter", "guest_propsys::guest_propsys_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "propsys.dll",
+        symbol: "InitPropVariantFromInt32Vector",
+        parameters: &[Parameter { name: "values", kind: "ptr" }, Parameter { name: "count", kind: "u32" }, Parameter { name: "value", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for a null output, a null array with a nonzero count or more than 1048576 elements; E_OUTOFMEMORY when an allocation fails, with the output set to VT_EMPTY",
+        reference: "https://learn.microsoft.com/en-us/windows/win32/api/propvarutil/nf-propvarutil-initpropvariantfromint32vector",
+        tests: &["runtime_propsys::vector_initializers_build_owned_vectors", "guest_propsys::guest_propsys_interpreter", "guest_propsys::guest_propsys_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "propsys.dll",
+        symbol: "InitPropVariantFromStringAsVector",
+        parameters: &[Parameter { name: "text", kind: "ptr" }, Parameter { name: "value", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for a null output; a null or empty list gives VT_EMPTY as Learn documents; E_OUTOFMEMORY when an allocation fails, with the output set to VT_EMPTY",
+        reference: "https://learn.microsoft.com/en-us/windows/win32/api/propvarutil/nf-propvarutil-initpropvariantfromstringasvector",
+        tests: &["runtime_propsys::vector_initializers_build_owned_vectors", "guest_propsys::guest_propsys_interpreter", "guest_propsys::guest_propsys_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "propsys.dll",
+        symbol: "VariantToPropVariant",
+        parameters: &[Parameter { name: "variant", kind: "ptr" }, Parameter { name: "value", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for a null pointer, a SAFEARRAY this runtime did not create or one with more than one dimension; DISP_E_BADVARTYPE for the by-reference date, string and interface forms Learn lists and for PROPVARIANT-only types; stops the guest for other by-reference forms, VARIANT arrays, interface, record and decimal types; a VT_BSTR stays VT_BSTR because Learn states no conversion",
+        reference: "https://learn.microsoft.com/en-us/windows/win32/api/propvarutil/nf-propvarutil-varianttopropvariant",
+        tests: &["runtime_propsys::variant_bridge_converts_strings_dates_and_arrays", "guest_propsys::guest_propsys_interpreter", "guest_propsys::guest_propsys_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "propsys.dll",
+        symbol: "PropVariantToVariant",
+        parameters: &[Parameter { name: "value", kind: "ptr" }, Parameter { name: "variant", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for a null pointer; applies the conversions Learn lists (LPSTR, LPWSTR and CLSID to VT_BSTR, FILETIME to VT_DATE, vectors to one-dimensional SAFEARRAYs); stops the guest for VT_BLOB (the IStream bridge is not modelled), an empty vector (SafeArrayCreate refuses zero elements) and the types Learn lists as unconvertible",
+        reference: "https://learn.microsoft.com/en-us/windows/win32/api/propvarutil/nf-propvarutil-propvarianttovariant",
+        tests: &["runtime_propsys::variant_bridge_converts_strings_dates_and_arrays", "guest_propsys::guest_propsys_interpreter", "guest_propsys::guest_propsys_arm64_dbt"],
+    },
+    ServiceMetadata {
+        library: "shlwapi.dll",
+        symbol: "SHStrDupW",
+        parameters: &[Parameter { name: "source", kind: "ptr" }, Parameter { name: "copy", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for a null pointer, with the output nulled; E_OUTOFMEMORY when the task allocator fails; the guest frees the copy with CoTaskMemFree; exists because the SDK inline InitPropVariantFromString calls it, as propsys.dll exports no such function",
+        reference: "https://learn.microsoft.com/en-us/windows/win32/api/shlwapi/nf-shlwapi-shstrdupw",
+        tests: &["runtime_propsys::sh_str_dup_w_allocates_from_the_task_heap", "guest_propsys::guest_propsys_interpreter", "guest_propsys::guest_propsys_arm64_dbt"],
+    },
 ];
 
 /// Register every generated service and its API-set aliases.
@@ -18360,6 +18558,15 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a0 = call.u64(0)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: i32 = handlers::prop_variant_clear(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("combase.dll", "PropVariantCopy", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::prop_variant_copy(&mut context, a0, a1)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
@@ -28805,6 +29012,167 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a0 = call.u64(0)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: bool = handlers::set_current_directory_w(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("propsys.dll", "PSPropertyKeyFromString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::ps_property_key_from_string(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("propsys.dll", "PSStringFromPropertyKey", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::ps_string_from_property_key(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("propsys.dll", "PSCreateMemoryPropertyStore", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::ps_create_memory_property_store(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("propsys.dll", "PSGetPropertyFromPropertyStorage", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::ps_get_property_from_property_storage(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("propsys.dll", "PropVariantCompareEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::prop_variant_compare_ex(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("propsys.dll", "PropVariantChangeType", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::prop_variant_change_type(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("propsys.dll", "PropVariantToInt32", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::prop_variant_to_int32(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("propsys.dll", "PropVariantToUInt32", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::prop_variant_to_uint32(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("propsys.dll", "PropVariantToInt64", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::prop_variant_to_int64(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("propsys.dll", "PropVariantToDouble", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::prop_variant_to_double(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("propsys.dll", "PropVariantToBoolean", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::prop_variant_to_boolean(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("propsys.dll", "PropVariantToStringAlloc", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::prop_variant_to_string_alloc(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("propsys.dll", "InitPropVariantFromInt32Vector", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::init_prop_variant_from_int32_vector(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("propsys.dll", "InitPropVariantFromStringAsVector", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::init_prop_variant_from_string_as_vector(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("propsys.dll", "VariantToPropVariant", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::variant_to_prop_variant(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("propsys.dll", "PropVariantToVariant", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::prop_variant_to_variant(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("shlwapi.dll", "SHStrDupW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::sh_str_dup_w(&mut context, a0, a1)?;
         Ok(result.place(cpu))
     });
     for service in &SERVICES {

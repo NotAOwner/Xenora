@@ -46,6 +46,7 @@ reproducible tests, not by estimated game compatibility percentages.
 | guest-d3d11-dxbc | ARM64 macOS, SM5.0 DXBC and original PE32+ x86-64 guest | implemented | local-cpu-metal-guest-witness-passed | verified on Apple M1 Max | A | Original synthetic feature-level 11.0 profile with one-dimensional lane-owned UAV dispatch, bounded slots and formats, one render target, viewport/scissor and limited raster/depth/blend/sampling state. D24S8 uses depth32/stencil8 conversion; precision-sensitive results may be refused. Windows, Xbox and game execution unverified, independent maintainer acceptance pending. |
 | xbox-execution | Xbox Series X\|S | unsupported | untested | unverified | U | Game execution, proprietary guest containers and full guest execution-mask divergence are unsupported. The console launch ABI is unknown. |
 | guest-oleaut32-safearray | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-registry-and-witness-passed | not-applicable | A | 4096 live descriptors, 16 dimensions and 16 MiB of element storage per array; VT_RECORD, VT_UNKNOWN, VT_DISPATCH, VT_DECIMAL, VT_EMPTY and VT_NULL elements, zero-element creation, foreign descriptors and array coercion in VariantChangeType are refused with documented results. SafeArrayRedim publishes a new pvData, so a guest must re-read it. The rgIndices order follows the published reference without a Windows runtime oracle. All evidence is local synthetic guest execution on Apple Silicon: no Windows or Xbox comparison, no commercial-title compatibility, and independent acceptance remains pending. |
+| guest-propsys-property-store | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-registry-and-witness-passed | not-applicable | A | 4096 properties and 16 MiB of payload per store; VT_ARRAY, VT_BYREF, interface-valued types, VT_VARIANT vectors, VT_BLOB to IStream, empty-vector conversion to SAFEARRAY, non-default PropVariantChangeType flags, GUID and blob comparison, locale collation, PSGetNameFromPropertyKey, the property schema and PSCreatePropertyStoreFromPropertySetStorage stop the guest or are absent. The serialized buffer layout, DISP_E_* codes for refused conversions, rounding and text forms are Xenora policy without a Windows oracle. All evidence is local synthetic guest execution; independent acceptance is pending. |
 <!-- status:features:end -->
 
 ## Guest process sessions and named IPC
@@ -436,6 +437,36 @@ guest must re-read the field after a resize. All evidence is local synthetic
 guest execution on Apple Silicon: there is no Windows comparison, no Xbox
 execution and no commercial-title compatibility, and independent acceptance is
 pending.
+
+## Guest property store and PROPVARIANT helpers
+
+`propsys.dll` now exports the text form of a `PROPERTYKEY`
+(`PSPropertyKeyFromString`, `PSStringFromPropertyKey`), an in-memory property
+store (`PSCreateMemoryPropertyStore`) with the `IPropertyStore`,
+`IPropertyStoreCapabilities`, `INamedPropertyStore` and
+`IPersistSerializedPropStorage` interfaces, `PSGetPropertyFromPropertyStorage`,
+and the `propvarutil.h` helpers: comparison, type conversion, the
+`PropVariantTo*` coercions, the vector initializers and the `VARIANT` bridge.
+`PropVariantCopy` and `SHStrDupW` are new, and `PropVariantClear` now releases
+`BSTR` values and counted vectors with the strings they own.
+
+The store keeps values on the host and hands the guest copies it owns. All four
+views share one reference count, and the last `Release` destroys every value and
+view; calling through a destroyed view stops the guest. The serialized buffer is
+a bounded `[MS-PROPSTORE]` encoder and decoder whose layout is Xenora's own,
+because Microsoft documents the buffer as opaque. Damaged, truncated or
+oversized input returns a typed error and never panics.
+
+Evidence is 16 codec unit tests, 15 PE-bound tests with hand-derived expected
+values, and an original PE32+ x86-64 witness that passes on the x86-64
+interpreter and on the ARM64 dynamic binary translator at scheduler quanta 1 and
+64. The witness declares every interface identifier and structure itself. Error
+codes the public pages do not state, rounding, the text of booleans, string
+comparison details and the serialized layout are Xenora policy and are listed in
+[the runtime document](runtime/propsys.md), together with the forms that stop
+the guest. All evidence is local synthetic guest execution on Apple Silicon:
+there is no Windows comparison, no Xbox execution and no commercial-title
+compatibility, and independent acceptance is pending.
 
 ## Remaining work
 

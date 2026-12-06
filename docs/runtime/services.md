@@ -6,15 +6,15 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1423 |
+| Services with a declared ABI | 1441 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1408 |
-| Unique handler implementations | 1331 |
+| Generated adapters | 1426 |
+| Unique handler implementations | 1349 |
 | Implemented | 377 |
-| Partial | 1038 |
+| Partial | 1056 |
 | Stub | 8 |
-| Conformance-tested through guest dispatch | 1423 |
-| API-set aliases (not services) | 1125 |
+| Conformance-tested through guest dispatch | 1441 |
+| API-set aliases (not services) | 1126 |
 | Independently accepted | 0 |
 
 | Service | Signature | Status | Failure |
@@ -320,7 +320,8 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `combase.dll!CoCreateInstance` | `(clsid: ptr, outer: ptr, class_context: u32, iid: ptr, object: ptr) -> i32` | partial | E_POINTER for a null out pointer, E_INVALIDARG for a null CLSID or IID, CO_E_NOTINITIALIZED for an uninitialized thread, and REGDB_E_CLASSNOTREG for unregistered classes; the out pointer is nulled first; MMDeviceEnumerator supports local activation; a synthetic class exists only with explicit fixture registration |
 | `combase.dll!CoGetClassObject` | `(clsid: ptr, class_context: u32, server_info: ptr, iid: ptr, object: ptr) -> i32` | partial | uninitialized threads return CO_E_NOTINITIALIZED; ordinary runtime has no registered classes; remote activation is unsupported |
 | `combase.dll!CoCreateInstanceEx` | `(clsid: ptr, outer: ptr, class_context: u32, server_info: ptr, count: u32, results: ptr) -> i32` | partial | validates up to 64 MULTI_QI records; refuses remote or larger requests; ordinary runtime has no registered classes and output records remain unchanged on class lookup failure |
-| `combase.dll!PropVariantClear` | `(variant: ptr) -> i32` | partial | stops the guest for a null pointer, array, vector and by-reference forms, VT_BSTR, VT_UNKNOWN and VT_DISPATCH; their results or release paths are not modelled |
+| `combase.dll!PropVariantClear` | `(variant: ptr) -> i32` | partial | stops the guest for a null pointer, array and by-reference forms, vectors of element types outside the CA* set Xenora models, VT_UNKNOWN and VT_DISPATCH; faults the guest for a BSTR, string or element block the matching allocator does not own; E_INVALIDARG for a descriptor stored inside its own element block |
+| `combase.dll!PropVariantCopy` | `(destination: ptr, source: ptr) -> i32` | partial | E_INVALIDARG for a null pointer or a null string, GUID or element pointer; E_OUTOFMEMORY when an allocation fails, with the destination set to VT_EMPTY; stops the guest for array, by-reference and interface-valued forms and vectors of element types outside the CA* set; strings longer than 1048576 units and vectors longer than 1048576 elements stop the guest |
 | `libstdc++-6.dll!__cxa_guard_acquire` | `(guard: ptr) -> i32` | partial | stops the guest with the runtime-limit fault for a null, unaligned, unmapped, contended or reentrant guard |
 | `libstdc++-6.dll!__cxa_guard_release` | `(guard: ptr) -> void` | partial | stops the guest for a guard the calling thread did not acquire |
 | `libstdc++-6.dll!__cxa_guard_abort` | `(guard: ptr) -> void` | partial | stops the guest for a guard the calling thread did not acquire |
@@ -1442,3 +1443,20 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!GetCurrentDirectoryW` | `(capacity: u32, buffer: ptr) -> u32` | partial | zero on invalid output; required size including NUL when undersized; synthetic VFS only |
 | `kernel32.dll!SetCurrentDirectoryA` | `(path: ptr) -> bool32` | partial | false for inaccessible or invalid directory within the synthetic VFS |
 | `kernel32.dll!SetCurrentDirectoryW` | `(path: ptr) -> bool32` | partial | false for inaccessible or invalid directory within the synthetic VFS |
+| `propsys.dll!PSPropertyKeyFromString` | `(text: ptr, key: ptr) -> i32` | partial | E_INVALIDARG for a null pointer or text that is not exactly "{GUID} pid" with a decimal pid up to 4294967295, with the key zeroed; invalid guest pointers fault |
+| `propsys.dll!PSStringFromPropertyKey` | `(key: ptr, buffer: ptr, units: u32) -> i32` | partial | E_INVALIDARG for a null pointer; HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER) when the buffer cannot hold the text and its terminator, with the buffer unchanged; invalid guest pointers fault |
+| `propsys.dll!PSCreateMemoryPropertyStore` | `(iid: ptr, store: ptr) -> i32` | partial | E_POINTER for a null output, E_INVALIDARG for a null IID, E_NOINTERFACE for an interface other than IUnknown, IPropertyStore, IPropertyStoreCapabilities, INamedPropertyStore and IPersistSerializedPropStorage, with the output nulled; E_OUTOFMEMORY when the vtable cannot be allocated; calling through a released store stops the guest |
+| `propsys.dll!PSGetPropertyFromPropertyStorage` | `(storage: ptr, size: u32, key: ptr, value: ptr) -> i32` | partial | E_INVALIDARG for a null pointer or zero size; STG_E_INVALIDHEADER for a truncated or malformed buffer; E_NOTIMPL for a valid buffer holding a type Xenora does not model; E_OUTOFMEMORY above 16 MiB; a property the buffer lacks reads as VT_EMPTY; only buffers whose layout Xenora's own IPersistSerializedPropStorage produces are guaranteed, as the buffer is opaque in the public documentation |
+| `propsys.dll!PropVariantCompareEx` | `(left: ptr, right: ptr, unit: u32, flags: u32) -> i32` | partial | stops the guest for a flag or unit Learn does not define, an operand type Learn does not list as comparable (CLSID, blob, non-empty vectors), malformed operands and the forms PropVariantCopy refuses; DIGITSASNUMBERS-style locale collation is not reproduced |
+| `propsys.dll!PropVariantChangeType` | `(destination: ptr, source: ptr, flags: u32, vt: u32) -> i32` | partial | E_INVALIDARG for a null pointer; DISP_E_TYPEMISMATCH, DISP_E_OVERFLOW or DISP_E_BADVARTYPE (Xenora's choice, Learn names none) with the destination set to VT_EMPTY unless it is the source; stops the guest for any flag other than PVCHF_DEFAULT; target types other than I2, I4, I8, UI2, UI4, UI8, R8, BOOL, LPWSTR, BSTR, FILETIME, DATE and CLSID answer DISP_E_BADVARTYPE |
+| `propsys.dll!PropVariantToInt32` | `(value: ptr, result: ptr) -> i32` | partial | E_INVALIDARG for a null pointer; the DISP_E_* codes of PropVariantChangeType with the result zeroed |
+| `propsys.dll!PropVariantToUInt32` | `(value: ptr, result: ptr) -> i32` | partial | E_INVALIDARG for a null pointer; the DISP_E_* codes of PropVariantChangeType with the result zeroed |
+| `propsys.dll!PropVariantToInt64` | `(value: ptr, result: ptr) -> i32` | partial | E_INVALIDARG for a null pointer; the DISP_E_* codes of PropVariantChangeType with the result zeroed |
+| `propsys.dll!PropVariantToDouble` | `(value: ptr, result: ptr) -> i32` | partial | E_INVALIDARG for a null pointer; the DISP_E_* codes of PropVariantChangeType with the result zeroed |
+| `propsys.dll!PropVariantToBoolean` | `(value: ptr, result: ptr) -> i32` | partial | E_INVALIDARG for a null pointer; the DISP_E_* codes of PropVariantChangeType with the result zeroed; the four-byte BOOL is 1 or 0 |
+| `propsys.dll!PropVariantToStringAlloc` | `(value: ptr, text: ptr) -> i32` | partial | E_INVALIDARG for a null pointer; DISP_E_TYPEMISMATCH for a blob or VT_NULL; E_OUTOFMEMORY when the task allocator fails; the output is nulled first and the guest frees the text with CoTaskMemFree |
+| `propsys.dll!InitPropVariantFromInt32Vector` | `(values: ptr, count: u32, value: ptr) -> i32` | partial | E_INVALIDARG for a null output, a null array with a nonzero count or more than 1048576 elements; E_OUTOFMEMORY when an allocation fails, with the output set to VT_EMPTY |
+| `propsys.dll!InitPropVariantFromStringAsVector` | `(text: ptr, value: ptr) -> i32` | partial | E_INVALIDARG for a null output; a null or empty list gives VT_EMPTY as Learn documents; E_OUTOFMEMORY when an allocation fails, with the output set to VT_EMPTY |
+| `propsys.dll!VariantToPropVariant` | `(variant: ptr, value: ptr) -> i32` | partial | E_INVALIDARG for a null pointer, a SAFEARRAY this runtime did not create or one with more than one dimension; DISP_E_BADVARTYPE for the by-reference date, string and interface forms Learn lists and for PROPVARIANT-only types; stops the guest for other by-reference forms, VARIANT arrays, interface, record and decimal types; a VT_BSTR stays VT_BSTR because Learn states no conversion |
+| `propsys.dll!PropVariantToVariant` | `(value: ptr, variant: ptr) -> i32` | partial | E_INVALIDARG for a null pointer; applies the conversions Learn lists (LPSTR, LPWSTR and CLSID to VT_BSTR, FILETIME to VT_DATE, vectors to one-dimensional SAFEARRAYs); stops the guest for VT_BLOB (the IStream bridge is not modelled), an empty vector (SafeArrayCreate refuses zero elements) and the types Learn lists as unconvertible |
+| `shlwapi.dll!SHStrDupW` | `(source: ptr, copy: ptr) -> i32` | partial | E_INVALIDARG for a null pointer, with the output nulled; E_OUTOFMEMORY when the task allocator fails; the guest frees the copy with CoTaskMemFree; exists because the SDK inline InitPropVariantFromString calls it, as propsys.dll exports no such function |

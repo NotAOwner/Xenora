@@ -6997,3 +6997,15 @@ semantics = "Bounded oleaut32.dll SAFEARRAY descriptors on the private OLE Autom
 metal_mapping = "Not applicable; guest CPU runtime services"
 limitations = "4096 live descriptors, 16 dimensions and 16 MiB of element storage per array; VT_RECORD, VT_UNKNOWN, VT_DISPATCH, VT_DECIMAL, VT_EMPTY and VT_NULL elements, zero-element creation, foreign descriptors and array coercion in VariantChangeType are refused with documented results. SafeArrayRedim publishes a new pvData, so a guest must re-read it. The rgIndices order follows the published reference without a Windows runtime oracle. All evidence is local synthetic guest execution on Apple Silicon: no Windows or Xbox comparison, no commercial-title compatibility, and independent acceptance remains pending."
 test = "cargo test --locked -p xenora-loader --test runtime_safearray --test guest_oleaut32_safearray --test runtime_eventing_ole"
+
+[[feature]]
+id = "guest-propsys-property-store"
+implementation = "implemented"
+correctness = "local-registry-and-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-PROPSYS-LOCAL"]
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Bounded propsys.dll PROPERTYKEY text, an in-memory property store with IPropertyStore, IPropertyStoreCapabilities, INamedPropertyStore and IPersistSerializedPropStorage sharing one reference count, a strict [MS-PROPSTORE] serialized buffer, PropVariantCopy and PropVariantClear for BSTR and CA* vectors, comparison, type conversion, the PropVariantTo* coercions, vector initializers, SHStrDupW and the VARIANT bridge"
+metal_mapping = "Not applicable; guest CPU runtime services"
+limitations = "4096 properties and 16 MiB of payload per store; VT_ARRAY, VT_BYREF, interface-valued types, VT_VARIANT vectors, VT_BLOB to IStream, empty-vector conversion to SAFEARRAY, non-default PropVariantChangeType flags, GUID and blob comparison, locale collation, PSGetNameFromPropertyKey, the property schema and PSCreatePropertyStoreFromPropertySetStorage stop the guest or are absent. The serialized buffer layout, DISP_E_* codes for refused conversions, rounding and text forms are Xenora policy without a Windows oracle. All evidence is local synthetic guest execution; independent acceptance is pending."
+test = "cargo test --locked -p xenora-loader --test runtime_propsys --test guest_propsys"

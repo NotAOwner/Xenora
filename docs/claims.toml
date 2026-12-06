@@ -719,3 +719,17 @@ retrieved = "2026-12-05"
 architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
 test = "cargo test --locked -p xenora-loader --test runtime_safearray --test guest_oleaut32_safearray"
 uncertainty = "Local synthetic ABI evidence only. There is no Windows runtime or Xbox observation, and the documented rgIndices order is implemented from the reference pages, so agreement with a running oleaut32.dll is unverified."
+
+[[claim]]
+id = "CLAIM-PROPSYS-LOCAL"
+class = "A"
+claim = "The bounded propsys.dll surface (property key text, the in-memory property store and its four interfaces, the serialized property storage buffer, and the PROPVARIANT and VARIANT helpers) passed 16 codec unit tests, 15 PE-bound registry tests and an original PE32+ x86-64 witness on the x86-64 interpreter and on the ARM64 dynamic binary translator at scheduler quanta 1 and 64."
+sources = [
+    "crates/loader/tests/runtime_propsys.rs",
+    "crates/loader/tests/guest_propsys.rs",
+    "fixtures/pe/propsys/entry.c",
+]
+retrieved = "2026-12-06"
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+test = "cargo test --locked -p xenora-loader --test runtime_propsys --test guest_propsys"
+uncertainty = "Local synthetic evidence only. Expected values come from public headers, Microsoft Learn and [MS-PROPSTORE], not from a Windows runtime or Xbox observation. Error codes the public pages leave open, rounding, boolean and date text, string comparison details and the layout of the opaque serialized buffer are Xenora policy and unverified against Windows. Independent runtime rerun and maintainer acceptance are pending."
