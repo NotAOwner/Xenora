@@ -449,6 +449,13 @@ pub fn run_package_startup(
 /// `Leaving`, including a scheduler refusal, before any normal detach
 /// callbacks. The actual main TEB is available in `Entering` because package
 /// initializers and detach callbacks can use the same TEB as the executable.
+#[derive(Clone, Copy)]
+enum PackageStartupEngineMode {
+    Dbt,
+    Interpreted,
+    Parallel(usize),
+}
+
 pub fn run_package_startup_with_entry_observer(
     package: &[PackageModule<'_>],
     layout: PackageStartupLayout,
@@ -458,14 +465,42 @@ pub fn run_package_startup_with_entry_observer(
     scheduler: Option<(Arc<ServicesState>, usize)>,
     observe: impl FnMut(PackageEntryEvent),
 ) -> Result<PackageStartupResult, PackageStartupError> {
-    run_package_startup_with_engine(
+    run_package_startup_impl(
         package,
         layout,
         entry_image,
         imports,
         entry_budget,
         scheduler,
-        false,
+        PackageStartupEngineMode::Dbt,
+        observe,
+    )
+}
+
+/// Parallel-scheduler variant of [`run_package_startup_with_entry_observer`].
+/// The entry point runs under `Scheduler::run_parallel` with `workers` native
+/// workers while package initialization and detach callbacks keep their
+/// existing single-threaded semantics. `workers` uses the same contract as
+/// the standalone startup path.
+#[allow(clippy::too_many_arguments)]
+pub fn run_package_startup_parallel_with_entry_observer(
+    package: &[PackageModule<'_>],
+    layout: PackageStartupLayout,
+    entry_image: usize,
+    imports: ImportRegistry,
+    entry_budget: usize,
+    scheduler: Option<(Arc<ServicesState>, usize)>,
+    workers: usize,
+    observe: impl FnMut(PackageEntryEvent),
+) -> Result<PackageStartupResult, PackageStartupError> {
+    run_package_startup_impl(
+        package,
+        layout,
+        entry_image,
+        imports,
+        entry_budget,
+        scheduler,
+        PackageStartupEngineMode::Parallel(workers),
         observe,
     )
 }
@@ -485,29 +520,30 @@ pub fn run_package_startup_interpreted(
             "interpreted package startup requires a scheduler".to_owned(),
         ));
     }
-    run_package_startup_with_engine(
+    run_package_startup_impl(
         package,
         layout,
         entry_image,
         imports,
         entry_budget,
         scheduler,
-        true,
+        PackageStartupEngineMode::Interpreted,
         |_| {},
     )
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_package_startup_with_engine(
+fn run_package_startup_impl(
     package: &[PackageModule<'_>],
     layout: PackageStartupLayout,
     entry_image: usize,
     mut imports: ImportRegistry,
     entry_budget: usize,
     scheduler: Option<(Arc<ServicesState>, usize)>,
-    interpreted: bool,
+    mode: PackageStartupEngineMode,
     mut observe: impl FnMut(PackageEntryEvent),
 ) -> Result<PackageStartupResult, PackageStartupError> {
+    let interpreted = matches!(mode, PackageStartupEngineMode::Interpreted);
     if package.is_empty() {
         return Err(PackageStartupError::InvalidLayout(
             "the package has no images".to_owned(),
@@ -1104,8 +1140,11 @@ fn run_package_startup_with_engine(
         });
         let result = if let Some((state, quantum)) = scheduler {
             let scheduler = crate::scheduler::Scheduler::new(state, quantum);
-            let report = if interpreted {
-                scheduler.run_interpreter(
+            let scheduled = match mode {
+                PackageStartupEngineMode::Parallel(workers) => {
+                    scheduler.run_parallel(&engine, &mut memory, &entry_cpu, entry_budget, workers)
+                }
+                PackageStartupEngineMode::Interpreted => scheduler.run_interpreter(
                     engine
                         .import_registry
                         .as_ref()
@@ -1113,11 +1152,12 @@ fn run_package_startup_with_engine(
                     &mut memory,
                     &entry_cpu,
                     entry_budget,
-                )
-            } else {
-                scheduler.run(&mut engine, &mut memory, &entry_cpu, entry_budget)
+                ),
+                PackageStartupEngineMode::Dbt => {
+                    scheduler.run(&mut engine, &mut memory, &entry_cpu, entry_budget)
+                }
             };
-            report
+            scheduled
                 .map(|report| ExecutionResult {
                     instructions_executed: report.instructions,
                     final_state: report.main,

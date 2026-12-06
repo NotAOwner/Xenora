@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 2041 |
+| Services with a declared ABI | 2042 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 2026 |
-| Unique handler implementations | 1919 |
-| Implemented | 376 |
+| Generated adapters | 2027 |
+| Unique handler implementations | 1920 |
+| Implemented | 377 |
 | Partial | 1658 |
 | Stub | 7 |
-| Conformance-tested through guest dispatch | 2041 |
+| Conformance-tested through guest dispatch | 2042 |
 | API-set aliases (not services) | 1281 |
 | Independently accepted | 0 |
 
@@ -22,6 +22,7 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!SetProcessPriorityBoost` | `(process: handle, disable: bool32) -> bool32` | partial | 0 with ERROR_INVALID_HANDLE |
 | `kernel32.dll!GetProcessPriorityBoost` | `(process: handle, disabled: out<4>) -> bool32` | partial | 0 with ERROR_INVALID_HANDLE or ERROR_NOACCESS |
 | `kernel32.dll!GetCurrentProcess` | `() -> handle` | implemented | never |
+| `kernel32.dll!FlushInstructionCache` | `(process: handle, base: ptr, size: u64) -> bool32` | implemented | 0 with ERROR_INVALID_PARAMETER |
 | `kernel32.dll!GetProcessId` | `(process: handle) -> u32` | partial | 0 with ERROR_INVALID_HANDLE |
 | `kernel32.dll!GetCurrentThread` | `() -> handle` | implemented | never |
 | `kernel32.dll!GetCurrentProcessId` | `() -> u32` | implemented | never |

@@ -22069,6 +22069,16 @@
       "kind": "name",
       "library": "kernel32.dll",
       "source": "typed",
+      "status": "implemented",
+      "status_explicit": true,
+      "symbol": "FlushInstructionCache"
+    },
+    {
+      "data_import": false,
+      "family": "windows-system",
+      "kind": "name",
+      "library": "kernel32.dll",
+      "source": "typed",
       "status": "partial",
       "status_explicit": true,
       "symbol": "FlushProcessWriteBuffers"
@@ -70797,10 +70807,10 @@
   "summary": {
     "aliases": 1518,
     "api_set_aliases": 1225,
-    "canonical_services": 5542,
+    "canonical_services": 5543,
     "data_import_services": 24,
     "duplicate_registrations": 0,
-    "implemented": 545,
+    "implemented": 546,
     "implicit_status_services": 19,
     "libraries": 113,
     "manual_services": 3501,
@@ -70808,8 +70818,8 @@
     "partial": 4915,
     "structural_consistency_findings": 6,
     "stub": 82,
-    "typed_registry_entries": 2041,
-    "typed_services": 2041,
+    "typed_registry_entries": 2042,
+    "typed_services": 2042,
     "wanted_imports": null,
     "wanted_missing": null
   },

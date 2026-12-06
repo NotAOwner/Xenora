@@ -12,11 +12,11 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 5542 |
-| Typed registry services | 2041 |
+| Canonical services | 5543 |
+| Typed registry services | 2042 |
 | Manual code registrations | 3501 |
 | Canonical libraries | 113 |
-| Implemented | 545 |
+| Implemented | 546 |
 | Partial | 4915 |
 | Stub | 82 |
 | Data-import services | 24 |
@@ -60,7 +60,7 @@ independent acceptance or compatibility claims.
 | <code>gdi32.dll</code> | <code>other</code> | 98 | 98 | 0 | 0 | 0 | 98 | 0 | 0 |
 | <code>hid.dll</code> | <code>other</code> | 27 | 27 | 0 | 0 | 0 | 27 | 0 | 0 |
 | <code>iphlpapi.dll</code> | <code>other</code> | 27 | 27 | 0 | 0 | 20 | 7 | 0 | 0 |
-| <code>kernel32.dll</code> | <code>windows-system</code> | 559 | 501 | 58 | 0 | 35 | 518 | 6 | 4 |
+| <code>kernel32.dll</code> | <code>windows-system</code> | 560 | 502 | 58 | 0 | 36 | 518 | 6 | 4 |
 | <code>libgcc_s_seh-1.dll</code> | <code>c++-support</code> | 1 | 0 | 1 | 0 | 1 | 0 | 0 | 0 |
 | <code>libhttpclient.gdk.dll</code> | <code>other</code> | 58 | 0 | 58 | 0 | 0 | 58 | 0 | 0 |
 | <code>libstdc++-6.dll</code> | <code>c++-support</code> | 18 | 3 | 15 | 0 | 15 | 3 | 0 | 0 |
