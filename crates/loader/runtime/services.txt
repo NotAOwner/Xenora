@@ -8076,6 +8076,8 @@ service bcrypt.dll BCryptOpenAlgorithmProvider(output: ptr, algorithm: ptr, impl
     ref bcrypt.h BCryptOpenAlgorithmProvider
     test runtime_bcrypt::default_and_named_rng_providers_have_independent_lifetimes
     test runtime_bcrypt::invalid_provider_arguments_leave_guest_memory_untouched
+    note Also opens bounded RSA, named ECC, X25519 and KDF provider identifiers.
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
 
 service bcrypt.dll BCryptGenRandom(provider: ptr, buffer: ptr, length: u64, flags: u64) -> u64
     handler bcrypt_gen_random
@@ -8109,6 +8111,8 @@ service bcrypt.dll BCryptEncrypt(key: handle, input: ptr, input_length: u32, pad
     test runtime_bcrypt_gcm::bcrypt_aes_gcm_matches_published_nist_vectors
     test runtime_bcrypt_aes::aes_modes_match_sp800_38a_vectors
     test runtime_bcrypt_aes::block_padding_round_trips_and_rejects_corruption
+    note Finalized asymmetric RSA keys also accept PKCS1 and OAEP padding with exact transfer sizes.
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
 
 service bcrypt.dll BCryptDecrypt(key: handle, input: ptr, input_length: u32, padding: ptr, iv: ptr, iv_length: u32, output: ptr, output_length: u32, result: ptr, flags: u64) -> u64
     handler bcrypt_decrypt
@@ -8118,6 +8122,8 @@ service bcrypt.dll BCryptDecrypt(key: handle, input: ptr, input_length: u32, pad
     test runtime_bcrypt_gcm::bcrypt_aes_gcm_rejects_bad_modes_tags_and_buffers
     test runtime_bcrypt_aes::aes_modes_match_sp800_38a_vectors
     test runtime_bcrypt_aes::block_padding_round_trips_and_rejects_corruption
+    note Finalized asymmetric RSA keys validate PKCS1 and OAEP padding before guest output.
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
 
 service bcrypt.dll BCryptDestroyKey(key: handle) -> u64
     handler bcrypt_destroy_key
@@ -8125,6 +8131,8 @@ service bcrypt.dll BCryptDestroyKey(key: handle) -> u64
     fails STATUS_INVALID_HANDLE for a foreign or already destroyed key
     ref bcrypt.h BCryptDestroyKey
     test runtime_bcrypt_gcm::bcrypt_aes_gcm_lifecycle_and_size_queries
+    note Destroys pending or finalized asymmetric key handles as well.
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
 
 service bcrypt.dll BCryptDeriveKeyPBKDF2(prf: handle, password: ptr, password_length: u32, salt: ptr, salt_length: u32, iterations: u64, derived: ptr, derived_length: u32, flags: u32) -> u64
     handler bcrypt_derive_key_pbkdf2
@@ -8141,40 +8149,135 @@ service bcrypt.dll BCryptCloseAlgorithmProvider(provider: ptr, flags: u64) -> u6
     ref bcrypt.h BCryptCloseAlgorithmProvider
     test runtime_bcrypt::default_and_named_rng_providers_have_independent_lifetimes
 
-service kernel32.dll CreateToolhelp32Snapshot(flags: u64, pid: u64) -> u64
+module_service kernel32.dll CreateToolhelp32Snapshot(flags: u32, pid: u32) -> handle
     handler create_toolhelp32_snapshot
     status partial
-    fails 0 with ERROR_NOT_SUPPORTED for a snapshot kind other than the process enumeration, ERROR_INVALID_PARAMETER for a process id that is neither zero nor the one process, and ERROR_NOT_ENOUGH_MEMORY when no handle remains, exactly as documented
+    fails INVALID_HANDLE_VALUE with ERROR_INVALID_PARAMETER for an unknown flag combination or a process id that is neither zero nor the one process, and ERROR_NOT_ENOUGH_MEMORY when no handle remains
     ref tlhelp32.h CreateToolhelp32Snapshot
-    test runtime_snapshot::the_snapshot_enumerates_the_one_process
+    test runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists
 
-service kernel32.dll Process32FirstW(handle: ptr, entry: ptr) -> u64
+service kernel32.dll Process32FirstW(snapshot: handle, entry: ptr) -> bool32
     handler process32_first_w
     status partial
-    fails 0 with ERROR_INVALID_HANDLE for a handle that is not a snapshot, ERROR_NOACCESS for an unwritable entry and ERROR_BUFFER_OVERFLOW for a size field below the entry, exactly as documented
+    fails 0 with ERROR_INVALID_HANDLE for a handle that is not a live snapshot, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not the exact structure size, and ERROR_NO_MORE_FILES at the end of the captured list
     ref tlhelp32.h Process32FirstW
-    test runtime_snapshot::the_snapshot_enumerates_the_one_process
+    test runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists
+    test runtime_psapi_toolhelp::snapshot_iterators_validate_sizes_and_ends
 
-service kernel32.dll Process32NextW(handle: ptr, entry: ptr) -> u64
+service kernel32.dll Process32NextW(snapshot: handle, entry: ptr) -> bool32
     handler process32_next_w
     status partial
-    fails 0 with ERROR_INVALID_HANDLE for a handle that is not a snapshot and ERROR_NO_MORE_FILES always, since the machine's one process is the whole list, exactly as documented
+    fails 0 with ERROR_INVALID_HANDLE for a handle that is not a live snapshot, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not the exact structure size, and ERROR_NO_MORE_FILES at the end of the captured list
     ref tlhelp32.h Process32NextW
-    test runtime_snapshot::the_snapshot_enumerates_the_one_process
+    test runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists
+    test runtime_psapi_toolhelp::snapshot_iterators_validate_sizes_and_ends
 
-service kernel32.dll Process32First(handle: ptr, entry: ptr) -> u64
+service kernel32.dll Process32First(snapshot: handle, entry: ptr) -> bool32
     handler process32_first
     status partial
-    fails 0 with ERROR_INVALID_HANDLE for a handle that is not a snapshot, ERROR_NOACCESS for an unwritable entry and ERROR_BUFFER_OVERFLOW for a size field below the entry, exactly as documented
+    fails 0 with ERROR_INVALID_HANDLE for a handle that is not a live snapshot, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not the exact structure size, and ERROR_NO_MORE_FILES at the end of the captured list
     ref tlhelp32.h Process32First
-    test runtime_snapshot::the_snapshot_enumerates_the_one_process
+    test runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists
+    test runtime_psapi_toolhelp::snapshot_iterators_validate_sizes_and_ends
 
-service kernel32.dll Process32Next(handle: ptr, entry: ptr) -> u64
+service kernel32.dll Process32Next(snapshot: handle, entry: ptr) -> bool32
     handler process32_next
     status partial
-    fails 0 with ERROR_INVALID_HANDLE for a handle that is not a snapshot and ERROR_NO_MORE_FILES always, since the machine's one process is the whole list, exactly as documented
+    fails 0 with ERROR_INVALID_HANDLE for a handle that is not a live snapshot, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not the exact structure size, and ERROR_NO_MORE_FILES at the end of the captured list
     ref tlhelp32.h Process32Next
-    test runtime_snapshot::the_snapshot_enumerates_the_one_process
+    test runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists
+    test runtime_psapi_toolhelp::snapshot_iterators_validate_sizes_and_ends
+
+service kernel32.dll Thread32First(snapshot: handle, entry: ptr) -> bool32
+    handler thread32_first
+    status partial
+    fails 0 with ERROR_INVALID_HANDLE for a handle that is not a live snapshot, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not 28, and ERROR_NO_MORE_FILES at the end of the captured thread list
+    ref tlhelp32.h Thread32First
+    test runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists
+    test runtime_psapi_toolhelp::snapshot_iterators_validate_sizes_and_ends
+
+service kernel32.dll Thread32Next(snapshot: handle, entry: ptr) -> bool32
+    handler thread32_next
+    status partial
+    fails 0 with ERROR_INVALID_HANDLE for a handle that is not a live snapshot, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not 28, and ERROR_NO_MORE_FILES at the end of the captured thread list
+    ref tlhelp32.h Thread32Next
+    test runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists
+    test runtime_psapi_toolhelp::snapshot_iterators_validate_sizes_and_ends
+
+service kernel32.dll Module32FirstW(snapshot: handle, entry: ptr) -> bool32
+    handler module32_first_w
+    status partial
+    fails 0 with ERROR_INVALID_HANDLE for a handle that is not a live snapshot, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not the exact MODULEENTRY32 size, and ERROR_NO_MORE_FILES at the end of the captured module list
+    ref tlhelp32.h Module32FirstW
+    test runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists
+    test runtime_psapi_toolhelp::snapshot_iterators_validate_sizes_and_ends
+    test runtime_psapi_toolhelp::psapi_module_queries_agree_with_the_snapshot
+
+service kernel32.dll Module32NextW(snapshot: handle, entry: ptr) -> bool32
+    handler module32_next_w
+    status partial
+    fails 0 with ERROR_INVALID_HANDLE for a handle that is not a live snapshot, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not the exact MODULEENTRY32 size, and ERROR_NO_MORE_FILES at the end of the captured module list
+    ref tlhelp32.h Module32NextW
+    test runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists
+    test runtime_psapi_toolhelp::snapshot_iterators_validate_sizes_and_ends
+    test runtime_psapi_toolhelp::psapi_module_queries_agree_with_the_snapshot
+
+service kernel32.dll Module32First(snapshot: handle, entry: ptr) -> bool32
+    handler module32_first
+    status partial
+    fails 0 with ERROR_INVALID_HANDLE for a handle that is not a live snapshot, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not the exact MODULEENTRY32 size, and ERROR_NO_MORE_FILES at the end of the captured module list
+    ref tlhelp32.h Module32First
+    test runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists
+    test runtime_psapi_toolhelp::snapshot_iterators_validate_sizes_and_ends
+    test runtime_psapi_toolhelp::psapi_module_queries_agree_with_the_snapshot
+
+service kernel32.dll Module32Next(snapshot: handle, entry: ptr) -> bool32
+    handler module32_next
+    status partial
+    fails 0 with ERROR_INVALID_HANDLE for a handle that is not a live snapshot, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not the exact MODULEENTRY32 size, and ERROR_NO_MORE_FILES at the end of the captured module list
+    ref tlhelp32.h Module32Next
+    test runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists
+    test runtime_psapi_toolhelp::snapshot_iterators_validate_sizes_and_ends
+    test runtime_psapi_toolhelp::psapi_module_queries_agree_with_the_snapshot
+
+service kernel32.dll Heap32ListFirst(snapshot: handle, list: ptr) -> bool32
+    handler heap32_list_first
+    status partial
+    fails 0 with ERROR_INVALID_HANDLE for a handle that is not a live snapshot, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not 32, and ERROR_NO_MORE_FILES when the snapshot captured no heap
+    ref tlhelp32.h Heap32ListFirst
+    test runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists
+    test runtime_psapi_toolhelp::snapshot_iterators_validate_sizes_and_ends
+
+service kernel32.dll Heap32ListNext(snapshot: handle, list: ptr) -> bool32
+    handler heap32_list_next
+    status partial
+    fails 0 with ERROR_INVALID_HANDLE for a handle that is not a live snapshot, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not 32, and ERROR_NO_MORE_FILES at the end of the captured heap list
+    ref tlhelp32.h Heap32ListNext
+    test runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists
+    test runtime_psapi_toolhelp::snapshot_iterators_validate_sizes_and_ends
+
+service kernel32.dll Heap32First(entry: ptr, pid: u32, heap: handle) -> bool32
+    handler heap32_first
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for a foreign process id or a heap that is not a public heap of this process, ERROR_NOACCESS for an unwritable entry, ERROR_BAD_LENGTH when dwSize is not 56, and ERROR_NO_MORE_FILES for an empty heap
+    ref tlhelp32.h Heap32First
+    test runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists
+    test runtime_psapi_toolhelp::psapi_module_queries_agree_with_the_snapshot
+
+service kernel32.dll Heap32Next(entry: ptr) -> bool32
+    handler heap32_next
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for a heap that is not a public heap of this process, ERROR_NOACCESS for an unreadable entry, ERROR_BAD_LENGTH when dwSize is not 56, and ERROR_NO_MORE_FILES after the last block
+    ref tlhelp32.h Heap32Next
+    test runtime_psapi_toolhelp::snapshot_engine_serves_process_thread_module_and_heap_lists
+    test runtime_psapi_toolhelp::psapi_module_queries_agree_with_the_snapshot
+
+service kernel32.dll Toolhelp32ReadProcessMemory(pid: u32, base: ptr, buffer: ptr, size: u64, read: ptr) -> bool32
+    handler toolhelp32_read_process_memory
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for a process id that is neither zero nor the one process, ERROR_NOACCESS for a null destination, and ERROR_PARTIAL_COPY when a range stops being readable, after reporting the readable prefix
+    ref tlhelp32.h Toolhelp32ReadProcessMemory
+    test runtime_psapi_toolhelp::toolhelp_memory_read_is_bounded
 
 service kernel32.dll ExpandEnvironmentStringsW(source: ptr, target: ptr, capacity: u64) -> u64
     handler expand_environment_strings_w
@@ -9070,6 +9173,515 @@ module_service psapi.dll GetModuleInformation(process: handle, module: handle, i
     test modules::a_c_program_finds_itself_and_the_built_in_modules
 
 
+service psapi.dll EnumProcesses(list: ptr, cb: u32, needed: ptr) -> bool32
+    handler enum_processes
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    fails 0 with ERROR_NOACCESS for an unwritable required-size output; a short list buffer is filled with as many ids as fit and the required size is still reported, as documented
+    ref psapi.h EnumProcesses
+    test runtime_psapi_toolhelp::psapi_module_queries_agree_with_the_snapshot
+
+module_service psapi.dll EnumProcessModules(process: handle, modules: ptr, cb: u32, needed: ptr) -> bool32
+    handler enum_process_modules
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process and ERROR_INSUFFICIENT_BUFFER when the buffer is shorter than the reported requirement; a null or zero-length buffer is a size query and succeeds
+    ref psapi.h EnumProcessModules
+    test runtime_psapi_toolhelp::psapi_module_queries_agree_with_the_snapshot
+
+module_service psapi.dll EnumProcessModulesEx(process: handle, modules: ptr, cb: u32, needed: ptr, filter: u32) -> bool32
+    handler enum_process_modules_ex
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process and ERROR_INSUFFICIENT_BUFFER when the buffer is shorter than the reported requirement; a null or zero-length buffer is a size query and succeeds
+    ref psapi.h EnumProcessModulesEx
+    test runtime_psapi_toolhelp::psapi_module_queries_agree_with_the_snapshot
+
+module_service psapi.dll GetModuleBaseNameA(process: handle, module: handle, buffer: ptr, size: u32) -> u32
+    handler get_module_base_name_a
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias api-ms-win-core-psapi-ansi-l1-1-0.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process or an unknown module, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer; a short buffer is truncated with a terminator
+    ref psapi.h GetModuleBaseNameA
+    test runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files
+
+module_service psapi.dll GetModuleBaseNameW(process: handle, module: handle, buffer: ptr, size: u32) -> u32
+    handler get_module_base_name_w
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process or an unknown module, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer; a short buffer is truncated with a terminator
+    ref psapi.h GetModuleBaseNameW
+    test runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files
+
+module_service psapi.dll GetModuleFileNameExA(process: handle, module: handle, buffer: ptr, size: u32) -> u32
+    handler get_module_file_name_ex_a
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias api-ms-win-core-psapi-ansi-l1-1-0.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process or an unknown module, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer; a short buffer is truncated with a terminator
+    ref psapi.h GetModuleFileNameExA
+    test runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files
+
+module_service psapi.dll GetModuleFileNameExW(process: handle, module: handle, buffer: ptr, size: u32) -> u32
+    handler get_module_file_name_ex_w
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process or an unknown module, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer; a short buffer is truncated with a terminator
+    ref psapi.h GetModuleFileNameExW
+    test runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files
+
+service psapi.dll GetProcessImageFileNameA(process: handle, buffer: ptr, size: u32) -> u32
+    handler get_process_image_file_name_a
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias api-ms-win-core-psapi-ansi-l1-1-0.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer; the path is the synthetic device path of the main image
+    ref psapi.h GetProcessImageFileNameA
+    test runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files
+
+service psapi.dll GetProcessImageFileNameW(process: handle, buffer: ptr, size: u32) -> u32
+    handler get_process_image_file_name_w
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer; the path is the synthetic device path of the main image
+    ref psapi.h GetProcessImageFileNameW
+    test runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files
+
+module_service psapi.dll GetMappedFileNameA(process: handle, address: ptr, buffer: ptr, size: u32) -> u32
+    handler get_mapped_file_name_a
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias api-ms-win-core-psapi-ansi-l1-1-0.dll
+    fails 0 with ERROR_FILE_INVALID for an address outside every mapped view and image, ERROR_INVALID_HANDLE for a foreign process, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer
+    ref psapi.h GetMappedFileNameA
+    test runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files
+
+module_service psapi.dll GetMappedFileNameW(process: handle, address: ptr, buffer: ptr, size: u32) -> u32
+    handler get_mapped_file_name_w
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    fails 0 with ERROR_FILE_INVALID for an address outside every mapped view and image, ERROR_INVALID_HANDLE for a foreign process, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer
+    ref psapi.h GetMappedFileNameW
+    test runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files
+
+service psapi.dll GetProcessMemoryInfo(process: handle, counters: ptr, cb: u32) -> bool32
+    handler get_process_memory_info
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_INSUFFICIENT_BUFFER unless cb is exactly 72, 80 or 96, and ERROR_NOACCESS for an unwritable output
+    ref psapi.h GetProcessMemoryInfo
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service psapi.dll GetPerformanceInfo(information: ptr, cb: u32) -> bool32
+    handler get_performance_info
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    fails 0 with ERROR_INSUFFICIENT_BUFFER unless cb is exactly 104 and ERROR_NOACCESS for an unwritable output
+    ref psapi.h GetPerformanceInfo
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service psapi.dll QueryWorkingSet(process: handle, buffer: ptr, cb: u32) -> bool32
+    handler query_working_set
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_NOACCESS for a null or unwritable buffer, and ERROR_BAD_LENGTH when the buffer is short, with the required entry count stored first
+    ref psapi.h QueryWorkingSet
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service psapi.dll QueryWorkingSetEx(process: handle, buffer: ptr, cb: u32) -> bool32
+    handler query_working_set_ex
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_BAD_LENGTH unless cb is a multiple of 16, and ERROR_NOACCESS for a null or unwritable buffer; an uncommitted page reports Valid=0 and Bad=1
+    ref psapi.h QueryWorkingSetEx
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service psapi.dll EmptyWorkingSet(process: handle) -> bool32
+    handler empty_working_set
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process; the synthetic working set has no trimable pages, so success changes nothing
+    ref psapi.h EmptyWorkingSet
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service psapi.dll InitializeProcessForWsWatch(process: handle) -> bool32
+    handler initialize_process_for_ws_watch
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process; the watch window starts empty because no page faults are modeled
+    ref psapi.h InitializeProcessForWsWatch
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service psapi.dll GetWsChanges(process: handle, buffer: ptr, cb: u32) -> bool32
+    handler get_ws_changes
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_BAD_LENGTH below 16 bytes and ERROR_NOACCESS for an unwritable buffer; the empty watch list is one zeroed record
+    ref psapi.h GetWsChanges
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service psapi.dll GetWsChangesEx(process: handle, buffer: ptr, cb: ptr) -> bool32
+    handler get_ws_changes_ex
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_BAD_LENGTH when the input size is below 24 bytes and ERROR_NOACCESS for an unwritable size or record; the empty watch list is one zeroed record
+    ref psapi.h GetWsChangesEx
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service psapi.dll EnumDeviceDrivers(list: ptr, cb: u32, needed: ptr) -> bool32
+    handler enum_device_drivers
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    fails 0 with ERROR_NOACCESS for an unwritable required-size output; the synthetic machine has no kernel-mode drivers, so the required size is zero and the call succeeds
+    ref psapi.h EnumDeviceDrivers
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service psapi.dll GetDeviceDriverBaseNameA(image: handle, buffer: ptr, size: u32) -> u32
+    handler get_device_driver_base_name_a
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias api-ms-win-core-psapi-ansi-l1-1-0.dll
+    fails 0 with ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_INVALID_PARAMETER for every image base, because the driver enumeration is empty
+    ref psapi.h GetDeviceDriverBaseNameA
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service psapi.dll GetDeviceDriverFileNameA(image: handle, buffer: ptr, size: u32) -> u32
+    handler get_device_driver_file_name_a
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias api-ms-win-core-psapi-ansi-l1-1-0.dll
+    fails 0 with ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_INVALID_PARAMETER for every image base, because the driver enumeration is empty
+    ref psapi.h GetDeviceDriverFileNameA
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service psapi.dll GetDeviceDriverBaseNameW(image: handle, buffer: ptr, size: u32) -> u32
+    handler get_device_driver_base_name_w
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    fails 0 with ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_INVALID_PARAMETER for every image base, because the driver enumeration is empty
+    ref psapi.h GetDeviceDriverBaseNameW
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service psapi.dll GetDeviceDriverFileNameW(image: handle, buffer: ptr, size: u32) -> u32
+    handler get_device_driver_file_name_w
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    fails 0 with ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_INVALID_PARAMETER for every image base, because the driver enumeration is empty
+    ref psapi.h GetDeviceDriverFileNameW
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service psapi.dll EnumPageFilesA(callback: ptr, parameter: ptr) -> bool32
+    handler enum_page_files
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias api-ms-win-core-psapi-ansi-l1-1-0.dll
+    fails never fails; the synthetic paging file is a capacity policy, not a file object, so the enumeration is empty and the callback never runs
+    ref psapi.h EnumPageFilesA
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service psapi.dll EnumPageFilesW(callback: ptr, parameter: ptr) -> bool32
+    handler enum_page_files
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    fails never fails; the synthetic paging file is a capacity policy, not a file object, so the enumeration is empty and the callback never runs
+    ref psapi.h EnumPageFilesW
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service kernel32.dll K32EnumProcesses(list: ptr, cb: u32, needed: ptr) -> bool32
+    handler enum_processes
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias kernelbase.dll
+    fails 0 with ERROR_NOACCESS for an unwritable required-size output; a short list buffer is filled with as many ids as fit and the required size is still reported, as documented
+    ref psapi.h EnumProcesses
+    test runtime_psapi_toolhelp::psapi_module_queries_agree_with_the_snapshot
+
+module_service kernel32.dll K32EnumProcessModules(process: handle, modules: ptr, cb: u32, needed: ptr) -> bool32
+    handler enum_process_modules
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias kernelbase.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process and ERROR_INSUFFICIENT_BUFFER when the buffer is shorter than the reported requirement; a null or zero-length buffer is a size query and succeeds
+    ref psapi.h EnumProcessModules
+    test runtime_psapi_toolhelp::psapi_module_queries_agree_with_the_snapshot
+
+module_service kernel32.dll K32EnumProcessModulesEx(process: handle, modules: ptr, cb: u32, needed: ptr, filter: u32) -> bool32
+    handler enum_process_modules_ex
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias kernelbase.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process and ERROR_INSUFFICIENT_BUFFER when the buffer is shorter than the reported requirement; a null or zero-length buffer is a size query and succeeds
+    ref psapi.h EnumProcessModulesEx
+    test runtime_psapi_toolhelp::psapi_module_queries_agree_with_the_snapshot
+
+module_service kernel32.dll K32GetModuleBaseNameA(process: handle, module: handle, buffer: ptr, size: u32) -> u32
+    handler get_module_base_name_a
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias api-ms-win-core-psapi-ansi-l1-1-0.dll
+    alias kernelbase.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process or an unknown module, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer; a short buffer is truncated with a terminator
+    ref psapi.h GetModuleBaseNameA
+    test runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files
+
+module_service kernel32.dll K32GetModuleBaseNameW(process: handle, module: handle, buffer: ptr, size: u32) -> u32
+    handler get_module_base_name_w
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias kernelbase.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process or an unknown module, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer; a short buffer is truncated with a terminator
+    ref psapi.h GetModuleBaseNameW
+    test runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files
+
+module_service kernel32.dll K32GetModuleFileNameExA(process: handle, module: handle, buffer: ptr, size: u32) -> u32
+    handler get_module_file_name_ex_a
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias api-ms-win-core-psapi-ansi-l1-1-0.dll
+    alias kernelbase.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process or an unknown module, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer; a short buffer is truncated with a terminator
+    ref psapi.h GetModuleFileNameExA
+    test runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files
+
+module_service kernel32.dll K32GetModuleFileNameExW(process: handle, module: handle, buffer: ptr, size: u32) -> u32
+    handler get_module_file_name_ex_w
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias kernelbase.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process or an unknown module, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer; a short buffer is truncated with a terminator
+    ref psapi.h GetModuleFileNameExW
+    test runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files
+
+service kernel32.dll K32GetProcessImageFileNameA(process: handle, buffer: ptr, size: u32) -> u32
+    handler get_process_image_file_name_a
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias api-ms-win-core-psapi-ansi-l1-1-0.dll
+    alias kernelbase.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer; the path is the synthetic device path of the main image
+    ref psapi.h GetProcessImageFileNameA
+    test runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files
+
+service kernel32.dll K32GetProcessImageFileNameW(process: handle, buffer: ptr, size: u32) -> u32
+    handler get_process_image_file_name_w
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias kernelbase.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer; the path is the synthetic device path of the main image
+    ref psapi.h GetProcessImageFileNameW
+    test runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files
+
+module_service kernel32.dll K32GetMappedFileNameA(process: handle, address: ptr, buffer: ptr, size: u32) -> u32
+    handler get_mapped_file_name_a
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias api-ms-win-core-psapi-ansi-l1-1-0.dll
+    alias kernelbase.dll
+    fails 0 with ERROR_FILE_INVALID for an address outside every mapped view and image, ERROR_INVALID_HANDLE for a foreign process, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer
+    ref psapi.h GetMappedFileNameA
+    test runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files
+
+module_service kernel32.dll K32GetMappedFileNameW(process: handle, address: ptr, buffer: ptr, size: u32) -> u32
+    handler get_mapped_file_name_w
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias kernelbase.dll
+    fails 0 with ERROR_FILE_INVALID for an address outside every mapped view and image, ERROR_INVALID_HANDLE for a foreign process, ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_NOACCESS for an unwritable buffer
+    ref psapi.h GetMappedFileNameW
+    test runtime_psapi_toolhelp::psapi_name_queries_and_mapped_files
+
+service kernel32.dll K32GetProcessMemoryInfo(process: handle, counters: ptr, cb: u32) -> bool32
+    handler get_process_memory_info
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias kernelbase.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_INSUFFICIENT_BUFFER unless cb is exactly 72, 80 or 96, and ERROR_NOACCESS for an unwritable output
+    ref psapi.h GetProcessMemoryInfo
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service kernel32.dll K32GetPerformanceInfo(information: ptr, cb: u32) -> bool32
+    handler get_performance_info
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias kernelbase.dll
+    fails 0 with ERROR_INSUFFICIENT_BUFFER unless cb is exactly 104 and ERROR_NOACCESS for an unwritable output
+    ref psapi.h GetPerformanceInfo
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service kernel32.dll K32QueryWorkingSet(process: handle, buffer: ptr, cb: u32) -> bool32
+    handler query_working_set
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias kernelbase.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_NOACCESS for a null or unwritable buffer, and ERROR_BAD_LENGTH when the buffer is short, with the required entry count stored first
+    ref psapi.h QueryWorkingSet
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service kernel32.dll K32QueryWorkingSetEx(process: handle, buffer: ptr, cb: u32) -> bool32
+    handler query_working_set_ex
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias kernelbase.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_BAD_LENGTH unless cb is a multiple of 16, and ERROR_NOACCESS for a null or unwritable buffer; an uncommitted page reports Valid=0 and Bad=1
+    ref psapi.h QueryWorkingSetEx
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service kernel32.dll K32EmptyWorkingSet(process: handle) -> bool32
+    handler empty_working_set
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias kernelbase.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process; the synthetic working set has no trimable pages, so success changes nothing
+    ref psapi.h EmptyWorkingSet
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service kernel32.dll K32InitializeProcessForWsWatch(process: handle) -> bool32
+    handler initialize_process_for_ws_watch
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias kernelbase.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process; the watch window starts empty because no page faults are modeled
+    ref psapi.h InitializeProcessForWsWatch
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service kernel32.dll K32GetWsChanges(process: handle, buffer: ptr, cb: u32) -> bool32
+    handler get_ws_changes
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias kernelbase.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_BAD_LENGTH below 16 bytes and ERROR_NOACCESS for an unwritable buffer; the empty watch list is one zeroed record
+    ref psapi.h GetWsChanges
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service kernel32.dll K32GetWsChangesEx(process: handle, buffer: ptr, cb: ptr) -> bool32
+    handler get_ws_changes_ex
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias kernelbase.dll
+    fails 0 with ERROR_INVALID_HANDLE for a foreign process, ERROR_BAD_LENGTH when the input size is below 24 bytes and ERROR_NOACCESS for an unwritable size or record; the empty watch list is one zeroed record
+    ref psapi.h GetWsChangesEx
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service kernel32.dll K32EnumDeviceDrivers(list: ptr, cb: u32, needed: ptr) -> bool32
+    handler enum_device_drivers
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias kernelbase.dll
+    fails 0 with ERROR_NOACCESS for an unwritable required-size output; the synthetic machine has no kernel-mode drivers, so the required size is zero and the call succeeds
+    ref psapi.h EnumDeviceDrivers
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service kernel32.dll K32GetDeviceDriverBaseNameA(image: handle, buffer: ptr, size: u32) -> u32
+    handler get_device_driver_base_name_a
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias api-ms-win-core-psapi-ansi-l1-1-0.dll
+    alias kernelbase.dll
+    fails 0 with ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_INVALID_PARAMETER for every image base, because the driver enumeration is empty
+    ref psapi.h GetDeviceDriverBaseNameA
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service kernel32.dll K32GetDeviceDriverFileNameA(image: handle, buffer: ptr, size: u32) -> u32
+    handler get_device_driver_file_name_a
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias api-ms-win-core-psapi-ansi-l1-1-0.dll
+    alias kernelbase.dll
+    fails 0 with ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_INVALID_PARAMETER for every image base, because the driver enumeration is empty
+    ref psapi.h GetDeviceDriverFileNameA
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service kernel32.dll K32GetDeviceDriverBaseNameW(image: handle, buffer: ptr, size: u32) -> u32
+    handler get_device_driver_base_name_w
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias kernelbase.dll
+    fails 0 with ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_INVALID_PARAMETER for every image base, because the driver enumeration is empty
+    ref psapi.h GetDeviceDriverBaseNameW
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service kernel32.dll K32GetDeviceDriverFileNameW(image: handle, buffer: ptr, size: u32) -> u32
+    handler get_device_driver_file_name_w
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias kernelbase.dll
+    fails 0 with ERROR_INSUFFICIENT_BUFFER for a zero size and ERROR_INVALID_PARAMETER for every image base, because the driver enumeration is empty
+    ref psapi.h GetDeviceDriverFileNameW
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service kernel32.dll K32EnumPageFilesA(callback: ptr, parameter: ptr) -> bool32
+    handler enum_page_files
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias api-ms-win-core-psapi-ansi-l1-1-0.dll
+    alias kernelbase.dll
+    fails never fails; the synthetic paging file is a capacity policy, not a file object, so the enumeration is empty and the callback never runs
+    ref psapi.h EnumPageFilesA
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+service kernel32.dll K32EnumPageFilesW(callback: ptr, parameter: ptr) -> bool32
+    handler enum_page_files
+    status partial
+    alias api-ms-win-core-psapi-l1-1-0.dll
+    alias api-ms-win-core-psapi-obsolete-l1-1-0.dll
+    alias kernelbase.dll
+    fails never fails; the synthetic paging file is a capacity policy, not a file object, so the enumeration is empty and the callback never runs
+    ref psapi.h EnumPageFilesW
+    test runtime_psapi_toolhelp::psapi_memory_and_working_set_queries
+
+
 module_service kernel32.dll GetProcAddress(module: handle, name: ptr) -> ptr
     handler get_proc_address
     status partial
@@ -9437,110 +10049,113 @@ service combase.dll CoWaitForMultipleHandles(flags: u32, timeout: u32, count: u3
     ref combaseapi.h CoWaitForMultipleHandles
     test runtime_com_extensions::com_wait_for_multiple_handles_reports_signaled_index_and_timeout
 
-service ole32.dll StgCreateStorageEx(name: ptr, mode: u32, format: u32, attributes: u32, options: ptr, reserved: ptr, iid: ptr, storage: ptr) -> i32
-    handler stg_create_storage_ex
-    status partial
-    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
-    ref coml2api.h StgCreateStorageEx
-    test runtime_ole32_cfb::transacted_version_four_storage_and_class_times
-
-service ole32.dll StgOpenStorageEx(name: ptr, mode: u32, format: u32, attributes: u32, options: ptr, reserved: ptr, iid: ptr, storage: ptr) -> i32
-    handler stg_open_storage_ex
-    status partial
-    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
-    ref coml2api.h StgOpenStorageEx
-    test runtime_ole32_cfb::transacted_version_four_storage_and_class_times
+# ole32 structured storage: compound-file documents on the synthetic drive
+# and memory-backed ILockBytes instances. crates/loader/src/services/ole_storage.rs
 
 service ole32.dll StgCreateDocfile(name: ptr, mode: u32, reserved: u32, storage: ptr) -> i32
+    test runtime_ole32_cfb::file_storage_create_is_detected_and_reopens
     handler stg_create_docfile
     status partial
-    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
-    ref coml2api.h StgCreateDocfile
-    test runtime_ole32_cfb::structured_storage_registry_and_com_contracts
+    fails STG_E_INVALIDNAME for malformed names, STG_E_ACCESSDENIED for read-only creation modes, STG_E_INVALIDHEADER for an existing non-compound file opened without STGM_CREATE; distributed sharing modes are not modeled
+    ref objbase.h StgCreateDocfile
 
-service ole32.dll StgOpenStorage(name: ptr, priority: ptr, mode: u32, exclude: ptr, reserved: u32, storage: ptr) -> i32
+service ole32.dll StgOpenStorage(name: ptr, priority: ptr, mode: u32, snb: ptr, reserved: u32, storage: ptr) -> i32
+    test runtime_ole32_cfb::file_storage_create_is_detected_and_reopens
     handler stg_open_storage
     status partial
-    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
-    ref coml2api.h StgOpenStorage
-    test runtime_ole32_cfb::structured_storage_registry_and_com_contracts
+    fails STG_E_FILENOTFOUND for a missing file, STG_E_INVALIDHEADER for a non-compound file, STG_E_INVALIDNAME for malformed names
+    ref objbase.h StgOpenStorage
+
+service ole32.dll StgCreateStorageEx(name: ptr, mode: u32, format: u32, attrs: u32, options: ptr, security: ptr, riid: ptr, storage: ptr) -> i32
+    test runtime_ole32_cfb::file_storage_create_is_detected_and_reopens
+    handler stg_create_storage_ex
+    status partial
+    fails E_NOINTERFACE when riid is not IID_IStorage, STG_E_INVALIDPARAMETER for an unsupported format, or the underlying compound-file errors
+    ref objbase.h StgCreateStorageEx
+
+service ole32.dll StgOpenStorageEx(name: ptr, mode: u32, format: u32, attrs: u32, options: ptr, security: ptr, riid: ptr, storage: ptr) -> i32
+    test runtime_ole32_cfb::file_storage_create_is_detected_and_reopens
+    handler stg_open_storage_ex
+    status partial
+    fails E_NOINTERFACE when riid is not IID_IStorage, STG_E_INVALIDPARAMETER for an unsupported format, or the underlying compound-file errors
+    ref objbase.h StgOpenStorageEx
 
 service ole32.dll StgIsStorageFile(name: ptr) -> i32
+    test runtime_ole32_cfb::missing_file_and_wrong_format_have_documented_results
     handler stg_is_storage_file
     status partial
-    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
-    ref coml2api.h StgIsStorageFile
-    test runtime_ole32_cfb::transacted_version_four_storage_and_class_times
+    fails STG_E_FILENOTFOUND for a missing file and STG_E_INVALIDNAME for malformed names; S_FALSE for a valid non-compound file
+    ref objbase.h StgIsStorageFile
 
-service ole32.dll StgIsStorageILockBytes(lock: ptr) -> i32
-    handler stg_is_storage_ilock_bytes
+service ole32.dll CreateILockBytesOnHGlobal(global: handle, delete_on_release: bool32, lock_bytes: ptr) -> i32
+    test runtime_ole32_cfb::hglobal_lockbytes_loads_initial_bytes_and_writes_back_compound_image
+    handler create_ilockbytes_on_hglobal
     status partial
-    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
-    ref coml2api.h StgIsStorageILockBytes
-    test runtime_ole32_cfb::lockbytes_vtable_and_compound_roundtrip
+    fails E_POINTER for a null output, E_INVALIDARG for a foreign allocation or E_OUTOFMEMORY; initial HGlobal bytes are loaded and serialized images are mirrored back when capacity permits
+    ref objbase.h CreateILockBytesOnHGlobal
 
-service ole32.dll StgCreateDocfileOnILockBytes(lock: ptr, mode: u32, reserved: u32, storage: ptr) -> i32
-    handler stg_create_docfile_on_ilock_bytes
+service ole32.dll GetHGlobalFromILockBytes(lock_bytes: ptr, global: ptr) -> i32
+    test runtime_ole32_cfb::memory_lockbytes_storage_is_detected
+    handler get_hglobal_from_ilockbytes
     status partial
-    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
-    ref coml2api.h StgCreateDocfileOnILockBytes
-    test runtime_ole32_cfb::lockbytes_vtable_and_compound_roundtrip
+    fails E_POINTER for a null output or E_INVALIDARG for an object not created by CreateILockBytesOnHGlobal
+    ref objbase.h GetHGlobalFromILockBytes
 
-service ole32.dll StgOpenStorageOnILockBytes(lock: ptr, priority: ptr, mode: u32, exclude: ptr, reserved: u32, storage: ptr) -> i32
-    handler stg_open_storage_on_ilock_bytes
+service ole32.dll StgCreateDocfileOnILockBytes(lock_bytes: ptr, mode: u32, reserved: u32, storage: ptr) -> i32
+    test runtime_ole32_cfb::memory_lockbytes_storage_is_detected
+    handler stg_create_docfile_on_ilockbytes
     status partial
-    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
-    ref coml2api.h StgOpenStorageOnILockBytes
-    test runtime_ole32_cfb::lockbytes_vtable_and_compound_roundtrip
+    fails STG_E_ACCESSDENIED for read-only creation modes or the underlying compound-file errors
+    ref objbase.h StgCreateDocfileOnILockBytes
 
-service ole32.dll CreateILockBytesOnHGlobal(global: handle, delete_on_release: bool32, lock: ptr) -> i32
-    handler create_ilock_bytes_on_hglobal
+service ole32.dll StgOpenStorageOnILockBytes(lock_bytes: ptr, priority: ptr, mode: u32, snb: ptr, reserved: u32, storage: ptr) -> i32
+    test runtime_ole32_cfb::memory_lockbytes_storage_is_detected
+    handler stg_open_storage_on_ilockbytes
     status partial
-    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
-    ref coml2api.h CreateILockBytesOnHGlobal
-    test runtime_ole32_cfb::lockbytes_vtable_and_compound_roundtrip
+    fails STG_E_INVALIDHEADER for bytes that are not a compound file
+    ref objbase.h StgOpenStorageOnILockBytes
 
-service ole32.dll GetHGlobalFromILockBytes(lock: ptr, global: ptr) -> i32
-    handler get_hglobal_from_ilock_bytes
+service ole32.dll StgIsStorageILockBytes(lock_bytes: ptr) -> i32
+    test runtime_ole32_cfb::memory_lockbytes_storage_is_detected
+    handler stg_is_storage_ilockbytes
     status partial
-    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
-    ref coml2api.h GetHGlobalFromILockBytes
-    test runtime_ole32_cfb::lockbytes_vtable_and_compound_roundtrip
+    fails E_INVALIDARG for a foreign object; S_FALSE for valid non-compound bytes
+    ref objbase.h StgIsStorageILockBytes
 
 service ole32.dll WriteClassStg(storage: ptr, clsid: ptr) -> i32
+    test runtime_ole32_cfb::class_id_round_trips_on_file_storage
     handler write_class_stg
     status partial
-    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
-    ref ole2.h WriteClassStg
-    test runtime_ole32_cfb::structured_storage_registry_and_com_contracts
+    fails STG_E_ACCESSDENIED on a read-only storage or E_INVALIDARG for a foreign object
+    ref objidl.h WriteClassStg
 
-service ole32.dll ReadClassStg(storage: ptr, clsid: ptr) -> i32
+service ole32.dll ReadClassStg(storage: ptr, clsid: out<16>) -> i32
+    test runtime_ole32_cfb::class_id_round_trips_on_file_storage
     handler read_class_stg
     status partial
-    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
-    ref ole2.h ReadClassStg
-    test runtime_ole32_cfb::structured_storage_registry_and_com_contracts
+    fails E_POINTER for a null output or E_INVALIDARG for a foreign object
+    ref objidl.h ReadClassStg
 
 service ole32.dll WriteFmtUserTypeStg(storage: ptr, format: u32, user_type: ptr) -> i32
+    test runtime_ole32_cfb::fmt_user_type_compobj_round_trips_and_uses_task_memory
     handler write_fmt_user_type_stg
     status partial
-    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
-    ref ole2.h WriteFmtUserTypeStg
-    test runtime_ole32_cfb::structured_storage_registry_and_com_contracts
+    fails E_INVALIDARG for a null or oversized numeric clipboard format input and STG_E_ACCESSDENIED on read-only storage
+    ref objidl.h WriteFmtUserTypeStg
 
 service ole32.dll ReadFmtUserTypeStg(storage: ptr, format: ptr, user_type: ptr) -> i32
+    test runtime_ole32_cfb::fmt_user_type_compobj_round_trips_and_uses_task_memory
     handler read_fmt_user_type_stg
     status partial
-    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
-    ref ole2.h ReadFmtUserTypeStg
-    test runtime_ole32_cfb::structured_storage_registry_and_com_contracts
+    fails STG_E_NOTFOUND when no CompObj stream exists or STG_E_READFAULT for malformed presentation-cache bytes
+    ref objidl.h ReadFmtUserTypeStg
 
-service ole32.dll StgSetTimes(name: ptr, created: ptr, accessed: ptr, modified: ptr) -> i32
+service ole32.dll StgSetTimes(name: ptr, creation_time: ptr, access_time: ptr, modified_time: ptr) -> i32
+    test runtime_ole32_cfb::file_storage_create_is_detected_and_reopens
     handler stg_set_times
     status partial
-    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
-    ref coml2api.h StgSetTimes
-    test runtime_ole32_cfb::transacted_version_four_storage_and_class_times
+    fails STG_E_FILENOTFOUND for a missing file or STG_E_INVALIDNAME for malformed names
+    ref objbase.h StgSetTimes
 
 service combase.dll CreateStreamOnHGlobal(global: handle, delete_on_release: bool32, stream: ptr) -> i32
     handler create_stream_on_hglobal
@@ -11962,6 +12577,22 @@ service kernel32.dll SetCurrentDirectoryW(path: ptr) -> bool32
     ref processenv.h SetCurrentDirectoryW
     test guest_peb_ntdll_abi::original_package_exercises_peb_ntdll_and_thread_lifetime
 
+service d3d12.dll D3D12CreateDevice(adapter: ptr, minimum_feature_level: u32, riid: ptr, device: ptr) -> i32
+    handler d3d12_create_device
+    status partial
+    fails HRESULT for unsupported feature levels, unknown interface identifiers or invalid output; creates the synthetic device whose command, resource and synchronization objects run through the COM vtables
+    ref d3d12.h D3D12CreateDevice
+    test guest_d3d12_dxbc::d3d12_dxbc_interpreter
+    test guest_d3d12_dxbc::d3d12_dxbc_dbt
+
+service d3d12.dll D3D12GetDebugInterface(riid: ptr, debug: ptr) -> i32
+    handler d3d12_get_debug_interface
+    status partial
+    fails HRESULT for unknown interface identifiers or invalid output; admits the bounded debug interface whose EnableDebugLayer is tracked on devices
+    ref d3d12.h D3D12GetDebugInterface
+    test guest_d3d12_dxbc::d3d12_dxbc_interpreter
+    test guest_d3d12_dxbc::d3d12_dxbc_dbt
+
 service cabinet.dll CreateCompressor(algorithm: u32, routines: ptr, output: ptr) -> bool32
     handler create_compressor
     status partial
@@ -13660,3 +14291,388 @@ service shlwapi.dll SHStrDupW(source: ptr, copy: ptr) -> i32
     test runtime_propsys::sh_str_dup_w_allocates_from_the_task_heap
     test guest_propsys::guest_propsys_interpreter
     test guest_propsys::guest_propsys_arm64_dbt
+
+# Synthetic Direct3D 9/9Ex and DXVA2 device manager.
+service d3d9.dll Direct3DCreate9(sdk: u32) -> ptr
+    handler direct3d_create9
+    status partial
+    fails NULL for unsupported SDK version or resource exhaustion
+    note creates process-local desktop D3D9 COM adapter
+    ref d3d9.h Direct3DCreate9
+    test guest_d3d9_scene::d3d9_scene_arm64_dbt
+
+service d3d9.dll Direct3DCreate9Ex(sdk: u32, out: ptr) -> i32
+    handler direct3d_create9_ex
+    status partial
+    fails HRESULT for unsupported SDK version, pointer or resource exhaustion
+    note creates process-local desktop D3D9Ex COM adapter
+    ref d3d9.h Direct3DCreate9Ex
+    test guest_d3d9_scene::d3d9_scene_arm64_dbt
+
+service d3d9.dll D3DPERF_BeginEvent(color: u32, name: ptr) -> i32
+    handler d3dperf_begin_event
+    status partial
+    fails -1 for invalid marker or exhausted bounded event depth
+    note tracks a synthetic nested event scope
+    ref d3d9.h D3DPERF_BeginEvent
+    test guest_d3d9_scene::d3d9_scene_arm64_dbt
+
+service d3d9.dll D3DPERF_EndEvent() -> i32
+    handler d3dperf_end_event
+    status partial
+    fails -1 without a live event
+    ref d3d9.h D3DPERF_EndEvent
+    test guest_d3d9_scene::d3d9_scene_arm64_dbt
+
+service d3d9.dll D3DPERF_SetMarker(color: u32, name: ptr) -> void
+    handler d3dperf_set_marker
+    status partial
+    fails guest terminates with D3DERR_INVALIDCALL on invalid marker
+    ref d3d9.h D3DPERF_SetMarker
+    test guest_d3d9_scene::d3d9_scene_arm64_dbt
+
+service d3d9.dll D3DPERF_GetStatus() -> u32
+    handler d3dperf_get_status
+    status partial
+    fails returns zero because no external profiler is attached
+    ref d3d9.h D3DPERF_GetStatus
+    test guest_d3d9_scene::d3d9_scene_arm64_dbt
+
+service d3d9.dll D3DPERF_SetOptions(options: u32) -> void
+    handler d3dperf_set_options
+    status partial
+    fails guest terminates with D3DERR_INVALIDCALL on unsupported bits
+    ref d3d9.h D3DPERF_SetOptions
+    test guest_d3d9_scene::d3d9_scene_arm64_dbt
+
+service dxva2.dll DXVA2CreateDirect3DDeviceManager9(token_out: ptr, manager_out: ptr) -> i32
+    handler dxva2_create_direct3d_device_manager9
+    status partial
+    fails HRESULT for invalid pointers or bounded resource exhaustion
+    note synthetic software device manager with generation-aware device handles
+    ref dxva2api.h DXVA2CreateDirect3DDeviceManager9
+    test guest_d3d9_scene::d3d9_scene_arm64_dbt
+
+# Bounded asymmetric CNG services.
+service bcrypt.dll BCryptGenerateKeyPair(algorithm_handle: handle, output: ptr, bits: u32, flags: u32) -> u64
+    handler bcrypt_generate_key_pair
+    status partial
+    fails STATUS_INVALID_PARAMETER for unsupported size or arguments, STATUS_INVALID_HANDLE for a foreign provider
+    note creates a pending RSA-2048/3072, ECDSA/ECDH P-256/P-384 or X25519 key handle
+    ref bcrypt.h BCryptGenerateKeyPair
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service bcrypt.dll BCryptFinalizeKeyPair(handle: handle, flags: u32) -> u64
+    handler bcrypt_finalize_key_pair
+    status partial
+    fails STATUS_INVALID_HANDLE for foreign or already finalized handles, STATUS_INVALID_PARAMETER for flags
+    ref bcrypt.h BCryptFinalizeKeyPair
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service bcrypt.dll BCryptImportKeyPair(algorithm_handle: handle, import_key: handle, blob_type: ptr, output: ptr, input: ptr, input_length: u32, flags: u32) -> u64
+    handler bcrypt_import_key_pair
+    status partial
+    fails STATUS_INVALID_PARAMETER for malformed or incompatible blobs, STATUS_INVALID_HANDLE for foreign provider
+    ref bcrypt.h BCryptImportKeyPair
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service bcrypt.dll BCryptExportKey(key: handle, export_key: handle, blob_type: ptr, output: ptr, output_length: u32, result: ptr, flags: u32) -> u64
+    handler bcrypt_export_key
+    status partial
+    fails STATUS_INVALID_HANDLE for stale or pending key, STATUS_BUFFER_TOO_SMALL with exact required size
+    ref bcrypt.h BCryptExportKey
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service bcrypt.dll BCryptSignHash(key: handle, padding: ptr, digest: ptr, digest_len: u32, signature: ptr, signature_len: u32, result: ptr, flags: u32) -> u64
+    handler bcrypt_sign_hash
+    status partial
+    fails STATUS_INVALID_HANDLE for stale or unfinalized key, STATUS_INVALID_PARAMETER for incompatible padding or digest
+    ref bcrypt.h BCryptSignHash
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service bcrypt.dll BCryptVerifySignature(key: handle, padding: ptr, digest: ptr, digest_len: u32, signature: ptr, signature_len: u32, flags: u32) -> u64
+    handler bcrypt_verify_signature
+    status partial
+    fails STATUS_INVALID_SIGNATURE for a signature mismatch, STATUS_INVALID_HANDLE for stale or pending key
+    ref bcrypt.h BCryptVerifySignature
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service bcrypt.dll BCryptSecretAgreement(private: handle, public: handle, output: ptr, flags: u32) -> u64
+    handler bcrypt_secret_agreement
+    status partial
+    fails STATUS_INVALID_PARAMETER for incompatible algorithms or invalid agreement, STATUS_INVALID_HANDLE for stale or pending key
+    ref bcrypt.h BCryptSecretAgreement
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service bcrypt.dll BCryptDestroySecret(secret: handle) -> u64
+    handler bcrypt_destroy_secret
+    status partial
+    fails STATUS_INVALID_HANDLE for a stale or foreign secret
+    ref bcrypt.h BCryptDestroySecret
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service bcrypt.dll BCryptDeriveKey(secret: handle, kdf: ptr, params: ptr, output: ptr, length: u32, result: ptr, flags: u32) -> u64
+    handler bcrypt_derive_key
+    status partial
+    fails STATUS_INVALID_HANDLE for a stale secret, STATUS_INVALID_PARAMETER for malformed descriptors, STATUS_NOT_SUPPORTED for unimplemented parameters
+    note supports HASH, HMAC, HKDF, SP800_56A_CONCAT and the synthetic counter-HMAC agreement convenience
+    ref bcrypt.h BCryptDeriveKey
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+# Synthetic NCrypt key storage.
+
+service ncrypt.dll NCryptOpenStorageProvider(out: ptr, provider: ptr, flags: u32) -> u32
+    handler ncrypt_open_storage_provider
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptOpenStorageProvider
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptEnumStorageProviders(count: ptr, list: ptr, flags: u32) -> u32
+    handler ncrypt_enum_storage_providers
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptEnumStorageProviders
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptIsAlgSupported(provider: handle, name: ptr, flags: u32) -> u32
+    handler ncrypt_is_alg_supported
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptIsAlgSupported
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptEnumAlgorithms(provider: handle, operations: u32, count: ptr, list: ptr, flags: u32) -> u32
+    handler ncrypt_enum_algorithms
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptEnumAlgorithms
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptCreatePersistedKey(provider: handle, out: ptr, alg: ptr, name: ptr, legacy: u32, flags: u32) -> u32
+    handler ncrypt_create_persisted_key
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptCreatePersistedKey
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptOpenKey(provider: handle, out: ptr, name: ptr, legacy: u32, flags: u32) -> u32
+    handler ncrypt_open_key
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptOpenKey
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptFinalizeKey(key: handle, flags: u32) -> u32
+    handler ncrypt_finalize_key
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptFinalizeKey
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptDeleteKey(key: handle, flags: u32) -> u32
+    handler ncrypt_delete_key
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptDeleteKey
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptFreeObject(object: handle) -> u32
+    handler ncrypt_free_object
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptFreeObject
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptFreeBuffer(address: ptr) -> u32
+    handler ncrypt_free_buffer
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptFreeBuffer
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptGetProperty(object: handle, name: ptr, output: ptr, length: u32, result: ptr, flags: u32) -> u32
+    handler ncrypt_get_property
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptGetProperty
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptSetProperty(object: handle, name: ptr, input: ptr, length: u32, flags: u32) -> u32
+    handler ncrypt_set_property
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptSetProperty
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptImportKey(provider: handle, import_key: handle, kind: ptr, params: ptr, out: ptr, input: ptr, length: u32, flags: u32) -> u32
+    handler ncrypt_import_key
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptImportKey
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptExportKey(key: handle, export_key: handle, kind: ptr, params: ptr, output: ptr, length: u32, result: ptr, flags: u32) -> u32
+    handler ncrypt_export_key
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptExportKey
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptIsKeyHandle(key: handle) -> bool32
+    handler ncrypt_is_key_handle
+    status partial
+    fails 0 for invalid key handle
+    ref ncrypt.h NCryptIsKeyHandle
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptTranslateHandle(provider: ptr, key: ptr, legacy_provider: handle, legacy_key: handle, legacy_spec: u32, flags: u32) -> u32
+    handler ncrypt_translate_handle
+    status stub
+    fails NTE_NOT_SUPPORTED
+    ref ncrypt.h NCryptTranslateHandle
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptSignHash(key: handle, padding: ptr, digest: ptr, digest_len: u32, signature: ptr, signature_len: u32, result: ptr, flags: u32) -> u32
+    handler ncrypt_sign_hash
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptSignHash
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptVerifySignature(key: handle, padding: ptr, digest: ptr, digest_len: u32, signature: ptr, signature_len: u32, flags: u32) -> u32
+    handler ncrypt_verify_signature
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptVerifySignature
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptEncrypt(key: handle, input: ptr, input_len: u32, padding: ptr, output: ptr, output_len: u32, result: ptr, flags: u32) -> u32
+    handler ncrypt_encrypt
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptEncrypt
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptDecrypt(key: handle, input: ptr, input_len: u32, padding: ptr, output: ptr, output_len: u32, result: ptr, flags: u32) -> u32
+    handler ncrypt_decrypt
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptDecrypt
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptSecretAgreement(private: handle, public: handle, out: ptr, flags: u32) -> u32
+    handler ncrypt_secret_agreement
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptSecretAgreement
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptDeriveKey(secret: handle, kdf: ptr, params: ptr, output: ptr, length: u32, result: ptr, flags: u32) -> u32
+    handler ncrypt_derive_key
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters, policy or unsupported operation
+    ref ncrypt.h NCryptDeriveKey
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service ncrypt.dll NCryptEnumKeys(provider: handle, scope: ptr, output: ptr, enum_state: ptr, flags: u32) -> u32
+    handler ncrypt_enum_keys
+    status partial
+    fails SECURITY_STATUS NTE error for invalid handle, parameters or exhaustion
+    ref ncrypt.h NCryptEnumKeys
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+# PKCS#12 and CMS guest services.
+
+service crypt32.dll PFXIsPFXBlob(blob: ptr) -> bool32
+    handler pfx_is_pfx_blob
+    status partial
+    fails FALSE for invalid blob pointer, malformed DER or unsupported PFX envelope
+    note recognizes bounded DER PFX with password-integrity envelope
+    ref wincrypt.h PFXIsPFXBlob
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service crypt32.dll PFXVerifyPassword(blob: ptr, pwd: ptr, flags: u32) -> bool32
+    handler pfx_verify_password
+    status partial
+    fails FALSE for invalid password MAC, unsupported hash, malformed blob, or flags
+    ref wincrypt.h PFXVerifyPassword
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service crypt32.dll PFXImportCertStore(blob: ptr, pwd: ptr, flags: u32) -> handle
+    handler pfx_import_cert_store
+    status partial
+    fails null for failed integrity, unsupported bags or flags, invalid private key or unmatched certificate
+    note imports bounded RSA or P-256 key and certificate bags into local stores, with ephemeral or one-key named NCrypt storage
+    ref wincrypt.h PFXImportCertStore
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service crypt32.dll PFXExportCertStoreEx(store: handle, blob: ptr, pwd: ptr, reserved: ptr, flags: u32) -> bool32
+    handler pfx_export_cert_store_ex
+    status partial
+    fails FALSE for invalid arguments, insufficient output or required but unavailable private keys
+    note emits authenticated PBES2 AES-256-CBC private-key bags and certificate bags respecting export policy
+    ref wincrypt.h PFXExportCertStoreEx
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service crypt32.dll PFXExportCertStore(store: handle, blob: ptr, pwd: ptr, flags: u32) -> bool32
+    handler pfx_export_cert_store
+    status partial
+    fails FALSE for invalid arguments, insufficient output or required but unavailable private keys
+    ref wincrypt.h PFXExportCertStore
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service crypt32.dll CryptAcquireCertificatePrivateKey(cert: ptr, flags: u32, reserved: ptr, key_out: ptr, spec_out: ptr, free_out: ptr) -> bool32
+    handler crypt_acquire_certificate_private_key
+    status partial
+    fails FALSE for invalid arguments or missing certificate private key
+    note returns caller-owned NCrypt handle for an associated local private key
+    ref wincrypt.h CryptAcquireCertificatePrivateKey
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service crypt32.dll CryptFindCertificateKeyProvInfo(cert: ptr, flags: u32, reserved: ptr) -> bool32
+    handler crypt_find_certificate_key_prov_info
+    status partial
+    fails FALSE for missing named provider or invalid context
+    ref wincrypt.h CryptFindCertificateKeyProvInfo
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service crypt32.dll CryptImportPublicKeyInfoEx2(encoding: u32, info: ptr, flags: u32, aux: ptr, out: ptr) -> bool32
+    handler crypt_import_public_key_info_ex2
+    status partial
+    fails FALSE for invalid or unsupported certificate public key information
+    note imports RSA or P-256/P-384 subject public key information as a BCrypt key
+    ref wincrypt.h CryptImportPublicKeyInfoEx2
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service crypt32.dll CryptSignMessage(para: ptr, detached: bool32, count: u32, data: ptr, lengths: ptr, out: ptr, out_len: ptr) -> bool32
+    handler crypt_sign_message
+    status partial
+    fails FALSE for malformed signer information, unsupported flags or algorithms, missing private key or short output
+    note produces bounded SHA-256 RSA or P-256 SignedData with attached or detached data and a single certificate
+    ref wincrypt.h CryptSignMessage
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service crypt32.dll CryptExportPublicKeyInfoFromBCryptKeyHandle(handle: handle, encoding: u32, requested_oid: ptr, flags: u32, aux: ptr, out: ptr, out_len: ptr) -> bool32
+    handler crypt_export_public_key_info_from_bcrypt_key_handle
+    status partial
+    fails FALSE for unknown handle, incompatible requested OID, flags or short output
+    note exports public OID, parameters and key bits in a caller-owned Win64 certificate public-key information buffer
+    ref wincrypt.h CryptExportPublicKeyInfoFromBCryptKeyHandle
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service crypt32.dll CryptEncryptMessage(para: ptr, count: u32, recipients: ptr, data: ptr, len: u32, out: ptr, out_len: ptr) -> bool32
+    handler crypt_encrypt_message
+    status partial
+    fails FALSE for invalid recipient, unsupported flags or encryption algorithm, or short output
+    note emits one-recipient CMS EnvelopedData with RSA PKCS1 key transport and AES-256-CBC
+    ref wincrypt.h CryptEncryptMessage
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
+
+service crypt32.dll CryptDecryptMessage(para: ptr, data: ptr, len: u32, out: ptr, out_len: ptr, cert_out: ptr) -> bool32
+    handler crypt_decrypt_message
+    status partial
+    fails FALSE for malformed data, incorrect content padding, unavailable private key, unsupported algorithms or short output
+    note decrypts bounded DER one-recipient EnvelopedData through the matching certificate store NCrypt association
+    ref wincrypt.h CryptDecryptMessage
+    test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four

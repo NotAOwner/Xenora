@@ -18,14 +18,14 @@
 //! Xenora's choice. No host library is ever searched for or loaded.
 
 use super::{
-    CURRENT_PROCESS, ERROR_INVALID_HANDLE, ERROR_INVALID_PARAMETER, ERROR_NOACCESS,
-    ERROR_NOT_ENOUGH_MEMORY, ERROR_NOT_SUPPORTED, KERNEL32, ObjectState, ServicesState,
+    ERROR_INVALID_HANDLE, ERROR_INVALID_PARAMETER, ERROR_NOACCESS, ERROR_NOT_ENOUGH_MEMORY,
+    ERROR_NOT_SUPPORTED, KERNEL32, ObjectState, ServicesState,
 };
 use crate::cpu::ExitReason;
 use crate::export_table::{ExportTable, ExportTarget};
 use crate::import_table::ImportName;
 use crate::imports::{DynamicTrampolines, ImportRegistry, ServiceStatus};
-use crate::memory::{DebugImage, GuestMemory, MainImage, MemoryError};
+use crate::memory::{DebugImage, GuestMemory, MemoryError};
 use crate::module_graph::{
     ExportKey, FileNameError, normalize_module_reference, parse_forwarder, validate_file_name,
 };
@@ -119,6 +119,17 @@ const MAX_DATA_MAPPINGS: usize = 1024;
 const DATA_HANDLE_BASE: u64 = 0x0000_7ff0_0000_0000;
 const DATA_HANDLE_END: u64 = DATA_HANDLE_BASE + (u32::MAX as u64) * 4 + 3;
 const ERROR_BAD_EXE_FORMAT: u32 = 193;
+
+/// One loaded image as the module enumerations report it. `path` is the
+/// synthetic drive path; `entry` is the image entry point, or a runtime
+/// module's `DllMain` when it registered one.
+pub(crate) struct ImageModule {
+    pub(crate) name: String,
+    pub(crate) path: String,
+    pub(crate) base: u64,
+    pub(crate) size: u32,
+    pub(crate) entry: u64,
+}
 
 #[derive(Default)]
 struct DataModules {
@@ -1318,6 +1329,45 @@ impl ModuleServiceContext {
         })
     }
 
+    /// Every loaded image in load order, as the Toolhelp32 and PSAPI module
+    /// enumerations report it: the main executable first, then explicit
+    /// package images, then the runtime-loaded modules. Built-in service
+    /// identities such as `ucrtbase.dll` have no image and are not listed.
+    pub(crate) fn image_modules(&self, memory: &GuestMemory, image_name: &str) -> Vec<ImageModule> {
+        let mut images = Vec::new();
+        if let Some(image) = memory.main_image {
+            images.push(ImageModule {
+                name: image_name.to_owned(),
+                path: format!("C:\\{image_name}"),
+                base: image.base,
+                size: image.size,
+                entry: image.entry_point,
+            });
+        }
+        for image in &memory.package_debug_images {
+            images.push(ImageModule {
+                name: image.name.clone(),
+                path: format!("C:\\{}", image.name),
+                base: image.base,
+                size: image.size,
+                entry: 0,
+            });
+        }
+        if let Some(modules) = self.catalog.get() {
+            let dynamic = modules.dynamic.lock().expect("dynamic module catalog");
+            for module in &dynamic.modules {
+                images.push(ImageModule {
+                    name: module.name.clone(),
+                    path: format!("C:\\{}", module.name),
+                    base: module.base,
+                    size: module.size,
+                    entry: module.detach.as_ref().map_or(0, |init| init.dll_main),
+                });
+            }
+        }
+        images
+    }
+
     pub(crate) fn add_reference(
         &self,
         context: &mut ServiceContext<'_>,
@@ -1678,16 +1728,12 @@ fn module_information(
     let modules = registry.catalog.get().expect("built-in module catalog");
     let size = size as usize;
     let fail = |error| state.fail(teb, error, false);
-    if process != CURRENT_PROCESS {
+    if !super::process_handle_ok(state, process) {
         return fail(ERROR_INVALID_HANDLE);
     }
-    let image = memory.main_image.filter(|image| image.base == handle);
-    let Some(MainImage {
-        base,
-        size: image_size,
-        entry_point,
-    }) = image
-    else {
+    let image_name = super::image_name(state);
+    let images = registry.image_modules(memory, &image_name);
+    let Some(image) = images.iter().find(|image| image.base == handle) else {
         let references = modules.references.lock().expect("module references");
         // A built-in module has no image to describe.
         return fail(if references.is_loaded(memory, handle) {
@@ -1700,9 +1746,9 @@ fn module_information(
         return fail(ERROR_INSUFFICIENT_BUFFER);
     }
     let mut info = [0; MODULE_INFO_SIZE];
-    info[..8].copy_from_slice(&base.to_le_bytes());
-    info[8..12].copy_from_slice(&image_size.to_le_bytes());
-    info[16..].copy_from_slice(&entry_point.to_le_bytes());
+    info[..8].copy_from_slice(&image.base.to_le_bytes());
+    info[8..12].copy_from_slice(&image.size.to_le_bytes());
+    info[16..].copy_from_slice(&image.entry.to_le_bytes());
     if memory.write_bytes(output, &info).is_err() {
         return fail(ERROR_NOACCESS);
     }
@@ -3618,7 +3664,7 @@ mod tests {
         memory
             .map_region(0x20000, 4096, MemoryPermissions::READ_WRITE)
             .unwrap();
-        memory.main_image = Some(MainImage {
+        memory.main_image = Some(crate::memory::MainImage {
             base: 0x150000000,
             size: 0x1000,
             entry_point: 0x150001000,

@@ -1,2176 +1,2719 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+//! Bounded ole32 structured storage over clean-room `xenora-cfb` images.
+//!
+//! The implementation is process-local and synchronous. File-backed documents
+//! live only on the synthetic `C:` drive; memory-backed documents live behind
+//! the bounded ILockBytes object supplied by the guest. Distributed locking,
+//! COM/RPC marshaling and multi-process sharing are outside the model.
 
-//! Bounded process-local structured storage over the synthetic C: drive and
-//! process-heap HGLOBAL blocks. The vtable layout follows public objidl.h.
-
-use super::{ObjectState, ServicesState, com, files::DriveEntry};
+use super::ServicesState;
 use crate::cpu::ExitReason;
-use crate::imports::{ImportRegistry, ServiceStatus};
-use crate::memory::{GuestMemory, PROCESS_HEAP};
-use crate::runtime::ServiceContext;
+use crate::imports::{ImportRegistry, ServiceStatus, Win64Args};
+use crate::memory::{GuestMemory, MemoryError, PROCESS_HEAP};
+use crate::runtime::{OutPtr, ServiceContext};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use xenora_cfb::{Document, Entry, Error, Id, Kind, Version};
+use xenora_cfb::{CompoundFile, NodeId, ObjectType, Version};
 
-const MODULE: &str = "xenora_ole_storage.dll";
-const MAX_OBJECTS: usize = 1024;
-const MAX_DOCUMENTS: usize = 8;
-const MAX_IMAGE: usize = 16 * 1024 * 1024;
-const S_OK: u32 = 0;
-const S_FALSE: u32 = 1;
-const E_NOINTERFACE: u32 = 0x8000_4002;
-const E_INVALIDARG: u32 = 0x80070057;
-const E_POINTER: u32 = 0x8000_4003;
-const E_OUTOFMEMORY: u32 = 0x8007_000e;
-const INVALID_FUNCTION: u32 = 0x8003_0001;
-const NOT_FOUND: u32 = 0x8003_0002;
-const ACCESS_DENIED: u32 = 0x8003_0005;
-const INVALID_POINTER: u32 = 0x8003_0009;
-const MEDIUM_FULL: u32 = 0x8003_0070;
-const EXISTS: u32 = 0x8003_0050;
-const INVALID_HEADER: u32 = 0x8003_00fb;
-const INVALID_NAME: u32 = 0x8003_00fc;
-const INVALID_FLAG: u32 = 0x8003_00ff;
-const REVERTED: u32 = 0x8003_0102;
-const SHARE_VIOLATION: u32 = 0x8003_0020;
-const CREATE: u32 = 0x1000;
-const TRANSACTED: u32 = 0x10000;
-const SHARE_EXCLUSIVE: u32 = 0x10;
-const STAT_NONAME: u32 = 1;
-
-type Hr<T = ()> = Result<T, u32>;
-
-fn cfb(error: Error) -> u32 {
-    match error {
-        Error::InvalidName => INVALID_NAME,
-        Error::NotFound => NOT_FOUND,
-        Error::Exists => EXISTS,
-        Error::Limit => MEDIUM_FULL,
-        Error::InvalidKind => INVALID_FUNCTION,
-        _ => INVALID_HEADER,
-    }
+type Outcome<T> = Result<T, ExitReason>;
+fn fault(error: MemoryError) -> ExitReason {
+    ExitReason::MemoryFault(error)
 }
 
-fn result(value: Hr<u32>) -> Result<i32, ExitReason> {
-    Ok(value.unwrap_or_else(|error| error) as i32)
-}
+const S_OK: i32 = 0;
+const S_FALSE: i32 = 1;
+const E_NOTIMPL: i32 = 0x8000_4001u32 as i32;
+const E_NOINTERFACE: i32 = 0x8000_4002u32 as i32;
+const E_POINTER: i32 = 0x8000_4003u32 as i32;
+const E_INVALIDARG: i32 = 0x8007_0057u32 as i32;
+const E_OUTOFMEMORY: i32 = 0x8007_000eu32 as i32;
+const STG_E_INVALIDFUNCTION: i32 = 0x8003_0001u32 as i32;
+const STG_E_FILENOTFOUND: i32 = 0x8003_0002u32 as i32;
+const STG_E_ACCESSDENIED: i32 = 0x8003_0005u32 as i32;
+const STG_E_INVALIDPOINTER: i32 = 0x8003_0009u32 as i32;
+const STG_E_WRITEFAULT: i32 = 0x8003_001du32 as i32;
+const STG_E_READFAULT: i32 = 0x8003_001eu32 as i32;
+const STG_E_FILEALREADYEXISTS: i32 = 0x8003_0050u32 as i32;
+const STG_E_INVALIDPARAMETER: i32 = 0x8003_0057u32 as i32;
+const STG_E_INVALIDHEADER: i32 = 0x8003_00fbu32 as i32;
+const STG_E_INVALIDNAME: i32 = 0x8003_00fcu32 as i32;
+const STG_E_INVALIDFLAG: i32 = 0x8003_00ffu32 as i32;
+const STG_E_REVERTED: i32 = 0x8003_0102u32 as i32;
+const STG_E_NOTFOUND: i32 = 0x8003_00f5u32 as i32;
 
-fn iid(number: u8) -> [u8; 16] {
-    [number, 0, 0, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46]
-}
+const STGM_READ: u32 = 0;
+const STGM_READWRITE: u32 = 2;
+const STGM_CREATE: u32 = 0x1000;
+const STGM_TRANSACTED: u32 = 0x0001_0000;
+const STGFMT_STORAGE: u32 = 0;
+const STGFMT_DOCFILE: u32 = 5;
+const STGFMT_ANY: u32 = 4;
+const MODULE: &str = "xenora_ole32_objects.dll";
 
-fn read_guid(memory: &GuestMemory, address: u64) -> Hr<[u8; 16]> {
-    let mut bytes = [0; 16];
-    memory
-        .read_bytes(address, &mut bytes)
-        .map_err(|_| INVALID_POINTER)?;
-    Ok(bytes)
+const fn guid(d1: u32, d2: u16, d3: u16, d4: [u8; 8]) -> [u8; 16] {
+    let mut out = [0; 16];
+    let a = d1.to_le_bytes();
+    let b = d2.to_le_bytes();
+    let c = d3.to_le_bytes();
+    out[0] = a[0];
+    out[1] = a[1];
+    out[2] = a[2];
+    out[3] = a[3];
+    out[4] = b[0];
+    out[5] = b[1];
+    out[6] = c[0];
+    out[7] = c[1];
+    let mut i = 0;
+    while i < 8 {
+        out[8 + i] = d4[i];
+        i += 1;
+    }
+    out
 }
+const IID_UNKNOWN: [u8; 16] = guid(0, 0, 0, [0xc0, 0, 0, 0, 0, 0, 0, 0x46]);
+const IID_LOCKBYTES: [u8; 16] = guid(0x0a, 0, 0, [0xc0, 0, 0, 0, 0, 0, 0, 0x46]);
+const IID_STORAGE: [u8; 16] = guid(0x0b, 0, 0, [0xc0, 0, 0, 0, 0, 0, 0, 0x46]);
+const IID_STREAM: [u8; 16] = guid(0x0c, 0, 0, [0xc0, 0, 0, 0, 0, 0, 0, 0x46]);
+const IID_ENUMSTATSTG: [u8; 16] = guid(0x0d, 0, 0, [0xc0, 0, 0, 0, 0, 0, 0, 0x46]);
 
-fn read_name(memory: &GuestMemory, address: u64, max: usize) -> Hr<Vec<u16>> {
-    if address == 0 {
-        return Err(INVALID_POINTER);
-    }
-    let mut name = Vec::new();
-    for index in 0..=max {
-        let ptr = address
-            .checked_add(index as u64 * 2)
-            .ok_or(INVALID_POINTER)?;
-        let unit = memory.read_u16(ptr).map_err(|_| INVALID_POINTER)?;
-        if unit == 0 {
-            return Ok(name);
-        }
-        if index == max {
-            return Err(INVALID_NAME);
-        }
-        name.push(unit);
-    }
-    Err(INVALID_NAME)
-}
-
-fn path(memory: &GuestMemory, address: u64) -> Hr<String> {
-    let name = String::from_utf16(&read_name(memory, address, 260)?).map_err(|_| INVALID_NAME)?;
-    if !name.get(..3).is_some_and(|prefix| {
-        prefix.eq_ignore_ascii_case("c:\\") || prefix.eq_ignore_ascii_case("c:/")
-    }) {
-        return Err(INVALID_NAME);
-    }
-    let path = ObjectState::drive_path(name.as_bytes()).ok_or(INVALID_NAME)?;
-    if path.is_empty() || path.contains(':') {
-        return Err(INVALID_NAME);
-    }
-    Ok(path)
-}
-
-fn output(memory: &mut GuestMemory, address: u64) -> Hr {
-    if address == 0 {
-        return Err(E_POINTER);
-    }
-    memory.write_u64(address, 0).map_err(|_| INVALID_POINTER)
-}
-fn put64(memory: &mut GuestMemory, address: u64, value: u64) -> Hr {
-    if address != 0 {
-        memory
-            .write_u64(address, value)
-            .map_err(|_| INVALID_POINTER)?;
-    }
-    Ok(())
-}
-fn put32(memory: &mut GuestMemory, address: u64, value: u32) -> Hr {
-    if address != 0 {
-        memory
-            .write_u32(address, value)
-            .map_err(|_| INVALID_POINTER)?;
-    }
-    Ok(())
-}
-fn read_bytes(memory: &GuestMemory, address: u64, size: usize) -> Hr<Vec<u8>> {
-    if size > MAX_IMAGE {
-        return Err(MEDIUM_FULL);
-    }
-    let mut bytes = vec![0; size];
-    if size != 0 {
-        memory
-            .read_bytes(address, &mut bytes)
-            .map_err(|_| INVALID_POINTER)?;
-    }
-    Ok(bytes)
-}
-fn can_read(mode: u32) -> bool {
-    mode & 3 != 1
-}
-fn can_write(mode: u32) -> bool {
-    mode & 3 != 0
-}
-fn check_mode(mode: u32, create: bool, root: bool) -> Hr {
-    let allowed = 3 | 0x70 | if create { CREATE } else { 0 } | if root { TRANSACTED } else { 0 };
-    if mode & !allowed != 0 || mode & 3 == 3 || !matches!(mode & 0x70, 0x10 | 0x20 | 0x30 | 0x40) {
-        return Err(INVALID_FLAG);
-    }
-    if !root && mode & 0x70 != SHARE_EXCLUSIVE {
-        return Err(INVALID_FLAG);
-    }
-    if create && !can_write(mode) {
-        return Err(ACCESS_DENIED);
-    }
-    Ok(())
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 enum Backing {
-    File(String),
-    Lock(u64),
+    File { path: String },
+    LockBytes { object: u64 },
 }
-struct Session {
-    current: Document,
-    committed: Document,
+
+struct Document {
+    file: CompoundFile,
+    committed: Option<CompoundFile>,
     backing: Backing,
-    mode: u32,
-    generation: u64,
-    serial: u64,
-    pending_times: [Option<u64>; 3],
+    transacted: bool,
+    dirty: bool,
 }
-#[derive(Clone, Copy)]
-struct Element {
-    root: u64,
-    root_serial: u64,
-    id: Id,
-    generation: u64,
-    parent: Option<(u64, u64)>,
-    mode: u32,
-}
-#[derive(Clone)]
-struct StatSnapshot {
-    entry: Entry,
-    size: u64,
-}
-impl StatSnapshot {
-    fn new(entry: &Entry) -> Self {
-        Self {
-            size: entry.data.len() as u64,
-            entry: Entry {
-                name: entry.name.clone(),
-                parent: entry.parent,
-                kind: entry.kind,
-                clsid: entry.clsid,
-                created: entry.created,
-                modified: entry.modified,
-                state_bits: entry.state_bits,
-                data: Vec::new(),
-            },
-        }
-    }
-}
-#[derive(Clone)]
-enum Data {
-    Storage(Element),
-    Stream(Element, u64),
-    LockBytes {
-        base: u64,
-        size: usize,
-        delete: bool,
-    },
-    Enum {
-        element: Element,
-        entries: Arc<[StatSnapshot]>,
-        position: usize,
-    },
-}
-impl Data {
-    fn interface(&self) -> Interface {
-        match self {
-            Self::Storage(_) => Interface::Storage,
-            Self::Stream(..) => Interface::Stream,
-            Self::LockBytes { .. } => Interface::Lock,
-            Self::Enum { .. } => Interface::Enum,
-        }
-    }
-    fn element(&self) -> Option<Element> {
-        match self {
-            Self::Storage(element) | Self::Stream(element, _) | Self::Enum { element, .. } => {
-                Some(*element)
-            }
-            _ => None,
-        }
-    }
-}
-struct Object {
-    refs: u32,
-    data: Data,
-    serial: u64,
-}
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Interface {
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
     Storage,
     Stream,
-    Lock,
-    Enum,
+    LockBytes,
+    EnumStat,
 }
-impl Interface {
-    fn iid(self) -> u8 {
-        match self {
-            Self::Storage => 0x0b,
-            Self::Stream => 0x0c,
-            Self::Lock => 0x0a,
-            Self::Enum => 0x0d,
-        }
-    }
-    fn slots(self) -> &'static [(&'static str, usize)] {
-        match self {
-            Self::Storage => &[
-                ("CreateStream", 5),
-                ("OpenStream", 5),
-                ("CreateStorage", 5),
-                ("OpenStorage", 6),
-                ("CopyTo", 4),
-                ("MoveElementTo", 4),
-                ("Commit", 1),
-                ("Revert", 0),
-                ("EnumElements", 4),
-                ("DestroyElement", 1),
-                ("RenameElement", 2),
-                ("SetElementTimes", 4),
-                ("SetClass", 1),
-                ("SetStateBits", 2),
-                ("Stat", 2),
-            ],
-            Self::Stream => &[
-                ("Read", 3),
-                ("Write", 3),
-                ("Seek", 3),
-                ("SetSize", 1),
-                ("CopyTo", 4),
-                ("Commit", 1),
-                ("Revert", 0),
-                ("LockRegion", 3),
-                ("UnlockRegion", 3),
-                ("Stat", 2),
-                ("Clone", 1),
-            ],
-            Self::Lock => &[
-                ("ReadAt", 4),
-                ("WriteAt", 4),
-                ("Flush", 0),
-                ("SetSize", 1),
-                ("LockRegion", 3),
-                ("UnlockRegion", 3),
-                ("Stat", 2),
-            ],
-            Self::Enum => &[("Next", 3), ("Skip", 1), ("Reset", 0), ("Clone", 1)],
-        }
-    }
-    fn name(self) -> &'static str {
-        match self {
-            Self::Storage => "Storage",
-            Self::Stream => "Stream",
-            Self::Lock => "LockBytes",
-            Self::Enum => "EnumStatStg",
-        }
-    }
+
+#[derive(Clone)]
+enum Data {
+    Storage {
+        document: usize,
+        node: NodeId,
+        writable: bool,
+        reverted: bool,
+    },
+    Stream {
+        document: usize,
+        node: NodeId,
+        position: u64,
+        writable: bool,
+        reverted: bool,
+    },
+    LockBytes {
+        bytes: Vec<u8>,
+        hglobal: u64,
+        delete_on_release: bool,
+        locks: Vec<(u64, u64)>,
+    },
+    EnumStat {
+        document: usize,
+        parent: NodeId,
+        items: Vec<NodeId>,
+        index: usize,
+    },
+}
+
+struct Object {
+    kind: Kind,
+    references: u32,
+    data: Data,
 }
 
 #[derive(Default)]
 pub(crate) struct OleStorage {
+    methods: Option<BTreeMap<&'static str, u64>>,
     heap: Option<u64>,
-    vtables: BTreeMap<Interface, Vec<u64>>,
     objects: BTreeMap<u64, Object>,
-    sessions: BTreeMap<u64, Session>,
-    next_serial: u64,
-}
-impl OleStorage {
-    fn allocate(&mut self, memory: &mut GuestMemory, data: Data) -> Hr<u64> {
-        if self.objects.len() >= MAX_OBJECTS {
-            return Err(E_OUTOFMEMORY);
-        }
-        self.next_serial = self.next_serial.checked_add(1).ok_or(E_OUTOFMEMORY)?;
-        let heap = match self.heap.filter(|heap| memory.has_heap(*heap)) {
-            Some(heap) => heap,
-            None => {
-                let heap = memory.create_private_heap(0).ok_or(E_OUTOFMEMORY)?;
-                self.heap = Some(heap);
-                heap
-            }
-        };
-        let slots = self
-            .vtables
-            .get(&data.interface())
-            .ok_or(INVALID_FUNCTION)?;
-        let address = memory
-            .map_heap_allocation(heap, 8 + slots.len() * 8)
-            .map_err(|_| E_OUTOFMEMORY)?;
-        let image: Vec<u8> = std::iter::once(address + 8)
-            .chain(slots.iter().copied())
-            .flat_map(u64::to_le_bytes)
-            .collect();
-        if memory.write_bytes(address, &image).is_err() {
-            memory.release_heap_allocation(heap, address);
-            return Err(INVALID_POINTER);
-        }
-        self.objects.insert(
-            address,
-            Object {
-                refs: 1,
-                data,
-                serial: self.next_serial,
-            },
-        );
-        Ok(address)
-    }
-    fn add_ref(&mut self, address: u64) -> Hr<u32> {
-        let object = self.objects.get_mut(&address).ok_or(REVERTED)?;
-        object.refs = object.refs.checked_add(1).ok_or(E_OUTOFMEMORY)?;
-        Ok(object.refs)
-    }
-    fn release(&mut self, memory: &mut GuestMemory, address: u64) -> Hr<u32> {
-        let object = self.objects.get_mut(&address).ok_or(REVERTED)?;
-        object.refs -= 1;
-        if object.refs != 0 {
-            return Ok(object.refs);
-        }
-        let object = self.objects.remove(&address).ok_or(REVERTED)?;
-        if let Some(session) = self.sessions.remove(&address)
-            && let Backing::Lock(lock) = session.backing
-        {
-            self.release(memory, lock)?;
-        }
-        if let Data::LockBytes {
-            base, delete: true, ..
-        } = object.data
-        {
-            memory.release_heap_allocation(PROCESS_HEAP, base);
-        }
-        memory.release_heap_allocation(self.heap.ok_or(REVERTED)?, address);
-        Ok(0)
-    }
-    fn data(&self, address: u64) -> Hr<Data> {
-        let data = self.objects.get(&address).ok_or(REVERTED)?.data.clone();
-        if let Some(element) = data.element() {
-            self.session(element)?;
-        }
-        Ok(data)
-    }
-    fn session(&self, element: Element) -> Hr<&Session> {
-        let session = self.sessions.get(&element.root).ok_or(REVERTED)?;
-        if element.root_serial != session.serial
-            || element.parent.is_some() && element.generation != session.generation
-        {
-            return Err(REVERTED);
-        }
-        let mut parent = element.parent;
-        for _ in 0..MAX_OBJECTS {
-            let Some((address, serial)) = parent else {
-                session.current.entry(element.id).map_err(|_| REVERTED)?;
-                return Ok(session);
-            };
-            let upstream = self
-                .objects
-                .get(&address)
-                .filter(|o| o.serial == serial)
-                .and_then(|o| o.data.element())
-                .ok_or(REVERTED)?;
-            if upstream.root_serial != element.root_serial
-                || (upstream.parent.is_some() && upstream.generation != session.generation)
-                || session.current.entry(upstream.id).is_err()
-            {
-                return Err(REVERTED);
-            }
-            parent = upstream.parent;
-        }
-        Err(REVERTED)
-    }
-    fn backing_bytes(
-        &self,
-        state: &ServicesState,
-        memory: &GuestMemory,
-        backing: &Backing,
-    ) -> Hr<Vec<u8>> {
-        match backing {
-            Backing::File(path) => {
-                let objects = state.objects.lock().expect("synthetic drive");
-                match objects.drive_entry(path) {
-                    DriveEntry::File => objects.drive_file_bytes(path).ok_or(INVALID_HEADER),
-                    DriveEntry::Missing { .. } => Err(NOT_FOUND),
-                    _ => Err(ACCESS_DENIED),
-                }
-            }
-            Backing::Lock(address) => {
-                let Data::LockBytes { base, size, .. } =
-                    self.objects.get(address).ok_or(INVALID_POINTER)?.data
-                else {
-                    return Err(INVALID_POINTER);
-                };
-                read_bytes(memory, base, size)
-            }
-        }
-    }
-    fn replace_backing(
-        &mut self,
-        state: &ServicesState,
-        memory: &mut GuestMemory,
-        backing: &Backing,
-        bytes: &[u8],
-        create: bool,
-    ) -> Hr {
-        if bytes.len() > MAX_IMAGE {
-            return Err(MEDIUM_FULL);
-        }
-        match backing {
-            Backing::File(path) => state
-                .objects
-                .lock()
-                .expect("synthetic drive")
-                .replace_cfb_file(path, bytes, create),
-            Backing::Lock(address) => self.replace_lock(memory, *address, bytes),
-        }
-    }
-    fn replace_lock(&mut self, memory: &mut GuestMemory, address: u64, bytes: &[u8]) -> Hr {
-        let object = self.objects.get_mut(&address).ok_or(INVALID_POINTER)?;
-        let Data::LockBytes { base, size, .. } = &mut object.data else {
-            return Err(INVALID_POINTER);
-        };
-        if memory.heap_allocation_size(PROCESS_HEAP, *base).is_none() {
-            return Err(INVALID_POINTER);
-        }
-        let new = memory
-            .resize_heap_allocation(PROCESS_HEAP, *base, bytes.len().max(1), false)
-            .map_err(|_| MEDIUM_FULL)?;
-        *base = new;
-        *size = bytes.len();
-        memory.write_bytes(new, bytes).map_err(|_| INVALID_POINTER)
-    }
-    #[allow(clippy::too_many_arguments)]
-    fn open(
-        &mut self,
-        state: &ServicesState,
-        memory: &mut GuestMemory,
-        backing: Backing,
-        mode: u32,
-        create: bool,
-        version: Version,
-        out: u64,
-    ) -> Hr<u32> {
-        output(memory, out)?;
-        check_mode(mode, create, true)?;
-        let backing = match backing {
-            Backing::File(path) => Backing::File(
-                state
-                    .objects
-                    .lock()
-                    .expect("synthetic drive")
-                    .cfb_canonical_path(&path),
-            ),
-            lock => lock,
-        };
-        if self.sessions.len() >= MAX_DOCUMENTS {
-            return Err(E_OUTOFMEMORY);
-        }
-        if self
-            .sessions
-            .values()
-            .any(|session| session.backing == backing)
-        {
-            return Err(SHARE_VIOLATION);
-        }
-        let existing = self.backing_bytes(state, memory, &backing).ok();
-        let backing_exists = match &backing {
-            Backing::File(path) => matches!(
-                state
-                    .objects
-                    .lock()
-                    .expect("synthetic drive")
-                    .drive_entry(path),
-                DriveEntry::File
-            ),
-            Backing::Lock(_) => existing.as_ref().is_some_and(|bytes| !bytes.is_empty()),
-        };
-        let document = if create {
-            if let Backing::File(path) = &backing {
-                let objects = state.objects.lock().expect("synthetic drive");
-                match objects.drive_entry(path) {
-                    DriveEntry::File if mode & CREATE == 0 => return Err(EXISTS),
-                    DriveEntry::File if objects.drive_is_readonly(path) => {
-                        return Err(ACCESS_DENIED);
-                    }
-                    DriveEntry::File | DriveEntry::Missing { parent: true } => (),
-                    DriveEntry::Missing { parent: false } => return Err(NOT_FOUND),
-                    _ => return Err(ACCESS_DENIED),
-                }
-            } else if mode & CREATE == 0 && !self.backing_bytes(state, memory, &backing)?.is_empty()
-            {
-                return Err(EXISTS);
-            }
-            Document::new(version)
-        } else {
-            let bytes = self.backing_bytes(state, memory, &backing)?;
-            Document::decode(&bytes).map_err(|_| INVALID_HEADER)?
-        };
-        if let Backing::File(path) = &backing
-            && can_write(mode)
-            && state
-                .objects
-                .lock()
-                .expect("synthetic drive")
-                .drive_is_readonly(path)
-        {
-            return Err(ACCESS_DENIED);
-        }
-        let root = self.allocate(
-            memory,
-            Data::Storage(Element {
-                root: 0,
-                root_serial: 0,
-                id: 0,
-                generation: 0,
-                parent: None,
-                mode,
-            }),
-        )?;
-        if create && !(mode & TRANSACTED != 0 && backing_exists) {
-            let installed = document
-                .encode()
-                .map_err(cfb)
-                .and_then(|bytes| self.replace_backing(state, memory, &backing, &bytes, true));
-            if let Err(error) = installed {
-                self.release(memory, root)?;
-                return Err(error);
-            }
-        }
-        if let Backing::Lock(address) = backing {
-            self.add_ref(address)?;
-        }
-        let serial = self.objects.get(&root).ok_or(REVERTED)?.serial;
-        self.objects.get_mut(&root).ok_or(REVERTED)?.data = Data::Storage(Element {
-            root,
-            root_serial: serial,
-            id: 0,
-            generation: 0,
-            parent: None,
-            mode,
-        });
-        let committed = if create && mode & TRANSACTED != 0 {
-            existing
-                .as_ref()
-                .and_then(|bytes| Document::decode(bytes).ok())
-                .unwrap_or_else(|| document.clone())
-        } else {
-            document.clone()
-        };
-        self.sessions.insert(
-            root,
-            Session {
-                committed,
-                current: document,
-                backing,
-                mode,
-                generation: 0,
-                serial,
-                pending_times: [None; 3],
-            },
-        );
-        put64(memory, out, root)?;
-        Ok(S_OK)
-    }
-    fn change<T>(
-        &mut self,
-        state: &ServicesState,
-        memory: &mut GuestMemory,
-        element: Element,
-        action: impl FnOnce(&mut Document) -> Hr<T>,
-    ) -> Hr<T> {
-        let session = self.session(element)?;
-        if !can_write(element.mode) || !can_write(session.mode) {
-            return Err(ACCESS_DENIED);
-        }
-        let mut candidate = session.current.clone();
-        let value = action(&mut candidate)?;
-        let bytes = candidate.encode().map_err(cfb)?;
-        if bytes.len() > MAX_IMAGE {
-            return Err(MEDIUM_FULL);
-        }
-        let direct = session.mode & TRANSACTED == 0;
-        if direct {
-            let backing = session.backing.clone();
-            self.replace_backing(state, memory, &backing, &bytes, false)?;
-        }
-        let session = self.sessions.get_mut(&element.root).ok_or(REVERTED)?;
-        if direct {
-            session.committed = candidate.clone();
-        }
-        session.current = candidate;
-        Ok(value)
-    }
-    fn commit(
-        &mut self,
-        state: &ServicesState,
-        memory: &mut GuestMemory,
-        element: Element,
-        flag: u32,
-    ) -> Hr<u32> {
-        if flag > 1 {
-            return Err(INVALID_FLAG);
-        }
-        let session = self.session(element)?;
-        if !can_write(element.mode) {
-            return Err(ACCESS_DENIED);
-        }
-        if session.mode & TRANSACTED != 0 && element.parent.is_none() {
-            let backing = session.backing.clone();
-            let bytes = session.current.encode().map_err(cfb)?;
-            let pending_times = session.pending_times;
-            if let Backing::File(path) = &backing {
-                let mut drive = state.objects.lock().expect("synthetic drive");
-                drive.replace_cfb_file(path, &bytes, false)?;
-                drive.set_cfb_times(path, pending_times)?;
-            } else {
-                self.replace_backing(state, memory, &backing, &bytes, false)?;
-            }
-            let session = self.sessions.get_mut(&element.root).ok_or(REVERTED)?;
-            session.committed = session.current.clone();
-            session.pending_times = [None; 3];
-        }
-        Ok(S_OK)
-    }
-    fn revert(&mut self, element: Element) -> Hr<u32> {
-        let session = self.session(element)?;
-        if session.mode & TRANSACTED != 0 && element.parent.is_none() {
-            let session = self.sessions.get_mut(&element.root).ok_or(REVERTED)?;
-            session.generation = session.generation.checked_add(1).ok_or(MEDIUM_FULL)?;
-            session.current = session.committed.clone();
-            session.pending_times = [None; 3];
-        }
-        Ok(S_OK)
-    }
+    documents: BTreeMap<usize, Document>,
+    next_document: usize,
 }
 
-fn alloc_name(state: &ServicesState, memory: &mut GuestMemory, name: &[u16]) -> Hr<u64> {
-    let heap = com::task_heap(state, memory).ok_or(E_OUTOFMEMORY)?;
-    let bytes: Vec<u8> = name
-        .iter()
-        .copied()
-        .chain([0])
-        .flat_map(u16::to_le_bytes)
-        .collect();
-    let ptr = memory
-        .map_heap_allocation(heap, bytes.len())
-        .map_err(|_| E_OUTOFMEMORY)?;
-    if memory.write_bytes(ptr, &bytes).is_err() {
-        memory.release_heap_allocation(heap, ptr);
-        return Err(INVALID_POINTER);
-    }
-    Ok(ptr)
+fn ole_state(state: &ServicesState) -> std::sync::MutexGuard<'_, OleStorage> {
+    state.ole_storage.lock().expect("ole32 storage state")
 }
-fn stat_image(entry: Option<&Entry>, mode: u32, size: u64, kind: u32, name: u64) -> [u8; 80] {
-    let mut stat = [0; 80];
-    stat[..8].copy_from_slice(&name.to_le_bytes());
-    stat[8..12].copy_from_slice(&kind.to_le_bytes());
-    stat[16..24].copy_from_slice(&size.to_le_bytes());
-    stat[48..52].copy_from_slice(&mode.to_le_bytes());
-    if let Some(entry) = entry {
-        stat[24..32].copy_from_slice(&entry.modified.to_le_bytes());
-        stat[32..40].copy_from_slice(&entry.created.to_le_bytes());
-        stat[56..72].copy_from_slice(&entry.clsid);
-        stat[72..76].copy_from_slice(&entry.state_bits.to_le_bytes());
-    }
-    stat
+
+fn object_kind_supported(kind: Kind, iid: &[u8; 16]) -> bool {
+    *iid == IID_UNKNOWN
+        || match kind {
+            Kind::Storage => *iid == IID_STORAGE,
+            Kind::Stream => *iid == IID_STREAM,
+            Kind::LockBytes => *iid == IID_LOCKBYTES,
+            Kind::EnumStat => *iid == IID_ENUMSTATSTG,
+        }
 }
-#[allow(clippy::too_many_arguments)]
+
+fn allocate_object(
+    services: &ServicesState,
+    memory: &mut GuestMemory,
+    kind: Kind,
+    data: Data,
+) -> Outcome<u64> {
+    let mut ext = ole_state(services);
+    allocate_object_locked(&mut ext, memory, kind, data)
+}
+
+fn object(ext: &mut OleStorage, address: u64) -> Result<&mut Object, ExitReason> {
+    ext.objects
+        .get_mut(&address)
+        .ok_or(ExitReason::IllegalInstruction(0xfe))
+}
+
+fn read_guid(memory: &GuestMemory, address: u64) -> Result<[u8; 16], ExitReason> {
+    let mut g = [0; 16];
+    memory.read_bytes(address, &mut g).map_err(fault)?;
+    Ok(g)
+}
+
+fn query_interface(
+    state: &Arc<ServicesState>,
+    args: &Win64Args,
+    memory: &mut GuestMemory,
+) -> Outcome<u64> {
+    if args.rdx == 0 || args.r8 == 0 {
+        return Ok(E_POINTER as u32 as u64);
+    }
+    memory.write_u64(args.r8, 0).map_err(fault)?;
+    let iid = read_guid(memory, args.rdx)?;
+    let mut ext = ole_state(state);
+    let obj = object(&mut ext, args.rcx)?;
+    if !object_kind_supported(obj.kind, &iid) {
+        return Ok(E_NOINTERFACE as u32 as u64);
+    }
+    obj.references = obj
+        .references
+        .checked_add(1)
+        .ok_or(ExitReason::IllegalInstruction(0xfe))?;
+    memory.write_u64(args.r8, args.rcx).map_err(fault)?;
+    Ok(0)
+}
+
+fn stat_name(state: &ServicesState, memory: &mut GuestMemory, name: &str) -> Outcome<u64> {
+    let Some(heap) = super::com::task_heap(state, memory) else {
+        return Ok(0);
+    };
+    let units: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let bytes = units.len() * 2;
+    let Ok(address) = memory.map_heap_allocation(heap, bytes) else {
+        return Ok(0);
+    };
+    let mut raw = Vec::with_capacity(bytes);
+    for unit in units {
+        raw.extend_from_slice(&unit.to_le_bytes())
+    }
+    memory.write_bytes(address, &raw).map_err(fault)?;
+    Ok(address)
+}
+
 fn write_stat(
     state: &ServicesState,
     memory: &mut GuestMemory,
-    entry: Option<&Entry>,
-    name: &[u16],
+    stat: xenora_cfb::Stat,
     mode: u32,
-    size: u64,
-    kind: u32,
     out: u64,
     flags: u32,
-) -> Hr<u32> {
-    if flags > STAT_NONAME {
-        return Err(INVALID_FLAG);
+) -> Outcome<()> {
+    if out == 0 {
+        return Err(ExitReason::IllegalInstruction(0xfe));
     }
-    memory.check_write(out, 80).map_err(|_| INVALID_POINTER)?;
-    let ptr = if flags == 0 && !name.is_empty() {
-        alloc_name(state, memory, name)?
-    } else {
+    let name = if flags & 1 != 0 {
         0
+    } else {
+        stat_name(state, memory, &stat.name)?
     };
-    memory
-        .write_bytes(out, &stat_image(entry, mode, size, kind, ptr))
-        .map_err(|_| INVALID_POINTER)?;
+    let mut raw = [0; 80];
+    raw[..8].copy_from_slice(&name.to_le_bytes());
+    raw[8..12].copy_from_slice(
+        &(match stat.object_type {
+            ObjectType::Storage => 1u32,
+            ObjectType::Stream => 2u32,
+        })
+        .to_le_bytes(),
+    );
+    raw[16..24].copy_from_slice(&stat.size.to_le_bytes());
+    raw[24..40].copy_from_slice(&stat.clsid);
+    raw[40..44].copy_from_slice(&stat.state_bits.to_le_bytes());
+    raw[48..56].copy_from_slice(&stat.creation_time.to_le_bytes());
+    raw[56..64].copy_from_slice(&stat.modified_time.to_le_bytes());
+    raw[64..72].copy_from_slice(&stat.modified_time.to_le_bytes());
+    raw[72..76].copy_from_slice(&mode.to_le_bytes());
+    memory.write_bytes(out, &raw).map_err(fault)
+}
+
+fn wide_string(
+    memory: &GuestMemory,
+    address: u64,
+    max: usize,
+) -> Result<Option<String>, ExitReason> {
+    if address == 0 {
+        return Ok(None);
+    }
+    let mut units = Vec::new();
+    for index in 0..max {
+        let mut b = [0; 2];
+        memory
+            .read_bytes(address + 2 * index as u64, &mut b)
+            .map_err(fault)?;
+        let unit = u16::from_le_bytes(b);
+        if unit == 0 {
+            return String::from_utf16(&units)
+                .map(Some)
+                .map_err(|_| ExitReason::IllegalInstruction(0xfe));
+        }
+        units.push(unit);
+    }
+    Ok(None)
+}
+
+fn normalize_path(path: &str) -> Option<String> {
+    // The synthetic drive stores canonical lowercase keys relative to the
+    // root of C:. Keeping the drive prefix here would create a parallel
+    // namespace invisible to kernel32 file handles.
+    let mut path = path.replace('/', "\\").to_ascii_lowercase();
+    if let Some(rest) = path.strip_prefix("\\\\?\\") {
+        path = rest.to_string();
+    }
+    if let Some(rest) = path.strip_prefix("c:\\") {
+        path = rest.to_owned();
+    }
+    path = path.trim_start_matches('\\').to_owned();
+    if path.is_empty()
+        || path.len() > 240
+        || path.split('\\').any(|part| {
+            part.is_empty()
+                || part == "."
+                || part == ".."
+                || part.ends_with([' ', '.'])
+                || part
+                    .chars()
+                    .any(|c| c.is_control() || "\\/:*?\"<>|".contains(c))
+        })
+    {
+        None
+    } else {
+        Some(path)
+    }
+}
+
+fn read_drive_file(state: &ServicesState, path: &str) -> Option<Vec<u8>> {
+    state
+        .objects
+        .lock()
+        .expect("guest object state")
+        .drive_file_bytes(path)
+}
+
+fn write_drive_file(state: &ServicesState, path: &str, bytes: &[u8]) -> bool {
+    state
+        .objects
+        .lock()
+        .expect("guest object state")
+        .replace_cfb_file(path, bytes, true)
+        .is_ok()
+}
+
+fn cfb_error(err: xenora_cfb::Error) -> i32 {
+    use xenora_cfb::Error::*;
+    match err {
+        InvalidSignature | InvalidHeader(_) => STG_E_INVALIDHEADER,
+        InvalidName => STG_E_INVALIDNAME,
+        NotFound => STG_E_NOTFOUND,
+        AlreadyExists => STG_E_FILEALREADYEXISTS,
+        TooLarge => E_OUTOFMEMORY,
+        Truncated => STG_E_INVALIDHEADER,
+        InvalidSectorChain | InvalidDirectory(_) => STG_E_READFAULT,
+        NotStorage | NotStream | Unsupported(_) => STG_E_INVALIDFUNCTION,
+    }
+}
+
+fn invalid_handle() -> i32 {
+    0x8003_0006u32 as i32
+}
+
+fn persist_document(
+    services: &ServicesState,
+    ext: &mut OleStorage,
+    id: usize,
+    memory: Option<&mut GuestMemory>,
+) -> i32 {
+    let Some(document) = ext.documents.get(&id) else {
+        return invalid_handle();
+    };
+    let bytes = match document.file.serialize() {
+        Ok(bytes) => bytes,
+        Err(_) => return STG_E_WRITEFAULT,
+    };
+    let backing = document.backing.clone();
+    let ok = match &backing {
+        Backing::File { path } => write_drive_file(services, path, &bytes),
+        Backing::LockBytes { object } => {
+            let hglobal = if let Some(target) = ext.objects.get_mut(object)
+                && let Data::LockBytes {
+                    bytes: target,
+                    hglobal,
+                    ..
+                } = &mut target.data
+            {
+                *target = bytes.clone();
+                *hglobal
+            } else {
+                return STG_E_WRITEFAULT;
+            };
+            if hglobal == 0 {
+                true
+            } else {
+                let Some(memory) = memory else {
+                    return STG_E_WRITEFAULT;
+                };
+                let Some(capacity) = memory.heap_allocation_size(PROCESS_HEAP, hglobal) else {
+                    return STG_E_WRITEFAULT;
+                };
+                if bytes.len() > capacity
+                    && memory
+                        .resize_heap_allocation(PROCESS_HEAP, hglobal, bytes.len(), false)
+                        .is_err()
+                {
+                    return STG_E_WRITEFAULT;
+                }
+                memory.write_bytes(hglobal, &bytes).is_ok()
+            }
+        }
+    };
+    if ok {
+        if let Some(document) = ext.documents.get_mut(&id) {
+            document.dirty = false;
+        }
+        S_OK
+    } else {
+        STG_E_WRITEFAULT
+    }
+}
+
+fn persist_if_direct(
+    services: &ServicesState,
+    ext: &mut OleStorage,
+    id: usize,
+    memory: Option<&mut GuestMemory>,
+) -> i32 {
+    if ext
+        .documents
+        .get(&id)
+        .is_some_and(|document| document.transacted)
+    {
+        S_OK
+    } else {
+        persist_document(services, ext, id, memory)
+    }
+}
+
+fn open_or_create_file_document(
+    services: &ServicesState,
+    path: &str,
+    mode: u32,
+    version: Version,
+    create: bool,
+) -> Result<(usize, bool), i32> {
+    let access = mode & 3;
+    if access > STGM_READWRITE {
+        return Err(STG_E_INVALIDPARAMETER);
+    }
+    let writable = access != STGM_READ;
+    if create && !writable {
+        return Err(STG_E_ACCESSDENIED);
+    }
+    let existing = read_drive_file(services, path);
+    let (file, dirty) = match (existing, create) {
+        (Some(bytes), false) => (CompoundFile::parse(&bytes).map_err(cfb_error)?, false),
+        (Some(_), true) if mode & STGM_CREATE == 0 => return Err(STG_E_FILEALREADYEXISTS),
+        (Some(_), true) => (CompoundFile::new(version), true),
+        (None, true) => (CompoundFile::new(version), true),
+        (None, false) => return Err(STG_E_FILENOTFOUND),
+    };
+    let mut ext = ole_state(services);
+    if ext.documents.len() >= 128 {
+        return Err(E_OUTOFMEMORY);
+    }
+    ext.next_document = ext.next_document.checked_add(1).ok_or(E_OUTOFMEMORY)?;
+    let id = ext.next_document;
+    let committed = (mode & STGM_TRANSACTED != 0).then(|| file.clone());
+    ext.documents.insert(
+        id,
+        Document {
+            file,
+            committed,
+            backing: Backing::File {
+                path: path.to_string(),
+            },
+            transacted: mode & STGM_TRANSACTED != 0,
+            dirty,
+        },
+    );
+    if dirty {
+        let hr = persist_document(services, &mut ext, id, None);
+        if hr != S_OK {
+            ext.documents.remove(&id);
+            return Err(hr);
+        }
+    }
+    Ok((id, writable))
+}
+
+fn make_storage(
+    services: &ServicesState,
+    memory: &mut GuestMemory,
+    document: usize,
+    node: NodeId,
+    writable: bool,
+) -> Outcome<u64> {
+    allocate_object(
+        services,
+        memory,
+        Kind::Storage,
+        Data::Storage {
+            document,
+            node,
+            writable,
+            reverted: false,
+        },
+    )
+}
+
+fn open_storage_root(
+    services: &ServicesState,
+    memory: &mut GuestMemory,
+    document: usize,
+    writable: bool,
+    out: u64,
+) -> Outcome<i32> {
+    if out == 0 {
+        return Ok(E_POINTER);
+    }
+    memory.write_u64(out, 0).map_err(fault)?;
+    let address = make_storage(services, memory, document, 0, writable)?;
+    if address == 0 {
+        return Ok(E_OUTOFMEMORY);
+    }
+    memory.write_u64(out, address).map_err(fault)?;
     Ok(S_OK)
 }
-fn time_value(memory: &GuestMemory, ptr: u64) -> Hr<Option<u64>> {
-    if ptr == 0 {
-        Ok(None)
-    } else {
-        memory.read_u64(ptr).map(Some).map_err(|_| INVALID_POINTER)
-    }
-}
-fn copy_entry(
-    source: &Document,
-    id: Id,
-    dest: &mut Document,
-    parent: Id,
-    name: Vec<u16>,
-    depth: usize,
-    merge: bool,
-) -> Hr<Id> {
-    if depth > 128 {
-        return Err(MEDIUM_FULL);
-    }
-    let entry = source.entry(id).map_err(cfb)?;
-    let new = if merge {
-        match dest.find(parent, &name) {
-            Ok(existing) if dest.entry(existing).map_err(cfb)?.kind == entry.kind => existing,
-            Ok(_) => return Err(INVALID_FUNCTION),
-            Err(Error::NotFound) => dest.create(parent, name, entry.kind).map_err(cfb)?,
-            Err(error) => return Err(cfb(error)),
-        }
-    } else {
-        dest.create(parent, name, entry.kind).map_err(cfb)?
-    };
-    if entry.kind == Kind::Stream {
-        dest.resize(new, 0).map_err(cfb)?;
-        dest.write(new, 0, &entry.data).map_err(cfb)?;
-    }
-    let target = dest.entry_mut(new).map_err(cfb)?;
-    target.clsid = entry.clsid;
-    target.created = entry.created;
-    target.modified = entry.modified;
-    target.state_bits = entry.state_bits;
-    if entry.kind == Kind::Storage {
-        for child in source.children(id).map_err(cfb)? {
-            copy_entry(
-                source,
-                child,
-                dest,
-                new,
-                source.entry(child).map_err(cfb)?.name.clone(),
-                depth + 1,
-                merge,
-            )?;
-        }
-    }
-    Ok(new)
-}
-impl OleStorage {
-    fn element_is_open(&self, parent: Element, id: Id) -> bool {
-        self.objects.values().any(|object| match &object.data {
-            Data::Storage(element) | Data::Stream(element, _) => {
-                element.root_serial == parent.root_serial
-                    && element.id == id
-                    && self.session(*element).is_ok()
-            }
-            _ => false,
-        })
-    }
-    #[allow(clippy::too_many_arguments)]
-    fn child(
-        &mut self,
-        state: &ServicesState,
-        memory: &mut GuestMemory,
-        address: u64,
-        parent: Element,
-        name: Vec<u16>,
-        kind: Kind,
-        mode: u32,
-        create: bool,
-        out: u64,
-    ) -> Hr<u32> {
-        output(memory, out)?;
-        check_mode(mode, create, false)?;
-        if (can_read(mode) && !can_read(parent.mode))
-            || (can_write(mode) && !can_write(parent.mode))
-        {
-            return Err(ACCESS_DENIED);
-        }
-        xenora_cfb::valid_name(&name)
-            .then_some(())
-            .ok_or(INVALID_NAME)?;
-        let session = self.session(parent)?;
-        let existing = session.current.find(parent.id, &name);
-        let generation = session.generation;
-        let serial = self.objects.get(&address).ok_or(REVERTED)?.serial;
-        if create && existing.is_ok() && mode & CREATE == 0 {
-            return Err(EXISTS);
-        }
-        if let Ok(id) = existing
-            && self.element_is_open(parent, id)
-        {
-            return Err(ACCESS_DENIED);
-        }
-        let child = if create {
-            // Allocate the guest object before changing persistent contents.
-            let data = Element {
-                root: parent.root,
-                root_serial: parent.root_serial,
-                id: 0,
-                generation,
-                parent: Some((address, serial)),
-                mode,
-            };
-            let pointer = self.allocate(
-                memory,
-                if kind == Kind::Storage {
-                    Data::Storage(data)
-                } else {
-                    Data::Stream(data, 0)
-                },
-            )?;
-            let changed = self.change(state, memory, parent, |document| {
-                if let Ok(id) = existing {
-                    document.remove(id).map_err(cfb)?;
-                }
-                document.create(parent.id, name, kind).map_err(cfb)
-            });
-            let id = match changed {
-                Ok(id) => id,
-                Err(error) => {
-                    self.release(memory, pointer)?;
-                    return Err(error);
-                }
-            };
-            let child = Element { id, ..data };
-            self.objects.get_mut(&pointer).ok_or(REVERTED)?.data = if kind == Kind::Storage {
-                Data::Storage(child)
-            } else {
-                Data::Stream(child, 0)
-            };
-            pointer
-        } else {
-            let id = existing.map_err(cfb)?;
-            if session.current.entry(id).map_err(cfb)?.kind != kind {
-                return Err(NOT_FOUND);
-            }
-            let child = Element {
-                root: parent.root,
-                root_serial: parent.root_serial,
-                id,
-                generation,
-                parent: Some((address, serial)),
-                mode,
-            };
-            self.allocate(
-                memory,
-                if kind == Kind::Storage {
-                    Data::Storage(child)
-                } else {
-                    Data::Stream(child, 0)
-                },
-            )?
-        };
-        put64(memory, out, child)?;
-        Ok(S_OK)
-    }
-    fn move_between_files(
-        &mut self,
-        state: &ServicesState,
-        source: Element,
-        id: Id,
-        dest: Element,
-        name: Vec<u16>,
-    ) -> Hr<u32> {
-        if !can_read(source.mode) || !can_write(source.mode) || !can_write(dest.mode) {
-            return Err(ACCESS_DENIED);
-        }
-        let from = self.session(source)?;
-        let to = self.session(dest)?;
-        let direct_from = from.mode & TRANSACTED == 0;
-        let direct_to = to.mode & TRANSACTED == 0;
-        let mut source_doc = from.current.clone();
-        let mut dest_doc = to.current.clone();
-        copy_entry(&source_doc, id, &mut dest_doc, dest.id, name, 0, false)?;
-        source_doc.remove(id).map_err(cfb)?;
-        let from_bytes = source_doc.encode().map_err(cfb)?;
-        let to_bytes = dest_doc.encode().map_err(cfb)?;
-        if from_bytes.len() > MAX_IMAGE || to_bytes.len() > MAX_IMAGE {
-            return Err(MEDIUM_FULL);
-        }
-        match (direct_from, direct_to, &from.backing, &to.backing) {
-            (true, true, Backing::File(from), Backing::File(to)) => state
-                .objects
-                .lock()
-                .expect("synthetic drive")
-                .replace_cfb_pair((from, &from_bytes), (to, &to_bytes))?,
-            (false, false, _, _) => (),
-            _ => return Err(INVALID_FUNCTION),
-        }
-        let from = self.sessions.get_mut(&source.root).ok_or(REVERTED)?;
-        if direct_from {
-            from.committed = source_doc.clone();
-        }
-        from.current = source_doc;
-        let to = self.sessions.get_mut(&dest.root).ok_or(REVERTED)?;
-        if direct_to {
-            to.committed = dest_doc.clone();
-        }
-        to.current = dest_doc;
-        Ok(S_OK)
-    }
-    fn storage_method(
-        &mut self,
-        state: &ServicesState,
-        memory: &mut GuestMemory,
-        address: u64,
-        element: Element,
-        slot: usize,
-        a: &[u64; 7],
-    ) -> Hr<u32> {
-        match slot {
-            0..=3 => {
-                let (kind, create, mode, out) = match slot {
-                    0 | 2 if a[2] as u32 == 0 && a[3] as u32 == 0 => (
-                        if slot == 0 {
-                            Kind::Stream
-                        } else {
-                            Kind::Storage
-                        },
-                        true,
-                        a[1] as u32,
-                        a[4],
-                    ),
-                    1 if a[1] == 0 && a[3] as u32 == 0 => (Kind::Stream, false, a[2] as u32, a[4]),
-                    3 if a[1] == 0 && a[3] == 0 && a[4] as u32 == 0 => {
-                        (Kind::Storage, false, a[2] as u32, a[5])
-                    }
-                    _ => return Err(INVALID_FLAG),
-                };
-                let name = read_name(memory, a[0], 31)?;
-                self.child(
-                    state, memory, address, element, name, kind, mode, create, out,
-                )
-            }
-            4 => {
-                if a[0] as u32 != 0 || a[1] != 0 || a[2] != 0 {
-                    return Err(INVALID_FLAG);
-                }
-                let Data::Storage(dest) = self.data(a[3])? else {
-                    return Err(INVALID_POINTER);
-                };
-                if !can_read(element.mode) {
-                    return Err(ACCESS_DENIED);
-                }
-                let source = self.session(element)?.current.clone();
-                if element.root == dest.root {
-                    let mut current = Some(dest.id);
-                    while let Some(id) = current {
-                        if id == element.id {
-                            return Err(INVALID_FUNCTION);
-                        }
-                        current = source.entry(id).map_err(cfb)?.parent;
-                    }
-                }
-                self.change(state, memory, dest, |target| {
-                    for id in source.children(element.id).map_err(cfb)? {
-                        let name = source.entry(id).map_err(cfb)?.name.clone();
-                        copy_entry(&source, id, target, dest.id, name, 0, true)?;
-                    }
-                    let orig = source.entry(element.id).map_err(cfb)?;
-                    let copy = target.entry_mut(dest.id).map_err(cfb)?;
-                    copy.clsid = orig.clsid;
-                    copy.state_bits = orig.state_bits;
-                    Ok(S_OK)
-                })
-            }
-            5 => {
-                let name = read_name(memory, a[0], 31)?;
-                let new_name = read_name(memory, a[2], 31)?;
-                let Data::Storage(dest) = self.data(a[1])? else {
-                    return Err(INVALID_POINTER);
-                };
-                let id = self
-                    .session(element)?
-                    .current
-                    .find(element.id, &name)
-                    .map_err(cfb)?;
-                if self.element_is_open(element, id) {
-                    return Err(ACCESS_DENIED);
-                }
-                if element.root == dest.root {
-                    let doc = &self.session(element)?.current;
-                    if doc.find(dest.id, &new_name) == Ok(id) {
-                        return Err(ACCESS_DENIED);
-                    }
-                    let mut current = Some(dest.id);
-                    while let Some(parent) = current {
-                        if parent == id {
-                            return Err(ACCESS_DENIED);
-                        }
-                        current = doc.entry(parent).map_err(cfb)?.parent;
-                    }
-                }
-                match a[3] as u32 {
-                    0 if element.root == dest.root && can_write(element.mode) => {
-                        self.change(state, memory, dest, |doc| {
-                            doc.move_entry(id, dest.id, new_name)
-                                .map(|()| S_OK)
-                                .map_err(cfb)
-                        })
-                    }
-                    0 if element.root != dest.root => {
-                        self.move_between_files(state, element, id, dest, new_name)
-                    }
-                    1 if can_read(element.mode) => {
-                        let source = self.session(element)?.current.clone();
-                        self.change(state, memory, dest, |doc| {
-                            copy_entry(&source, id, doc, dest.id, new_name, 0, false).map(|_| S_OK)
-                        })
-                    }
-                    _ => Err(INVALID_FUNCTION),
-                }
-            }
-            6 => self.commit(state, memory, element, a[0] as u32),
-            7 => self.revert(element),
-            8 => {
-                if a[0] != 0 || a[1] != 0 || a[2] != 0 {
-                    return Err(INVALID_FLAG);
-                }
-                if !can_read(element.mode) {
-                    return Err(ACCESS_DENIED);
-                }
-                output(memory, a[3])?;
-                let session = self.session(element)?;
-                let entries = session
-                    .current
-                    .children(element.id)
-                    .map_err(cfb)?
-                    .into_iter()
-                    .map(|id| {
-                        session
-                            .current
-                            .entry(id)
-                            .map(StatSnapshot::new)
-                            .map_err(cfb)
-                    })
-                    .collect::<Hr<Vec<_>>>()?;
-                let entries = Arc::from(entries);
-                let serial = self.objects.get(&address).ok_or(REVERTED)?.serial;
-                let element = Element {
-                    parent: Some((address, serial)),
-                    generation: session.generation,
-                    ..element
-                };
-                let pointer = self.allocate(
-                    memory,
-                    Data::Enum {
-                        element,
-                        entries,
-                        position: 0,
-                    },
-                )?;
-                put64(memory, a[3], pointer)?;
-                Ok(S_OK)
-            }
-            9 | 10 => {
-                let name = read_name(memory, a[0], 31)?;
-                let new_name = if slot == 10 {
-                    Some(read_name(memory, a[1], 31)?)
-                } else {
-                    None
-                };
-                self.change(state, memory, element, |doc| {
-                    let id = doc.find(element.id, &name).map_err(cfb)?;
-                    if let Some(name) = new_name {
-                        doc.rename(id, name).map_err(cfb)?;
-                    } else {
-                        doc.remove(id).map_err(cfb)?;
-                    }
-                    Ok(S_OK)
-                })
-            }
-            11 => {
-                let name = if a[0] == 0 {
-                    None
-                } else {
-                    Some(read_name(memory, a[0], 31)?)
-                };
-                let created = time_value(memory, a[1])?;
-                let accessed = time_value(memory, a[2])?;
-                let modified = time_value(memory, a[3])?;
-                if name.is_none()
-                    && element.id == 0
-                    && let Backing::File(path) = &self.session(element)?.backing
-                {
-                    if !can_write(element.mode) {
-                        return Err(ACCESS_DENIED);
-                    }
-                    if self.session(element)?.mode & TRANSACTED != 0 {
-                        let session = self.sessions.get_mut(&element.root).ok_or(REVERTED)?;
-                        for (pending, value) in session
-                            .pending_times
-                            .iter_mut()
-                            .zip([created, accessed, modified])
-                        {
-                            if value.is_some() {
-                                *pending = value;
-                            }
-                        }
-                    } else {
-                        state
-                            .objects
-                            .lock()
-                            .expect("synthetic drive")
-                            .set_cfb_times(path, [created, accessed, modified])?;
-                    }
-                    return Ok(S_OK);
-                }
-                self.change(state, memory, element, |doc| {
-                    let id = if let Some(name) = name {
-                        doc.find(element.id, &name).map_err(cfb)?
-                    } else {
-                        element.id
-                    };
-                    let entry = doc.entry_mut(id).map_err(cfb)?;
-                    if entry.kind == Kind::Stream {
-                        return Ok(S_OK);
-                    }
-                    if id != 0
-                        && let Some(created) = created
-                    {
-                        entry.created = created;
-                    }
-                    if let Some(modified) = modified {
-                        entry.modified = modified;
-                    }
-                    Ok(S_OK)
-                })
-            }
-            12 | 13 => {
-                let clsid = if slot == 12 {
-                    Some(read_guid(memory, a[0])?)
-                } else {
-                    None
-                };
-                self.change(state, memory, element, |doc| {
-                    let entry = doc.entry_mut(element.id).map_err(cfb)?;
-                    if let Some(clsid) = clsid {
-                        entry.clsid = clsid;
-                    } else {
-                        let mask = a[1] as u32;
-                        entry.state_bits = (entry.state_bits & !mask) | (a[0] as u32 & mask);
-                    }
-                    Ok(S_OK)
-                })
-            }
-            14 => {
-                let session = self.session(element)?;
-                let mut entry = session.current.entry(element.id).map_err(cfb)?.clone();
-                let mut accessed = 0;
-                if element.id == 0
-                    && let Backing::File(path) = &session.backing
-                    && let Some(times) = state
-                        .objects
-                        .lock()
-                        .expect("synthetic drive")
-                        .cfb_times(path)
-                {
-                    entry.created = session.pending_times[0].unwrap_or(times[0]);
-                    accessed = session.pending_times[1].unwrap_or(times[1]);
-                    entry.modified = session.pending_times[2].unwrap_or(times[2]);
-                }
-                let name = if element.id == 0 {
-                    match &session.backing {
-                        Backing::File(path) => format!("C:\\{path}").encode_utf16().collect(),
-                        Backing::Lock(_) => Vec::new(),
-                    }
-                } else {
-                    entry.name.clone()
-                };
-                write_stat(
-                    state,
-                    memory,
-                    Some(&entry),
-                    &name,
-                    element.mode,
-                    0,
-                    1,
-                    a[0],
-                    a[1] as u32,
-                )?;
-                memory
-                    .write_u64(a[0] + 40, accessed)
-                    .map_err(|_| INVALID_POINTER)?;
-                Ok(S_OK)
-            }
-            _ => Err(INVALID_FUNCTION),
-        }
-    }
-    fn stream_position(&mut self, address: u64, position: u64) -> Hr {
-        let Data::Stream(_, cursor) = &mut self.objects.get_mut(&address).ok_or(REVERTED)?.data
-        else {
-            return Err(INVALID_POINTER);
-        };
-        *cursor = position;
-        Ok(())
-    }
-    #[allow(clippy::too_many_arguments)]
-    fn stream_method(
-        &mut self,
-        state: &ServicesState,
-        memory: &mut GuestMemory,
-        address: u64,
-        element: Element,
-        position: u64,
-        slot: usize,
-        a: &[u64; 7],
-    ) -> Hr<u32> {
-        match slot {
-            0 => {
-                put32(memory, a[2], 0)?;
-                if !can_read(element.mode) {
-                    return Err(ACCESS_DENIED);
-                }
-                let data = &self
-                    .session(element)?
-                    .current
-                    .entry(element.id)
-                    .map_err(cfb)?
-                    .data;
-                let start = usize::try_from(position)
-                    .unwrap_or(usize::MAX)
-                    .min(data.len());
-                let count = (a[1] as u32 as usize).min(data.len() - start);
-                if count != 0 {
-                    memory
-                        .write_bytes(a[0], &data[start..start + count])
-                        .map_err(|_| INVALID_POINTER)?;
-                }
-                put32(memory, a[2], count as u32)?;
-                self.stream_position(address, position + count as u64)?;
-                Ok(if count == a[1] as u32 as usize {
-                    S_OK
-                } else {
-                    S_FALSE
-                })
-            }
-            1 => {
-                put32(memory, a[2], 0)?;
-                if !can_write(element.mode) {
-                    return Err(ACCESS_DENIED);
-                }
-                let bytes = read_bytes(memory, a[0], a[1] as u32 as usize)?;
-                if !bytes.is_empty() {
-                    let offset = usize::try_from(position).map_err(|_| MEDIUM_FULL)?;
-                    self.change(state, memory, element, |doc| {
-                        doc.write(element.id, offset, &bytes).map_err(cfb)
-                    })?;
-                    self.stream_position(address, position + bytes.len() as u64)?;
-                }
-                put32(memory, a[2], bytes.len() as u32)?;
-                Ok(S_OK)
-            }
-            2 => {
-                let base = match a[1] as u32 {
-                    0 => 0,
-                    1 => position,
-                    2 => self
-                        .session(element)?
-                        .current
-                        .entry(element.id)
-                        .map_err(cfb)?
-                        .data
-                        .len() as u64,
-                    _ => return Err(INVALID_FUNCTION),
-                };
-                let next = i128::from(base) + i128::from(a[0] as i64);
-                let next = u64::try_from(next).map_err(|_| INVALID_FUNCTION)?;
-                put64(memory, a[2], next)?;
-                self.stream_position(address, next)?;
-                Ok(S_OK)
-            }
-            3 => {
-                let size = usize::try_from(a[0]).map_err(|_| MEDIUM_FULL)?;
-                self.change(state, memory, element, |doc| {
-                    doc.resize(element.id, size).map(|()| S_OK).map_err(cfb)
-                })
-            }
-            4 => {
-                put64(memory, a[2], 0)?;
-                put64(memory, a[3], 0)?;
-                if !can_read(element.mode) || a[0] == address {
-                    return Err(INVALID_FUNCTION);
-                }
-                let Data::Stream(dest, dest_position) = self.data(a[0])? else {
-                    return Err(INVALID_FUNCTION);
-                };
-                let source = &self
-                    .session(element)?
-                    .current
-                    .entry(element.id)
-                    .map_err(cfb)?
-                    .data;
-                let start = usize::try_from(position)
-                    .unwrap_or(usize::MAX)
-                    .min(source.len());
-                let len = usize::try_from(a[1])
-                    .unwrap_or(usize::MAX)
-                    .min(source.len() - start);
-                let bytes = source[start..start + len].to_vec();
-                if len != 0 {
-                    self.change(state, memory, dest, |doc| {
-                        doc.write(
-                            dest.id,
-                            usize::try_from(dest_position).map_err(|_| MEDIUM_FULL)?,
-                            &bytes,
-                        )
-                        .map_err(cfb)
-                    })?;
-                    self.stream_position(a[0], dest_position + len as u64)?;
-                    self.stream_position(address, position + len as u64)?;
-                }
-                put64(memory, a[2], len as u64)?;
-                put64(memory, a[3], len as u64)?;
-                Ok(if len as u64 == a[1] { S_OK } else { S_FALSE })
-            }
-            5 => self.commit(state, memory, element, a[0] as u32),
-            6 => self.revert(element),
-            7 | 8 => Err(INVALID_FUNCTION),
-            9 => {
-                let entry = self
-                    .session(element)?
-                    .current
-                    .entry(element.id)
-                    .map_err(cfb)?;
-                write_stat(
-                    state,
-                    memory,
-                    Some(entry),
-                    &entry.name,
-                    element.mode,
-                    entry.data.len() as u64,
-                    2,
-                    a[0],
-                    a[1] as u32,
-                )
-            }
-            10 => {
-                output(memory, a[0])?;
-                let pointer = self.allocate(memory, Data::Stream(element, position))?;
-                put64(memory, a[0], pointer)?;
-                Ok(S_OK)
-            }
-            _ => Err(INVALID_FUNCTION),
-        }
-    }
-    #[allow(clippy::too_many_arguments)]
-    fn lock_method(
-        &mut self,
-        state: &ServicesState,
-        memory: &mut GuestMemory,
-        address: u64,
-        base: u64,
-        size: usize,
-        slot: usize,
-        a: &[u64; 7],
-    ) -> Hr<u32> {
-        match slot {
-            0 => {
-                put32(memory, a[3], 0)?;
-                let start = usize::try_from(a[0]).unwrap_or(usize::MAX).min(size);
-                let count = (a[2] as u32 as usize).min(size - start);
-                if count != 0 {
-                    let bytes = read_bytes(memory, base + start as u64, count)?;
-                    memory
-                        .write_bytes(a[1], &bytes)
-                        .map_err(|_| INVALID_POINTER)?;
-                }
-                put32(memory, a[3], count as u32)?;
-                Ok(S_OK)
-            }
-            1 | 3 => {
-                if self
-                    .sessions
-                    .values()
-                    .any(|session| session.backing == Backing::Lock(address))
-                {
-                    return Err(SHARE_VIOLATION);
-                }
-                let mut bytes = read_bytes(memory, base, size)?;
-                if slot == 1 {
-                    put32(memory, a[3], 0)?;
-                    let data = read_bytes(memory, a[1], a[2] as u32 as usize)?;
-                    if data.is_empty() {
-                        return Ok(S_OK);
-                    }
-                    let start = usize::try_from(a[0]).map_err(|_| MEDIUM_FULL)?;
-                    let end = start
-                        .checked_add(data.len())
-                        .filter(|end| *end <= MAX_IMAGE)
-                        .ok_or(MEDIUM_FULL)?;
-                    bytes.resize(bytes.len().max(end), 0);
-                    bytes[start..end].copy_from_slice(&data);
-                    self.replace_lock(memory, address, &bytes)?;
-                    put32(memory, a[3], data.len() as u32)?;
-                } else {
-                    let len = usize::try_from(a[0])
-                        .ok()
-                        .filter(|n| *n <= MAX_IMAGE)
-                        .ok_or(MEDIUM_FULL)?;
-                    bytes.resize(len, 0);
-                    self.replace_lock(memory, address, &bytes)?;
-                }
-                Ok(S_OK)
-            }
-            2 => Ok(S_OK),
-            4 | 5 => Err(INVALID_FUNCTION),
-            6 => write_stat(
-                state,
-                memory,
-                None,
-                &[],
-                0,
-                size as u64,
-                3,
-                a[0],
-                a[1] as u32,
-            ),
-            _ => Err(INVALID_FUNCTION),
-        }
-    }
-    #[allow(clippy::too_many_arguments)]
-    fn enum_method(
-        &mut self,
-        state: &ServicesState,
-        memory: &mut GuestMemory,
-        address: u64,
-        element: Element,
-        entries: Arc<[StatSnapshot]>,
-        position: usize,
-        slot: usize,
-        a: &[u64; 7],
-    ) -> Hr<u32> {
-        let next = match slot {
-            0 => {
-                let requested = a[0] as u32 as usize;
-                if a[2] == 0 && requested != 1 {
-                    return Err(INVALID_POINTER);
-                }
-                put32(memory, a[2], 0)?;
-                let count = requested.min(entries.len() - position);
-                if count > 0 {
-                    memory
-                        .check_write(a[1], count * 80)
-                        .map_err(|_| INVALID_POINTER)?;
-                }
-                let mut images = Vec::with_capacity(count * 80);
-                let mut allocated = Vec::with_capacity(count);
-                let result = (|| {
-                    for snapshot in &entries[position..position + count] {
-                        let entry = &snapshot.entry;
-                        let ptr = alloc_name(state, memory, &entry.name)?;
-                        allocated.push(ptr);
-                        images.extend(stat_image(
-                            Some(entry),
-                            element.mode,
-                            snapshot.size,
-                            if entry.kind == Kind::Storage { 1 } else { 2 },
-                            ptr,
-                        ));
-                    }
-                    if count != 0 {
-                        memory
-                            .write_bytes(a[1], &images)
-                            .map_err(|_| INVALID_POINTER)?;
-                    }
-                    put32(memory, a[2], count as u32)
-                })();
-                if let Err(error) = result {
-                    if let Some(heap) = com::task_heap(state, memory) {
-                        for ptr in allocated {
-                            memory.release_heap_allocation(heap, ptr);
-                        }
-                    }
-                    return Err(error);
-                }
-                position + count
-            }
-            1 => position
-                .saturating_add(a[0] as u32 as usize)
-                .min(entries.len()),
-            2 => 0,
-            3 => {
-                output(memory, a[0])?;
-                let pointer = self.allocate(
-                    memory,
-                    Data::Enum {
-                        element,
-                        entries,
-                        position,
-                    },
-                )?;
-                put64(memory, a[0], pointer)?;
-                return Ok(S_OK);
-            }
-            _ => return Err(INVALID_FUNCTION),
-        };
-        let Data::Enum {
-            position: cursor, ..
-        } = &mut self.objects.get_mut(&address).ok_or(REVERTED)?.data
-        else {
-            return Err(INVALID_FUNCTION);
-        };
-        *cursor = next;
-        Ok(if slot < 2 && next - position < a[0] as u32 as usize {
-            S_FALSE
-        } else {
-            S_OK
-        })
-    }
-    #[allow(clippy::too_many_arguments)]
-    fn invoke(
-        &mut self,
-        state: &ServicesState,
-        memory: &mut GuestMemory,
-        address: u64,
-        interface: Interface,
-        slot: usize,
-        a: &[u64; 7],
-    ) -> Hr<u32> {
-        if slot == 1 {
-            if self.data(address).is_err() {
-                return Ok(0);
-            }
-            return self.add_ref(address);
-        }
-        if slot == 2 {
-            return Ok(self.release(memory, address).unwrap_or(0));
-        }
-        let out = match (interface, slot) {
-            (_, 0) => Some(a[1]),
-            (Interface::Storage, 3..=5) => Some(a[4]),
-            (Interface::Storage, 6) => Some(a[5]),
-            (Interface::Storage, 11) => Some(a[3]),
-            (Interface::Stream, 13) | (Interface::Enum, 6) => Some(a[0]),
-            _ => None,
-        };
-        if let Some(out) = out {
-            output(memory, out)?;
-        }
-        if slot == 0 {
-            let data = self.data(address)?;
-            let requested = read_guid(memory, a[0])?;
-            if requested != iid(0)
-                && requested != iid(data.interface().iid())
-                && !(data.interface() == Interface::Stream
-                    && requested
-                        == [
-                            0x30, 0x3a, 0x73, 0x0c, 0x1c, 0x2a, 0xce, 0x11, 0xad, 0xe5, 0x00, 0xaa,
-                            0x00, 0x44, 0x77, 0x3d,
-                        ])
-            {
-                return Err(E_NOINTERFACE);
-            }
-            self.add_ref(address)?;
-            put64(memory, a[1], address)?;
-            return Ok(S_OK);
-        }
-        let data = self.data(address)?;
-        if data.interface() != interface {
-            return Err(INVALID_FUNCTION);
-        }
-        match data {
-            Data::Storage(element) => {
-                self.storage_method(state, memory, address, element, slot - 3, a)
-            }
-            Data::Stream(element, position) => {
-                self.stream_method(state, memory, address, element, position, slot - 3, a)
-            }
-            Data::LockBytes { base, size, .. } => {
-                self.lock_method(state, memory, address, base, size, slot - 3, a)
-            }
-            Data::Enum {
-                element,
-                entries,
-                position,
-            } => self.enum_method(
-                state,
-                memory,
-                address,
-                element,
-                entries,
-                position,
-                slot - 3,
-                a,
-            ),
-        }
-    }
-}
 
-pub(crate) fn register_object_methods(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
-    let mut vtables = BTreeMap::new();
-    for interface in [
-        Interface::Storage,
-        Interface::Stream,
-        Interface::Lock,
-        Interface::Enum,
-    ] {
-        let mut slots = Vec::new();
-        for (slot, (method, count)) in [("QueryInterface", 2), ("AddRef", 0), ("Release", 0)]
-            .into_iter()
-            .chain(interface.slots().iter().copied())
-            .enumerate()
-        {
-            let name = format!("{}_{method}", interface.name());
-            let captured = Arc::clone(state);
-            registry.register_with_status(
-                MODULE,
-                &name,
-                ServiceStatus::Partial,
-                move |args, _, memory| {
-                    let mut a = [0; 7];
-                    for (index, value) in a[..count].iter_mut().enumerate() {
-                        *value = args
-                            .get(index + 1, memory)
-                            .map_err(ExitReason::MemoryFault)?;
-                    }
-                    let hr = captured
-                        .ole_storage
-                        .lock()
-                        .expect("structured storage")
-                        .invoke(&captured, memory, args.rcx, interface, slot, &a);
-                    Ok(u64::from(hr.unwrap_or_else(|error| error)))
-                },
-            );
-            let index = registry
-                .service_index(MODULE, &name)
-                .expect("registered storage method");
-            slots.push(registry.dynamic_trampolines().expose(index));
-        }
-        vtables.insert(interface, slots);
-    }
-    state
-        .ole_storage
-        .lock()
-        .expect("structured storage")
-        .vtables = vtables;
-}
-
-fn with_storage(
-    context: &mut ServiceContext<'_>,
-    action: impl FnOnce(&mut OleStorage, &ServicesState, &mut GuestMemory) -> Hr<u32>,
-) -> Result<i32, ExitReason> {
-    let mut storage = context
-        .state
-        .ole_storage
-        .lock()
-        .expect("structured storage");
-    result(action(&mut storage, context.state, context.memory))
-}
-fn options(memory: &GuestMemory, address: u64, create: bool) -> Hr<Version> {
-    if address == 0 {
-        return Ok(Version::V3);
-    }
-    let mut bytes = [0; 8];
-    memory
-        .read_bytes(address, &mut bytes)
-        .map_err(|_| INVALID_POINTER)?;
-    let version = u16::from_le_bytes([bytes[0], bytes[1]]);
-    let reserved = u16::from_le_bytes([bytes[2], bytes[3]]);
-    let sector = u32::from_le_bytes(bytes[4..8].try_into().map_err(|_| INVALID_POINTER)?);
-    if !matches!(version, 1 | 2) || reserved != 0 {
-        return Err(INVALID_FLAG);
-    }
-    if version == 2
-        && memory
-            .read_u64(address.checked_add(8).ok_or(INVALID_POINTER)?)
-            .map_err(|_| INVALID_POINTER)?
-            != 0
-    {
-        return Err(INVALID_FLAG);
-    }
-    if !create {
-        memory
-            .check_write(address.checked_add(4).ok_or(INVALID_POINTER)?, 4)
-            .map_err(|_| INVALID_POINTER)?;
-        return Ok(Version::V3);
-    }
-    match sector {
-        512 => Ok(Version::V3),
-        4096 => Ok(Version::V4),
-        _ => Err(INVALID_FLAG),
-    }
-}
-#[allow(clippy::too_many_arguments)]
-fn storage_ex(
-    context: &mut ServiceContext<'_>,
-    name: u64,
-    mode: u32,
-    format: u32,
-    attributes: u32,
-    opts: u64,
-    security: u64,
-    interface: u64,
-    out: u64,
-    create: bool,
-) -> Result<i32, ExitReason> {
-    with_storage(context, |storage, state, memory| {
-        output(memory, out)?;
-        if !matches!(format, 0 | 5) && !(format == 4 && !create) || attributes != 0 || security != 0
-        {
-            return Err(INVALID_FLAG);
-        }
-        if read_guid(memory, interface)? != iid(0x0b) {
-            return Err(E_NOINTERFACE);
-        }
-        if opts != 0 && format != 5 {
-            return Err(INVALID_FLAG);
-        }
-        let version = options(memory, opts, create)?;
-        let hr = storage.open(
-            state,
-            memory,
-            Backing::File(path(memory, name)?),
-            mode,
-            create,
-            version,
-            out,
-        )?;
-        if !create && opts != 0 {
-            let root = memory.read_u64(out).map_err(|_| INVALID_POINTER)?;
-            let version = storage.sessions.get(&root).ok_or(REVERTED)?.current.version;
-            put32(
-                memory,
-                opts + 4,
-                if version == Version::V3 { 512 } else { 4096 },
-            )?;
-        }
-        Ok(hr)
-    })
-}
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn stg_create_storage_ex(
-    context: &mut ServiceContext<'_>,
-    name: u64,
-    mode: u32,
-    format: u32,
-    attributes: u32,
-    opts: u64,
-    security: u64,
-    interface: u64,
-    out: u64,
-) -> Result<i32, ExitReason> {
-    storage_ex(
-        context, name, mode, format, attributes, opts, security, interface, out, true,
-    )
-}
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn stg_open_storage_ex(
-    context: &mut ServiceContext<'_>,
-    name: u64,
-    mode: u32,
-    format: u32,
-    attributes: u32,
-    opts: u64,
-    security: u64,
-    interface: u64,
-    out: u64,
-) -> Result<i32, ExitReason> {
-    storage_ex(
-        context, name, mode, format, attributes, opts, security, interface, out, false,
-    )
-}
 pub(crate) fn stg_create_docfile(
     context: &mut ServiceContext<'_>,
-    name: u64,
+    path_ptr: u64,
     mode: u32,
-    reserved: u32,
+    _reserved: u32,
     out: u64,
-) -> Result<i32, ExitReason> {
-    with_storage(context, |storage, state, memory| {
-        output(memory, out)?;
-        if reserved != 0 {
-            return Err(INVALID_FLAG);
+) -> Outcome<i32> {
+    let Some(raw) = wide_string(context.memory, path_ptr, 1024)? else {
+        return Ok(STG_E_INVALIDNAME);
+    };
+    let Some(path) = normalize_path(&raw) else {
+        return Ok(STG_E_INVALIDNAME);
+    };
+    match open_or_create_file_document(context.state, &path, mode, Version::V3, true) {
+        Ok((document, writable)) => {
+            open_storage_root(context.state, context.memory, document, writable, out)
         }
-        storage.open(
-            state,
-            memory,
-            Backing::File(path(memory, name)?),
-            mode,
-            true,
-            Version::V3,
-            out,
-        )
-    })
+        Err(error) => Ok(error),
+    }
 }
+
 pub(crate) fn stg_open_storage(
     context: &mut ServiceContext<'_>,
-    name: u64,
-    priority: u64,
+    path_ptr: u64,
+    _priority: u64,
     mode: u32,
-    exclude: u64,
-    reserved: u32,
+    _snb: u64,
+    _reserved: u32,
     out: u64,
-) -> Result<i32, ExitReason> {
-    with_storage(context, |storage, state, memory| {
-        output(memory, out)?;
-        if priority != 0 || exclude != 0 || reserved != 0 {
-            return Err(INVALID_FLAG);
+) -> Outcome<i32> {
+    let Some(raw) = wide_string(context.memory, path_ptr, 1024)? else {
+        return Ok(STG_E_INVALIDNAME);
+    };
+    let Some(path) = normalize_path(&raw) else {
+        return Ok(STG_E_INVALIDNAME);
+    };
+    match open_or_create_file_document(context.state, &path, mode, Version::V3, false) {
+        Ok((document, writable)) => {
+            open_storage_root(context.state, context.memory, document, writable, out)
         }
-        storage.open(
-            state,
-            memory,
-            Backing::File(path(memory, name)?),
-            mode,
-            false,
-            Version::V3,
-            out,
-        )
-    })
+        Err(error) => Ok(error),
+    }
 }
-pub(crate) fn stg_is_storage_file(
+
+#[expect(clippy::too_many_arguments)]
+pub(crate) fn stg_create_storage_ex(
     context: &mut ServiceContext<'_>,
-    name: u64,
-) -> Result<i32, ExitReason> {
-    with_storage(context, |storage, state, memory| {
-        let bytes = storage.backing_bytes(state, memory, &Backing::File(path(memory, name)?))?;
-        Ok(if Document::decode(&bytes).is_ok() {
-            S_OK
-        } else {
-            S_FALSE
-        })
-    })
-}
-pub(crate) fn stg_is_storage_ilock_bytes(
-    context: &mut ServiceContext<'_>,
-    lock: u64,
-) -> Result<i32, ExitReason> {
-    with_storage(context, |storage, state, memory| {
-        let bytes = storage.backing_bytes(state, memory, &Backing::Lock(lock))?;
-        Ok(if Document::decode(&bytes).is_ok() {
-            S_OK
-        } else {
-            S_FALSE
-        })
-    })
-}
-pub(crate) fn stg_create_docfile_on_ilock_bytes(
-    context: &mut ServiceContext<'_>,
-    lock: u64,
+    path_ptr: u64,
     mode: u32,
-    reserved: u32,
+    format: u32,
+    _attrs: u32,
+    options: u64,
+    _security: u64,
+    riid: u64,
     out: u64,
-) -> Result<i32, ExitReason> {
-    with_storage(context, |storage, state, memory| {
-        output(memory, out)?;
-        if reserved != 0 {
-            return Err(INVALID_FLAG);
+) -> Outcome<i32> {
+    if riid == 0 || read_guid(context.memory, riid)? != IID_STORAGE {
+        return Ok(E_NOINTERFACE);
+    }
+    if !matches!(format, STGFMT_STORAGE | STGFMT_DOCFILE) {
+        return Ok(STG_E_INVALIDPARAMETER);
+    }
+    let mut version = Version::V3;
+    if options != 0 {
+        let mut raw = [0; 8];
+        context
+            .memory
+            .read_bytes(options, &mut raw)
+            .map_err(fault)?;
+        let struct_version = u16::from_le_bytes([raw[0], raw[1]]);
+        let reserved = u16::from_le_bytes([raw[2], raw[3]]);
+        let sector_size = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]);
+        if struct_version == 0 || struct_version > 2 || reserved != 0 {
+            return Ok(STG_E_INVALIDPARAMETER);
         }
-        if !matches!(storage.data(lock)?, Data::LockBytes { .. }) {
-            return Err(INVALID_POINTER);
+        version = match sector_size {
+            512 => Version::V3,
+            4096 => Version::V4,
+            _ => return Ok(STG_E_INVALIDPARAMETER),
+        };
+    }
+    let Some(raw) = wide_string(context.memory, path_ptr, 1024)? else {
+        return Ok(STG_E_INVALIDNAME);
+    };
+    let Some(path) = normalize_path(&raw) else {
+        return Ok(STG_E_INVALIDNAME);
+    };
+    match open_or_create_file_document(context.state, &path, mode, version, true) {
+        Ok((document, writable)) => {
+            open_storage_root(context.state, context.memory, document, writable, out)
         }
-        storage.open(
-            state,
-            memory,
-            Backing::Lock(lock),
-            mode,
-            true,
-            Version::V3,
-            out,
-        )
-    })
+        Err(error) => Ok(error),
+    }
 }
-pub(crate) fn stg_open_storage_on_ilock_bytes(
+
+#[expect(clippy::too_many_arguments)]
+pub(crate) fn stg_open_storage_ex(
     context: &mut ServiceContext<'_>,
-    lock: u64,
-    priority: u64,
+    path_ptr: u64,
     mode: u32,
-    exclude: u64,
-    reserved: u32,
+    format: u32,
+    _attrs: u32,
+    _options: u64,
+    _security: u64,
+    riid: u64,
     out: u64,
-) -> Result<i32, ExitReason> {
-    with_storage(context, |storage, state, memory| {
-        output(memory, out)?;
-        if priority != 0 || exclude != 0 || reserved != 0 {
-            return Err(INVALID_FLAG);
+) -> Outcome<i32> {
+    if riid == 0 || read_guid(context.memory, riid)? != IID_STORAGE {
+        return Ok(E_NOINTERFACE);
+    }
+    if !matches!(format, STGFMT_STORAGE | STGFMT_DOCFILE | STGFMT_ANY) {
+        return Ok(STG_E_INVALIDPARAMETER);
+    }
+    let Some(raw) = wide_string(context.memory, path_ptr, 1024)? else {
+        return Ok(STG_E_INVALIDNAME);
+    };
+    let Some(path) = normalize_path(&raw) else {
+        return Ok(STG_E_INVALIDNAME);
+    };
+    match open_or_create_file_document(context.state, &path, mode, Version::V3, false) {
+        Ok((document, writable)) => {
+            open_storage_root(context.state, context.memory, document, writable, out)
         }
-        if !matches!(storage.data(lock)?, Data::LockBytes { .. }) {
-            return Err(INVALID_POINTER);
-        }
-        storage.open(
-            state,
-            memory,
-            Backing::Lock(lock),
-            mode,
-            false,
-            Version::V3,
-            out,
-        )
+        Err(error) => Ok(error),
+    }
+}
+
+pub(crate) fn stg_is_storage_file(context: &mut ServiceContext<'_>, path_ptr: u64) -> Outcome<i32> {
+    let Some(raw) = wide_string(context.memory, path_ptr, 1024)? else {
+        return Ok(STG_E_INVALIDNAME);
+    };
+    let Some(path) = normalize_path(&raw) else {
+        return Ok(STG_E_FILENOTFOUND);
+    };
+    let Some(bytes) = read_drive_file(context.state, &path) else {
+        return Ok(STG_E_FILENOTFOUND);
+    };
+    Ok(if CompoundFile::parse(&bytes).is_ok() {
+        S_OK
+    } else {
+        S_FALSE
     })
 }
-pub(crate) fn create_ilock_bytes_on_hglobal(
+
+pub(crate) fn create_ilockbytes_on_hglobal(
     context: &mut ServiceContext<'_>,
     global: u64,
-    delete: bool,
+    delete_on_release: bool,
     out: u64,
-) -> Result<i32, ExitReason> {
-    with_storage(context, |storage, _, memory| {
-        output(memory, out)?;
-        if global != 0
-            && storage
-                .objects
-                .values()
-                .any(|object| matches!(object.data,Data::LockBytes{base,..} if base==global))
-        {
-            return Err(SHARE_VIOLATION);
+) -> Outcome<i32> {
+    if out == 0 {
+        return Ok(E_POINTER);
+    }
+    context.memory.write_u64(out, 0).map_err(fault)?;
+    let mut initial = Vec::new();
+    if global != 0 {
+        let Some(size) = context.memory.heap_allocation_size(PROCESS_HEAP, global) else {
+            return Ok(E_INVALIDARG);
+        };
+        if size > 64 * 1024 * 1024 {
+            return Ok(E_OUTOFMEMORY);
         }
-        let (base, size) = if global == 0 {
-            (
-                memory
-                    .map_heap_allocation(PROCESS_HEAP, 1)
-                    .map_err(|_| E_OUTOFMEMORY)?,
-                0,
-            )
-        } else {
-            (
-                global,
-                memory
-                    .heap_allocation_size(PROCESS_HEAP, global)
-                    .filter(|size| *size <= MAX_IMAGE)
-                    .ok_or(INVALID_POINTER)?,
-            )
-        };
-        let pointer = match storage.allocate(memory, Data::LockBytes { base, size, delete }) {
-            Ok(ptr) => ptr,
-            Err(error) => {
-                if global == 0 {
-                    memory.release_heap_allocation(PROCESS_HEAP, base);
-                }
-                return Err(error);
-            }
-        };
-        put64(memory, out, pointer)?;
-        Ok(S_OK)
-    })
+        initial.resize(size, 0);
+        context
+            .memory
+            .read_bytes(global, &mut initial)
+            .map_err(fault)?;
+    }
+    let address = allocate_object(
+        context.state,
+        context.memory,
+        Kind::LockBytes,
+        Data::LockBytes {
+            bytes: initial,
+            hglobal: global,
+            delete_on_release,
+            locks: Vec::new(),
+        },
+    )?;
+    if address == 0 {
+        return Ok(E_OUTOFMEMORY);
+    }
+    context.memory.write_u64(out, address).map_err(fault)?;
+    Ok(S_OK)
 }
-pub(crate) fn get_hglobal_from_ilock_bytes(
+
+pub(crate) fn get_hglobal_from_ilockbytes(
     context: &mut ServiceContext<'_>,
     lock: u64,
     out: u64,
-) -> Result<i32, ExitReason> {
-    with_storage(context, |storage, _, memory| {
-        output(memory, out)?;
-        let Data::LockBytes { base, .. } = storage.data(lock)? else {
-            return Err(INVALID_POINTER);
+) -> Outcome<i32> {
+    if out == 0 {
+        return Ok(E_POINTER);
+    }
+    context.memory.write_u64(out, 0).map_err(fault)?;
+    let hglobal = {
+        let mut ext = ole_state(context.state);
+        let obj = object(&mut ext, lock)?;
+        let Data::LockBytes { hglobal, .. } = obj.data else {
+            return Ok(E_INVALIDARG);
         };
-        put64(memory, out, base)?;
-        Ok(S_OK)
+        hglobal
+    };
+    context.memory.write_u64(out, hglobal).map_err(fault)?;
+    Ok(S_OK)
+}
+
+fn refresh_lockbytes(
+    services: &ServicesState,
+    memory: &mut GuestMemory,
+    address: u64,
+) -> Option<Vec<u8>> {
+    let (hglobal, mut bytes) = {
+        let mut ext = ole_state(services);
+        let obj = ext.objects.get_mut(&address)?;
+        let Data::LockBytes { bytes, hglobal, .. } = &mut obj.data else {
+            return None;
+        };
+        (*hglobal, bytes.clone())
+    };
+    if hglobal != 0 {
+        let size = memory.heap_allocation_size(PROCESS_HEAP, hglobal)?;
+        if size > 64 * 1024 * 1024 {
+            return None;
+        }
+        bytes = vec![0; size];
+        memory.read_bytes(hglobal, &mut bytes).ok()?;
+        let mut ext = ole_state(services);
+        let obj = ext.objects.get_mut(&address)?;
+        if let Data::LockBytes { bytes: target, .. } = &mut obj.data {
+            *target = bytes.clone();
+        }
+    }
+    Some(bytes)
+}
+
+fn create_on_lockbytes(
+    services: &ServicesState,
+    memory: &mut GuestMemory,
+    lock: u64,
+    mode: u32,
+    create: bool,
+    out: u64,
+) -> Outcome<i32> {
+    if out == 0 {
+        return Ok(E_POINTER);
+    }
+    memory.write_u64(out, 0).map_err(fault)?;
+    let access = mode & 3;
+    if access > STGM_READWRITE {
+        return Ok(STG_E_INVALIDPARAMETER);
+    }
+    let writable = access != STGM_READ;
+    if create && !writable {
+        return Ok(STG_E_ACCESSDENIED);
+    }
+    let Some(existing) = refresh_lockbytes(services, memory, lock) else {
+        return Ok(E_INVALIDARG);
+    };
+    let file = if create && (mode & STGM_CREATE != 0 || existing.is_empty()) {
+        CompoundFile::new(Version::V3)
+    } else {
+        match CompoundFile::parse(&existing) {
+            Ok(file) => file,
+            Err(error) => return Ok(cfb_error(error)),
+        }
+    };
+    let id = {
+        let mut ext = ole_state(services);
+        if ext.documents.len() >= 128 {
+            return Ok(E_OUTOFMEMORY);
+        }
+        ext.next_document = ext
+            .next_document
+            .checked_add(1)
+            .ok_or(ExitReason::IllegalInstruction(0xfe))?;
+        let id = ext.next_document;
+        let committed = (mode & STGM_TRANSACTED != 0).then(|| file.clone());
+        ext.documents.insert(
+            id,
+            Document {
+                file,
+                committed,
+                backing: Backing::LockBytes { object: lock },
+                transacted: mode & STGM_TRANSACTED != 0,
+                dirty: create,
+            },
+        );
+        id
+    };
+    if create {
+        let mut ext = ole_state(services);
+        let hr = persist_document(services, &mut ext, id, Some(memory));
+        if hr != S_OK {
+            ext.documents.remove(&id);
+            return Ok(hr);
+        }
+    }
+    open_storage_root(services, memory, id, writable, out)
+}
+
+pub(crate) fn stg_create_docfile_on_ilockbytes(
+    context: &mut ServiceContext<'_>,
+    lock: u64,
+    mode: u32,
+    _reserved: u32,
+    out: u64,
+) -> Outcome<i32> {
+    create_on_lockbytes(context.state, context.memory, lock, mode, true, out)
+}
+
+pub(crate) fn stg_open_storage_on_ilockbytes(
+    context: &mut ServiceContext<'_>,
+    lock: u64,
+    _priority: u64,
+    mode: u32,
+    _snb: u64,
+    _reserved: u32,
+    out: u64,
+) -> Outcome<i32> {
+    create_on_lockbytes(context.state, context.memory, lock, mode, false, out)
+}
+
+pub(crate) fn stg_is_storage_ilockbytes(
+    context: &mut ServiceContext<'_>,
+    lock: u64,
+) -> Outcome<i32> {
+    let Some(bytes) = refresh_lockbytes(context.state, context.memory, lock) else {
+        return Ok(E_INVALIDARG);
+    };
+    Ok(if CompoundFile::parse(&bytes).is_ok() {
+        S_OK
+    } else {
+        S_FALSE
     })
 }
+
 pub(crate) fn write_class_stg(
     context: &mut ServiceContext<'_>,
-    object: u64,
+    storage: u64,
     clsid: u64,
-) -> Result<i32, ExitReason> {
-    with_storage(context, |storage, state, memory| {
-        let Data::Storage(element) = storage.data(object)? else {
-            return Err(INVALID_POINTER);
-        };
-        let guid = read_guid(memory, clsid)?;
-        storage.change(state, memory, element, |doc| {
-            doc.entry_mut(element.id).map_err(cfb)?.clsid = guid;
-            Ok(S_OK)
-        })
-    })
+) -> Outcome<i32> {
+    if clsid == 0 {
+        return Ok(E_POINTER);
+    }
+    let guid = read_guid(context.memory, clsid)?;
+    let mut ext = ole_state(context.state);
+    let obj = object(&mut ext, storage)?;
+    let Data::Storage {
+        document,
+        node,
+        writable,
+        reverted,
+    } = obj.data
+    else {
+        return Ok(E_INVALIDARG);
+    };
+    if reverted {
+        return Ok(STG_E_REVERTED);
+    }
+    if !writable {
+        return Ok(STG_E_ACCESSDENIED);
+    }
+    let Some(doc) = ext.documents.get_mut(&document) else {
+        return Ok(invalid_handle());
+    };
+    if doc.file.set_class(node, guid).is_err() {
+        return Ok(STG_E_INVALIDFUNCTION);
+    }
+    doc.dirty = true;
+    Ok(persist_if_direct(
+        context.state,
+        &mut ext,
+        document,
+        Some(context.memory),
+    ))
 }
+
 pub(crate) fn read_class_stg(
     context: &mut ServiceContext<'_>,
-    object: u64,
-    clsid: u64,
-) -> Result<i32, ExitReason> {
-    with_storage(context, |storage, _, memory| {
-        let Data::Storage(element) = storage.data(object)? else {
-            return Err(INVALID_POINTER);
+    storage: u64,
+    out: OutPtr<16>,
+) -> Outcome<i32> {
+    if out.0 == 0 {
+        return Ok(E_POINTER);
+    }
+    let clsid = {
+        let mut ext = ole_state(context.state);
+        let obj = object(&mut ext, storage)?;
+        let Data::Storage { document, node, .. } = obj.data else {
+            return Ok(E_INVALIDARG);
         };
-        if !can_read(element.mode) {
-            return Err(ACCESS_DENIED);
+        let Some(doc) = ext.documents.get(&document) else {
+            return Ok(invalid_handle());
+        };
+        match doc.file.stat(node) {
+            Ok(stat) => stat.clsid,
+            Err(_) => return Ok(STG_E_INVALIDFUNCTION),
         }
-        let guid = storage
-            .session(element)?
-            .current
-            .entry(element.id)
-            .map_err(cfb)?
-            .clsid;
-        memory
-            .write_bytes(clsid, &guid)
-            .map_err(|_| INVALID_POINTER)?;
-        Ok(S_OK)
-    })
-}
-// MS-OLEDS CompObjStream, bounded ANSI user type and numeric predefined clipboard format.
-fn compobj_name() -> Vec<u16> {
-    "\u{1}CompObj".encode_utf16().collect()
-}
-fn compobj_bytes(format: u32, user_type: &[u16]) -> Hr<Vec<u8>> {
-    if format >= 0xc000 || user_type.iter().any(|unit| *unit > 0x7f) {
-        return Err(INVALID_FUNCTION);
-    }
-    let mut bytes = vec![0; 28];
-    bytes[..4].copy_from_slice(&0x0000_fffe_u32.to_le_bytes());
-    bytes[4..8].copy_from_slice(&0x0000_0a03_u32.to_le_bytes());
-    bytes[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
-    bytes.extend_from_slice(&(user_type.len() as u32 + 1).to_le_bytes());
-    bytes.extend(user_type.iter().map(|unit| *unit as u8));
-    bytes.push(0);
-    if format == 0 {
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-    } else {
-        bytes.extend_from_slice(&u32::MAX.to_le_bytes());
-        bytes.extend_from_slice(&format.to_le_bytes());
-    }
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    Ok(bytes)
-}
-fn read_compobj(bytes: &[u8]) -> Hr<(u32, Vec<u16>)> {
-    fn dword(bytes: &[u8], offset: usize) -> Hr<u32> {
-        Ok(u32::from_le_bytes(
-            bytes
-                .get(offset..offset + 4)
-                .ok_or(INVALID_HEADER)?
-                .try_into()
-                .map_err(|_| INVALID_HEADER)?,
-        ))
-    }
-    let len = dword(bytes, 28)? as usize;
-    if len > 1025 {
-        return Err(INVALID_HEADER);
-    }
-    let text = bytes.get(32..32 + len).ok_or(INVALID_HEADER)?;
-    if len != 0
-        && (text.last() != Some(&0) || text[..len - 1].iter().any(|byte| *byte == 0 || *byte > 127))
-    {
-        return Err(INVALID_HEADER);
-    }
-    let name = text
-        .iter()
-        .take(len.saturating_sub(1))
-        .map(|byte| u16::from(*byte))
-        .collect();
-    let format = match dword(bytes, 32 + len)? {
-        0 => 0,
-        u32::MAX => dword(bytes, 36 + len)?,
-        _ => return Err(INVALID_FUNCTION),
     };
-    if format >= 0xc000 {
-        return Err(INVALID_FUNCTION);
-    }
-    Ok((format, name))
+    out.store(context.memory, clsid).map_err(fault)?;
+    Ok(S_OK)
 }
+
+fn push_len_ansi(out: &mut Vec<u8>, text: &str) {
+    if text.is_empty() {
+        out.extend_from_slice(&0u32.to_le_bytes());
+        return;
+    }
+    let bytes: Vec<u8> = text
+        .chars()
+        .map(|c| {
+            if c.is_ascii() && c != '\0' {
+                c as u8
+            } else {
+                b'?'
+            }
+        })
+        .chain([0])
+        .collect();
+    out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    out.extend_from_slice(&bytes);
+}
+
+fn push_clip_format(out: &mut Vec<u8>, format: u32) {
+    if format == 0 {
+        out.extend_from_slice(&0u32.to_le_bytes());
+    } else {
+        out.extend_from_slice(&0xffff_fffeu32.to_le_bytes());
+        out.extend_from_slice(&format.to_le_bytes());
+    }
+}
+
+fn push_len_unicode(out: &mut Vec<u8>, text: &str) {
+    if text.is_empty() {
+        out.extend_from_slice(&0u32.to_le_bytes());
+        return;
+    }
+    let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    out.extend_from_slice(&((units.len() * 2) as u32).to_le_bytes());
+    for unit in units {
+        out.extend_from_slice(&unit.to_le_bytes());
+    }
+}
+
+fn compobj_bytes(format: u32, user_type: &str) -> Vec<u8> {
+    let mut out = vec![0; 28];
+    push_len_ansi(&mut out, user_type);
+    push_clip_format(&mut out, format);
+    out.extend_from_slice(&0u32.to_le_bytes()); // Reserved1, empty.
+    out.extend_from_slice(&0x71b2_39f4u32.to_le_bytes());
+    push_len_unicode(&mut out, user_type);
+    push_clip_format(&mut out, format);
+    out.extend_from_slice(&0u32.to_le_bytes()); // Reserved2, empty.
+    out
+}
+
+fn read_u32_bytes(bytes: &[u8], position: &mut usize) -> Option<u32> {
+    let end = position.checked_add(4)?;
+    let value = u32::from_le_bytes(bytes.get(*position..end)?.try_into().ok()?);
+    *position = end;
+    Some(value)
+}
+
+fn parse_len_unicode(bytes: &[u8], position: &mut usize) -> Option<String> {
+    let byte_len = read_u32_bytes(bytes, position)? as usize;
+    if byte_len == 0 {
+        return Some(String::new());
+    }
+    if byte_len > 64 * 1024 || !byte_len.is_multiple_of(2) {
+        return None;
+    }
+    let raw = bytes.get(*position..*position + byte_len)?;
+    *position += byte_len;
+    if byte_len < 2 || raw[byte_len - 2..] != [0, 0] {
+        return None;
+    }
+    let units: Vec<u16> = raw[..byte_len - 2]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .collect();
+    String::from_utf16(&units).ok()
+}
+
+fn parse_clip_format(bytes: &[u8], position: &mut usize) -> Option<u32> {
+    let marker = read_u32_bytes(bytes, position)?;
+    match marker {
+        0 => Some(0),
+        0xffff_fffe | 0xffff_ffff => read_u32_bytes(bytes, position),
+        length if length <= 0x190 => {
+            // Registered clipboard formats are string names. They are outside
+            // the numeric CLIPFORMAT round trip implemented here; skip them so
+            // a foreign but valid CompObj stream remains parseable.
+            *position = position.checked_add(length as usize)?;
+            Some(0)
+        }
+        _ => None,
+    }
+}
+
+fn parse_compobj(bytes: &[u8]) -> Option<(u32, String)> {
+    if bytes.len() < 28 + 4 {
+        return None;
+    }
+    let mut position = 28;
+    // Skip the ANSI user display string; Unicode is authoritative when the
+    // documented marker is present.
+    let ansi_len = read_u32_bytes(bytes, &mut position)? as usize;
+    if ansi_len > 64 * 1024 {
+        return None;
+    }
+    position = position.checked_add(ansi_len)?;
+    if position > bytes.len() {
+        return None;
+    }
+    let ansi_format = parse_clip_format(bytes, &mut position)?;
+    if position > bytes.len() {
+        return None;
+    }
+    let reserved_len = read_u32_bytes(bytes, &mut position)? as usize;
+    if reserved_len <= 0x28 {
+        position = position.checked_add(reserved_len)?;
+    }
+    if position + 4 > bytes.len() {
+        return None;
+    }
+    if read_u32_bytes(bytes, &mut position)? != 0x71b2_39f4 {
+        return Some((ansi_format, String::new()));
+    }
+    let user_type = parse_len_unicode(bytes, &mut position)?;
+    let format = parse_clip_format(bytes, &mut position)?;
+    Some((format, user_type))
+}
+
 pub(crate) fn write_fmt_user_type_stg(
     context: &mut ServiceContext<'_>,
-    object: u64,
+    storage: u64,
     format: u32,
-    user_type: u64,
-) -> Result<i32, ExitReason> {
-    with_storage(context, |storage, state, memory| {
-        let Data::Storage(element) = storage.data(object)? else {
-            return Err(INVALID_POINTER);
-        };
-        if user_type == 0 {
-            return Err(E_INVALIDARG);
+    user_type_ptr: u64,
+) -> Outcome<i32> {
+    let Some(user_type) = wide_string(context.memory, user_type_ptr, 1024)? else {
+        return Ok(E_INVALIDARG);
+    };
+    if format > u16::MAX as u32 {
+        return Ok(E_INVALIDARG);
+    }
+    let mut ext = ole_state(context.state);
+    let obj = object(&mut ext, storage)?;
+    let Data::Storage {
+        document,
+        node,
+        writable,
+        reverted,
+    } = obj.data
+    else {
+        return Ok(E_INVALIDARG);
+    };
+    if reverted {
+        return Ok(STG_E_REVERTED);
+    }
+    if !writable {
+        return Ok(STG_E_ACCESSDENIED);
+    }
+    let bytes = compobj_bytes(format, &user_type);
+    let Some(doc) = ext.documents.get_mut(&document) else {
+        return Ok(invalid_handle());
+    };
+    let result = match doc.file.child(node, "\u{1}CompObj").ok().flatten() {
+        Some(stream) => doc.file.replace_stream(stream, &bytes),
+        None => doc
+            .file
+            .create_stream(node, "\u{1}CompObj")
+            .and_then(|stream| doc.file.replace_stream(stream, &bytes)),
+    };
+    match result {
+        Ok(()) => {
+            doc.dirty = true;
+            Ok(persist_if_direct(
+                context.state,
+                &mut ext,
+                document,
+                Some(context.memory),
+            ))
         }
-        let text = read_name(memory, user_type, 1024)?;
-        let bytes = compobj_bytes(u32::from(format as u16), &text)?;
-        storage.change(state, memory, element, |doc| {
-            let name = compobj_name();
-            let id = match doc.find(element.id, &name) {
-                Ok(id) => id,
-                Err(Error::NotFound) => doc.create(element.id, name, Kind::Stream).map_err(cfb)?,
-                Err(e) => return Err(cfb(e)),
-            };
-            doc.resize(id, 0).map_err(cfb)?;
-            doc.write(id, 0, &bytes).map_err(cfb)?;
-            Ok(S_OK)
-        })
-    })
+        Err(error) => Ok(cfb_error(error)),
+    }
 }
+
 pub(crate) fn read_fmt_user_type_stg(
     context: &mut ServiceContext<'_>,
-    object: u64,
-    format: u64,
-    user_type: u64,
-) -> Result<i32, ExitReason> {
-    with_storage(context, |storage, state, memory| {
-        if format == 0 || user_type == 0 {
-            return Err(E_POINTER);
-        }
-        memory.write_u16(format, 0).map_err(|_| INVALID_POINTER)?;
-        output(memory, user_type)?;
-        let Data::Storage(element) = storage.data(object)? else {
-            return Err(INVALID_POINTER);
+    storage: u64,
+    format_out: u64,
+    user_type_out: u64,
+) -> Outcome<i32> {
+    let bytes = {
+        let mut ext = ole_state(context.state);
+        let obj = object(&mut ext, storage)?;
+        let Data::Storage {
+            document,
+            node,
+            reverted,
+            ..
+        } = obj.data
+        else {
+            return Ok(E_INVALIDARG);
         };
-        if !can_read(element.mode) {
-            return Err(ACCESS_DENIED);
+        if reverted {
+            return Ok(STG_E_REVERTED);
         }
-        let doc = &storage.session(element)?.current;
-        let id = doc.find(element.id, &compobj_name()).map_err(cfb)?;
-        let (format_value, name) = read_compobj(&doc.entry(id).map_err(cfb)?.data)?;
-        let pointer = alloc_name(state, memory, &name)?;
-        memory
-            .write_u16(format, format_value as u16)
-            .map_err(|_| INVALID_POINTER)?;
-        put64(memory, user_type, pointer)?;
-        Ok(S_OK)
-    })
+        let Some(doc) = ext.documents.get(&document) else {
+            return Ok(invalid_handle());
+        };
+        let Some(stream) = doc.file.child(node, "\u{1}CompObj").ok().flatten() else {
+            return Ok(STG_E_NOTFOUND);
+        };
+        let size = match doc.file.stream_size(stream) {
+            Ok(size) if size <= 1024 * 1024 => size as usize,
+            _ => return Ok(STG_E_READFAULT),
+        };
+        let mut bytes = vec![0; size];
+        if doc.file.read_stream(stream, 0, &mut bytes).unwrap_or(0) != size {
+            return Ok(STG_E_READFAULT);
+        }
+        bytes
+    };
+    let Some((format, user_type)) = parse_compobj(&bytes) else {
+        return Ok(STG_E_READFAULT);
+    };
+    if format_out != 0 {
+        context
+            .memory
+            .write_u32(format_out, format)
+            .map_err(fault)?;
+    }
+    if user_type_out != 0 {
+        context.memory.write_u64(user_type_out, 0).map_err(fault)?;
+        let address = stat_name(context.state, context.memory, &user_type)?;
+        if address == 0 {
+            return Ok(E_OUTOFMEMORY);
+        }
+        context
+            .memory
+            .write_u64(user_type_out, address)
+            .map_err(fault)?;
+    }
+    Ok(S_OK)
 }
+
 pub(crate) fn stg_set_times(
     context: &mut ServiceContext<'_>,
-    file: u64,
-    created: u64,
-    accessed: u64,
-    modified: u64,
-) -> Result<i32, ExitReason> {
-    with_storage(context, |_, state, memory| {
-        let path = path(memory, file)?;
-        let times = [
-            time_value(memory, created)?,
-            time_value(memory, accessed)?,
-            time_value(memory, modified)?,
-        ];
-        state
+    path_ptr: u64,
+    ctime: u64,
+    atime: u64,
+    mtime: u64,
+) -> Outcome<i32> {
+    let Some(raw) = wide_string(context.memory, path_ptr, 1024)? else {
+        return Ok(STG_E_INVALIDNAME);
+    };
+    let Some(path) = normalize_path(&raw) else {
+        return Ok(STG_E_INVALIDNAME);
+    };
+    fn read_time(memory: &GuestMemory, address: u64) -> Result<u64, ExitReason> {
+        if address == 0 {
+            return Ok(0);
+        }
+        let mut bytes = [0; 8];
+        memory.read_bytes(address, &mut bytes).map_err(fault)?;
+        Ok(u64::from_le_bytes(bytes))
+    }
+    let times = [
+        read_time(context.memory, ctime)?,
+        read_time(context.memory, atime)?,
+        read_time(context.memory, mtime)?,
+    ];
+    let mut objects = context.state.objects.lock().expect("guest object state");
+    let Some(entry) = objects.file_times.get_mut(&path) else {
+        return Ok(STG_E_FILENOTFOUND);
+    };
+    *entry = times;
+    Ok(S_OK)
+}
+
+fn mark_subtree_reverted(
+    ext: &mut OleStorage,
+    document: usize,
+    root: NodeId,
+    before_revert: &CompoundFile,
+) {
+    for object in ext.objects.values_mut() {
+        let (object_document, object_node, reverted) = match &mut object.data {
+            Data::Storage {
+                document: id,
+                node,
+                reverted,
+                ..
+            }
+            | Data::Stream {
+                document: id,
+                node,
+                reverted,
+                ..
+            } => (id, *node, reverted),
+            _ => continue,
+        };
+        // IStorage::Revert invalidates elements opened from the reverted
+        // storage, but not the storage object on which Revert was called.
+        if *object_document == document
+            && object_node != root
+            && before_revert.is_at_or_below(root, object_node)
+        {
+            *reverted = true;
+        }
+    }
+}
+
+fn data_document(data: &Data) -> Option<usize> {
+    match data {
+        Data::Storage { document, .. }
+        | Data::Stream { document, .. }
+        | Data::EnumStat { document, .. } => Some(*document),
+        Data::LockBytes { .. } => None,
+    }
+}
+
+fn release_object(
+    services: &ServicesState,
+    memory: &mut GuestMemory,
+    address: u64,
+) -> Outcome<u32> {
+    let mut ext = ole_state(services);
+    let Some(object) = ext.objects.get_mut(&address) else {
+        return Err(ExitReason::IllegalInstruction(0xfe));
+    };
+    object.references = object.references.saturating_sub(1);
+    let references = object.references;
+    if references != 0 {
+        return Ok(references);
+    }
+    let data = ext.objects.remove(&address).map(|object| object.data);
+    if let Some(heap) = ext.heap {
+        memory.release_heap_allocation(heap, address);
+    }
+    if let Some(Data::LockBytes {
+        hglobal,
+        delete_on_release: true,
+        ..
+    }) = data.as_ref()
+        && *hglobal != 0
+    {
+        memory.release_heap_allocation(PROCESS_HEAP, *hglobal);
+    }
+    if let Some(document) = data.as_ref().and_then(data_document)
+        && !ext
             .objects
-            .lock()
-            .expect("synthetic drive")
-            .set_cfb_times(&path, times)?;
-        Ok(S_OK)
+            .values()
+            .any(|object| data_document(&object.data) == Some(document))
+    {
+        if ext
+            .documents
+            .get(&document)
+            .is_some_and(|doc| doc.dirty && !doc.transacted)
+        {
+            let _ = persist_document(services, &mut ext, document, Some(memory));
+        }
+        ext.documents.remove(&document);
+    }
+    Ok(0)
+}
+
+#[expect(clippy::too_many_arguments)]
+fn child_open_result(
+    services: &ServicesState,
+    memory: &mut GuestMemory,
+    ext: &mut OleStorage,
+    document: usize,
+    node: NodeId,
+    name: &str,
+    create: bool,
+    stream: bool,
+    writable: bool,
+    out: u64,
+) -> Outcome<i32> {
+    let Some(doc) = ext.documents.get_mut(&document) else {
+        return Ok(invalid_handle());
+    };
+    let result = if create {
+        if stream {
+            doc.file.create_stream(node, name)
+        } else {
+            doc.file.create_storage(node, name)
+        }
+    } else {
+        match doc.file.child(node, name) {
+            Ok(Some(child)) => Ok(child),
+            Ok(None) => Err(xenora_cfb::Error::NotFound),
+            Err(error) => Err(error),
+        }
+    };
+    let child = match result {
+        Ok(child) => child,
+        Err(error) => return Ok(cfb_error(error)),
+    };
+    let stat = match doc.file.stat(child) {
+        Ok(stat) => stat,
+        Err(_) => return Ok(STG_E_INVALIDFUNCTION),
+    };
+    if (stream && stat.object_type != ObjectType::Stream)
+        || (!stream && stat.object_type != ObjectType::Storage)
+    {
+        return Ok(STG_E_INVALIDFUNCTION);
+    }
+    let data = if stream {
+        Data::Stream {
+            document,
+            node: child,
+            position: 0,
+            writable,
+            reverted: false,
+        }
+    } else {
+        Data::Storage {
+            document,
+            node: child,
+            writable,
+            reverted: false,
+        }
+    };
+    let kind = if stream { Kind::Stream } else { Kind::Storage };
+    if create {
+        doc.dirty = true;
+    }
+    let address = allocate_object_locked(ext, memory, kind, data)?;
+    if address == 0 {
+        return Ok(E_OUTOFMEMORY);
+    }
+    memory.write_u64(out, address).map_err(fault)?;
+    Ok(if create {
+        persist_if_direct(services, ext, document, Some(memory))
+    } else {
+        S_OK
     })
+}
+
+fn allocate_object_locked(
+    ext: &mut OleStorage,
+    memory: &mut GuestMemory,
+    kind: Kind,
+    data: Data,
+) -> Outcome<u64> {
+    let Some(methods) = ext.methods.clone() else {
+        return Ok(0);
+    };
+    let heap = match ext.heap.filter(|heap| memory.has_heap(*heap)) {
+        Some(heap) => heap,
+        None => {
+            let Some(heap) = memory.create_private_heap(0) else {
+                return Ok(0);
+            };
+            ext.heap = Some(heap);
+            heap
+        }
+    };
+    let slots = match kind {
+        Kind::Storage => 18,
+        Kind::Stream => 14,
+        Kind::LockBytes => 10,
+        Kind::EnumStat => 7,
+    };
+    let bytes = 8 + slots * 8;
+    let Ok(address) = memory.map_heap_allocation(heap, bytes) else {
+        return Ok(0);
+    };
+    let mut image = vec![0; bytes];
+    image[..8].copy_from_slice(&(address + 8).to_le_bytes());
+    let method = |name: &str| *methods.get(name).unwrap_or(&0);
+    let entries: Vec<u64> = match kind {
+        Kind::Storage => vec![
+            method("QueryInterface"),
+            method("AddRef"),
+            method("Release"),
+            method("StorageCreateStream"),
+            method("StorageOpenStream"),
+            method("StorageCreateStorage"),
+            method("StorageOpenStorage"),
+            method("StorageCopyTo"),
+            method("StorageMoveElementTo"),
+            method("StorageCommit"),
+            method("StorageRevert"),
+            method("StorageEnumElements"),
+            method("StorageDestroyElement"),
+            method("StorageRenameElement"),
+            method("StorageSetElementTimes"),
+            method("StorageSetClass"),
+            method("StorageSetStateBits"),
+            method("StorageStat"),
+        ],
+        Kind::Stream => vec![
+            method("QueryInterface"),
+            method("AddRef"),
+            method("Release"),
+            method("StreamRead"),
+            method("StreamWrite"),
+            method("StreamSeek"),
+            method("StreamSetSize"),
+            method("StreamCopyTo"),
+            method("StreamCommit"),
+            method("StreamRevert"),
+            method("StreamLockRegion"),
+            method("StreamUnlockRegion"),
+            method("StreamStat"),
+            method("StreamClone"),
+        ],
+        Kind::LockBytes => vec![
+            method("QueryInterface"),
+            method("AddRef"),
+            method("Release"),
+            method("LockReadAt"),
+            method("LockWriteAt"),
+            method("LockFlush"),
+            method("LockSetSize"),
+            method("LockRegion"),
+            method("LockUnlockRegion"),
+            method("LockStat"),
+        ],
+        Kind::EnumStat => vec![
+            method("QueryInterface"),
+            method("AddRef"),
+            method("Release"),
+            method("EnumNext"),
+            method("EnumSkip"),
+            method("EnumReset"),
+            method("EnumClone"),
+        ],
+    };
+    for (index, entry) in entries.iter().enumerate() {
+        image[8 + index * 8..16 + index * 8].copy_from_slice(&entry.to_le_bytes());
+    }
+    if let Err(error) = memory.write_bytes(address, &image) {
+        memory.release_heap_allocation(heap, address);
+        return Err(fault(error));
+    }
+    ext.objects.insert(
+        address,
+        Object {
+            kind,
+            references: 1,
+            data,
+        },
+    );
+    Ok(address)
+}
+
+fn mirror_lockbytes_hglobal(memory: &mut GuestMemory, hglobal: u64, bytes: &[u8]) -> bool {
+    if hglobal == 0 {
+        return true;
+    }
+    let Some(capacity) = memory.heap_allocation_size(PROCESS_HEAP, hglobal) else {
+        return false;
+    };
+    if bytes.len() > capacity
+        && memory
+            .resize_heap_allocation(PROCESS_HEAP, hglobal, bytes.len(), false)
+            .is_err()
+    {
+        return false;
+    }
+    memory.write_bytes(hglobal, bytes).is_ok()
+}
+
+fn object_stat(ext: &OleStorage, data: &Data) -> Result<(xenora_cfb::Stat, usize), i32> {
+    match data {
+        Data::Storage { document, node, .. } | Data::Stream { document, node, .. } => {
+            let Some(doc) = ext.documents.get(document) else {
+                return Err(invalid_handle());
+            };
+            doc.file
+                .stat(*node)
+                .map(|stat| (stat, *document))
+                .map_err(|_| STG_E_INVALIDFUNCTION)
+        }
+        Data::LockBytes { bytes, .. } => Ok((
+            xenora_cfb::Stat {
+                name: String::new(),
+                object_type: ObjectType::Stream,
+                size: bytes.len() as u64,
+                clsid: [0; 16],
+                state_bits: 0,
+                creation_time: 0,
+                modified_time: 0,
+            },
+            usize::MAX,
+        )),
+        Data::EnumStat { .. } => Err(E_INVALIDARG),
+    }
+}
+
+fn copy_subtree(
+    source: &CompoundFile,
+    source_node: NodeId,
+    target: &mut CompoundFile,
+    target_parent: NodeId,
+    target_name: &str,
+    merge: bool,
+) -> Result<(), xenora_cfb::Error> {
+    let stat = source.stat(source_node)?;
+    let existing = target.child(target_parent, target_name)?;
+    let created = match stat.object_type {
+        ObjectType::Storage => match existing {
+            Some(id) if merge && target.stat(id)?.object_type == ObjectType::Storage => id,
+            Some(_) if merge => return Err(xenora_cfb::Error::NotStorage),
+            Some(_) => return Err(xenora_cfb::Error::AlreadyExists),
+            None => target.create_storage(target_parent, target_name)?,
+        },
+        ObjectType::Stream => match existing {
+            Some(id) if merge && target.stat(id)?.object_type == ObjectType::Stream => id,
+            Some(_) if merge => return Err(xenora_cfb::Error::NotStream),
+            Some(_) => return Err(xenora_cfb::Error::AlreadyExists),
+            None => target.create_stream(target_parent, target_name)?,
+        },
+    };
+    target.set_class(created, stat.clsid)?;
+    target.set_times(created, stat.creation_time, stat.modified_time)?;
+    target.set_state_bits(created, stat.state_bits)?;
+    if stat.object_type == ObjectType::Stream {
+        target.set_stream_size(created, 0)?;
+        let mut position = 0u64;
+        let mut chunk = vec![0u8; 64 * 1024];
+        while position < stat.size {
+            let wanted = ((stat.size - position).min(chunk.len() as u64)) as usize;
+            let got = source.read_stream(source_node, position, &mut chunk[..wanted])?;
+            if got == 0 {
+                return Err(xenora_cfb::Error::InvalidSectorChain);
+            }
+            target.write_stream(created, position, &chunk[..got])?;
+            position += got as u64;
+        }
+    } else {
+        for child in source.children(source_node)? {
+            let child_name = source.stat(child)?.name;
+            copy_subtree(source, child, target, created, &child_name, merge)?;
+        }
+    }
+    Ok(())
+}
+
+fn read_snb(memory: &GuestMemory, snb: u64) -> Outcome<Vec<String>> {
+    let mut names = Vec::new();
+    if snb == 0 {
+        return Ok(names);
+    }
+    for index in 0..64u64 {
+        let pointer = memory.read_u64(snb + index * 8).map_err(fault)?;
+        if pointer == 0 {
+            return Ok(names);
+        }
+        let Some(name) = wide_string(memory, pointer, 64)? else {
+            return Ok(Vec::new());
+        };
+        names.push(name);
+    }
+    Ok(Vec::new())
+}
+
+fn method_impl(
+    services: &Arc<ServicesState>,
+    name: &'static str,
+    args: &Win64Args,
+    memory: &mut GuestMemory,
+) -> Outcome<u64> {
+    let hr: Outcome<i32> = (|| {
+        match name {
+            "QueryInterface" => {
+                return query_interface(services, args, memory).map(|value| value as i32);
+            }
+            "AddRef" => {
+                let mut ext = ole_state(services);
+                let obj = object(&mut ext, args.rcx)?;
+                obj.references = obj
+                    .references
+                    .checked_add(1)
+                    .ok_or(ExitReason::IllegalInstruction(0xfe))?;
+                return Ok(obj.references as i32);
+            }
+            "Release" => {
+                return release_object(services, memory, args.rcx).map(|value| value as i32);
+            }
+            _ => {}
+        }
+        let mut ext = ole_state(services);
+        let data = object(&mut ext, args.rcx)?.data.clone();
+        let value: i32 = match name {
+            "StorageCreateStream"
+            | "StorageOpenStream"
+            | "StorageCreateStorage"
+            | "StorageOpenStorage" => {
+                let Data::Storage {
+                    document,
+                    node,
+                    writable: parent_writable,
+                    reverted,
+                } = data
+                else {
+                    return Ok(E_INVALIDARG);
+                };
+                if reverted {
+                    return Ok(STG_E_REVERTED);
+                }
+                let create = name.starts_with("StorageCreate");
+                let stream = name.ends_with("Stream");
+                let mode = if name == "StorageOpenStream" {
+                    args.r9 as u32
+                } else {
+                    args.r8 as u32
+                };
+                let out_index = if name == "StorageOpenStorage" { 6 } else { 5 };
+                let out = args
+                    .get(out_index, memory)
+                    .map_err(ExitReason::MemoryFault)?;
+                if out == 0 {
+                    return Ok(E_POINTER);
+                }
+                memory.write_u64(out, 0).map_err(fault)?;
+                if create && !parent_writable {
+                    return Ok(STG_E_ACCESSDENIED);
+                }
+                if mode & 3 > STGM_READWRITE {
+                    return Ok(STG_E_INVALIDPARAMETER);
+                }
+                let Some(text) = wide_string(memory, args.rdx, 64)? else {
+                    return Ok(STG_E_INVALIDNAME);
+                };
+                let writable = parent_writable && mode & 3 != STGM_READ;
+                child_open_result(
+                    services, memory, &mut ext, document, node, &text, create, stream, writable,
+                    out,
+                )?
+            }
+            "StorageCommit" => {
+                let Data::Storage { document, .. } = data else {
+                    return Ok(E_INVALIDARG);
+                };
+                let Some(doc) = ext.documents.get_mut(&document) else {
+                    return Ok(invalid_handle());
+                };
+                if doc.transacted {
+                    doc.committed = Some(doc.file.clone());
+                }
+                persist_document(services, &mut ext, document, Some(memory))
+            }
+            "StorageRevert" => {
+                let Data::Storage { document, node, .. } = data else {
+                    return Ok(E_INVALIDARG);
+                };
+                let Some(doc) = ext.documents.get_mut(&document) else {
+                    return Ok(invalid_handle());
+                };
+                if let Some(base) = doc.committed.clone() {
+                    let before_revert = doc.file.clone();
+                    doc.file = base;
+                    doc.dirty = false;
+                    mark_subtree_reverted(&mut ext, document, node, &before_revert);
+                }
+                S_OK
+            }
+            "StorageDestroyElement" | "StorageRenameElement" => {
+                let Data::Storage {
+                    document,
+                    node,
+                    writable,
+                    reverted,
+                } = data
+                else {
+                    return Ok(E_INVALIDARG);
+                };
+                if reverted {
+                    return Ok(STG_E_REVERTED);
+                }
+                if !writable {
+                    return Ok(STG_E_ACCESSDENIED);
+                }
+                let Some(old) = wide_string(memory, args.rdx, 64)? else {
+                    return Ok(STG_E_INVALIDNAME);
+                };
+                let Some(doc) = ext.documents.get_mut(&document) else {
+                    return Ok(invalid_handle());
+                };
+                let result = if name.ends_with("RenameElement") {
+                    let Some(new) = wide_string(memory, args.r8, 64)? else {
+                        return Ok(STG_E_INVALIDNAME);
+                    };
+                    doc.file.rename(node, &old, &new)
+                } else {
+                    doc.file.destroy(node, &old)
+                };
+                match result {
+                    Ok(()) => {
+                        doc.dirty = true;
+                        persist_if_direct(services, &mut ext, document, Some(memory))
+                    }
+                    Err(error) => cfb_error(error),
+                }
+            }
+            "StorageEnumElements" => {
+                let Data::Storage { document, node, .. } = data else {
+                    return Ok(E_INVALIDARG);
+                };
+                let out = args.get(4, memory).map_err(ExitReason::MemoryFault)?;
+                if out == 0 {
+                    return Ok(E_POINTER);
+                }
+                memory.write_u64(out, 0).map_err(fault)?;
+                let Some(doc) = ext.documents.get(&document) else {
+                    return Ok(invalid_handle());
+                };
+                let items = doc.file.children(node).unwrap_or_default();
+                let address = allocate_object_locked(
+                    &mut ext,
+                    memory,
+                    Kind::EnumStat,
+                    Data::EnumStat {
+                        document,
+                        parent: node,
+                        items,
+                        index: 0,
+                    },
+                )?;
+                if address == 0 {
+                    return Ok(E_OUTOFMEMORY);
+                }
+                memory.write_u64(out, address).map_err(fault)?;
+                S_OK
+            }
+            "StorageCopyTo" => {
+                let Data::Storage {
+                    document,
+                    node,
+                    reverted,
+                    ..
+                } = data
+                else {
+                    return Ok(E_INVALIDARG);
+                };
+                if reverted {
+                    return Ok(STG_E_REVERTED);
+                }
+                let target_pointer = args.get(4, memory).map_err(ExitReason::MemoryFault)?;
+                let Some(target) = ext
+                    .objects
+                    .get(&target_pointer)
+                    .map(|object| object.data.clone())
+                else {
+                    return Ok(STG_E_INVALIDPOINTER);
+                };
+                let Data::Storage {
+                    document: target_document,
+                    node: target_node,
+                    writable: target_writable,
+                    reverted: target_reverted,
+                } = target
+                else {
+                    return Ok(STG_E_INVALIDPOINTER);
+                };
+                if target_reverted {
+                    return Ok(STG_E_REVERTED);
+                }
+                if !target_writable {
+                    return Ok(STG_E_ACCESSDENIED);
+                }
+                let mut copy_streams = true;
+                let mut copy_storages = true;
+                if args.r8 != 0 {
+                    let count = args.rdx as usize;
+                    if count > 16 {
+                        return Ok(STG_E_INVALIDPARAMETER);
+                    }
+                    if count == 0 {
+                        copy_streams = false;
+                        copy_storages = false;
+                    } else {
+                        for index in 0..count {
+                            let iid = read_guid(memory, args.r8 + index as u64 * 16)?;
+                            if iid == IID_STORAGE {
+                                copy_storages = false;
+                            } else if iid == IID_STREAM {
+                                copy_streams = false;
+                            }
+                        }
+                    }
+                }
+                let excluded = if copy_storages {
+                    read_snb(memory, args.r9)?
+                } else {
+                    Vec::new()
+                };
+                let Some(source_doc) = ext.documents.get(&document) else {
+                    return Ok(invalid_handle());
+                };
+                let source_image = source_doc.file.clone();
+                if target_document == document && source_image.is_at_or_below(node, target_node) {
+                    return Ok(STG_E_ACCESSDENIED);
+                }
+                let source_stat = match source_image.stat(node) {
+                    Ok(stat) => stat,
+                    Err(_) => return Ok(STG_E_INVALIDFUNCTION),
+                };
+                let children = match source_image.children(node) {
+                    Ok(children) => children,
+                    Err(_) => return Ok(STG_E_INVALIDFUNCTION),
+                };
+                let Some(target_doc) = ext.documents.get_mut(&target_document) else {
+                    return Ok(invalid_handle());
+                };
+                let mut working = target_doc.file.clone();
+                let result = (|| {
+                    working.set_class(target_node, source_stat.clsid)?;
+                    working.set_state_bits(target_node, source_stat.state_bits)?;
+                    working.set_times(
+                        target_node,
+                        source_stat.creation_time,
+                        source_stat.modified_time,
+                    )?;
+                    for child in children {
+                        let stat = source_image.stat(child)?;
+                        if excluded.contains(&stat.name) {
+                            continue;
+                        }
+                        match stat.object_type {
+                            ObjectType::Stream if !copy_streams => continue,
+                            ObjectType::Storage if !copy_storages => continue,
+                            _ => {}
+                        }
+                        copy_subtree(
+                            &source_image,
+                            child,
+                            &mut working,
+                            target_node,
+                            &stat.name,
+                            true,
+                        )?;
+                    }
+                    Ok(())
+                })();
+                match result {
+                    Ok(()) => {
+                        target_doc.file = working;
+                        target_doc.dirty = true;
+                        persist_if_direct(services, &mut ext, target_document, Some(memory))
+                    }
+                    Err(error) => cfb_error(error),
+                }
+            }
+            "StorageMoveElementTo" => {
+                let Data::Storage {
+                    document,
+                    node,
+                    writable,
+                    reverted,
+                } = data
+                else {
+                    return Ok(E_INVALIDARG);
+                };
+                if reverted {
+                    return Ok(STG_E_REVERTED);
+                }
+                if !writable {
+                    return Ok(STG_E_ACCESSDENIED);
+                }
+                let Some(element) = wide_string(memory, args.rdx, 64)? else {
+                    return Ok(STG_E_INVALIDNAME);
+                };
+                let Some(new_name) = wide_string(memory, args.r9, 64)? else {
+                    return Ok(STG_E_INVALIDNAME);
+                };
+                let flags = args.get(4, memory).map_err(ExitReason::MemoryFault)?;
+                if flags == 2 {
+                    return Ok(E_NOTIMPL);
+                }
+                if flags > 2 {
+                    return Ok(STG_E_INVALIDFLAG);
+                }
+                let copy_only = flags == 1;
+                let target_object = args.r8;
+                let Some(target) = ext
+                    .objects
+                    .get(&target_object)
+                    .map(|object| object.data.clone())
+                else {
+                    return Ok(E_INVALIDARG);
+                };
+                let Data::Storage {
+                    document: target_document,
+                    node: target_node,
+                    writable: target_writable,
+                    reverted: target_reverted,
+                } = target
+                else {
+                    return Ok(E_INVALIDARG);
+                };
+                if target_reverted {
+                    return Ok(STG_E_REVERTED);
+                }
+                if !target_writable {
+                    return Ok(STG_E_ACCESSDENIED);
+                }
+                let Some(source_doc) = ext.documents.get(&document) else {
+                    return Ok(invalid_handle());
+                };
+                let source_image = source_doc.file.clone();
+                let Some(child) = source_image.child(node, &element).ok().flatten() else {
+                    return Ok(STG_E_NOTFOUND);
+                };
+                if target_document == document && source_image.is_at_or_below(child, target_node) {
+                    return Ok(STG_E_ACCESSDENIED);
+                }
+                if target_document == document
+                    && node == target_node
+                    && source_image.child(target_node, &new_name).ok().flatten() == Some(child)
+                {
+                    return Ok(STG_E_ACCESSDENIED);
+                }
+
+                if target_document == document {
+                    let Some(doc) = ext.documents.get_mut(&document) else {
+                        return Ok(invalid_handle());
+                    };
+                    let mut working = doc.file.clone();
+                    let result = (|| {
+                        if working.child(target_node, &new_name)?.is_some() {
+                            return Err(xenora_cfb::Error::AlreadyExists);
+                        }
+                        working.copy_element(child, target_node, &new_name)?;
+                        if copy_only {
+                            Ok(())
+                        } else {
+                            working.destroy_id(child)
+                        }
+                    })();
+                    match result {
+                        Ok(()) => {
+                            doc.file = working;
+                            doc.dirty = true;
+                            persist_if_direct(services, &mut ext, document, Some(memory))
+                        }
+                        Err(error) => cfb_error(error),
+                    }
+                } else {
+                    let Some(target_doc) = ext.documents.get(&target_document) else {
+                        return Ok(invalid_handle());
+                    };
+                    let mut source_working = source_image.clone();
+                    let mut target_working = target_doc.file.clone();
+                    let result = (|| {
+                        if target_working.child(target_node, &new_name)?.is_some() {
+                            return Err(xenora_cfb::Error::AlreadyExists);
+                        }
+                        copy_subtree(
+                            &source_image,
+                            child,
+                            &mut target_working,
+                            target_node,
+                            &new_name,
+                            false,
+                        )?;
+                        if copy_only {
+                            Ok(())
+                        } else {
+                            source_working.destroy_id(child)
+                        }
+                    })();
+                    match result {
+                        Ok(()) => {
+                            if !copy_only && let Some(source_doc) = ext.documents.get_mut(&document)
+                            {
+                                source_doc.file = source_working;
+                                source_doc.dirty = true;
+                            }
+                            if let Some(target_doc) = ext.documents.get_mut(&target_document) {
+                                target_doc.file = target_working;
+                                target_doc.dirty = true;
+                            }
+                            let source_hr =
+                                persist_if_direct(services, &mut ext, document, Some(memory));
+                            if source_hr != S_OK {
+                                source_hr
+                            } else {
+                                persist_if_direct(services, &mut ext, target_document, Some(memory))
+                            }
+                        }
+                        Err(error) => cfb_error(error),
+                    }
+                }
+            }
+            "StorageSetElementTimes" => {
+                let Data::Storage {
+                    document,
+                    node,
+                    writable,
+                    reverted,
+                } = data
+                else {
+                    return Ok(E_INVALIDARG);
+                };
+                if reverted {
+                    return Ok(STG_E_REVERTED);
+                }
+                if !writable {
+                    return Ok(STG_E_ACCESSDENIED);
+                }
+                let Some(element) = wide_string(memory, args.rdx, 64)? else {
+                    return Ok(STG_E_INVALIDNAME);
+                };
+                let read_time = |address: u64| -> Outcome<u64> {
+                    if address == 0 {
+                        return Ok(0);
+                    }
+                    let mut bytes = [0; 8];
+                    memory.read_bytes(address, &mut bytes).map_err(fault)?;
+                    Ok(u64::from_le_bytes(bytes))
+                };
+                let ctime = read_time(args.r8)?;
+                let atime = read_time(args.r9)?;
+                let mtime = read_time(args.get(4, memory).map_err(ExitReason::MemoryFault)?)?;
+                let _ = atime;
+                let Some(doc) = ext.documents.get_mut(&document) else {
+                    return Ok(invalid_handle());
+                };
+                let Some(child) = doc.file.child(node, &element).ok().flatten() else {
+                    return Ok(STG_E_NOTFOUND);
+                };
+                match doc.file.set_times(child, ctime, mtime) {
+                    Ok(()) => {
+                        doc.dirty = true;
+                        persist_if_direct(services, &mut ext, document, Some(memory))
+                    }
+                    Err(error) => cfb_error(error),
+                }
+            }
+            "StorageSetClass" => {
+                let Data::Storage {
+                    document,
+                    node,
+                    writable,
+                    reverted,
+                } = data
+                else {
+                    return Ok(E_INVALIDARG);
+                };
+                if reverted {
+                    return Ok(STG_E_REVERTED);
+                }
+                if !writable {
+                    return Ok(STG_E_ACCESSDENIED);
+                }
+                let clsid = read_guid(memory, args.rdx)?;
+                let Some(doc) = ext.documents.get_mut(&document) else {
+                    return Ok(invalid_handle());
+                };
+                match doc.file.set_class(node, clsid) {
+                    Ok(()) => {
+                        doc.dirty = true;
+                        persist_if_direct(services, &mut ext, document, Some(memory))
+                    }
+                    Err(error) => cfb_error(error),
+                }
+            }
+            "StorageSetStateBits" => {
+                let Data::Storage {
+                    document,
+                    node,
+                    writable,
+                    reverted,
+                } = data
+                else {
+                    return Ok(E_INVALIDARG);
+                };
+                if reverted {
+                    return Ok(STG_E_REVERTED);
+                }
+                if !writable {
+                    return Ok(STG_E_ACCESSDENIED);
+                }
+                let Some(doc) = ext.documents.get_mut(&document) else {
+                    return Ok(invalid_handle());
+                };
+                match doc.file.set_state_bits(node, args.rdx as u32) {
+                    Ok(()) => {
+                        doc.dirty = true;
+                        persist_if_direct(services, &mut ext, document, Some(memory))
+                    }
+                    Err(error) => cfb_error(error),
+                }
+            }
+            "StorageStat" | "StreamStat" | "LockStat" => {
+                let out = args.rdx;
+                if out == 0 {
+                    return Ok(STG_E_INVALIDPOINTER);
+                }
+                let (stat, _) = match object_stat(&ext, &data) {
+                    Ok(value) => value,
+                    Err(hr) => return Ok(hr),
+                };
+                write_stat(services, memory, stat, STGM_READWRITE, out, args.r8 as u32)?;
+                S_OK
+            }
+            "StreamRead" | "StreamWrite" => {
+                let Data::Stream {
+                    document,
+                    node,
+                    position,
+                    writable,
+                    reverted,
+                } = data
+                else {
+                    return Ok(E_INVALIDARG);
+                };
+                if reverted {
+                    return Ok(STG_E_REVERTED);
+                }
+                let writing = name == "StreamWrite";
+                if writing && !writable {
+                    return Ok(STG_E_ACCESSDENIED);
+                }
+                let count = args.r8 as u32 as usize;
+                if count > 16 * 1024 * 1024 {
+                    return Ok(E_INVALIDARG);
+                }
+                let transferred_out = args.r9;
+                if writing {
+                    let mut input = vec![0; count];
+                    if count != 0 {
+                        memory.read_bytes(args.rdx, &mut input).map_err(fault)?;
+                    }
+                    let Some(doc) = ext.documents.get_mut(&document) else {
+                        return Ok(invalid_handle());
+                    };
+                    match doc.file.write_stream(node, position, &input) {
+                        Ok(()) => {
+                            doc.dirty = true;
+                            if let Some(obj) = ext.objects.get_mut(&args.rcx)
+                                && let Data::Stream {
+                                    position: current, ..
+                                } = &mut obj.data
+                            {
+                                *current += count as u64;
+                            }
+                            if transferred_out != 0 {
+                                memory
+                                    .write_u32(transferred_out, count as u32)
+                                    .map_err(fault)?;
+                            }
+                            persist_if_direct(services, &mut ext, document, Some(memory))
+                        }
+                        Err(error) => cfb_error(error),
+                    }
+                } else {
+                    let mut output = vec![0; count];
+                    let Some(doc) = ext.documents.get(&document) else {
+                        return Ok(invalid_handle());
+                    };
+                    let got = doc
+                        .file
+                        .read_stream(node, position, &mut output)
+                        .unwrap_or(0);
+                    if got != 0 {
+                        memory
+                            .write_bytes(args.rdx, &output[..got])
+                            .map_err(fault)?;
+                    }
+                    if transferred_out != 0 {
+                        memory
+                            .write_u32(transferred_out, got as u32)
+                            .map_err(fault)?;
+                    }
+                    if let Some(obj) = ext.objects.get_mut(&args.rcx)
+                        && let Data::Stream {
+                            position: current, ..
+                        } = &mut obj.data
+                    {
+                        *current += got as u64;
+                    }
+                    if got == count { S_OK } else { S_FALSE }
+                }
+            }
+            "StreamSeek" => {
+                let Data::Stream {
+                    document,
+                    node,
+                    position,
+                    ..
+                } = data
+                else {
+                    return Ok(E_INVALIDARG);
+                };
+                let Some(doc) = ext.documents.get(&document) else {
+                    return Ok(invalid_handle());
+                };
+                let size = doc.file.stream_size(node).unwrap_or(0);
+                let base = match args.r8 as u32 {
+                    0 => 0i128,
+                    1 => position as i128,
+                    2 => size as i128,
+                    _ => return Ok(E_INVALIDARG),
+                };
+                let next = base + args.rdx as i64 as i128;
+                if !(0..=i64::MAX as i128).contains(&next) {
+                    return Ok(E_INVALIDARG);
+                }
+                if let Some(obj) = ext.objects.get_mut(&args.rcx)
+                    && let Data::Stream {
+                        position: current, ..
+                    } = &mut obj.data
+                {
+                    *current = next as u64;
+                }
+                if args.r9 != 0 {
+                    memory.write_u64(args.r9, next as u64).map_err(fault)?;
+                }
+                S_OK
+            }
+            "StreamSetSize" => {
+                let Data::Stream {
+                    document,
+                    node,
+                    writable,
+                    reverted,
+                    ..
+                } = data
+                else {
+                    return Ok(E_INVALIDARG);
+                };
+                if reverted {
+                    return Ok(STG_E_REVERTED);
+                }
+                if !writable {
+                    return Ok(STG_E_ACCESSDENIED);
+                }
+                let Some(doc) = ext.documents.get_mut(&document) else {
+                    return Ok(invalid_handle());
+                };
+                match doc.file.set_stream_size(node, args.rdx) {
+                    Ok(()) => {
+                        doc.dirty = true;
+                        persist_if_direct(services, &mut ext, document, Some(memory))
+                    }
+                    Err(error) => cfb_error(error),
+                }
+            }
+            "StreamCopyTo" => {
+                let Data::Stream {
+                    document,
+                    node,
+                    position,
+                    reverted,
+                    ..
+                } = data
+                else {
+                    return Ok(E_INVALIDARG);
+                };
+                if reverted {
+                    return Ok(STG_E_REVERTED);
+                }
+                let count = args.r8;
+                if count > 16 * 1024 * 1024 {
+                    return Ok(E_INVALIDARG);
+                }
+                let Some(target) = ext.objects.get(&args.rdx).map(|object| object.data.clone())
+                else {
+                    return Ok(E_INVALIDARG);
+                };
+                let Data::Stream {
+                    document: target_document,
+                    node: target_node,
+                    position: target_position,
+                    writable: target_writable,
+                    ..
+                } = target
+                else {
+                    return Ok(E_INVALIDARG);
+                };
+                if !target_writable {
+                    return Ok(STG_E_ACCESSDENIED);
+                }
+                let mut bytes = vec![0; count as usize];
+                let got = {
+                    let Some(doc) = ext.documents.get(&document) else {
+                        return Ok(invalid_handle());
+                    };
+                    doc.file
+                        .read_stream(node, position, &mut bytes)
+                        .unwrap_or(0)
+                };
+                let write_result = {
+                    let Some(target_doc) = ext.documents.get_mut(&target_document) else {
+                        return Ok(invalid_handle());
+                    };
+                    target_doc
+                        .file
+                        .write_stream(target_node, target_position, &bytes[..got])
+                };
+                match write_result {
+                    Ok(()) => {
+                        let read_out = args.r9;
+                        let written_out = args.get(4, memory).map_err(ExitReason::MemoryFault)?;
+                        if read_out != 0 {
+                            memory.write_u64(read_out, got as u64).map_err(fault)?;
+                        }
+                        if written_out != 0 {
+                            memory.write_u64(written_out, got as u64).map_err(fault)?;
+                        }
+                        if let Some(obj) = ext.objects.get_mut(&args.rcx)
+                            && let Data::Stream {
+                                position: current, ..
+                            } = &mut obj.data
+                        {
+                            *current = current.saturating_add(got as u64);
+                        }
+                        if args.rdx != args.rcx
+                            && let Some(obj) = ext.objects.get_mut(&args.rdx)
+                            && let Data::Stream {
+                                position: current, ..
+                            } = &mut obj.data
+                        {
+                            *current = current.saturating_add(got as u64);
+                        }
+                        if let Some(target_doc) = ext.documents.get_mut(&target_document) {
+                            target_doc.dirty = true;
+                        }
+                        persist_if_direct(services, &mut ext, target_document, Some(memory))
+                    }
+                    Err(error) => cfb_error(error),
+                }
+            }
+            "StreamCommit" => {
+                let Data::Stream {
+                    document, reverted, ..
+                } = data
+                else {
+                    return Ok(E_INVALIDARG);
+                };
+                if reverted {
+                    return Ok(STG_E_REVERTED);
+                }
+                // In transacted mode a stream commit is only a buffer flush;
+                // the backing image must not change until IStorage::Commit.
+                persist_if_direct(services, &mut ext, document, Some(memory))
+            }
+            "StreamRevert" => S_OK,
+            "StreamClone" => {
+                let Data::Stream {
+                    document,
+                    node,
+                    position,
+                    writable,
+                    reverted,
+                } = data
+                else {
+                    return Ok(E_INVALIDARG);
+                };
+                if args.rdx == 0 {
+                    return Ok(E_POINTER);
+                }
+                memory.write_u64(args.rdx, 0).map_err(fault)?;
+                let address = allocate_object_locked(
+                    &mut ext,
+                    memory,
+                    Kind::Stream,
+                    Data::Stream {
+                        document,
+                        node,
+                        position,
+                        writable,
+                        reverted,
+                    },
+                )?;
+                if address == 0 {
+                    return Ok(E_OUTOFMEMORY);
+                }
+                memory.write_u64(args.rdx, address).map_err(fault)?;
+                S_OK
+            }
+            "StreamLockRegion" | "StreamUnlockRegion" => E_NOTIMPL,
+            "EnumNext" => {
+                let Data::EnumStat {
+                    document,
+                    items,
+                    index,
+                    ..
+                } = data
+                else {
+                    return Ok(E_INVALIDARG);
+                };
+                let requested = args.rdx as u32 as usize;
+                if requested == 0 || args.r8 == 0 {
+                    return Ok(E_INVALIDARG);
+                }
+                let mut position = index;
+                let mut written = 0usize;
+                while written < requested && position < items.len() {
+                    let id = items[position];
+                    position += 1;
+                    let Some(doc) = ext.documents.get(&document) else {
+                        return Ok(invalid_handle());
+                    };
+                    if let Ok(stat) = doc.file.stat(id) {
+                        write_stat(
+                            services,
+                            memory,
+                            stat,
+                            STGM_READWRITE,
+                            args.r8 + written as u64 * 80,
+                            0,
+                        )?;
+                        written += 1;
+                    }
+                }
+                if let Some(obj) = ext.objects.get_mut(&args.rcx)
+                    && let Data::EnumStat { index: current, .. } = &mut obj.data
+                {
+                    *current = position;
+                }
+                if args.r9 != 0 {
+                    memory.write_u32(args.r9, written as u32).map_err(fault)?;
+                }
+                if written == requested { S_OK } else { S_FALSE }
+            }
+            "EnumSkip" => {
+                let Data::EnumStat { items, index, .. } = data else {
+                    return Ok(E_INVALIDARG);
+                };
+                let next = index.saturating_add(args.rdx as usize);
+                let complete = next < items.len();
+                if let Some(obj) = ext.objects.get_mut(&args.rcx)
+                    && let Data::EnumStat {
+                        index: current,
+                        items,
+                        ..
+                    } = &mut obj.data
+                {
+                    *current = next.min(items.len());
+                }
+                if complete { S_OK } else { S_FALSE }
+            }
+            "EnumReset" => {
+                if let Some(obj) = ext.objects.get_mut(&args.rcx)
+                    && let Data::EnumStat { index, .. } = &mut obj.data
+                {
+                    *index = 0;
+                }
+                S_OK
+            }
+            "EnumClone" => {
+                let Data::EnumStat {
+                    document,
+                    parent,
+                    items,
+                    index,
+                } = data
+                else {
+                    return Ok(E_INVALIDARG);
+                };
+                if args.rdx == 0 {
+                    return Ok(E_POINTER);
+                }
+                memory.write_u64(args.rdx, 0).map_err(fault)?;
+                let address = allocate_object_locked(
+                    &mut ext,
+                    memory,
+                    Kind::EnumStat,
+                    Data::EnumStat {
+                        document,
+                        parent,
+                        items,
+                        index,
+                    },
+                )?;
+                if address == 0 {
+                    return Ok(E_OUTOFMEMORY);
+                }
+                memory.write_u64(args.rdx, address).map_err(fault)?;
+                S_OK
+            }
+            "LockReadAt" | "LockWriteAt" => {
+                let Data::LockBytes { .. } = data else {
+                    return Ok(E_INVALIDARG);
+                };
+                let offset = args.rdx;
+                let buffer = args.r8;
+                let count = args.r9 as u32 as usize;
+                if count > 64 * 1024 * 1024 {
+                    return Ok(E_INVALIDARG);
+                }
+                let transferred_out = args.get(4, memory).map_err(ExitReason::MemoryFault)?;
+                if name == "LockReadAt" {
+                    let Some(obj) = ext.objects.get(&args.rcx) else {
+                        return Err(ExitReason::IllegalInstruction(0xfe));
+                    };
+                    let Data::LockBytes { bytes, .. } = &obj.data else {
+                        return Ok(E_INVALIDARG);
+                    };
+                    let available = if usize::try_from(offset)
+                        .ok()
+                        .is_some_and(|start| start <= bytes.len())
+                    {
+                        bytes.len() - offset as usize
+                    } else {
+                        0
+                    }
+                    .min(count);
+                    if available != 0 {
+                        let start = offset as usize;
+                        let mut output = vec![0; available];
+                        output.copy_from_slice(&bytes[start..start + available]);
+                        memory.write_bytes(buffer, &output).map_err(fault)?;
+                    }
+                    if transferred_out != 0 {
+                        memory
+                            .write_u32(transferred_out, available as u32)
+                            .map_err(fault)?;
+                    }
+                    S_OK
+                } else {
+                    let mut input = vec![0; count];
+                    if count != 0 {
+                        memory.read_bytes(buffer, &mut input).map_err(fault)?;
+                    }
+                    let Some(obj) = ext.objects.get_mut(&args.rcx) else {
+                        return Err(ExitReason::IllegalInstruction(0xfe));
+                    };
+                    let Data::LockBytes { bytes, .. } = &mut obj.data else {
+                        return Ok(E_INVALIDARG);
+                    };
+                    let Ok(start) = usize::try_from(offset) else {
+                        return Ok(E_INVALIDARG);
+                    };
+                    let Some(end) = start.checked_add(count) else {
+                        return Ok(E_INVALIDARG);
+                    };
+                    if bytes.len() < end {
+                        bytes.resize(end, 0);
+                    }
+                    bytes[start..end].copy_from_slice(&input);
+                    if transferred_out != 0 {
+                        memory
+                            .write_u32(transferred_out, count as u32)
+                            .map_err(fault)?;
+                    }
+                    let (hglobal, image) = {
+                        let Some(obj) = ext.objects.get(&args.rcx) else {
+                            return Err(ExitReason::IllegalInstruction(0xfe));
+                        };
+                        let Data::LockBytes { bytes, hglobal, .. } = &obj.data else {
+                            return Ok(E_INVALIDARG);
+                        };
+                        (*hglobal, bytes.clone())
+                    };
+                    if mirror_lockbytes_hglobal(memory, hglobal, &image) {
+                        S_OK
+                    } else {
+                        STG_E_WRITEFAULT
+                    }
+                }
+            }
+            "LockFlush" => {
+                let (hglobal, image) = {
+                    let Some(obj) = ext.objects.get(&args.rcx) else {
+                        return Err(ExitReason::IllegalInstruction(0xfe));
+                    };
+                    let Data::LockBytes { bytes, hglobal, .. } = &obj.data else {
+                        return Ok(E_INVALIDARG);
+                    };
+                    (*hglobal, bytes.clone())
+                };
+                if mirror_lockbytes_hglobal(memory, hglobal, &image) {
+                    S_OK
+                } else {
+                    STG_E_WRITEFAULT
+                }
+            }
+            "LockSetSize" => {
+                let Some(obj) = ext.objects.get_mut(&args.rcx) else {
+                    return Err(ExitReason::IllegalInstruction(0xfe));
+                };
+                let Data::LockBytes { bytes, .. } = &mut obj.data else {
+                    return Ok(E_INVALIDARG);
+                };
+                let Ok(size) = usize::try_from(args.rdx) else {
+                    return Ok(E_INVALIDARG);
+                };
+                if size > 256 * 1024 * 1024 {
+                    return Ok(E_OUTOFMEMORY);
+                }
+                bytes.resize(size, 0);
+                let (hglobal, image) = {
+                    let Some(obj) = ext.objects.get(&args.rcx) else {
+                        return Err(ExitReason::IllegalInstruction(0xfe));
+                    };
+                    let Data::LockBytes { bytes, hglobal, .. } = &obj.data else {
+                        return Ok(E_INVALIDARG);
+                    };
+                    (*hglobal, bytes.clone())
+                };
+                if mirror_lockbytes_hglobal(memory, hglobal, &image) {
+                    S_OK
+                } else {
+                    STG_E_WRITEFAULT
+                }
+            }
+            "LockRegion" | "LockUnlockRegion" => {
+                let Some(obj) = ext.objects.get_mut(&args.rcx) else {
+                    return Err(ExitReason::IllegalInstruction(0xfe));
+                };
+                let Data::LockBytes { locks, .. } = &mut obj.data else {
+                    return Ok(E_INVALIDARG);
+                };
+                let range = (args.rdx, args.r8);
+                if name == "LockRegion" {
+                    if locks.len() >= 64
+                        || locks
+                            .iter()
+                            .any(|&(start, len)| start < range.0 + range.1 && range.0 < start + len)
+                    {
+                        return Ok(STG_E_ACCESSDENIED);
+                    }
+                    locks.push(range);
+                } else {
+                    if let Some(index) = locks.iter().position(|&item| item == range) {
+                        locks.remove(index);
+                    } else {
+                        return Ok(STG_E_NOTFOUND);
+                    }
+                }
+                S_OK
+            }
+            _ => STG_E_INVALIDFUNCTION,
+        };
+        Ok(value)
+    })();
+    Ok((hr? as u32) as u64)
+}
+
+pub(crate) fn register_object_methods(
+    registry: &mut ImportRegistry,
+    services: &Arc<ServicesState>,
+) {
+    const NAMES: &[&str] = &[
+        "QueryInterface",
+        "AddRef",
+        "Release",
+        "StorageCreateStream",
+        "StorageOpenStream",
+        "StorageCreateStorage",
+        "StorageOpenStorage",
+        "StorageCopyTo",
+        "StorageMoveElementTo",
+        "StorageCommit",
+        "StorageRevert",
+        "StorageEnumElements",
+        "StorageDestroyElement",
+        "StorageRenameElement",
+        "StorageSetElementTimes",
+        "StorageSetClass",
+        "StorageSetStateBits",
+        "StorageStat",
+        "StreamRead",
+        "StreamWrite",
+        "StreamSeek",
+        "StreamSetSize",
+        "StreamCopyTo",
+        "StreamCommit",
+        "StreamRevert",
+        "StreamLockRegion",
+        "StreamUnlockRegion",
+        "StreamStat",
+        "StreamClone",
+        "LockReadAt",
+        "LockWriteAt",
+        "LockFlush",
+        "LockSetSize",
+        "LockRegion",
+        "LockUnlockRegion",
+        "LockStat",
+        "EnumNext",
+        "EnumSkip",
+        "EnumReset",
+        "EnumClone",
+    ];
+    for &name in NAMES {
+        let services = Arc::clone(services);
+        let name_static: &'static str = name;
+        registry.register_with_status(
+            MODULE,
+            name,
+            ServiceStatus::Partial,
+            move |args, _, memory| method_impl(&services, name_static, args, memory),
+        );
+    }
+    let trampolines = registry.dynamic_trampolines();
+    let mut methods = BTreeMap::new();
+    for &name in NAMES {
+        if let Some(index) = registry.service_index(MODULE, name) {
+            methods.insert(name, trampolines.expose(index));
+        }
+    }
+    ole_state(services).methods = Some(methods);
 }

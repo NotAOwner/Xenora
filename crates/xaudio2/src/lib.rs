@@ -35,6 +35,7 @@ mod routing;
 pub mod runtime;
 pub mod voice;
 pub mod x3daudio;
+pub mod xma;
 
 pub use buffer::{BufferDesc, Event, VoiceState};
 pub use effects::{

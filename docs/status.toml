@@ -294,6 +294,18 @@ limitations = "No CFB block padding, other CFB segment sizes, CCM, chained GCM, 
 test = "cargo test --locked -p xenora-loader --test runtime_bcrypt_aes --test runtime_bcrypt_pbkdf2 --test guest_cng_cipher"
 
 [[feature]]
+id = "guest-cng-ncrypt-pkcs12"
+implementation = "implemented"
+correctness = "local-core-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-LOCAL-CNG-PFX-INTEROP", "CLAIM-LOCAL-CNG-NCRYPT-WITNESS"]
+architecture = "ARM64 macOS host, synthetic PE32+ x86-64 guest"
+semantics = "Bounded asymmetric BCrypt operations, named and ephemeral NCrypt keys with explicit in-memory profiles, authenticated PFX import/export, certificate key association and single-signer or single-recipient CMS"
+metal_mapping = "Not applicable; CPU-only runtime services"
+limitations = "RSA 2048/3072, ECDSA/ECDH P-256/P-384 and X25519 agreement with RFC key formats. PFX/CMS profiles bounded; legacy CryptoAPI translation, generic Windows X25519 ECC blob encoding, hardware key storage, actual Windows persistence, constant-time assurance, Windows or Xbox comparison and game execution unsupported or unverified. Independent acceptance pending."
+test = "cargo test --locked -p xenora-cng; cargo test --locked -p xenora-loader --lib services::ncrypt::tests; cargo test --locked -p xenora-loader --lib services::crypt32::pfx::tests; cargo test --locked -p xenora-loader --test guest_cng_ncrypt_pfx"
+
+[[feature]]
 id = "guest-threadpool-callbacks"
 implementation = "implemented"
 correctness = "local-dbt-and-interpreter-witness-passed"
@@ -353,6 +365,19 @@ semantics = "Versioned Win64 guest PEB/TEB and normalized process parameters, ma
 metal_mapping = "Not applicable; guest CPU and runtime services"
 limitations = "Windows 10 22H2 selected public-symbol offsets, bounded closed-world guest modules and local VM operations, synthetic clock/process/system state, UTF-8 ANSI codepage and partial native status mapping. Original multi-image and child witnesses passed at scheduler quanta 1 and 64 on both CPU engines. No Windows comparison, Xbox execution or commercial-title compatibility; independent runtime rerun and maintainer acceptance pending."
 test = "cargo test --locked -p xenora-loader --test guest_peb_ntdll_abi"
+
+[[feature]]
+id = "guest-d3d9-sm3-metal"
+implementation = "implemented"
+correctness = "local-cpu-metal-guest-witness-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-LOCAL-D3D9-SM3"]
+architecture = "ARM64 macOS, admitted SM1–SM3 bytecode and original PE32+ x86-64 guest"
+semantics = "Bounded D3D9/9Ex COM interfaces, validated shader bytecode and fixed-function translation, resource pools and maps, state blocks, multi-target draws, queries, presentation and software DXVA2 device-manager lifetimes"
+metal_mapping = "Native MSL, typed vertex descriptors and indexed instancing, mipmapped textures, four color attachments, logical depth/stencil and exact CPU/Metal attachment and visibility-count comparisons"
+limitations = "Original synthetic shaders and one local Apple M1 Max. Limited shader profiles, solid single-sample triangle rasterization, bounded formats and resources, explicit depth quantization using Depth32Float_Stencil8 with Apple GPU family 7 capability check. No full SM1–SM3, HLSL, full Windows precision equivalence, hardware DXVA2 decoding, Xbox or commercial game execution. Independent runtime rerun and maintainer acceptance pending."
+test = "cargo test --locked -p xenora-d3d9; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-metal --features gpu-tests --test d3d9 -- --test-threads=1; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d3d9_scene -- --test-threads=1"
 
 [[feature]]
 id = "guest-d3d11-dxbc"
@@ -7036,6 +7061,19 @@ limitations = "4096 live descriptors, 16 dimensions and 16 MiB of element storag
 test = "cargo test --locked -p xenora-loader --test runtime_safearray --test guest_oleaut32_safearray --test runtime_eventing_ole"
 
 [[feature]]
+id = "guest-ole32-cfb-storage"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+hardware_target = "not-applicable"
+claims = ["CLAIM-GUEST-OLE32-CFB-STORAGE"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "ole32.dll structured storage over clean-room MS-CFB compound files and process-local IStorage/IStream/IEnumSTATSTG/ILockBytes objects"
+metal_mapping = "not applicable"
+limitations = "CPU-only synthetic witness. Process-local compacting storage. OLE property sets, distributed locks, COM/RPC marshaling, stream region locking, asynchronous storage and multi-process sharing remain outside the model. Windows/Xbox comparison, games and independent acceptance are not claimed."
+test = "cargo test --locked -p xenora-cfb; cargo test --locked -p xenora-loader --test runtime_ole32_cfb --test guest_ole32_cfb"
+
+[[feature]]
 id = "guest-cabinet-compress"
 implementation = "implemented"
 correctness = "local-dbt-and-interpreter-witness-passed"
@@ -7073,13 +7111,13 @@ limitations = "4096 properties and 16 MiB of payload per store; VT_ARRAY, VT_BYR
 test = "cargo test --locked -p xenora-loader --test runtime_propsys --test guest_propsys"
 
 [[feature]]
-id = "guest-ole32-structured-storage"
+id = "guest-psapi-toolhelp32"
 implementation = "implemented"
-correctness = "local-registry-and-witness-passed"
+correctness = "local-registry-and-dual-engine-witness-passed"
 hardware_verification = "not-applicable"
-claims = ["CLAIM-OLE32-CFB-LOCAL"]
-architecture = "arm64 macOS, original PE32+ x86-64 guest"
-semantics = "Bounded Microsoft Compound File Binary Format v3/v4 hierarchy and allocation tables, process-local OLE32 structured storage COM vtables and direct/transactional persistence on the synthetic C drive and HGLOBAL blocks"
-metal_mapping = "Not applicable; CPU runtime services"
-limitations = "64 MiB standalone stream data, 96 MiB standalone images and 4096 directory entries; guest storage uses eight documents, 1024 COM objects and 16 MiB images. Historical Windows Unicode tables, external COM objects, distributed locks, child transactions, mixed-backing direct moves and full clipboard format metadata remain outside this profile. Static review performed; independent runtime rerun and maintainer acceptance remain pending. No Windows, Xbox or game execution comparison."
-test = "cargo test --locked -p xenora-cfb; cargo test --locked -p xenora-loader --test runtime_ole32_cfb --test guest_ole32_cfb"
+claims = ["CLAIM-PSAPI-TOOLHELP32"]
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+semantics = "Frozen Toolhelp32 snapshots of the synthetic process, live threads, loaded images and public heaps with the exact x64 structure sizes; live heap block walks and bounded process memory reads; the psapi.dll process, module, mapped-name, memory-counter, performance, working-set and device-driver surface with kernel32 K32 mirrors and the PSAPI API sets"
+metal_mapping = "Not applicable; guest CPU runtime services"
+limitations = "One guest process plus synthetic children, x64 structures only, 1024 captured threads, 256 modules and 256 heaps, a 4096-page working-set walk, and empty device-driver and page-file lists. Memory counters are derived from GuestMemory rather than host resident memory, page faults are zero, and the synthetic device paths and page size are Xenora policy. All evidence is local synthetic guest execution on Apple Silicon at scheduler quanta 1 and 64 and on the x86-64 interpreter; no Windows or Xbox comparison, commercial-title compatibility or game execution is claimed, and independent maintainer acceptance is pending."
+test = "cargo test --locked -p xenora-loader --test runtime_psapi_toolhelp --test guest_psapi_toolhelp --test runtime_snapshot"

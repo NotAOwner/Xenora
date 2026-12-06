@@ -1,37 +1,89 @@
-# OLE32 structured storage and compound files
+# ole32 structured storage and MS-CFB
 
-Xenora provides a bounded process-local implementation of the public Microsoft Compound File Binary File Format (CFB) and structured storage interfaces for original PE32+ witnesses. The file format is implemented in dependency-free safe Rust in `crates/cfb`.
+Xenora has a bounded structured-storage implementation split between the
+clean-room pure-Rust `xenora-cfb` crate (`#![forbid(unsafe_code)]`) and typed
+`ole32.dll` services. File-backed compound documents live only in the synthetic
+guest drive; memory-backed documents live behind the process-local `ILockBytes`
+object. No host path can be reached through these APIs.
 
-## Compound file representation
+## Compound-file engine
 
-The reader and writer support version 3 with 512-byte sectors and version 4 with 4096-byte sectors. Stream sizes are read according to the respective directory layout. The decoder checks the header, sector tables, ownership of allocation chains, directory containment and sibling ordering before exposing entries. The directory allocation uses a canonical red-black tree constructed in CFB order (UTF-16 unit count followed by simple uppercase UTF-16 unit values). Entries are held in a bounded hierarchy and the writer reconstructs allocation tables when serializing a changed document. This also reclaims freed sectors and moves stream data between the 64-byte mini sectors and regular sectors at the 4096-byte cutoff.
+`xenora-cfb` reads and writes version 3 files with 512-byte sectors and version
+4 files with 4096-byte sectors. It validates the signature, byte order, sector
+shifts, FAT/DIFAT coverage, MiniFAT chains, directory names, object types,
+red-black sibling ordering, red/black invariants, cycles, truncation and size
+bounds. The directory comparator is the MS-CFB UTF-16 rule: length first and
+then uppercased UTF-16 code units, not ASCII ordering.
 
-The standalone crate limits total logical stream data to 64 MiB, the directory to 4096 entries, and encoded images to 96 MiB. Multiple DIFAT sectors are exercised in v3. The cap is below the v4 DIFAT extension threshold. The reader requires minor revision 0x003e. The writer initializes transaction signatures to zero. Modern simple uppercase conversion follows the Unicode data bundled with Rust. Comparisons specific to historical Windows Unicode tables have not been tested. The reader accepts the sibling-tree conditions in MS-CFB section 2.6.4 and the writer also produces equal black heights. CFB storage entries carry CLSIDs, state bits and creation/modification times. Stream CLSIDs and timestamps required to be zero are checked. Stream state bits are preserved for input compatibility. Root creation and access times for file-backed storage are kept by the synthetic file system.
+Serialization compacts the owned logical image into a fresh valid compound
+file. This avoids stale-sector reuse and makes direct persistence predictable;
+it is not an in-place incremental sector allocator. Streams below 4096 bytes
+use the MiniFAT mini stream rooted at `Root Entry`, while streams at or above
+the threshold use regular FAT sectors. Resizing across that boundary therefore
+migrates representation in both directions during serialization. The crate has
+unit coverage for v3/v4 round trips, many siblings, mini/FAT migration, a FAT
+large enough to require chained DIFAT sectors, transactional checkpoints and
+deterministic truncation/bit-flip corruption inputs. An independent Python
+oracle both parses and writes nested threshold-crossing v3/v4 files. Read-side
+comparison validates canonical paths, sizes and SHA-256 stream digests; the
+write-side comparison requires the complete deterministic image to agree byte
+for byte and then reparses the Python image with `xenora-cfb`. The first such
+comparison caught and fixed incorrect zero-valued root sibling links.
 
-## Guest API
+## Runtime services
 
-`ole32.dll` registers `StgCreateStorageEx`, `StgOpenStorageEx`, `StgCreateDocfile`, `StgOpenStorage`, `StgIsStorageFile`, `StgCreateDocfileOnILockBytes`, `StgOpenStorageOnILockBytes`, `StgIsStorageILockBytes`, `CreateILockBytesOnHGlobal`, `GetHGlobalFromILockBytes`, `WriteClassStg`, `ReadClassStg`, `WriteFmtUserTypeStg`, `ReadFmtUserTypeStg` and `StgSetTimes`.
+The registered `ole32.dll` surface includes `StgCreateDocfile`, `StgOpenStorage`,
+`StgCreateStorageEx`, `StgOpenStorageEx`, `StgIsStorageFile`,
+`CreateILockBytesOnHGlobal`, `GetHGlobalFromILockBytes`,
+`StgCreateDocfileOnILockBytes`, `StgOpenStorageOnILockBytes`,
+`StgIsStorageILockBytes`, `WriteClassStg`, `ReadClassStg`, `StgSetTimes`,
+`WriteFmtUserTypeStg` and `ReadFmtUserTypeStg`. The presentation-cache helpers
+write and parse the documented `\x01CompObj` ANSI/Unicode length-prefixed form for
+numeric clipboard formats; registered clipboard-format names in foreign images
+are skipped conservatively rather than interpreted as numeric formats.
 
-The COM interfaces use independent guest vtables with public Win64 slot order. `IStorage` supports named stream and storage creation/opening, same-document moves, atomic moves between two direct file-backed documents and moves between two private transacted working images, hierarchy copies with empty exclusion lists, directory iteration over metadata snapshots, deletion, rename, storage metadata and root transaction operations. `IStream` supports seek, random writes, resizing, bounded copies to other Xenora storage streams and independent-position clones. `ILockBytes` exposes random access to a real guest process heap block with a logical size, and `GetHGlobalFromILockBytes` reports the current allocation. `IEnumSTATSTG` enumerates children in canonical order, with independent clone/reset/skip state. The 80-byte Win64 `STATSTG` stores its name pointer at offset 0, object type at 8, size at 16, times at 24/32/40, access mode at 48, CLSID at 56 and state flags at 72. Returned names use the same task allocator as `CoTaskMemFree`.
+Process-local COM objects expose bounded vtables for `IStorage`, `IStream`,
+`IEnumSTATSTG` and `ILockBytes`, with exact object-local reference counting and
+`QueryInterface` limited to the interface family represented by the object.
+`STATSTG` uses the Win64 layout; `pwcsName` is allocated from the COM task heap
+so the caller can release it with `CoTaskMemFree`. Implemented storage behavior
+includes nested storages, stream creation/opening, enumeration in canonical
+MS-CFB order, rename, recursive destroy, move/copy within and across documents with explicit
+self/descendant refusal, and recursive merging `CopyTo` with numeric IID exclusions and direct-name SNB
+exclusions. Stream replacement and storage merging follow the public
+`IStorage::CopyTo` rules. Implemented stream behavior includes read, write,
+seek, set-size, copy within and across documents, commit and independent
+clones. `ILockBytes` supports bounded read/write/flush/set-size/stat, mirrors
+mutation into its backing HGlobal, honors `fDeleteOnRelease`, and tracks regions
+so overlapping or mismatched locking requests fail explicitly.
 
-Only the synthetic `C:` drive is used. The runtime allows eight open documents, 1024 live COM objects and a maximum 16 MiB serialized image. Root storage supports `STGM_READ`, `STGM_WRITE`, `STGM_READWRITE`, `STGM_CREATE`, documented share flags and `STGM_TRANSACTED` in the bounded process-local share model. Child objects use exclusive sharing, with independent stream clones. The root-only sharing policy rejects simultaneous opens within the process. A direct-mode mutation serializes a candidate document and publishes the replacement atomically against the synthetic drive quota. The root transaction keeps a private working document and a committed snapshot. `Commit(STGC_DEFAULT)` and `Commit(STGC_OVERWRITE)` publish the working image. `Revert` restores the committed snapshot and invalidates previously acquired descendants. Closing a parent invalidates its descendants. Unique object/session serials prevent stale descendants from becoming usable when the guest allocator reuses an address.
+Transacted documents keep a committed logical snapshot. Mutations and stream
+commits do not reach the backing file or HGlobal until `IStorage::Commit`;
+`Revert` restores the checkpoint and marks open elements beneath the reverted
+storage `STG_E_REVERTED`; the storage object on which `Revert` was called remains
+usable, as Microsoft Learn documents. Direct mode persists each successful mutation.
+HGlobal-backed lock bytes load the initial allocation contents and mirror the
+serialized image back into the guest allocation when capacity permits.
 
-`WriteFmtUserTypeStg` and `ReadFmtUserTypeStg` support a bounded MS-OLEDS CompObj stream containing an ASCII user type and predefined numeric clipboard format. Registered clipboard format names, Unicode extensions, cross-process sharing or distributed locks, COM/RPC wire marshaling, arbitrary externally implemented `IStorage`/`IStream`/`ILockBytes` objects, nonempty CopyTo exclusions and cross-document MOVE between mixed direct/transacted sessions or direct memory-backed documents are outside this profile. Region locking, child storage transactions, unsupported option flags and other unsupported operations return HRESULT failures. Storage entries have creation and modification times. Last-access times inside CFB directory entries are unavailable. `StgSetTimes` sets synthetic file creation/access/modification times.
+## Evidence and limits
 
-## Public reference and local evidence
+The original freestanding PE32+ witness in `fixtures/pe/ole32-cfb-storage/`
+passes locally under the ARM64 DBT at scheduler quanta 1 and 64 and under the
+x86-64 interpreter. It creates and reopens a file-backed compound document,
+writes and reads a stream crossing the MiniFAT threshold in both directions,
+builds enough siblings to rotate the red-black directory tree, clones a stream,
+checks task-memory enumeration names, class IDs, rename/destroy behavior,
+transactional commit and revert, HGlobal-backed memory documents and reopening,
+version-4 `STGOPTIONS`, `\x01CompObj` round trips, corrupt/missing-file errors,
+duplicate creation, read-only denial and overlong names. Direct PE-bound runtime
+tests add vtable lifecycle coverage, nested recursive copy across documents,
+same/cross-document moves, merge/exclusion copy semantics, transaction
+isolation before and after storage commit, red-black enumeration order and
+HGlobal writeback.
 
-- [MS-CFB specification](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cfb/53989ce4-7b05-4f8d-829b-d08d6148375b), including header, allocation chain and directory rules.
-- [MS-CFB section 2.6.4, red-black trees](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cfb/d30e462c-5f8a-435b-9c4c-cc0b9ea89956).
-- [MS-OLEDS CompObj stream](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-oleds/142e0420-2f74-4ed9-829b-0b3d5a684d01).
-- [IStorage](https://learn.microsoft.com/en-us/windows/win32/api/objidl/nn-objidl-istorage), [IStream](https://learn.microsoft.com/en-us/windows/win32/api/objidl/nn-objidl-istream), [ILockBytes](https://learn.microsoft.com/en-us/windows/win32/api/objidl/nn-objidl-ilockbytes), [IEnumSTATSTG](https://learn.microsoft.com/en-us/windows/win32/api/objidl/nn-objidl-ienumstatstg), and [STATSTG](https://learn.microsoft.com/en-us/windows/win32/api/objidl/ns-objidl-statstg).
-- [StgCreateStorageEx](https://learn.microsoft.com/en-us/windows/win32/api/coml2api/nf-coml2api-stgcreatestorageex) and [StgOpenStorageEx](https://learn.microsoft.com/en-us/windows/win32/api/coml2api/nf-coml2api-stgopenstorageex).
-
-The original Python oracle writes and reads CFB v3 and v4 independently. Reciprocal tests compare stream contents, hierarchy, directory invariants, cutoff behavior and allocation tables including multiple v3 DIFAT sectors. The Rust tests exercise deterministic truncation, malformed chains and bounds. The freestanding synthetic guest is built with the repository's native Clang and LLD cross-target toolchain, and executed through both the x86-64 interpreter and ARM64 dynamic binary translator at scheduler quanta 1 and 64.
-
-```sh
-cargo test --locked -p xenora-cfb
-cargo test --locked -p xenora-loader --test runtime_ole32_cfb --test guest_ole32_cfb
-fixtures/pe/ole32-cfb-storage/build.sh --check
-```
-
-The local results establish the tested synthetic guest behavior. Windows runtime comparison, Xbox hardware verification, full COM conformance and game execution remain unverified.
+This is process-local, synchronous structured storage. Distributed locking,
+COM/RPC marshaling, multi-process sharing, anti-malware integration, OLE property
+sets, stream region locking and asynchronous storage are outside the current
+model. The allocator is compacting rather than incremental. No Windows or Xbox comparison,
+commercial software, game execution or independent maintainer acceptance is
+claimed.

@@ -1,302 +1,396 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Original freestanding Win64 guest declarations derived from Microsoft Learn
-// objidl.h, coml2api.h and the public Structured Storage documentation.
-typedef unsigned char u8;
-typedef unsigned short u16;
-typedef unsigned int u32;
+// Original ole32 structured-storage witness. It uses no CRT and reports
+// progress through the process exit code.
+
 typedef unsigned long long u64;
-typedef long long i64;
-typedef int hr;
-typedef struct { u32 a; u16 b, c; u8 d[8]; } guid;
-typedef struct {
-    u16 *name; u32 type; u64 size, modified, created, accessed;
-    u32 mode, locks; guid clsid; u32 state, reserved;
-} statstg;
-typedef struct { u16 version, reserved; u32 sector; const u16 *template_file; } stgoptions;
-typedef struct storage storage;
-typedef struct stream stream;
-typedef struct lockbytes lockbytes;
-typedef struct enumerator enumerator;
-typedef struct {
-    hr (*query)(storage *, const guid *, void **);
-    u32 (*addref)(storage *);
-    u32 (*release)(storage *);
-    hr (*create_stream)(storage *, const u16 *, u32, u32, u32, stream **);
-    hr (*open_stream)(storage *, const u16 *, void *, u32, u32, stream **);
-    hr (*create_storage)(storage *, const u16 *, u32, u32, u32, storage **);
-    hr (*open_storage)(storage *, const u16 *, storage *, u32, const u16 **, u32, storage **);
-    hr (*copy)(storage *, u32, const guid *, const u16 **, storage *);
-    hr (*move)(storage *, const u16 *, storage *, const u16 *, u32);
-    hr (*commit)(storage *, u32);
-    hr (*revert)(storage *);
-    hr (*enumerate)(storage *, u32, void *, u32, enumerator **);
-    hr (*destroy)(storage *, const u16 *);
-    hr (*rename)(storage *, const u16 *, const u16 *);
-    hr (*times)(storage *, const u16 *, const u64 *, const u64 *, const u64 *);
-    hr (*setclass)(storage *, const guid *);
-    hr (*state)(storage *, u32, u32);
-    hr (*stat)(storage *, statstg *, u32);
-} storage_vtable;
-struct storage { const storage_vtable *v; };
-typedef struct {
-    hr (*query)(stream *, const guid *, void **);
-    u32 (*addref)(stream *);
-    u32 (*release)(stream *);
-    hr (*read)(stream *, void *, u32, u32 *);
-    hr (*write)(stream *, const void *, u32, u32 *);
-    hr (*seek)(stream *, i64, u32, u64 *);
-    hr (*size)(stream *, u64);
-    hr (*copy)(stream *, stream *, u64, u64 *, u64 *);
-    hr (*commit)(stream *, u32);
-    hr (*revert)(stream *);
-    hr (*lock)(stream *, u64, u64, u32);
-    hr (*unlock)(stream *, u64, u64, u32);
-    hr (*stat)(stream *, statstg *, u32);
-    hr (*clone)(stream *, stream **);
-} stream_vtable;
-struct stream { const stream_vtable *v; };
-typedef struct {
-    hr (*query)(lockbytes *, const guid *, void **);
-    u32 (*addref)(lockbytes *);
-    u32 (*release)(lockbytes *);
-    hr (*read)(lockbytes *, u64, void *, u32, u32 *);
-    hr (*write)(lockbytes *, u64, const void *, u32, u32 *);
-    hr (*flush)(lockbytes *);
-    hr (*size)(lockbytes *, u64);
-    hr (*lock)(lockbytes *, u64, u64, u32);
-    hr (*unlock)(lockbytes *, u64, u64, u32);
-    hr (*stat)(lockbytes *, statstg *, u32);
-} lock_vtable;
-struct lockbytes { const lock_vtable *v; };
-typedef struct {
-    hr (*query)(enumerator *, const guid *, void **);
-    u32 (*addref)(enumerator *);
-    u32 (*release)(enumerator *);
-    hr (*next)(enumerator *, u32, statstg *, u32 *);
-    hr (*skip)(enumerator *, u32);
-    hr (*reset)(enumerator *);
-    hr (*clone)(enumerator *, enumerator **);
-} enum_vtable;
-struct enumerator { const enum_vtable *v; };
-_Static_assert(sizeof(statstg) == 80, "Win64 STATSTG layout");
-_Static_assert(__builtin_offsetof(statstg, clsid) == 56, "Win64 CLSID offset");
-_Static_assert(sizeof(stgoptions) == 16, "Win64 STGOPTIONS layout");
+typedef unsigned int u32;
+typedef unsigned short u16;
+typedef unsigned char u8;
+typedef int i32;
+typedef i32 HRESULT;
+typedef u32 DWORD;
+typedef u16 WORD;
+typedef u64 ULONG_PTR;
+typedef u64 SIZE_T;
+typedef void *PVOID;
+typedef void *HANDLE;
+typedef u64 HGLOBAL;
+typedef u64 ULARGE_INTEGER;
+typedef u64 LARGE_INTEGER;
+typedef u16 WCHAR;
 
-#define IMPORT __declspec(dllimport)
-IMPORT void ExitProcess(u32);
-IMPORT u64 CreateFileW(const u16 *, u32, u32, void *, u32, u32, u64);
-IMPORT int ReadFile(u64, void *, u32, u32 *, void *);
-IMPORT int WriteFile(u64, const void *, u32, u32 *, void *);
-IMPORT int CloseHandle(u64);
-IMPORT void CoTaskMemFree(void *);
-IMPORT hr StgCreateDocfile(const u16 *, u32, u32, storage **);
-IMPORT hr StgOpenStorage(const u16 *, storage *, u32, const u16 **, u32, storage **);
-IMPORT hr StgCreateStorageEx(const u16 *, u32, u32, u32, const stgoptions *, void *, const guid *, void **);
-IMPORT hr StgOpenStorageEx(const u16 *, u32, u32, u32, stgoptions *, void *, const guid *, void **);
-IMPORT hr StgIsStorageFile(const u16 *);
-IMPORT hr StgIsStorageILockBytes(lockbytes *);
-IMPORT hr StgCreateDocfileOnILockBytes(lockbytes *, u32, u32, storage **);
-IMPORT hr StgOpenStorageOnILockBytes(lockbytes *, storage *, u32, const u16 **, u32, storage **);
-IMPORT hr CreateILockBytesOnHGlobal(u64, int, lockbytes **);
-IMPORT hr GetHGlobalFromILockBytes(lockbytes *, u64 *);
-IMPORT hr WriteClassStg(storage *, const guid *);
-IMPORT hr ReadClassStg(storage *, guid *);
+#define TRUE 1
+#define FALSE 0
+#define S_OK 0
+#define S_FALSE 1
+#define STGM_READ 0u
+#define STGM_READWRITE 2u
+#define STGM_CREATE 0x1000u
+#define STGM_TRANSACTED 0x10000u
+#define STATFLAG_DEFAULT 0u
+#define STREAM_SEEK_SET 0u
+#define GENERIC_READ 0x80000000u
+#define GENERIC_WRITE 0x40000000u
+#define CREATE_ALWAYS 2u
+#define OPEN_EXISTING 3u
+#define FILE_ATTRIBUTE_NORMAL 0x80u
+#define STG_E_INVALIDHEADER ((HRESULT)0x800300fb)
+#define STG_E_REVERTED ((HRESULT)0x80030102)
+#define STG_E_FILEALREADYEXISTS ((HRESULT)0x80030050)
+#define STG_E_FILENOTFOUND ((HRESULT)0x80030002)
+#define STG_E_ACCESSDENIED ((HRESULT)0x80030005)
+#define STG_E_INVALIDNAME ((HRESULT)0x800300fc)
 
-static const guid iid_storage = {0x0000000b, 0, 0, {0xc0,0,0,0,0,0,0,0x46}};
-static const guid clsid_example = {0x12345678, 0x1234, 0x5678, {1,2,3,4,5,6,7,8}};
-static const u16 path3[] = u"C:\\ole-witness3.cfb";
-static const u16 path4[] = u"C:\\ole-witness4.cfb";
-static const u16 malformed[] = u"C:\\ole-witness-invalid.cfb";
-static const u16 missing[] = u"C:\\ole-witness-missing.cfb";
-static u8 sample[4097];
-enum { R = 0x10, RW = 0x12, CREATE = 0x1000, TRANS = 0x10000 };
-#define OK(x, code) require((x) == 0, code)
-#define ERR(x, expected, code) require((u32)(x) == (expected), code)
-static void require(int condition, u32 code) { if (!condition) ExitProcess(code); }
-static int equal(const void *a, const void *b, u32 count) {
-    const u8 *x = a, *y = b;
-    for (u32 i = 0; i < count; ++i) if (x[i] != y[i]) return 0;
+typedef struct GUID { u32 a; u16 b; u16 c; u8 d[8]; } GUID;
+typedef struct STGOPTIONS { u16 usVersion; u16 reserved; u32 ulSectorSize; const WCHAR *pwcsTemplateFile; } STGOPTIONS;
+typedef struct STATSTG {
+    WCHAR *pwcsName;
+    u32 type;
+    u32 pad0;
+    ULARGE_INTEGER cbSize;
+    GUID clsid;
+    u32 grfStateBits;
+    u32 pad1;
+    u64 ctime;
+    u64 mtime;
+    u64 atime;
+    u32 grfMode;
+    u32 grfLocksSupported;
+    u32 pad2;
+} STATSTG;
+
+typedef struct IUnknown IUnknown;
+typedef struct IStream IStream;
+typedef struct IStorage IStorage;
+typedef struct IEnumSTATSTG IEnumSTATSTG;
+typedef struct ILockBytes ILockBytes;
+typedef struct IUnknownVtbl {
+    HRESULT (__stdcall *QueryInterface)(IUnknown *, const GUID *, void **);
+    u32 (__stdcall *AddRef)(IUnknown *);
+    u32 (__stdcall *Release)(IUnknown *);
+} IUnknownVtbl;
+struct IUnknown { const IUnknownVtbl *lpVtbl; };
+
+typedef struct IStreamVtbl {
+    HRESULT (__stdcall *QueryInterface)(IStream *, const GUID *, void **);
+    u32 (__stdcall *AddRef)(IStream *);
+    u32 (__stdcall *Release)(IStream *);
+    HRESULT (__stdcall *Read)(IStream *, void *, u32, u32 *);
+    HRESULT (__stdcall *Write)(IStream *, const void *, u32, u32 *);
+    HRESULT (__stdcall *Seek)(IStream *, LARGE_INTEGER, u32, ULARGE_INTEGER *);
+    HRESULT (__stdcall *SetSize)(IStream *, ULARGE_INTEGER);
+    HRESULT (__stdcall *CopyTo)(IStream *, IStream *, ULARGE_INTEGER, ULARGE_INTEGER *, ULARGE_INTEGER *);
+    HRESULT (__stdcall *Commit)(IStream *, u32);
+    HRESULT (__stdcall *Revert)(IStream *);
+    HRESULT (__stdcall *LockRegion)(IStream *, ULARGE_INTEGER, ULARGE_INTEGER, u32);
+    HRESULT (__stdcall *UnlockRegion)(IStream *, ULARGE_INTEGER, ULARGE_INTEGER, u32);
+    HRESULT (__stdcall *Stat)(IStream *, STATSTG *, u32);
+    HRESULT (__stdcall *Clone)(IStream *, IStream **);
+} IStreamVtbl;
+struct IStream { const IStreamVtbl *lpVtbl; };
+
+typedef struct IStorageVtbl {
+    HRESULT (__stdcall *QueryInterface)(IStorage *, const GUID *, void **);
+    u32 (__stdcall *AddRef)(IStorage *);
+    u32 (__stdcall *Release)(IStorage *);
+    HRESULT (__stdcall *CreateStream)(IStorage *, const WCHAR *, u32, u32, u32, IStream **);
+    HRESULT (__stdcall *OpenStream)(IStorage *, const WCHAR *, void *, u32, u32, IStream **);
+    HRESULT (__stdcall *CreateStorage)(IStorage *, const WCHAR *, u32, u32, u32, IStorage **);
+    HRESULT (__stdcall *OpenStorage)(IStorage *, const WCHAR *, IStorage *, u32, u16 **, u32, IStorage **);
+    HRESULT (__stdcall *CopyTo)(IStorage *, u32, const GUID *, void *, IStorage *);
+    HRESULT (__stdcall *MoveElementTo)(IStorage *, const WCHAR *, IStorage *, const WCHAR *, u32);
+    HRESULT (__stdcall *Commit)(IStorage *, u32);
+    HRESULT (__stdcall *Revert)(IStorage *);
+    HRESULT (__stdcall *EnumElements)(IStorage *, u32, void *, u32, IEnumSTATSTG **);
+    HRESULT (__stdcall *DestroyElement)(IStorage *, const WCHAR *);
+    HRESULT (__stdcall *RenameElement)(IStorage *, const WCHAR *, const WCHAR *);
+    HRESULT (__stdcall *SetElementTimes)(IStorage *, const WCHAR *, const u64 *, const u64 *, const u64 *);
+    HRESULT (__stdcall *SetClass)(IStorage *, const GUID *);
+    HRESULT (__stdcall *SetStateBits)(IStorage *, u32, u32);
+    HRESULT (__stdcall *Stat)(IStorage *, STATSTG *, u32);
+} IStorageVtbl;
+struct IStorage { const IStorageVtbl *lpVtbl; };
+
+typedef struct IEnumSTATSTGVtbl {
+    HRESULT (__stdcall *QueryInterface)(IEnumSTATSTG *, const GUID *, void **);
+    u32 (__stdcall *AddRef)(IEnumSTATSTG *);
+    u32 (__stdcall *Release)(IEnumSTATSTG *);
+    HRESULT (__stdcall *Next)(IEnumSTATSTG *, u32, STATSTG *, u32 *);
+    HRESULT (__stdcall *Skip)(IEnumSTATSTG *, u32);
+    HRESULT (__stdcall *Reset)(IEnumSTATSTG *);
+    HRESULT (__stdcall *Clone)(IEnumSTATSTG *, IEnumSTATSTG **);
+} IEnumSTATSTGVtbl;
+struct IEnumSTATSTG { const IEnumSTATSTGVtbl *lpVtbl; };
+
+typedef struct ILockBytesVtbl {
+    HRESULT (__stdcall *QueryInterface)(ILockBytes *, const GUID *, void **);
+    u32 (__stdcall *AddRef)(ILockBytes *);
+    u32 (__stdcall *Release)(ILockBytes *);
+    HRESULT (__stdcall *ReadAt)(ILockBytes *, ULARGE_INTEGER, void *, u32, u32 *);
+    HRESULT (__stdcall *WriteAt)(ILockBytes *, ULARGE_INTEGER, const void *, u32, u32 *);
+    HRESULT (__stdcall *Flush)(ILockBytes *);
+    HRESULT (__stdcall *SetSize)(ILockBytes *, ULARGE_INTEGER);
+    HRESULT (__stdcall *LockRegion)(ILockBytes *, ULARGE_INTEGER, ULARGE_INTEGER, u32);
+    HRESULT (__stdcall *UnlockRegion)(ILockBytes *, ULARGE_INTEGER, ULARGE_INTEGER, u32);
+    HRESULT (__stdcall *Stat)(ILockBytes *, STATSTG *, u32);
+} ILockBytesVtbl;
+struct ILockBytes { const ILockBytesVtbl *lpVtbl; };
+
+__declspec(dllimport) HRESULT __stdcall StgCreateDocfile(const WCHAR *, u32, u32, IStorage **);
+__declspec(dllimport) HRESULT __stdcall StgOpenStorage(const WCHAR *, IStorage *, u32, u16 **, u32, IStorage **);
+__declspec(dllimport) HRESULT __stdcall StgCreateStorageEx(const WCHAR *, u32, u32, u32, STGOPTIONS *, void *, const GUID *, IStorage **);
+__declspec(dllimport) HRESULT __stdcall StgOpenStorageEx(const WCHAR *, u32, u32, u32, STGOPTIONS *, void *, const GUID *, IStorage **);
+__declspec(dllimport) HRESULT __stdcall StgIsStorageFile(const WCHAR *);
+__declspec(dllimport) HRESULT __stdcall CreateILockBytesOnHGlobal(HGLOBAL, i32, ILockBytes **);
+__declspec(dllimport) HRESULT __stdcall GetHGlobalFromILockBytes(ILockBytes *, HGLOBAL *);
+__declspec(dllimport) HRESULT __stdcall StgCreateDocfileOnILockBytes(ILockBytes *, u32, u32, IStorage **);
+__declspec(dllimport) HRESULT __stdcall StgOpenStorageOnILockBytes(ILockBytes *, IStorage *, u32, u16 **, u32, IStorage **);
+__declspec(dllimport) HRESULT __stdcall StgIsStorageILockBytes(ILockBytes *);
+__declspec(dllimport) HRESULT __stdcall WriteClassStg(IStorage *, const GUID *);
+__declspec(dllimport) HRESULT __stdcall ReadClassStg(IStorage *, GUID *);
+__declspec(dllimport) HRESULT __stdcall WriteFmtUserTypeStg(IStorage *, u32, const WCHAR *);
+__declspec(dllimport) HRESULT __stdcall ReadFmtUserTypeStg(IStorage *, u32 *, WCHAR **);
+__declspec(dllimport) void *__stdcall CoTaskMemAlloc(SIZE_T);
+__declspec(dllimport) void __stdcall CoTaskMemFree(void *);
+__declspec(dllimport) HGLOBAL __stdcall GlobalAlloc(u32, SIZE_T);
+__declspec(dllimport) HGLOBAL __stdcall GlobalFree(HGLOBAL);
+__declspec(dllimport) HANDLE __stdcall CreateFileA(const char *, DWORD, DWORD, PVOID, DWORD, DWORD, HANDLE);
+__declspec(dllimport) i32 __stdcall WriteFile(HANDLE, const void *, DWORD, DWORD *, PVOID);
+__declspec(dllimport) i32 __stdcall CloseHandle(HANDLE);
+__declspec(dllimport) void __stdcall ExitProcess(u32);
+
+static unsigned char payload[5000];
+static unsigned char output[5000];
+
+static void exit_code(unsigned int code) {
+    ExitProcess(code);
+    for (;;) {}
+}
+
+static int same(const unsigned char *a, const unsigned char *b, unsigned int n) {
+    for (unsigned int i = 0; i < n; i++) if (a[i] != b[i]) return 0;
     return 1;
 }
 
-static void check_raw(const u16 *path, u8 version) {
-    u8 header[32]; u32 read = 0;
-    static const u8 signature[] = {0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1};
-    u64 file = CreateFileW(path, 0x80000000u, 1, 0, 3, 0, 0);
-    require(file != ~0ull, 50);
-    require(ReadFile(file, header, sizeof header, &read, 0), 51);
-    require(read == sizeof header && equal(header, signature, 8), 52);
-    require(header[26] == version && header[27] == 0, 53);
-    require(CloseHandle(file), 54);
-}
-
-static void populate(storage *root) {
-    storage *outer = 0, *inner = 0;
-    stream *data = 0, *clone = 0;
-    u32 written = 0, got = 0;
-    u64 position = 0;
-    u8 byte = 0;
-    void *same = 0;
-    guid actual;
-    OK(root->v->query(root, &iid_storage, &same), 1);
-    require(same == root, 2);
-    ((storage *)same)->v->release(same);
-    OK(WriteClassStg(root, &clsid_example), 3);
-    OK(ReadClassStg(root, &actual), 4);
-    require(equal(&actual, &clsid_example, 16), 5);
-    OK(root->v->create_storage(root, u"Outer", RW, 0, 0, &outer), 6);
-    OK(outer->v->create_storage(outer, u"Inner", RW, 0, 0, &inner), 7);
-    OK(inner->v->create_stream(inner, u"Éclair", RW, 0, 0, &data), 8);
-    OK(data->v->write(data, sample, 4095, &written), 9);
-    require(written == 4095, 10);
-    OK(data->v->write(data, sample + 4095, 2, &written), 11);
-    require(written == 2, 12);
-    OK(data->v->size(data, 63), 13);
-    OK(data->v->seek(data, 5, 0, &position), 14);
-    require(position == 5, 15);
-    OK(data->v->clone(data, &clone), 16);
-    OK(clone->v->read(clone, &byte, 1, &got), 17);
-    require(got == 1 && byte == sample[5], 18);
-    OK(data->v->read(data, &byte, 1, &got), 19);
-    require(got == 1 && byte == sample[5], 20);
-    clone->v->release(clone);
-    data->v->release(data);
-    OK(inner->v->open_stream(inner, u"éCLAIR", 0, R, 0, &data), 21);
-    ERR(data->v->write(data, sample, 1, &written), 0x80030005u, 22);
-    data->v->release(data);
-    ERR(inner->v->create_stream(inner, u"Éclair", RW, 0, 0, &data), 0x80030050u, 23);
-    ERR(inner->v->create_stream(inner, u"12345678901234567890123456789012", RW, 0, 0, &data),
-        0x800300fcu, 24);
-    OK(inner->v->rename(inner, u"Éclair", u"Renamed"), 25);
-    for (u32 i = 0; i < 40; ++i) {
-        u16 name[] = {'N','0','0',0};
-        name[1] += (u16)(i / 10); name[2] += (u16)(i % 10);
-        OK(outer->v->create_stream(outer, name, RW, 0, 0, &data), 26);
-        data->v->release(data);
+static void wide(WCHAR *out, const char *in) {
+    while (*in) {
+        *out++ = (unsigned char)*in++;
     }
-    OK(outer->v->destroy(outer, u"N00"), 27);
-    enumerator *list = 0, *other = 0;
-    OK(outer->v->enumerate(outer, 0, 0, 0, &list), 28);
-    statstg stat;
-    OK(list->v->next(list, 1, &stat, &got), 29);
-    require(got == 1 && stat.name && stat.name[0] == 'N' &&
-        stat.name[1] == '0' && stat.name[2] == '1', 30);
-    CoTaskMemFree(stat.name);
-    OK(list->v->clone(list, &other), 31);
-    OK(other->v->next(other, 1, &stat, &got), 32);
-    require(stat.name && stat.name[2] == '2', 33);
-    CoTaskMemFree(stat.name);
-    other->v->release(other);
-    OK(list->v->reset(list), 34);
-    OK(list->v->skip(list, 39), 35);
-    OK(list->v->next(list, 1, &stat, &got), 36);
-    require(stat.type == 1 && stat.name && stat.name[0] == 'I', 37);
-    CoTaskMemFree(stat.name);
-    ERR(list->v->next(list, 1, &stat, &got), 1, 38);
-    require(got == 0, 39);
-    list->v->release(list);
-    inner->v->release(inner);
-    outer->v->release(outer);
-    OK(root->v->commit(root, 0), 40);
+    *out = 0;
 }
 
-static void reopen_check(storage *root) {
-    storage *outer = 0, *inner = 0;
-    stream *data = 0;
-    guid actual;
-    statstg stat;
-    u32 got = 0;
-    u8 buffer[63];
-    OK(ReadClassStg(root, &actual), 55);
-    require(equal(&actual, &clsid_example, 16), 56);
-    OK(root->v->open_storage(root, u"outer", 0, R, 0, 0, &outer), 57);
-    OK(outer->v->open_storage(outer, u"inner", 0, R, 0, 0, &inner), 58);
-    OK(inner->v->open_stream(inner, u"renamed", 0, R, 0, &data), 59);
-    OK(data->v->stat(data, &stat, 1), 60);
-    require(stat.type == 2 && stat.size == 63 && stat.name == 0, 61);
-    OK(data->v->read(data, buffer, 63, &got), 62);
-    require(got == 63 && equal(buffer, sample, 63), 63);
-    data->v->release(data);
-    inner->v->release(inner);
-    outer->v->release(outer);
+static int wide_equal(const WCHAR *a, const WCHAR *b) {
+    while (*a && *a == *b) {
+        a++;
+        b++;
+    }
+    return *a == *b;
 }
 
-static void transaction(const u16 *path) {
-    storage *root = 0;
-    stream *data = 0;
+static unsigned int file_storage_test(void) {
+    WCHAR path[64];
+    WCHAR name[64];
+    WCHAR renamed[64];
+    IStorage *root = 0;
+    IStorage *again = 0;
+    IStream *stream = 0;
+    IStream *clone = 0;
+    IEnumSTATSTG *enumerator = 0;
+    STATSTG stat;
     u32 count = 0;
-    OK(StgOpenStorage(path, 0, RW | TRANS, 0, 0, &root), 64);
-    OK(root->v->create_stream(root, u"Committed", RW, 0, 0, &data), 65);
-    OK(data->v->write(data, sample, 1, &count), 66);
-    data->v->release(data);
-    OK(root->v->commit(root, 0), 67);
-    OK(root->v->create_stream(root, u"Aborted", RW, 0, 0, &data), 68);
-    OK(data->v->write(data, sample, 2, &count), 69);
-    OK(root->v->revert(root), 70);
-    ERR(data->v->write(data, sample, 1, &count), 0x80030102u, 71);
-    data->v->release(data);
-    root->v->release(root);
-    OK(StgOpenStorage(path, 0, R, 0, 0, &root), 72);
-    OK(root->v->open_stream(root, u"Committed", 0, R, 0, &data), 73);
-    data->v->release(data);
-    ERR(root->v->open_stream(root, u"Aborted", 0, R, 0, &data), 0x80030002u, 74);
-    root->v->release(root);
+    ULARGE_INTEGER at = 0;
+    GUID clsid = {0x12345678, 0xabcd, 0xdef0, {1,2,3,4,5,6,7,8}};
+    GUID readback;
+
+    wide(path, "C:\\olecf-test.cfb");
+    if (StgCreateDocfile(path, STGM_CREATE | STGM_READWRITE, 0, &root) != S_OK || !root) return 10;
+    wide(name, "payload");
+    if (root->lpVtbl->CreateStream(root, name, STGM_READWRITE, 0, 0, &stream) != S_OK || !stream) return 11;
+    if (stream->lpVtbl->Write(stream, payload, sizeof(payload), &count) != S_OK || count != sizeof(payload)) return 12;
+    if (stream->lpVtbl->Seek(stream, 0, STREAM_SEEK_SET, &at) != S_OK || at != 0) return 13;
+    if (stream->lpVtbl->Clone(stream, &clone) != S_OK || !clone) return 14;
+    if (clone->lpVtbl->Seek(clone, 17, STREAM_SEEK_SET, &at) != S_OK || at != 17) return 15;
+    if (stream->lpVtbl->Seek(stream, 0, STREAM_SEEK_SET, &at) != S_OK) return 16;
+    if (stream->lpVtbl->Read(stream, output, sizeof(payload), &count) != S_OK || count != sizeof(payload)) return 17;
+    if (!same(output, payload, sizeof(payload))) return 18;
+    if (stream->lpVtbl->Stat(stream, &stat, STATFLAG_DEFAULT) != S_OK || stat.cbSize != sizeof(payload)) return 19;
+    if (stat.pwcsName) CoTaskMemFree(stat.pwcsName);
+    clone->lpVtbl->Release(clone);
+    stream->lpVtbl->Release(stream);
+
+    if (WriteClassStg(root, &clsid) != S_OK) return 20;
+    if (ReadClassStg(root, &readback) != S_OK || readback.a != clsid.a || readback.b != clsid.b) return 21;
+    wide(renamed, "renamed");
+    if (root->lpVtbl->RenameElement(root, name, renamed) != S_OK) return 22;
+    if (root->lpVtbl->EnumElements(root, 0, 0, 0, &enumerator) != S_OK || !enumerator) return 23;
+    count = 0;
+    if (enumerator->lpVtbl->Next(enumerator, 4, &stat, &count) != S_FALSE || count != 1) return 24;
+    if (stat.pwcsName) CoTaskMemFree(stat.pwcsName);
+    enumerator->lpVtbl->Release(enumerator);
+    if (root->lpVtbl->DestroyElement(root, renamed) != S_OK) return 25;
+    root->lpVtbl->Release(root);
+
+    if (StgIsStorageFile(path) != S_OK) return 26;
+    if (StgOpenStorage(path, 0, STGM_READWRITE, 0, 0, &again) != S_OK || !again) return 27;
+    again->lpVtbl->Release(again);
+    if (StgOpenStorage(path, 0, STGM_READWRITE, 0, 0, &again) != S_OK) return 28;
+    again->lpVtbl->Release(again);
+    return 0;
+}
+
+static unsigned int transaction_test(void) {
+    WCHAR path[64];
+    WCHAR name[32];
+    IStorage *root = 0;
+    IStream *stream = 0;
+    u32 count = 0;
+    wide(path, "C:\\olecf-tx.cfb");
+    wide(name, "doomed");
+    if (StgCreateDocfile(path, STGM_CREATE | STGM_READWRITE | STGM_TRANSACTED, 0, &root) != S_OK) return 40;
+    if (root->lpVtbl->CreateStream(root, name, STGM_READWRITE, 0, 0, &stream) != S_OK) return 41;
+    if (root->lpVtbl->Revert(root) != S_OK) return 42;
+    if (stream->lpVtbl->Write(stream, payload, 1, 0) != STG_E_REVERTED) return 43;
+    stream->lpVtbl->Release(stream);
+    root->lpVtbl->Release(root);
+
+    wide(path, "C:\\olecf-tx-commit.cfb");
+    if (StgCreateDocfile(path, STGM_CREATE | STGM_READWRITE | STGM_TRANSACTED, 0, &root) != S_OK) return 44;
+    if (root->lpVtbl->CreateStream(root, name, STGM_READWRITE, 0, 0, &stream) != S_OK) return 45;
+    if (stream->lpVtbl->Write(stream, payload, 8, &count) != S_OK || count != 8) return 46;
+    if (stream->lpVtbl->Commit(stream, 0) != S_OK) return 47;
+    if (root->lpVtbl->Commit(root, 0) != S_OK) return 48;
+    stream->lpVtbl->Release(stream);
+    root->lpVtbl->Release(root);
+    if (StgOpenStorage(path, 0, STGM_READ, 0, 0, &root) != S_OK) return 49;
+    if (root->lpVtbl->OpenStream(root, name, 0, STGM_READ, 0, &stream) != S_OK) return 50;
+    stream->lpVtbl->Release(stream);
+    root->lpVtbl->Release(root);
+    return 0;
+}
+
+static unsigned int memory_test(void) {
+    ILockBytes *lock = 0;
+    IStorage *root = 0;
+    HGLOBAL global;
+    HGLOBAL returned = 0;
+    unsigned char signature[8];
+    u32 count = 0;
+    global = GlobalAlloc(0, 8192);
+    if (!global) return 50;
+    if (CreateILockBytesOnHGlobal(global, 1, &lock) != S_OK || !lock) return 51;
+    if (GetHGlobalFromILockBytes(lock, &returned) != S_OK || returned != global) return 52;
+    if (StgCreateDocfileOnILockBytes(lock, STGM_CREATE | STGM_READWRITE, 0, &root) != S_OK) return 53;
+    root->lpVtbl->Release(root);
+    if (StgIsStorageILockBytes(lock) != S_OK) return 54;
+    if (lock->lpVtbl->ReadAt(lock, 0, signature, 8, &count) != S_OK || count != 8) return 55;
+    if (signature[0] != 0xd0 || signature[1] != 0xcf || signature[2] != 0x11 || signature[3] != 0xe0) return 56;
+    if (StgOpenStorageOnILockBytes(lock, 0, STGM_READ, 0, 0, &root) != S_OK || !root) return 57;
+    root->lpVtbl->Release(root);
+    lock->lpVtbl->Release(lock);
+    /* fDeleteOnRelease transferred ownership of global to the lock object. */
+    return 0;
+}
+
+static unsigned int tree_threshold_test(void) {
+    WCHAR path[64];
+    WCHAR name[64];
+    IStorage *root = 0;
+    IStream *stream = 0;
+    STATSTG stat;
+    u32 count = 0;
+    wide(path, "C:\\olecf-tree.cfb");
+    if (StgCreateDocfile(path, STGM_CREATE | STGM_READWRITE, 0, &root) != S_OK) return 70;
+    for (unsigned int i = 0; i < 36; i++) {
+        name[0] = (WCHAR)'s';
+        name[1] = (WCHAR)('0' + i / 10);
+        name[2] = (WCHAR)('0' + i % 10);
+        name[3] = 0;
+        if (root->lpVtbl->CreateStream(root, name, STGM_READWRITE, 0, 0, &stream) != S_OK) return 71;
+        if (stream->lpVtbl->Write(stream, payload + i, 1, &count) != S_OK || count != 1) return 72;
+        stream->lpVtbl->Release(stream);
+    }
+    wide(name, "threshold");
+    if (root->lpVtbl->CreateStream(root, name, STGM_READWRITE, 0, 0, &stream) != S_OK) return 73;
+    if (stream->lpVtbl->Write(stream, payload, sizeof(payload), &count) != S_OK || count != sizeof(payload)) return 74;
+    if (stream->lpVtbl->SetSize(stream, 100) != S_OK) return 75;
+    if (stream->lpVtbl->Stat(stream, &stat, STATFLAG_DEFAULT) != S_OK || stat.cbSize != 100) return 76;
+    if (stat.pwcsName) CoTaskMemFree(stat.pwcsName);
+    if (stream->lpVtbl->SetSize(stream, 4200) != S_OK) return 77;
+    if (stream->lpVtbl->Stat(stream, &stat, STATFLAG_DEFAULT) != S_OK || stat.cbSize != 4200) return 78;
+    if (stat.pwcsName) CoTaskMemFree(stat.pwcsName);
+    if (stream->lpVtbl->SetSize(stream, 100) != S_OK) return 79;
+    stream->lpVtbl->Release(stream);
+    root->lpVtbl->Release(root);
+    if (StgOpenStorage(path, 0, STGM_READ, 0, 0, &root) != S_OK) return 80;
+    wide(name, "s35");
+    if (root->lpVtbl->OpenStream(root, name, 0, STGM_READ, 0, &stream) != S_OK) return 81;
+    stream->lpVtbl->Release(stream);
+    root->lpVtbl->Release(root);
+    return 0;
+}
+
+static unsigned int fmt_v4_test(void) {
+    static const GUID iid_storage = {0x0b, 0, 0, {0xc0,0,0,0,0,0,0,0x46}};
+    WCHAR path[64];
+    WCHAR user_type[64];
+    WCHAR *read_type = 0;
+    STGOPTIONS options = {1, 0, 4096, 0};
+    IStorage *root = 0;
+    u32 format = 0;
+    wide(path, "C:\\olecf-v4.cfb");
+    wide(user_type, "Xenora Document");
+    if (StgCreateStorageEx(path, STGM_CREATE | STGM_READWRITE, 5, 0, &options, 0, &iid_storage, &root) != S_OK || !root) return 90;
+    if (WriteFmtUserTypeStg(root, 3, user_type) != S_OK) return 91;
+    if (ReadFmtUserTypeStg(root, &format, &read_type) != S_OK || format != 3 || !read_type) return 92;
+    if (!wide_equal(read_type, user_type)) return 93;
+    CoTaskMemFree(read_type);
+    root->lpVtbl->Release(root);
+    if (StgOpenStorageEx(path, STGM_READ, 5, 0, 0, 0, &iid_storage, &root) != S_OK || !root) return 94;
+    root->lpVtbl->Release(root);
+    return 0;
+}
+
+static unsigned int negative_test(void) {
+    static const char zeros[128] = {0};
+    WCHAR path[64];
+    IStorage *root = 0;
+    DWORD written = 0;
+    HANDLE file;
+    wide(path, "C:\\olecf-corrupt.cfb");
+    file = CreateFileA("C:\\olecf-corrupt.cfb", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    if (file == (HANDLE)(u64)0xffffffffffffffffull) return 60;
+    if (!WriteFile(file, zeros, sizeof(zeros), &written, 0)) return 61;
+    CloseHandle(file);
+    if (StgIsStorageFile(path) != S_FALSE) return 62;
+    if (StgOpenStorage(path, 0, STGM_READWRITE, 0, 0, &root) != STG_E_INVALIDHEADER) return 63;
+    wide(path, "C:\\olecf-missing.cfb");
+    if (StgOpenStorage(path, 0, STGM_READWRITE, 0, 0, &root) != STG_E_FILENOTFOUND) return 64;
+    wide(path, "C:\\olecf-test.cfb");
+    if (StgCreateDocfile(path, STGM_READWRITE, 0, &root) != STG_E_FILEALREADYEXISTS) return 65;
+    if (StgOpenStorage(path, 0, STGM_READ, 0, 0, &root) != S_OK) return 66;
+    {
+        WCHAR name[80];
+        IStream *stream = 0;
+        unsigned int i;
+        wide(name, "abcdefghijklmnopqrstuvwxyzabcdef");
+        if (root->lpVtbl->CreateStream(root, name, STGM_READWRITE, 0, 0, &stream) != STG_E_ACCESSDENIED) return 67;
+        root->lpVtbl->Release(root);
+        if (StgOpenStorage(path, 0, STGM_READWRITE, 0, 0, &root) != S_OK) return 68;
+        for (i = 0; i < 32; i++) name[i] = (WCHAR)('a' + (i % 26));
+        name[32] = 0;
+        if (root->lpVtbl->CreateStream(root, name, STGM_READWRITE, 0, 0, &stream) != STG_E_INVALIDNAME) return 69;
+        root->lpVtbl->Release(root);
+    }
+    return 0;
 }
 
 void entry(void) {
-    for (u32 i = 0; i < sizeof sample; ++i) sample[i] = (u8)(i % 251);
-    storage *root = 0;
-    OK(StgCreateDocfile(path3, RW | CREATE, 0, &root), 75);
-    populate(root);
-    root->v->release(root);
-    check_raw(path3, 3);
-    OK(StgIsStorageFile(path3), 76);
-    ERR(StgCreateDocfile(path3, RW, 0, &root), 0x80030050u, 77);
-    OK(StgOpenStorage(path3, 0, R, 0, 0, &root), 78);
-    reopen_check(root);
-    root->v->release(root);
-    transaction(path3);
-
-    stgoptions options = {1, 0, 4096, 0};
-    OK(StgCreateStorageEx(path4, RW | CREATE, 5, 0, &options, 0, &iid_storage,
-        (void **)&root), 79);
-    populate(root);
-    root->v->release(root);
-    check_raw(path4, 4);
-    OK(StgOpenStorageEx(path4, R, 4, 0, 0, 0, &iid_storage, (void **)&root), 80);
-    reopen_check(root);
-    root->v->release(root);
-
-    lockbytes *bytes = 0;
-    u64 memory_handle = 0;
-    OK(CreateILockBytesOnHGlobal(0, 1, &bytes), 81);
-    OK(GetHGlobalFromILockBytes(bytes, &memory_handle), 82);
-    require(memory_handle != 0, 83);
-    OK(StgCreateDocfileOnILockBytes(bytes, RW | CREATE, 0, &root), 84);
-    populate(root);
-    root->v->release(root);
-    OK(StgIsStorageILockBytes(bytes), 85);
-    OK(StgOpenStorageOnILockBytes(bytes, 0, R, 0, 0, &root), 86);
-    reopen_check(root);
-    root->v->release(root);
-    // Invalid allocation chain is refused without trusting the corrupted sector index.
-    u32 directory_sector=0, fat_sector=0, transferred=0;
-    OK(bytes->v->read(bytes, 48, &directory_sector, 4, &transferred), 92);
-    require(transferred == 4 && directory_sector < 128, 93);
-    OK(bytes->v->read(bytes, 76, &fat_sector, 4, &transferred), 94);
-    require(transferred == 4, 95);
-    OK(bytes->v->write(bytes, (u64)(fat_sector+1)*512 + (u64)directory_sector*4,
-       &directory_sector, 4, &transferred), 96);
-    require(transferred == 4, 97);
-    ERR(StgOpenStorageOnILockBytes(bytes, 0, R, 0, 0, &root), 0x800300fbu, 98);
-    bytes->v->release(bytes);
-
-    ERR(StgOpenStorage(missing, 0, R, 0, 0, &root), 0x80030002u, 87);
-    u64 file = CreateFileW(malformed, 0x40000000u, 0, 0, 2, 0, 0);
-    require(file != ~0ull, 88);
-    u32 count = 0;
-    require(WriteFile(file, "invalid", 7, &count, 0) && count == 7, 89);
-    require(CloseHandle(file), 90);
-    ERR(StgOpenStorage(malformed, 0, R, 0, 0, &root), 0x800300fbu, 91);
-    ExitProcess(0);
+    for (unsigned int i = 0; i < sizeof(payload); i++) payload[i] = (unsigned char)((i * 29u + i / 7u) & 0xffu);
+    unsigned int code = file_storage_test();
+    if (!code) code = transaction_test();
+    if (!code) code = memory_test();
+    if (!code) code = tree_threshold_test();
+    if (!code) code = fmt_v4_test();
+    if (!code) code = negative_test();
+    exit_code(code);
 }

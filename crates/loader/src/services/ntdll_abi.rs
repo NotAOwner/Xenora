@@ -878,7 +878,9 @@ mod tests {
         let sibling_pid = {
             let mut objects = parent.objects.lock().unwrap();
             let handle = objects.next_handle().unwrap();
-            objects.insert_child_process(handle, PENDING, false).id
+            objects
+                .insert_child_process(handle, PENDING, false, String::new())
+                .id
         };
         child.activate_process();
         let (root_handle, grandchild_pid) = {
@@ -886,7 +888,9 @@ mod tests {
             let root_handle = objects.next_handle().unwrap();
             objects.insert_handle(root_handle, GuestObject::Process);
             let handle = objects.next_handle().unwrap();
-            let grandchild_pid = objects.insert_child_process(handle, PENDING, false).id;
+            let grandchild_pid = objects
+                .insert_child_process(handle, PENDING, false, String::new())
+                .id;
             (root_handle, grandchild_pid)
         };
         assert_eq!(current_process(&child, root_handle), Err(NOT_SUPPORTED));

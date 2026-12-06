@@ -250,7 +250,51 @@ The decoder checks predictor indexes, delta, block and sample counts before
 producing finite normalized PCM. Custom coefficients, WMA and other codecs
 are outside this implementation. XMA1 is unsupported. The XMA2 extension is read only at its fixed public size and
 checked for structural allocation and range bounds before explicit refusal.
-No XMA codec or proprietary DSP is implemented.
+The deterministic XMA2 packet/frame restructuring foundation is implemented
+in the `xma` module (see below), but no WMA Pro bitstream decoder exists yet,
+so voices continue to refuse XMA2 formats explicitly.
+
+## XMA2 packet and frame restructuring
+
+The `xma` module implements the deterministic packet layer underneath XMA2
+decoding. XMA2 stores WMA Pro compressed frames inside fixed 2,048-byte
+packets. Each packet carries a 32-bit most-significant-bit-first header: a
+six-bit count of frames beginning in the packet, a fifteen-bit count of
+leading payload bits belonging to a frame continued from the previous packet
+of the same stream, three reserved bits which must be zero, and an eight-bit
+count of file-order packets to skip before the next packet of the same
+stream. Frames are bit-packed continuously, can span packet boundaries, and
+begin with a fifteen-bit length prefix counted in bits including the prefix
+itself. Up to eight streams interleave nonlinearly: stream `s` starts at
+file-order packet `s`, and each packet chains to its stream's next packet
+through the skip count.
+
+`Xma2Data::parse` validates the whole extent fail-closed before exposing any
+frame. The input must be a nonempty multiple of 2,048 bytes within a 64 MiB
+bound, consistent with the XMA2WAVEFORMATEX block-multiple contract. Every
+packet is assigned to exactly one stream by the skip-chain simulation;
+ambiguous or missing ownership rejects the extent. The redundant header
+facts are then cross-validated bit-exactly against the reassembled frame
+bitstream: continuation counts at every packet boundary, per-packet
+frame-start counts, frame length overruns, sub-prefix lengths, end-of-stream
+zero padding and trailing partial padding. Exposed frames carry their exact
+bit length and bit-packed bytes, ready for a future WMA Pro bitstream
+decoder.
+
+This is a restructuring foundation only. It performs no audio decoding,
+no entropy decoding and no inverse transforms, and XAudio2 voices still
+refuse XMA2 formats. The format reading is an original implementation
+informed by the public reverse-engineered decoder in FFmpeg's LGPL
+`wmaprodec.c`; no code was copied. Correctness evidence is limited to
+synthetic spec-conformant streams built by an independent test encoder plus
+hand-computed literal packet bytes. No Xbox encoder output, commercial
+audio, hardware decoder or Windows behavior was used or is claimed.
+
+Local verification: `cargo test --locked -p xenora-xaudio2 --test xma`
+passes bit-exact round-trips, literal layout checks, packet-spanning
+continuation, multi-stream interleave chains, and rejection of mutated
+counts, broken interleaves, nonzero padding, malformed lengths and malformed
+extents.
 
 The model checks buffer lengths, alignment, offset overflow, play/loop
 regions, flags and the 64-buffer queue limit. Compressed-buffer regions are

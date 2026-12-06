@@ -578,7 +578,15 @@ name = "xenora-cfb"
 version = "0.1.0"
 
 [[package]]
+name = "xenora-cng"
+version = "0.1.0"
+
+[[package]]
 name = "xenora-compress"
+version = "0.1.0"
+
+[[package]]
+name = "xenora-d3d9"
 version = "0.1.0"
 
 [[package]]
@@ -670,7 +678,9 @@ dependencies = [
  "sha2",
  "xenora-audio",
  "xenora-cfb",
+ "xenora-cng",
  "xenora-compress",
+ "xenora-d3d9",
  "xenora-dxbc",
  "xenora-frame",
  "xenora-gameinput",
@@ -717,6 +727,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-metal",
  "objc2-quartz-core",
+ "xenora-d3d9",
  "xenora-frame",
  "xenora-ref",
  "xenora-shader",

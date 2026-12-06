@@ -531,6 +531,18 @@ trust-control flags are explicitly unsupported, and the two data-file flags
 cannot be combined. This bounded behavior follows the public
 [LoadLibraryEx contract](https://learn.microsoft.com/windows/win32/api/libloaderapi/nf-libloaderapi-loadlibraryexa)
 and [FreeLibrary contract](https://learn.microsoft.com/windows/win32/api/libloaderapi/nf-libloaderapi-freelibrary).
+`CreateToolhelp32Snapshot` captures the process, thread, module and public-heap
+lists the flags request at the instant of the call, and the `Process32`,
+`Thread32`, `Module32` and `Heap32List` enumerations walk that frozen copy with
+the exact x64 structure sizes. `Toolhelp32ReadProcessMemory`, `Heap32First` and
+`Heap32Next` read live state instead, as documented. The typed `psapi.dll`
+surface and its `kernel32.dll!K32` mirrors answer the same synthetic process:
+process and module enumeration, module names and information, NT device paths
+for images and live file views, derived memory and performance counters,
+per-address working-set protection and the truthful empty kernel-driver and
+page-file lists. See
+[Toolhelp32 snapshots and PSAPI process inspection](runtime/psapi-toolhelp32.md).
+
 `GetProcAddress` answers direct guest addresses for dynamic-module exports.
 Every scheduled worker reserves a static TLS pointer array, even before the
 process has loaded any TLS-bearing DLL. Runtime module preparation chooses
@@ -4598,6 +4610,33 @@ kept by a CNG hash object. Guest memory owned by the caller is left alone.
 
 Sources: [BCryptEncrypt](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptencrypt), [BCryptDecrypt](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptdecrypt), [BCryptDeriveKeyPBKDF2](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcryptderivekeypbkdf2), [CNG property identifiers](https://learn.microsoft.com/en-us/windows/win32/seccng/cng-property-identifiers), [NIST SP 800-38A](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-38a.pdf), [RFC 8018](https://www.rfc-editor.org/rfc/rfc8018), [RFC 6070](https://www.rfc-editor.org/rfc/rfc6070) and [RFC 7914](https://www.rfc-editor.org/rfc/rfc7914).
 
+## Guest asymmetric CNG, NCrypt key storage and PKCS#12
+
+The dependency-free safe-Rust `xenora-cng` crate provides bounded
+RSA 2048/3072, ECDSA and ECDH P-256/P-384, X25519, hashes, key derivation
+and DER key/container codecs. The registered BCrypt asymmetric services
+use distinct provider, unfinalized/finalized key, and agreement-secret
+handles. Public RSA and fixed-curve ECC blobs follow the documented
+Win64 layouts; X25519 uses the RFC SPKI/PKCS#8 encoding and a synthetic
+provider selector.
+
+An explicitly retained `NcryptProfile` passed through
+`ServicesState::with_ncrypt_profile` owns the synthetic NCrypt software
+key storage across guest startups. A new service instance allocates its
+own handles. Named records, enumeration buffers, export permissions and
+usage permissions are bounded and validated. The authenticated
+`OpaqueTransport` format is profile-local; no host keychain, hardware
+provider or on-disk credential store is accessed.
+
+Crypt32 PFX import authenticates the archive before decryption, validates
+certificate-to-private-key association, and creates an ephemeral or
+named NCrypt association. Private operations enforce the admitted
+certificate and live key permissions. The bounded CMS signer supports
+a single SHA-256 RSA or P-256 signer, and the encryption path supports
+one RSA recipient and AES-256-CBC. All implementation bounds,
+unsupported formats, source links and evidence are collected in
+[Guest asymmetric cryptography, key storage and PKCS#12](runtime/cng-ncrypt-pkcs12.md).
+
 ## XNetworking connectivity, statistics, configuration and preferred-port queries
 
 `xgameruntime.dll!XNetworkingGetConnectivityHint` writes the documented 16-byte `XNetworkingConnectivityHint`: three little-endian 32-bit fields followed by four one-byte boolean fields. Xenora reports `networkInitialized` as true because its bounded networking facility exists, `connectivityLevel` as `None` (1), `connectivityCost` as `Unknown` (0), and `ianaInterfaceType` as IANA `softwareLoopback` (24). The data-limit and roaming booleans are false. This is the honest state of the current machine: it has process-local loopback sockets but no external network route, DNS, proxy or Internet connectivity truth. The local TLS engine does not establish external connectivity. The query must not be read as evidence that a title endpoint is reachable.
@@ -5087,6 +5126,26 @@ source compilation returns E_NOTIMPL with an optional diagnostic blob. See
 supported binding layouts, execution limits, evidence and remaining research.
 
 
+## Guest Direct3D 9, Shader Model 3 and DXVA2
+
+The dependency-free `xenora-d3d9` crate parses the admitted desktop
+D3D9 bytecode and lowers fixed-function vertex, lighting and texture
+state into the same shader instruction representation. The CPU
+reference applies quad derivatives, texture sampling, clipping,
+triangle rasterization and bounded color/depth/stencil state.
+The isolated Metal module generates native shaders and typed vertex
+descriptors, binds raw streams and runs indexed native instancing.
+Concrete CPU preflight and exact attachment/sample comparison precede
+guest publication.
+
+The typed D3D9/9Ex services expose synthetic COM adapters and
+devices, checked resource pools and guest maps, shader/declaration
+objects, state blocks, synchronous queries and USER32 back-buffer
+presentation. A separate generation-aware DXVA2 software device
+manager retains a validated device and enforces handle and lock
+lifetimes. See the [D3D9 contract](runtime/d3d9-sm3.md) for the public
+ABI, supported operations, explicit limits and local evidence.
+
 ## Guest Direct3D 11 device, context and DXBC execution
 
 The typed `d3d11.dll` exports create a process-local synthetic hardware
@@ -5175,7 +5234,3 @@ instead of returning a guessed value.
 See [Guest property store and PROPVARIANT helpers](runtime/propsys.md) for the
 interface table, the serialized layout, the conversion and comparison policy,
 the list of Xenora's own choices, the limits and the local evidence.
-
-## Guest OLE32 structured storage
-
-`xenora-cfb` implements a bounded safe-Rust Microsoft Compound File Binary Format hierarchy with version 3 and 4 serialization, allocation-chain verification, mini-stream cutoff migration, and canonical red-black directory trees. `ole32.dll` exposes process-local `IStorage`, `IStream`, `ILockBytes`, and `IEnumSTATSTG` objects over the synthetic `C:` drive and the process heap. Direct file changes replace checked images while root transactions publish on Commit and restore a committed snapshot on Revert. Names returned in the Win64 `STATSTG` structure use the COM task allocator. See [OLE32 structured storage and compound files](runtime/ole32-cfb.md) for the supported methods, resource bounds and verification.
