@@ -47,9 +47,11 @@ reproducible tests, not by estimated game compatibility percentages.
 | dxil-sm6 | ARM64 macOS, original SM6.0–6.3 DXIL shaders | partial | local-cpu-metal-witness-passed | verified on Apple M1 Max | A | Ten synthetic CPU and Metal known-answer workloads and one 1,024-triple Fma differential test on one Apple M1 Max with validation enabled. Concrete CPU preflight, uniform entry-block collectives, limited scalar types, resources and raster geometry. General double-precision arithmetic beyond Fma and bit packing, arbitrary LLVM or SM6 shaders, DXC acceptance, guest graphics integration, Windows, Xbox and game execution remain unsupported or unverified. Independent runtime rerun and maintainer acceptance pending. |
 | xbox-execution | Xbox Series X\|S | unsupported | untested | unverified | U | Game execution, proprietary guest containers and full guest execution-mask divergence are unsupported. The console launch ABI is unknown. |
 | guest-gdi32-paint | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | 4,096 objects, 64 saved states per context, 32 Mi pixels aggregate backing storage and 64 MiB mapped DIB bytes. Synthetic display, paint, edge rasterization and font model. No desktop composition, native presentation, complex shaping, section-backed DIBs, full Win32 flags, Windows or Xbox comparison or game execution. Independent maintainer acceptance pending. |
+| guest-winrt-system | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | 4,096 live system objects, 16 MiB JSON/stream buffers, 128 JSON nesting, typed collection combinations and cooperative LoadAsync/Gamepad event delivery. Legacy Buffer fixture IID compatibility profile alongside public SDK views. No Windows or Xbox runtime comparison, cross-apartment marshaling, real games or independent maintainer acceptance. |
 | guest-oleaut32-safearray | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-registry-and-witness-passed | not-applicable | A | 4096 live descriptors, 16 dimensions and 16 MiB of element storage per array; VT_RECORD, VT_UNKNOWN, VT_DISPATCH, VT_DECIMAL, VT_EMPTY and VT_NULL elements, zero-element creation, foreign descriptors and array coercion in VariantChangeType are refused with documented results. SafeArrayRedim publishes a new pvData, so a guest must re-read it. The rgIndices order follows the published reference without a Windows runtime oracle. All evidence is local synthetic guest execution on Apple Silicon: no Windows or Xbox comparison, no commercial-title compatibility, and independent acceptance remains pending. |
 | guest-cabinet-compress | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable on not-applicable | A | CPU-only synthetic witness. LZMS is licensed vendored pure Rust rather than clean-room MS-XCA work because public MS-XCA does not specify it. FDICopy does not invoke arbitrary guest callbacks. Compression ratio, Windows/Xbox comparison, games and independent acceptance are not claimed. |
 | guest-hid-setupapi-dinput8 | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-hid-oracle-and-dual-engine-witness-passed | not-applicable | A | Synthetic GameInput snapshots, boot keyboard runtime profile and standalone NKRO descriptor, bounded HID and DirectInput contracts, process-owned handles and immediate overlapped completion, service-driven force feedback on mirrored vibration-capable slots. No physical device discovery or Windows comparison, Xbox hardware or game execution. Independent runtime and maintainer acceptance pending. |
+| guest-propsys-property-store | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-registry-and-witness-passed | not-applicable | A | 4096 properties and 16 MiB of payload per store; VT_ARRAY, VT_BYREF, interface-valued types, VT_VARIANT vectors, VT_BLOB to IStream, empty-vector conversion to SAFEARRAY, non-default PropVariantChangeType flags, GUID and blob comparison, locale collation, PSGetNameFromPropertyKey, the property schema and PSCreatePropertyStoreFromPropertySetStorage stop the guest or are absent. The serialized buffer layout, DISP_E_* codes for refused conversions, rounding and text forms are Xenora policy without a Windows oracle. All evidence is local synthetic guest execution; independent acceptance is pending. |
 <!-- status:features:end -->
 
 ## Public DXIL Shader Model 6 profile
@@ -115,6 +117,21 @@ model: callbacks do not execute in parallel or preempt guest code, pool thread
 limits do not create host workers, wait objects poll at scheduler boundaries,
 and no Windows or Xbox scheduling fidelity is claimed. Independent acceptance
 is pending.
+
+## Guest WinRT system classes
+
+The bounded WinRT provider adds Foundation property values and observable
+collections, RFC-derived URI/form and JSON operations, application
+settings, storage folders/files over the synthetic VFS, typed streams and
+guest Gamepad objects. Async completion, weak lifetime, collection events
+and controller notifications use public Win64 interface contracts and
+the existing callback task dispatch. The pure Rust primitives are kept
+dependency-free and their five tests passed, including the independent
+Python JSON and URI oracle. The original PE32+ witness passed on both
+CPU engines at scheduler quanta 1 and 64, with real guest delegate
+invocation, VFS/stream/JSON readback and cancellation tests. Existing
+WinRT activation, HSTRING and COM extension tests also passed locally.
+See [Guest WinRT system classes](runtime/winrt-system.md).
 
 ## Guest USER32 windows and messages
 
@@ -477,6 +494,36 @@ guest must re-read the field after a resize. All evidence is local synthetic
 guest execution on Apple Silicon: there is no Windows comparison, no Xbox
 execution and no commercial-title compatibility, and independent acceptance is
 pending.
+
+## Guest property store and PROPVARIANT helpers
+
+`propsys.dll` now exports the text form of a `PROPERTYKEY`
+(`PSPropertyKeyFromString`, `PSStringFromPropertyKey`), an in-memory property
+store (`PSCreateMemoryPropertyStore`) with the `IPropertyStore`,
+`IPropertyStoreCapabilities`, `INamedPropertyStore` and
+`IPersistSerializedPropStorage` interfaces, `PSGetPropertyFromPropertyStorage`,
+and the `propvarutil.h` helpers: comparison, type conversion, the
+`PropVariantTo*` coercions, the vector initializers and the `VARIANT` bridge.
+`PropVariantCopy` and `SHStrDupW` are new, and `PropVariantClear` now releases
+`BSTR` values and counted vectors with the strings they own.
+
+The store keeps values on the host and hands the guest copies it owns. All four
+views share one reference count, and the last `Release` destroys every value and
+view; calling through a destroyed view stops the guest. The serialized buffer is
+a bounded `[MS-PROPSTORE]` encoder and decoder whose layout is Xenora's own,
+because Microsoft documents the buffer as opaque. Damaged, truncated or
+oversized input returns a typed error and never panics.
+
+Evidence is 16 codec unit tests, 15 PE-bound tests with hand-derived expected
+values, and an original PE32+ x86-64 witness that passes on the x86-64
+interpreter and on the ARM64 dynamic binary translator at scheduler quanta 1 and
+64. The witness declares every interface identifier and structure itself. Error
+codes the public pages do not state, rounding, the text of booleans, string
+comparison details and the serialized layout are Xenora policy and are listed in
+[the runtime document](runtime/propsys.md), together with the forms that stop
+the guest. All evidence is local synthetic guest execution on Apple Silicon:
+there is no Windows comparison, no Xbox execution and no commercial-title
+compatibility, and independent acceptance is pending.
 
 ## Remaining work
 

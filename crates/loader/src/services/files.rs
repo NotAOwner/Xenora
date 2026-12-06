@@ -4494,6 +4494,130 @@ pub(super) fn device_io_control_typed(
     Ok(1)
 }
 
+impl super::ObjectState {
+    /// Direct child files from either bounded synthetic drive or mounted package.
+    /// The package listing follows the existing overlay's merged enumeration.
+    pub(super) fn drive_child_files(&self, path: &str) -> Result<Vec<String>, u32> {
+        if self.drive_entry(path) != DriveEntry::Directory {
+            return Err(PATH_NOT_FOUND);
+        }
+        if is_package_key(path) {
+            let pattern = format!("{}\\*", path.trim_end_matches('\\'));
+            return overlay_mount::search(self, Some(pattern), 2).map(|entries| {
+                entries
+                    .into_iter()
+                    .filter(|entry| entry.name != "." && entry.name != "..")
+                    .map(|entry| format!("{}\\{}", path.trim_end_matches('\\'), entry.name))
+                    .collect()
+            });
+        }
+        Ok(self
+            .files
+            .keys()
+            .chain(self.hardlinks.keys())
+            .filter(|key| parent(key) == path)
+            .cloned()
+            .collect())
+    }
+}
+impl super::ObjectState {
+    /// WinRT storage rejects reparse points in every path component, including
+    /// links installed after an Item or Stream was obtained. Call while holding
+    /// the same object-table lock used for the subsequent drive operation.
+    pub(super) fn drive_winrt_entry(&self, path: &str) -> Result<DriveEntry, u32> {
+        let package = is_package_key(path);
+        let mut prefix = if package {
+            "p:\\".to_owned()
+        } else {
+            String::new()
+        };
+        let rest = if package { &path[3..] } else { path };
+        if rest.is_empty() {
+            return match self.drive_entry(path) {
+                DriveEntry::Link => Err(ERROR_ACCESS_DENIED),
+                entry => Ok(entry),
+            };
+        }
+        let mut parts = rest.split('\\').peekable();
+        while let Some(part) = parts.next() {
+            if part == "."
+                || part == ".."
+                || part.is_empty()
+                || !valid_component(&part.to_lowercase())
+            {
+                return Err(ERROR_ACCESS_DENIED);
+            }
+            if !prefix.is_empty() && !prefix.ends_with('\\') {
+                prefix.push('\\');
+            }
+            prefix.push_str(part);
+            let entry = self.drive_entry(&prefix);
+            if entry == DriveEntry::Link {
+                return Err(ERROR_ACCESS_DENIED);
+            }
+            if parts.peek().is_none() {
+                return Ok(entry);
+            }
+            if entry != DriveEntry::Directory {
+                return Err(PATH_NOT_FOUND);
+            }
+        }
+        Err(PATH_NOT_FOUND)
+    }
+
+    /// Replace a synthetic folder with an empty directory under one lock.
+    /// Preflight every descendant before deleting anything. The package drive
+    /// has no transactional subtree replacement operation.
+    pub(super) fn drive_winrt_replace_folder(&mut self, path: &str) -> Result<(), u32> {
+        if is_package_key(path) {
+            return Err(ERROR_NOT_SUPPORTED);
+        }
+        if path.is_empty() || self.drive_winrt_entry(path)? != DriveEntry::Directory {
+            return Err(ERROR_ACCESS_DENIED);
+        }
+        let prefix = format!("{path}\\");
+        let within = |key: &str| key == path || key.starts_with(&prefix);
+        if self.symlinks.keys().any(|key| within(key))
+            || self.readonly.iter().any(|key| within(key))
+            || self
+                .handles
+                .values()
+                .any(|handle| matches!(handle, GuestObject::File(file) if within(&file.path)))
+        {
+            return Err(ERROR_ACCESS_DENIED);
+        }
+        let files: Vec<_> = self
+            .files
+            .keys()
+            .chain(self.hardlinks.keys())
+            .filter(|key| within(key))
+            .cloned()
+            .collect();
+        if files.iter().any(|key| self.drive_is_readonly(key)) {
+            return Err(ERROR_ACCESS_DENIED);
+        }
+        // Preflight established every name is a normal writable file. The
+        // object-table lock excludes replacement or new handles during removal.
+        for key in files {
+            if !self.drive_remove(&key) {
+                return Err(ERROR_ACCESS_DENIED);
+            }
+        }
+        let directories: Vec<_> = self
+            .directories
+            .iter()
+            .filter(|key| key.starts_with(&prefix))
+            .cloned()
+            .collect();
+        for key in directories {
+            self.directories.remove(&key);
+            self.file_times.remove(&key);
+            self.readonly.remove(&key);
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::ObjectState;

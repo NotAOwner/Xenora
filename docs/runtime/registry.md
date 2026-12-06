@@ -45,11 +45,15 @@ UTF-8 encoding rather than an ANSI code page. `HKEY_CURRENT_USER` is the
 writable session hive. `HKEY_LOCAL_MACHINE` is seeded deterministically from
 `GuestSystemProfile` and rebuilt when its processor count changes; every write
 path refuses it with `ERROR_ACCESS_DENIED`. `RegGetValueA/W` applies its
-`RRF_RT_*` type filter, expands `REG_EXPAND_SZ` unless `RRF_NOEXPAND` is set,
-and honours `RRF_ZEROONFAILURE`.
+`RRF_RT_*` type filter, expands `REG_EXPAND_SZ` unless `RRF_NOEXPAND` is set and
+reports it as `REG_SZ` when expanded, reports the required size and type on a
+filter mismatch, and honours `RRF_ZEROONFAILURE` (clearing at most the first
+1 MiB of the buffer). An explicit `RRF_RT_REG_EXPAND_SZ` filter requires
+`RRF_NOEXPAND`.
 
 The store is bounded to 128 keys, 256 values, 128 live handles, 32 key levels,
-1,024 UTF-16 code units per name and 65,536 bytes per value. It never reads or
+1,024 UTF-16 code units for a value name or a full key path, 255 characters per
+key segment, and 65,536 bytes per value. Failure zeroing is capped at 1 MiB. It never reads or
 writes the host registry. The original witness in
 `fixtures/pe/advapi-registry/` is built reproducibly with Clang and LLD and runs
 on the ARM64 dynamic binary translator at scheduler quanta 1 and 64 and on the
