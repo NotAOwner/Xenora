@@ -1851,8 +1851,9 @@ it is absent from `xinput1_4.dll` and `xinputuap.dll`. Both GUID output ranges
 are validated before mutation. A connected virtual controller succeeds with
 two `GUID_NULL` values because Xenora exposes no headset endpoint, while a
 disconnected slot returns `ERROR_DEVICE_NOT_CONNECTED`. This is only the
-legacy identifier boundary: no DirectSound device, audio render path, capture
-path or headset is implemented. The ordinal-only xinput1_3 exports remain
+legacy controller identifier boundary: the guest exposes no controller-specific
+DirectSound render or capture endpoint or headset. The standalone synthetic
+DirectSound device is documented under [guest waveform audio](runtime/dsound-winmm.md). The ordinal-only xinput1_3 exports remain
 unsupported because their public contracts are undocumented.
 
 `XInputGetCapabilities` is available on the same four library names for a
@@ -2640,11 +2641,13 @@ See [Guest WinRT system classes](runtime/winrt-system.md).
 ### Services that call guest code
 
 A service registered as a callback task can call guest functions before it
-returns. The dispatcher reserves 72 bytes of guest stack below the caller's
-return address. That space holds the callback's return address, its 32-byte
-home area and 16 bytes of scratch owned by the service, and it keeps RSP at 8
-modulo 16 on entry, as after a CALL. Each callback receives up to four
-integer register arguments and must preserve the Win64 nonvolatile
+returns. The dispatcher reserves a base 72 bytes of guest stack below the
+caller's return address. That space holds the callback's return address,
+its 32-byte home area and 16 bytes of service scratch. Tasks can request
+up to 32 additional integer argument slots, with the service scratch address
+preserved. Alignment remains RSP at 8 modulo 16 on entry, as after a CALL.
+The callback receives the four Win64 integer register arguments followed
+by any declared stack arguments. It must preserve the Win64 nonvolatile
 registers, or the guest stops with `ServiceAbiViolation`. The callback's RAX
 is passed to the task, which either calls guest code again or returns a value
 to the original caller with its RSP restored. Up to 32 callback frames may be
@@ -2772,7 +2775,12 @@ it from. None of this has been compared with Windows.
 `xaudio2_9.dll` exposes bounded XAudio2 engine and voice objects, deferred
 operation sets, source/submix routing, validated linear PCM, Microsoft
 RIFF ADPCM and IMA-ADPCM (`0x0011`, mono and stereo block decoding with
-strict validation and bounded corruption behaviour). Voices and sends have
+strict validation and bounded corruption behaviour). XMA2 (`0x0166`)
+source voices accept a bounded mono, stereo, quad and 5.1 profile, with
+incremental packet decoding, sample regions and loops, and grouped ownership
+of fragmented submissions. The standalone WMA Pro decoder consumes configured
+raw frames. See the [XMA2 playback contract](runtime/xaudio2.md#xma2-source-format-and-packet-decoding)
+for its supported profile and synthetic verification limits. Voices and sends have
 the documented state variable filters, and voice effect chains accept a
 built-in volume meter, a built-in reverb and the XAPOFX equalizer, echo and
 mastering limiter created through `xapofx1_5.dll!CreateFX`, all original
@@ -2801,6 +2809,21 @@ The headless PCM capture and guest audio diagnostics remain available
 through `ServicesState`. See the [guest audio contract](runtime/xaudio2.md)
 for supported formats, guest ABI, reproducible tests and limits. Commercial
 Xbox execution is unsupported.
+
+## DirectSound and waveform audio
+
+The [DirectSound and WinMM contract](runtime/dsound-winmm.md) admits bounded
+COM render and capture objects, shared circular PCM buffers with independent
+playback controls, fractional source-frame advancement, software spatial
+controls and effect parameters. The cooperative guest scheduler advances a
+separate 48 kHz stereo legacy mix, signals guest notifications and runs WinMM
+function callbacks through callback tasks. `waveOutGetNumDevs` and
+`waveInGetNumDevs` each expose one synthetic device; memory and guest-VFS
+MMIO streams provide bounded RIFF chunk navigation. Host harnesses observe
+retained PCM through `ServicesState::take_legacy_audio_samples`. DirectSound
+capture receives synthetic loopback, while waveform capture supplies silence.
+These are headless synthetic desktop API contracts with no physical audio
+or Xbox compatibility claim.
 
 ## Host media synchronization and guest source reader
 
@@ -4148,6 +4171,18 @@ sections backed by shared sparse page storage. `MapViewOfFile` and
 views. The paging-file and synthetic-file-backed mapping limits and the name
 and access contracts are described in [guest process sessions and named IPC](runtime/session-ipc.md).
 
+### Compression codecs
+
+The independent `xenora-compress` crate is safe Rust with unsafe code forbidden.
+In addition to the Microsoft MSZIP, XPRESS, XPRESS_HUFF and LZMS codecs used by
+`cabinet.dll`, it contains an original bounded RFC 8878 Zstandard decoder. The
+decoder covers standard/skippable/concatenated frames, canonical Huffman and
+FSE entropy streams, repeat offsets, xxHash-64 content checksums and raw or
+formatted dictionaries. It is decode-only, does not link a host Zstandard
+library, caps windows and outputs, and returns typed errors for malformed input.
+The detailed evidence boundary is in
+[Zstandard DirectStorage to D3D12](runtime/dstorage-zstd.md).
+
 ### Host archive streaming
 
 The independent `xenora-streaming` crate accepts the original `XSTRM01` synthetic
@@ -4167,7 +4202,7 @@ A separate DirectStorage-style host model in the same crate adds memory-only
 `StorageFactory` queues with priorities, capacity and byte budgets, automatic
 half-capacity request submission, cancellation tags, fence/event/status markers
 and first-failure records. It decodes independent zlib, raw DEFLATE, raw LZ4 and
-LZ4-frame payloads. Focused tests include 10,000-cycle queue and request churn
+LZ4-frame and RFC 8878 Zstandard payloads. Focused tests include 10,000-cycle queue and request churn
 with post-cycle budget checks. The optional Metal batch path executes up to 64
 consecutive compatible requests from the priority-selected queue in one
 synchronous compute dispatch, with 16 MiB aggregate input and output budgets,
@@ -4185,11 +4220,13 @@ never leave the synthetic guest drive. The public header has no
 LZ4 are exposed only through Xenora's application-defined custom-format slots,
 not as Windows built-ins. Public GDeflate decodes through the clean-room
 tiled decoder, buffer/texture-region/multiple-subresources destinations write
-into live `xenora_graphics.dll` resources through opaque handles, and
-`EnqueueSignal` signals graphics fences FIFO at `Submit`. The TILES
-destination, Zstandard, GPU-private destinations and the Xbox `IDStorage*X`
-ABI remain refused or unsupported. Exact layouts, bounds and evidence are documented in
-[DirectStorage-style host streaming](runtime/directstorage.md).
+into live `xenora_graphics.dll` resources through opaque handles or into
+registered COM `ID3D12Resource` objects, and `EnqueueSignal` signals legacy
+graphics fences or live COM `ID3D12Fence` objects FIFO at `Submit`. The TILES
+destination, GPU Zstandard decompression, GPU-private destinations and the
+Xbox `IDStorage*X` ABI remain refused or unsupported. Exact layouts, bounds and evidence are documented in
+[DirectStorage-style host streaming](runtime/directstorage.md) and
+[Zstandard DirectStorage to D3D12](runtime/dstorage-zstd.md).
 
 The crate also decodes the public tiled GDeflate container on the CPU. The original scalar implementation validates the container and tile table, independent 64 KiB pages, 32-lane packet scheduling, stored/static/dynamic Huffman blocks and DEFLATE64 length and distance extensions. Input is limited to 128 MiB and output to 64 MiB. Test vectors are independently authored plaintext compressed out-of-tree by the public Microsoft/NVIDIA reference compressor. Focused negative stress covers exhaustive short prefixes, deterministic byte corruption and 10,000 repeated decode cycles. This is not guest registration, GPU decompression, an authentic Xbox ABI or commercial-title compatibility; GDeflate is wired into the DirectStorage host queue and guest COM adapter.
 
@@ -4930,32 +4967,37 @@ or a performance claim.
 ### Guest Windows Imaging Component (WIC)
 
 The `xenora-imaging` crate returns bounded, tightly packed straight-alpha
-RGBA8 images from PNG, baseline JPEG, BMP/DIB and top-level 2D DDS. PNG
-reuses the exact-output zlib decoder in `xenora-streaming` backed by macOS
+RGBA8 images from PNG, baseline JPEG, BMP/DIB, top-level 2D DDS, GIF and
+TIFF. PNG and TIFF Deflate reuse the exact-output zlib decoder in `xenora-streaming` backed by macOS
 system zlib, and DDS reuses the `xenora-texture` BC decoders. The loader
 registers `windowscodecs.dll` factories for both public WIC class identifiers,
-read-only guest-memory and synthetic-drive streams, single-frame source
-objects, pixel converters, scalers and bitmap locks. Source resolution is a
-fixed synthetic 96 DPI. Pixel-copy strides, rectangles, guest memory and
-reference lifetimes are checked. Fant is implemented as a bilinear alias.
+guest-memory and read-only synthetic-drive streams, multi-frame sources,
+pixel converters, scalers, clippers, flip rotators, encoders and bitmap locks.
+Source resolution is a fixed synthetic 96 DPI. Pixel-copy strides, rectangles, guest memory and
+reference lifetimes are checked. Fant uses area integration, with separate
+nearest, bilinear and cubic modes.
 See the [guest WIC interface contract](runtime/wincodec.md) for supported
-formats, COM methods, arithmetic and explicit unsupported cases.
+formats, COM methods, arithmetic and explicit unsupported cases; the
+[extended pipeline contract](runtime/render2d-dwrite-wic.md) documents
+multi-frame decoding, encoding and WIC/Direct2D interoperation.
 
 ### Explicit guest DXGI presentation
 
 The loader's [`dwrite.dll` and `d2d1.dll` subsets](runtime/d2d-dwrite.md)
 expose the public DirectWrite font collection, face, format and layout
-interfaces and the Direct2D geometry, brush and DXGI-surface render-target
-interfaces. Rasterization is original clean-room CPU work in
-`xenora-render2d`; `EndDraw` flushes exact premultiplied frames into the
+interfaces, the text analyzer, and the Direct2D geometry, brush, layer,
+WIC bitmap and DXGI-surface render-target interfaces. Rasterization is
+original clean-room CPU work in `xenora-render2d`; `EndDraw` flushes exact premultiplied frames into the
 canonical swapchain back buffer through
 `GraphicsContext::dxgi_write_surface_frame`, so `GetBuffer`/`Present`
 interop is unchanged.
 
 The loader's [`dxgi.dll` subset](runtime/dxgi-swapchain.md) maps a live USER32
-window and Xenora direct queue to a bounded flip-model swapchain. The
+window and either a Xenora direct queue or a D3D11 device to a bounded
+flip-model swapchain. Synthetic display modes, closest matching, Factory5
+tearing capability and windowed ResizeTarget are exposed. The standalone
 `IDXGISurface` guest identity returned by `GetBuffer` is a live alias of a
-swapchain-owned render target. COM references and recorded resource commands
+swapchain-owned render target; the D3D11 path retains a logical texture. COM references and recorded resource commands
 block replacement of a back-buffer. `GraphicsContext::dxgi_presented_frames`
 exposes the recent successful explicit presentations, and
 `dxgi_total_presented_frames` preserves the cumulative count. The native
@@ -5137,10 +5179,15 @@ compute and raster primitives provide integration-test readback.
 The public `d3dcompiler_47.dll` subset creates guest-owned ID3DBlob objects,
 reflects admitted shaders through ID3D11ShaderReflection and
 ID3D12ShaderReflection, emits deterministic disassembly, selects public blob
-parts and rebuilds stripped shader containers with fresh checksums. HLSL
-source compilation returns E_NOTIMPL with an optional diagnostic blob. See
-[DXBC shader bytecode and D3DCompiler](runtime/dxbc-sm5.md) for the
-supported binding layouts, execution limits, evidence and remaining research.
+parts and rebuilds stripped shader containers with fresh checksums. The
+separate `xenora-hlsl` crate compiles a bounded clean-room textual HLSL
+subset for `vs_5_0`, `ps_5_0` and `cs_5_0`; the compile and preprocess
+services support macros, synthetic-drive includes and real guest
+`ID3DInclude` callbacks. Unsupported language forms and targets remain
+explicit errors. See [DXBC shader bytecode and D3DCompiler](runtime/dxbc-sm5.md)
+and the [bounded HLSL compiler contract](runtime/hlsl-compiler.md) for the
+supported binding layouts, language profile, execution limits, evidence and
+remaining research.
 
 
 ## Guest Direct3D 9, Shader Model 3 and DXVA2
@@ -5172,14 +5219,26 @@ and checked, reference-counted guest identities. A separate IDXGIDevice
 interface identifies the same controlling device and shares its synthetic
 adapter/factory with the combined swapchain.
 
-Buffer and one-subresource texture storage support validated descriptors,
-views, private byte data, mapped guest transfers and synchronous copies and
-updates. The immediate context retains bindings and records conflicting
-read/write selections. DXBC shaders are checksummed and validated for the
-admitted SM5 profile; input layouts and adjacent shader signatures are checked
-at binding and execution. Draw and Dispatch preflight concrete snapshots on
-the CPU, generate trusted MSL for native execution, and commit only the
-exactly matching results. The loader supplies typed execution requests to
+Buffer and bounded texture mip/array storage support validated descriptors,
+views, private byte data, mapped guest transfers and checked copies and
+updates. The immediate and deferred contexts retain bindings and record
+conflicting read/write selections. Deferred command lists capture references
+and CPU uploads, and replay the admitted commands with restore flags.
+D3D11.1 constant-buffer ranges, indirect work, hidden counter copies, native mip generation and
+synchronous queries are supported in the bounded profile.
+
+DXBC shaders are checksummed and validated for the admitted SM5 profile.
+Input layouts and adjacent shader signatures are checked at binding and
+execution. Up to 16 selected elements populate eight vertex registers. The bound compute path admits three-dimensional dispatch and
+eight constant, buffer/texture input, sampler and writable output slots.
+Explicit LOD/gradient and level-zero comparison sampling run in compute. Raster includes
+per-instance input gathering, native vertex-descriptor streams, eight varyings, up to four RGBA8, scalar or HDR attachments, depth/stencil,
+bounded depth bias, independent vertex and pixel texture, sampler and
+typed/raw/structured buffer SRV bindings, bounded pixel-stage UAV access,
+explicit mip and depth comparison sampling with sampler LOD controls, and
+straight-line computed-value quad derivatives. Draw and
+Dispatch preflight concrete snapshots on the CPU, generate trusted MSL for
+native execution, and commit only the exactly matching results. The loader supplies typed execution requests to
 the host backend, preserving the independent Metal crate. D3D11 logical
 swapchain buffer zero rotates through the live DXGI alias, and successful
 Present unbinds the presented render target.
@@ -5251,3 +5310,50 @@ instead of returning a guessed value.
 See [Guest property store and PROPVARIANT helpers](runtime/propsys.md) for the
 interface table, the serialized layout, the conversion and comparison policy,
 the list of Xenora's own choices, the limits and the local evidence.
+
+## Session timezone and National Language Support
+
+The loader's `services::nls` module owns one session timezone and one
+deterministic NLS catalogue; no host timezone database, regional setting or
+Unicode API participates. The session starts in UTC, so every local-time
+service keeps its pre-existing UTC answer until `SetTimeZoneInformation` or
+`SetDynamicTimeZoneInformation` installs a zone. `GetTimeZoneInformationForYear`
+validates the year and returns the catalogue's recurring rule unchanged: a
+relative rule has `wYear == 0` and `wDay` as the 1..=5 occurrence, while an
+absolute rule carries its concrete year. `TIME_ZONE_INFORMATION` and
+`DYNAMIC_TIME_ZONE_INFORMATION` keep their exact x64 layouts, and the
+SYSTEMTIME/FILETIME bridges preserve the 100-nanosecond remainder because a
+bias is a whole number of minutes; a spring-forward gap is refused and an
+ambiguous fall-back hour chooses standard time.
+
+Date, time, duration, number and currency formatting is exposed through the
+generated adapters in `runtime_table.rs`. A caller picture selects its own
+fields; `dwFlags` must be zero in that case, while a null picture may carry
+`LOCALE_NOUSEROVERRIDE` and the documented selectors. Number input is not
+locale-dependent: an optional leading `-`, ASCII digits and at most one `.`;
+grouping separators, spaces, currency symbols and a leading `+` are refused.
+A custom `NUMBERFMTW`/`NUMBERFMTA` or `CURRENCYFMTW`/`CURRENCYFMTA` must supply
+its separators, and the grouping value is a decimal sequence of group sizes
+whose terminating zero stops grouping; without it the final size repeats.
+
+The invariant culture plus `en-US`, `en-GB`, `fr-FR`, `de-DE`, `es-ES`,
+`ja-JP` and `zh-CN` supply locale, calendar, geolocation and code-page
+information. Comparison, search, case mapping, folding, normalization and IDN
+are bounded: the comparison model has documented modifiers but no collation
+elements or tailorings, the normalization tables cover the catalogue's
+repertoire and Hangul, and Punycode follows RFC 3492 label by label. Enumeration
+callbacks run through the cooperative callback scheduler and stop on a zero
+return. See [the runtime document](runtime/nls-timezone.md) for the exact
+structures, flags and limits.
+
+## Guest DCE/RPC and NDR serialization
+
+The dependency-free `xenora-rpc` crate provides bounded UUID/string binding
+and NDR wire and type-metadata validation. The typed `rpcrt4.dll` guest
+services own process-local bindings, endpoints, type and procedure
+serialization handles, and context identities. Descriptor-driven local RPC calls use the existing
+guest callback and SEH mechanisms with independent client/server native
+layouts and neutral NDR streams. The RPC layer admits integer-register
+Win64 procedures and bounded additional stack arguments. See the
+[guest RPC contract](runtime/rpcrt4-ndr.md) for scope, public sources,
+procedure envelope provenance, format limits and evidence.

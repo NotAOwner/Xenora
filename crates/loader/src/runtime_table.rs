@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1842] = [
+pub static SERVICES: [ServiceMetadata; 2041] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -2054,7 +2054,7 @@ pub static SERVICES: [ServiceMetadata; 1842] = [
         result: "i32",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-string-l1-1-0.dll"],
-        failure: "sets ERROR_INVALID_PARAMETER for another locale or unsupported flags",
+        failure: "sets ERROR_INVALID_PARAMETER for an unknown locale and ERROR_INVALID_FLAGS for unsupported flags",
         reference: "winnls.h CompareStringA",
         tests: &["the_string_comparison_services_answer_in_byte_order"],
     },
@@ -2065,7 +2065,7 @@ pub static SERVICES: [ServiceMetadata; 1842] = [
         result: "i32",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-string-l1-1-0.dll"],
-        failure: "sets ERROR_INVALID_PARAMETER for another locale or unsupported flags",
+        failure: "sets ERROR_INVALID_PARAMETER for an unknown locale and ERROR_INVALID_FLAGS for unsupported flags",
         reference: "winnls.h CompareStringW",
         tests: &["the_string_comparison_services_answer_in_byte_order"],
     },
@@ -2076,7 +2076,7 @@ pub static SERVICES: [ServiceMetadata; 1842] = [
         result: "bool32",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-string-l1-1-0.dll"],
-        failure: "sets ERROR_INVALID_PARAMETER for CT_CTYPE2 and CT_CTYPE3",
+        failure: "sets ERROR_INVALID_PARAMETER for a null output, and ERROR_INVALID_FLAGS for an unknown type, more than one type bit, or the CT_CTYPE2 bidirectional table",
         reference: "winnls.h GetStringTypeW",
         tests: &["the_string_comparison_services_answer_in_byte_order"],
     },
@@ -2087,7 +2087,7 @@ pub static SERVICES: [ServiceMetadata; 1842] = [
         result: "i32",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-localization-l1-2-0.dll"],
-        failure: "sets ERROR_INVALID_PARAMETER for unsupported flags or another locale, ERROR_INSUFFICIENT_BUFFER for a small output",
+        failure: "sets ERROR_INVALID_PARAMETER for an unknown locale, ERROR_INVALID_FLAGS for unsupported flags, ERROR_INSUFFICIENT_BUFFER for a small output",
         reference: "winnls.h LCMapStringW",
         tests: &["the_string_comparison_services_answer_in_byte_order"],
     },
@@ -3507,7 +3507,7 @@ pub static SERVICES: [ServiceMetadata; 1842] = [
         result: "u32",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-datetime-l1-1-1.dll"],
-        failure: "0 with ERROR_INVALID_FLAGS for unknown or contradictory flags, 0 with ERROR_INVALID_PARAMETER for a non-null reserved calendar, an unsupported locale, an unmodelled era, alternate-calendar, right-to-left, year-month or month-day request, an out-of-range date or a negative capacity, 0 with ERROR_INSUFFICIENT_BUFFER for a small or null buffer; stops the guest for memory that faults",
+        failure: "0 with ERROR_INVALID_FLAGS for unknown or contradictory flags, for a picture combined with any flag, or for multiple date selectors, 0 with ERROR_INVALID_PARAMETER for a non-null reserved calendar, an unsupported locale, alternate-calendar or right-to-left request, an out-of-range date or a negative capacity, 0 with ERROR_INSUFFICIENT_BUFFER for a small or null buffer; stops the guest for memory that faults",
         reference: "datetimeapi.h GetDateFormatEx",
         tests: &["runtime_datetime::date_uses_the_numeric_short_picture_and_reports_its_size", "runtime_datetime::explicit_pictures_are_formatted_with_quotes_and_escapes", "runtime_datetime::weekday_and_month_names_are_computed_from_the_date", "runtime_datetime::date_flags_calendars_and_capacities_are_refused_explicitly", "runtime_datetime::null_date_uses_the_injected_guest_clock"],
     },
@@ -3518,7 +3518,7 @@ pub static SERVICES: [ServiceMetadata; 1842] = [
         result: "u32",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-datetime-l1-1-1.dll"],
-        failure: "0 with ERROR_INVALID_FLAGS for unknown flags, 0 with ERROR_INVALID_PARAMETER for an unsupported locale, an invalid time or a negative capacity, 0 with ERROR_INSUFFICIENT_BUFFER for a small or null buffer; stops the guest for memory that faults",
+        failure: "0 with ERROR_INVALID_FLAGS for unknown flags or a picture combined with any flag, 0 with ERROR_INVALID_PARAMETER for an unsupported locale, an invalid time or a negative capacity, 0 with ERROR_INSUFFICIENT_BUFFER for a small or null buffer; stops the guest for memory that faults",
         reference: "datetimeapi.h GetTimeFormatEx",
         tests: &["runtime_datetime::time_honours_seconds_marker_and_24_hour_flags", "runtime_datetime::time_minutes_and_null_time_follow_the_documented_rules"],
     },
@@ -15010,9 +15010,9 @@ pub static SERVICES: [ServiceMetadata; 1842] = [
         result: "i32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "E_INVALIDARG for an unknown factory type, E_POINTER for a null IID or out pointer, E_NOINTERFACE for a foreign IID; the out pointer is nulled first; IDWriteFactory covers system font collection enumeration, VFS-bounded font file references, font faces, text formats and text layouts",
+        failure: "E_INVALIDARG for an unknown factory type, E_POINTER for a null IID or out pointer, E_NOINTERFACE for a foreign IID; the out pointer is nulled first; IDWriteFactory covers system font collection enumeration, VFS-bounded font file references, font faces, text formats, text layouts and a bounded text analyzer",
         reference: "dwrite.h DWriteCreateFactory",
-        tests: &["guest_d2d_dwrite::guest_d2d_dwrite_interpreter", "guest_d2d_dwrite::guest_d2d_dwrite_arm64_dbt"],
+        tests: &["guest_d2d_dwrite::guest_d2d_dwrite_interpreter", "guest_d2d_dwrite::guest_d2d_dwrite_arm64_dbt", "guest_d2d_dwrite_wic::guest_d2d_dwrite_wic_cpu_engines"],
     },
     ServiceMetadata {
         library: "d3d11.dll",
@@ -15043,9 +15043,9 @@ pub static SERVICES: [ServiceMetadata; 1842] = [
         result: "i32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "E_INVALIDARG for an unknown factory type, E_POINTER for a null out pointer; the out pointer is nulled first; ID2D1Factory covers rectangle/rounded-rectangle/ellipse/path geometry construction, stroke styles and DXGI surface render targets",
+        failure: "E_INVALIDARG for an unknown factory type, E_POINTER for a null out pointer; the out pointer is nulled first; ID2D1Factory covers rectangle/rounded-rectangle/ellipse/path geometry construction, stroke styles, DXGI surface render targets and WIC bitmap render targets",
         reference: "d2d1.h D2D1CreateFactory",
-        tests: &["guest_d2d_dwrite::guest_d2d_dwrite_interpreter", "guest_d2d_dwrite::guest_d2d_dwrite_arm64_dbt"],
+        tests: &["guest_d2d_dwrite::guest_d2d_dwrite_interpreter", "guest_d2d_dwrite::guest_d2d_dwrite_arm64_dbt", "guest_d2d_dwrite_wic::guest_d2d_dwrite_wic_cpu_engines"],
     },
     ServiceMetadata {
         library: "windowscodecs.dll",
@@ -15056,7 +15056,7 @@ pub static SERVICES: [ServiceMetadata; 1842] = [
         aliases: &[],
         failure: "HRESULT for invalid SDK version or output pointer",
         reference: "wincodec.h WICCreateImagingFactory_Proxy",
-        tests: &["guest_wincodec::wic_guest_pipeline"],
+        tests: &["guest_wincodec::wic_guest_pipeline", "guest_d2d_dwrite_wic::guest_d2d_dwrite_wic_cpu_engines"],
     },
     ServiceMetadata {
         library: "windowscodecs.dll",
@@ -16251,22 +16251,44 @@ pub static SERVICES: [ServiceMetadata; 1842] = [
         symbol: "D3DCompile",
         parameters: &[Parameter { name: "src", kind: "ptr" }, Parameter { name: "size", kind: "u64" }, Parameter { name: "source_name", kind: "ptr" }, Parameter { name: "defines", kind: "ptr" }, Parameter { name: "include", kind: "ptr" }, Parameter { name: "entry", kind: "ptr" }, Parameter { name: "target", kind: "ptr" }, Parameter { name: "flags1", kind: "u32" }, Parameter { name: "flags2", kind: "u32" }, Parameter { name: "code", kind: "ptr" }, Parameter { name: "errors", kind: "ptr" }],
         result: "u32",
-        status: ServiceStatus::Stub,
+        status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "E_NOTIMPL with an optional error blob for unsupported HLSL compilation",
+        failure: "E_INVALIDARG or E_POINTER for invalid inputs, E_NOTIMPL for unsupported targets, E_FAIL with an optional diagnostic blob for HLSL errors or bounded guest ID3DInclude failures",
         reference: "d3dcompiler.h D3DCompile",
-        tests: &["guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines"],
+        tests: &["guest_d3dcompiler_hlsl::original_hlsl_guest_on_both_engines"],
     },
     ServiceMetadata {
         library: "d3dcompiler_47.dll",
         symbol: "D3DCompile2",
         parameters: &[Parameter { name: "src", kind: "ptr" }, Parameter { name: "size", kind: "u64" }, Parameter { name: "source_name", kind: "ptr" }, Parameter { name: "defines", kind: "ptr" }, Parameter { name: "include", kind: "ptr" }, Parameter { name: "entry", kind: "ptr" }, Parameter { name: "target", kind: "ptr" }, Parameter { name: "flags1", kind: "u32" }, Parameter { name: "flags2", kind: "u32" }, Parameter { name: "secondary_flags", kind: "u32" }, Parameter { name: "secondary", kind: "ptr" }, Parameter { name: "secondary_size", kind: "u64" }, Parameter { name: "code", kind: "ptr" }, Parameter { name: "errors", kind: "ptr" }],
         result: "u32",
-        status: ServiceStatus::Stub,
+        status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "E_NOTIMPL with an optional error blob for unsupported HLSL compilation",
+        failure: "E_INVALIDARG or E_POINTER for invalid inputs, E_NOTIMPL for unsupported targets, E_FAIL with an optional diagnostic blob for HLSL errors or bounded guest ID3DInclude failures",
         reference: "d3dcompiler.h D3DCompile2",
-        tests: &["guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines"],
+        tests: &["guest_d3dcompiler_hlsl::original_hlsl_guest_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "d3dcompiler_47.dll",
+        symbol: "D3DCompileFromFile",
+        parameters: &[Parameter { name: "file_name", kind: "ptr" }, Parameter { name: "defines", kind: "ptr" }, Parameter { name: "include", kind: "ptr" }, Parameter { name: "entry", kind: "ptr" }, Parameter { name: "target", kind: "ptr" }, Parameter { name: "flags1", kind: "u32" }, Parameter { name: "flags2", kind: "u32" }, Parameter { name: "code", kind: "ptr" }, Parameter { name: "errors", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG for a missing file or invalid argument, E_NOTIMPL for unsupported targets, E_FAIL with an optional diagnostic blob for HLSL errors or bounded guest ID3DInclude failures",
+        reference: "d3dcompiler.h D3DCompileFromFile",
+        tests: &["guest_d3dcompiler_hlsl::original_hlsl_guest_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "d3dcompiler_47.dll",
+        symbol: "D3DPreprocess",
+        parameters: &[Parameter { name: "src", kind: "ptr" }, Parameter { name: "size", kind: "u64" }, Parameter { name: "source_name", kind: "ptr" }, Parameter { name: "defines", kind: "ptr" }, Parameter { name: "include", kind: "ptr" }, Parameter { name: "code", kind: "ptr" }, Parameter { name: "errors", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_INVALIDARG or E_POINTER for invalid inputs, E_FAIL with an optional diagnostic blob for preprocessing errors or bounded guest ID3DInclude failures",
+        reference: "d3dcompiler.h D3DPreprocess",
+        tests: &["guest_d3dcompiler_hlsl::original_hlsl_guest_on_both_engines"],
     },
     ServiceMetadata {
         library: "winmm.dll",
@@ -16363,9 +16385,9 @@ pub static SERVICES: [ServiceMetadata; 1842] = [
         result: "u32",
         status: ServiceStatus::Implemented,
         aliases: &[],
-        failure: "never: no waveform-audio output device class is modelled",
+        failure: "never: one synthetic waveform-output device",
         reference: "mmeapi.h waveOutGetNumDevs",
-        tests: &["winmm::wave_counts_report_no_devices"],
+        tests: &["winmm::wave_counts_report_synthetic_devices"],
     },
     ServiceMetadata {
         library: "winmm.dll",
@@ -16374,9 +16396,9 @@ pub static SERVICES: [ServiceMetadata; 1842] = [
         result: "u32",
         status: ServiceStatus::Implemented,
         aliases: &[],
-        failure: "never: no waveform-audio input device class is modelled",
+        failure: "never: one synthetic waveform-input device",
         reference: "mmeapi.h waveInGetNumDevs",
-        tests: &["winmm::wave_counts_report_no_devices"],
+        tests: &["winmm::wave_counts_report_synthetic_devices"],
     },
     ServiceMetadata {
         library: "winmm.dll",
@@ -16387,7 +16409,7 @@ pub static SERVICES: [ServiceMetadata; 1842] = [
         aliases: &[],
         failure: "never: no MIDI output device class is modelled",
         reference: "mmeapi.h midiOutGetNumDevs",
-        tests: &["winmm::wave_counts_report_no_devices"],
+        tests: &["winmm::wave_counts_report_synthetic_devices"],
     },
     ServiceMetadata {
         library: "winmm.dll",
@@ -16398,7 +16420,7 @@ pub static SERVICES: [ServiceMetadata; 1842] = [
         aliases: &[],
         failure: "never: no MIDI input device class is modelled",
         reference: "mmeapi.h midiInGetNumDevs",
-        tests: &["winmm::wave_counts_report_no_devices"],
+        tests: &["winmm::wave_counts_report_synthetic_devices"],
     },
     ServiceMetadata {
         library: "winmm.dll",
@@ -16409,7 +16431,546 @@ pub static SERVICES: [ServiceMetadata; 1842] = [
         aliases: &[],
         failure: "never: no auxiliary audio device class is modelled",
         reference: "mmeapi.h auxGetNumDevs",
-        tests: &["winmm::wave_counts_report_no_devices"],
+        tests: &["winmm::wave_counts_report_synthetic_devices"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutGetDevCapsA",
+        parameters: &[Parameter { name: "device", kind: "u64" }, Parameter { name: "caps", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutGetDevCapsA",
+        tests: &["runtime_dsound_winmm::wave_caps_volume_and_reset"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutGetDevCapsW",
+        parameters: &[Parameter { name: "device", kind: "u64" }, Parameter { name: "caps", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutGetDevCapsW",
+        tests: &["runtime_dsound_winmm::wave_caps_volume_and_reset"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutOpen",
+        parameters: &[Parameter { name: "out", kind: "ptr" }, Parameter { name: "device", kind: "u64" }, Parameter { name: "format", kind: "ptr" }, Parameter { name: "callback", kind: "u64" }, Parameter { name: "instance", kind: "u64" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutOpen",
+        tests: &["winmm::wave_output_fifo_advances_and_calls_completion"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutClose",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutClose",
+        tests: &["winmm::wave_output_fifo_advances_and_calls_completion"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutPrepareHeader",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "header", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutPrepareHeader",
+        tests: &["winmm::wave_output_fifo_advances_and_calls_completion"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutUnprepareHeader",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "header", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutUnprepareHeader",
+        tests: &["winmm::wave_output_fifo_advances_and_calls_completion"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutWrite",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "header", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutWrite",
+        tests: &["winmm::wave_output_fifo_advances_and_calls_completion"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutReset",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutReset",
+        tests: &["runtime_dsound_winmm::wave_caps_volume_and_reset"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutGetPosition",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "time", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutGetPosition",
+        tests: &["winmm::wave_output_fifo_advances_and_calls_completion"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutPause",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutPause",
+        tests: &["winmm::wave_output_fifo_advances_and_calls_completion"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutRestart",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutRestart",
+        tests: &["winmm::wave_output_fifo_advances_and_calls_completion"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutSetVolume",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "volume", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutSetVolume",
+        tests: &["runtime_dsound_winmm::wave_caps_volume_and_reset"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutGetVolume",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "volume", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutGetVolume",
+        tests: &["runtime_dsound_winmm::wave_caps_volume_and_reset"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutGetErrorTextA",
+        parameters: &[Parameter { name: "error", kind: "u32" }, Parameter { name: "text", kind: "ptr" }, Parameter { name: "count", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutGetErrorTextA",
+        tests: &["runtime_dsound_winmm::wave_caps_volume_and_reset"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutGetErrorTextW",
+        parameters: &[Parameter { name: "error", kind: "u32" }, Parameter { name: "text", kind: "ptr" }, Parameter { name: "count", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutGetErrorTextW",
+        tests: &["runtime_dsound_winmm::wave_caps_volume_and_reset"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveInGetDevCapsA",
+        parameters: &[Parameter { name: "device", kind: "u64" }, Parameter { name: "caps", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveInGetDevCapsA",
+        tests: &["runtime_dsound_winmm::wave_caps_volume_and_reset"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveInGetDevCapsW",
+        parameters: &[Parameter { name: "device", kind: "u64" }, Parameter { name: "caps", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveInGetDevCapsW",
+        tests: &["runtime_dsound_winmm::wave_caps_volume_and_reset"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveInOpen",
+        parameters: &[Parameter { name: "out", kind: "ptr" }, Parameter { name: "device", kind: "u64" }, Parameter { name: "format", kind: "ptr" }, Parameter { name: "callback", kind: "u64" }, Parameter { name: "instance", kind: "u64" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveInOpen",
+        tests: &["winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveInClose",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveInClose",
+        tests: &["winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveInPrepareHeader",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "header", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveInPrepareHeader",
+        tests: &["winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveInUnprepareHeader",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "header", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveInUnprepareHeader",
+        tests: &["winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveInAddBuffer",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "header", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveInAddBuffer",
+        tests: &["winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveInReset",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveInReset",
+        tests: &["runtime_dsound_winmm::wave_caps_volume_and_reset"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveInGetPosition",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "time", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveInGetPosition",
+        tests: &["runtime_dsound_winmm::wave_caps_volume_and_reset"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveInStart",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveInStart",
+        tests: &["winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveInStop",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveInStop",
+        tests: &["winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "mmioOpenA",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "info", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "null handle on invalid path, mode, memory range, or resource limit",
+        reference: "mmiscapi.h mmioOpenA",
+        tests: &["runtime_dsound_winmm::mmio_ansi_and_fourcc"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "mmioOpenW",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "info", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "null handle on invalid path, mode, memory range, or resource limit",
+        reference: "mmiscapi.h mmioOpenW",
+        tests: &["winmm::mmio_memory_navigation_checks_padding_and_parent_bounds"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "mmioClose",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks",
+        reference: "mmiscapi.h mmioClose",
+        tests: &["winmm::mmio_memory_navigation_checks_padding_and_parent_bounds"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "mmioDescend",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "child", kind: "ptr" }, Parameter { name: "parent", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks",
+        reference: "mmiscapi.h mmioDescend",
+        tests: &["winmm::mmio_memory_navigation_checks_padding_and_parent_bounds"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "mmioAscend",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "chunk", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks",
+        reference: "mmiscapi.h mmioAscend",
+        tests: &["winmm::mmio_memory_navigation_checks_padding_and_parent_bounds"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "mmioRead",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "count", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "-1 for invalid handle, pointer, count or offset",
+        reference: "mmiscapi.h mmioRead",
+        tests: &["winmm::mmio_memory_navigation_checks_padding_and_parent_bounds"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "mmioSeek",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "offset", kind: "i32" }, Parameter { name: "origin", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "-1 for invalid handle, pointer, count or offset",
+        reference: "mmiscapi.h mmioSeek",
+        tests: &["winmm::mmio_memory_navigation_checks_padding_and_parent_bounds"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "mmioGetInfo",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "info", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks",
+        reference: "mmiscapi.h mmioGetInfo",
+        tests: &["winmm::mmio_memory_navigation_checks_padding_and_parent_bounds"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "mmioSetInfo",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "info", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks",
+        reference: "mmiscapi.h mmioSetInfo",
+        tests: &["winmm::mmio_memory_navigation_checks_padding_and_parent_bounds"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "mmioAdvance",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "info", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks",
+        reference: "mmiscapi.h mmioAdvance",
+        tests: &["runtime_dsound_winmm::mmio_ansi_and_fourcc"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "mmioStringToFOURCCA",
+        parameters: &[Parameter { name: "text", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid string or flags",
+        reference: "mmiscapi.h mmioStringToFOURCCA",
+        tests: &["runtime_dsound_winmm::mmio_ansi_and_fourcc"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "mmioStringToFOURCCW",
+        parameters: &[Parameter { name: "text", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid string or flags",
+        reference: "mmiscapi.h mmioStringToFOURCCW",
+        tests: &["runtime_dsound_winmm::mmio_ansi_and_fourcc"],
+    },
+    ServiceMetadata {
+        library: "dsound.dll",
+        symbol: "DirectSoundCreate",
+        parameters: &[Parameter { name: "device", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "outer", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid device, output, aggregation or bounded-object exhaustion",
+        reference: "dsound.h DirectSoundCreate",
+        tests: &["runtime_dsound_winmm::directsound_exports_and_device_ids"],
+    },
+    ServiceMetadata {
+        library: "dsound.dll",
+        symbol: "DirectSoundCreate8",
+        parameters: &[Parameter { name: "device", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "outer", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid device, output, aggregation or bounded-object exhaustion",
+        reference: "dsound.h DirectSoundCreate8",
+        tests: &["runtime_dsound_winmm::directsound_exports_and_device_ids"],
+    },
+    ServiceMetadata {
+        library: "dsound.dll",
+        symbol: "DirectSoundCaptureCreate",
+        parameters: &[Parameter { name: "device", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "outer", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid device, output, aggregation or bounded-object exhaustion",
+        reference: "dsound.h DirectSoundCaptureCreate",
+        tests: &["runtime_dsound_winmm::directsound_exports_and_device_ids"],
+    },
+    ServiceMetadata {
+        library: "dsound.dll",
+        symbol: "DirectSoundCaptureCreate8",
+        parameters: &[Parameter { name: "device", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "outer", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid device, output, aggregation or bounded-object exhaustion",
+        reference: "dsound.h DirectSoundCaptureCreate8",
+        tests: &["runtime_dsound_winmm::directsound_exports_and_device_ids"],
+    },
+    ServiceMetadata {
+        library: "dsound.dll",
+        symbol: "DirectSoundEnumerateA",
+        parameters: &[Parameter { name: "procedure", kind: "ptr" }, Parameter { name: "context", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "DSERR_INVALIDPARAM for invalid callback or DSERR_OUTOFMEMORY for exhausted scratch memory",
+        reference: "dsound.h DirectSoundEnumerateA",
+        tests: &["runtime_dsound_winmm::directsound_exports_and_device_ids"],
+    },
+    ServiceMetadata {
+        library: "dsound.dll",
+        symbol: "DirectSoundEnumerateW",
+        parameters: &[Parameter { name: "procedure", kind: "ptr" }, Parameter { name: "context", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "DSERR_INVALIDPARAM for invalid callback or DSERR_OUTOFMEMORY for exhausted scratch memory",
+        reference: "dsound.h DirectSoundEnumerateW",
+        tests: &["runtime_dsound_winmm::directsound_exports_and_device_ids"],
+    },
+    ServiceMetadata {
+        library: "dsound.dll",
+        symbol: "DirectSoundCaptureEnumerateA",
+        parameters: &[Parameter { name: "procedure", kind: "ptr" }, Parameter { name: "context", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "DSERR_INVALIDPARAM for invalid callback or DSERR_OUTOFMEMORY for exhausted scratch memory",
+        reference: "dsound.h DirectSoundCaptureEnumerateA",
+        tests: &["runtime_dsound_winmm::directsound_exports_and_device_ids"],
+    },
+    ServiceMetadata {
+        library: "dsound.dll",
+        symbol: "DirectSoundCaptureEnumerateW",
+        parameters: &[Parameter { name: "procedure", kind: "ptr" }, Parameter { name: "context", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "DSERR_INVALIDPARAM for invalid callback or DSERR_OUTOFMEMORY for exhausted scratch memory",
+        reference: "dsound.h DirectSoundCaptureEnumerateW",
+        tests: &["runtime_dsound_winmm::directsound_exports_and_device_ids"],
+    },
+    ServiceMetadata {
+        library: "dsound.dll",
+        symbol: "GetDeviceID",
+        parameters: &[Parameter { name: "source", kind: "ptr" }, Parameter { name: "destination", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_POINTER for invalid input or output span",
+        reference: "dsound.h GetDeviceID",
+        tests: &["runtime_dsound_winmm::directsound_exports_and_device_ids"],
+    },
+    ServiceMetadata {
+        library: "dsound.dll",
+        symbol: "DirectSoundFullDuplexCreate",
+        parameters: &[Parameter { name: "capture", kind: "ptr" }, Parameter { name: "render", kind: "ptr" }, Parameter { name: "capture_desc", kind: "ptr" }, Parameter { name: "render_desc", kind: "ptr" }, Parameter { name: "window", kind: "ptr" }, Parameter { name: "level", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "capture_output", kind: "ptr" }, Parameter { name: "render_output", kind: "ptr" }, Parameter { name: "outer", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid descriptors, aggregation or bounded-object exhaustion",
+        reference: "dsound.h DirectSoundFullDuplexCreate",
+        tests: &["runtime_dsound_winmm::directsound_exports_and_device_ids"],
+    },
+    ServiceMetadata {
+        library: "dsound.dll",
+        symbol: "DirectSoundFullDuplexCreate8",
+        parameters: &[Parameter { name: "capture", kind: "ptr" }, Parameter { name: "render", kind: "ptr" }, Parameter { name: "capture_desc", kind: "ptr" }, Parameter { name: "render_desc", kind: "ptr" }, Parameter { name: "window", kind: "ptr" }, Parameter { name: "level", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "capture_output", kind: "ptr" }, Parameter { name: "render_output", kind: "ptr" }, Parameter { name: "outer", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid descriptors, aggregation or bounded-object exhaustion",
+        reference: "dsound.h DirectSoundFullDuplexCreate8",
+        tests: &["runtime_dsound_winmm::directsound_exports_and_device_ids"],
     },
     ServiceMetadata {
         library: "xapofx1_5.dll",
@@ -20319,6 +20880,1635 @@ pub static SERVICES: [ServiceMetadata; 1842] = [
         failure: "invalid guest mask or mapping memory faults; writes the mapped mask in place",
         reference: "securitybaseapi.h MapGenericMask",
         tests: &["runtime_advapi_security::guest_security_contract"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetTimeZoneInformation",
+        parameters: &[Parameter { name: "time", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-timezone-l1-1-0.dll"],
+        failure: "0 with ERROR_INVALID_PARAMETER for a null output; stops the guest for memory that faults",
+        reference: "timezoneapi.h GetTimeZoneInformation",
+        tests: &["runtime_nls_timezone::timezone_transitions_and_session_zone"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "SetTimeZoneInformation",
+        parameters: &[Parameter { name: "info", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-timezone-l1-1-0.dll"],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null, malformed or out-of-range structure; stops the guest for memory that faults",
+        reference: "timezoneapi.h SetTimeZoneInformation",
+        tests: &["runtime_nls_timezone::timezone_transitions_and_session_zone"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetDynamicTimeZoneInformation",
+        parameters: &[Parameter { name: "time", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-timezone-l1-1-0.dll"],
+        failure: "0 with ERROR_INVALID_PARAMETER for a null output; stops the guest for memory that faults",
+        reference: "timezoneapi.h GetDynamicTimeZoneInformation",
+        tests: &["runtime_nls_timezone::timezone_transitions_and_session_zone"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "SetDynamicTimeZoneInformation",
+        parameters: &[Parameter { name: "info", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-timezone-l1-1-0.dll"],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null, malformed or out-of-range structure; stops the guest for memory that faults",
+        reference: "timezoneapi.h SetDynamicTimeZoneInformation",
+        tests: &["runtime_nls_timezone::timezone_transitions_and_session_zone"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetTimeZoneInformationForYear",
+        parameters: &[Parameter { name: "year", kind: "u32" }, Parameter { name: "info", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-timezone-l1-1-0.dll"],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a year outside 1601..=9999, a null output, or a dynamic structure naming an unknown zone; an empty zone key or a null information pointer selects the session zone; stops the guest for memory that faults",
+        reference: "timezoneapi.h GetTimeZoneInformationForYear",
+        tests: &["runtime_nls_timezone::timezone_transitions_and_session_zone"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumDynamicTimeZoneInformation",
+        parameters: &[Parameter { name: "index", kind: "u32" }, Parameter { name: "info", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-timezone-l1-1-0.dll"],
+        failure: "ERROR_NO_MORE_ITEMS past the fifth entry and ERROR_INVALID_PARAMETER for a null output; stops the guest for memory that faults",
+        reference: "timezoneapi.h EnumDynamicTimeZoneInformation",
+        tests: &["runtime_nls_timezone::timezone_transitions_and_session_zone"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetDynamicTimeZoneInformationEffectiveYears",
+        parameters: &[Parameter { name: "info", kind: "ptr" }, Parameter { name: "first", kind: "ptr" }, Parameter { name: "last", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-timezone-l1-1-0.dll"],
+        failure: "ERROR_INVALID_PARAMETER for a null pointer or malformed structure; stops the guest for memory that faults",
+        reference: "timezoneapi.h GetDynamicTimeZoneInformationEffectiveYears",
+        tests: &["runtime_nls_timezone::timezone_transitions_and_session_zone"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "SystemTimeToTzSpecificLocalTime",
+        parameters: &[Parameter { name: "info", kind: "ptr" }, Parameter { name: "universal", kind: "ptr" }, Parameter { name: "local", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-timezone-l1-1-0.dll"],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null or out-of-range time or structure; stops the guest for memory that faults",
+        reference: "timezoneapi.h SystemTimeToTzSpecificLocalTime",
+        tests: &["runtime_nls_timezone::timezone_transitions_and_session_zone"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "TzSpecificLocalTimeToSystemTime",
+        parameters: &[Parameter { name: "info", kind: "ptr" }, Parameter { name: "local", kind: "ptr" }, Parameter { name: "universal", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-timezone-l1-1-0.dll"],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null time, an out-of-range structure, or a local time in the spring-forward gap; stops the guest for memory that faults",
+        reference: "timezoneapi.h TzSpecificLocalTimeToSystemTime",
+        tests: &["runtime_nls_timezone::timezone_transitions_and_session_zone"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "SystemTimeToTzSpecificLocalTimeEx",
+        parameters: &[Parameter { name: "info", kind: "ptr" }, Parameter { name: "universal", kind: "ptr" }, Parameter { name: "local", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-timezone-l1-1-0.dll"],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null or out-of-range time or structure; stops the guest for memory that faults",
+        reference: "timezoneapi.h SystemTimeToTzSpecificLocalTimeEx",
+        tests: &["runtime_nls_timezone::timezone_transitions_and_session_zone"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "TzSpecificLocalTimeToSystemTimeEx",
+        parameters: &[Parameter { name: "info", kind: "ptr" }, Parameter { name: "local", kind: "ptr" }, Parameter { name: "universal", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-timezone-l1-1-0.dll"],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null time, an out-of-range structure, or a local time in the spring-forward gap; stops the guest for memory that faults",
+        reference: "timezoneapi.h TzSpecificLocalTimeToSystemTimeEx",
+        tests: &["runtime_nls_timezone::timezone_transitions_and_session_zone"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetDateFormatA",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "time", kind: "ptr" }, Parameter { name: "picture", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_FLAGS or ERROR_INVALID_PARAMETER for an unknown locale, flag combination, date or picture, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "datetimeapi.h GetDateFormatA",
+        tests: &["runtime_nls_timezone::date_time_and_duration_pictures_in_every_form"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetDateFormatW",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "time", kind: "ptr" }, Parameter { name: "picture", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_FLAGS or ERROR_INVALID_PARAMETER for an unknown locale, flag combination, date or picture, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "datetimeapi.h GetDateFormatW",
+        tests: &["runtime_nls_timezone::date_time_and_duration_pictures_in_every_form"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetTimeFormatA",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "time", kind: "ptr" }, Parameter { name: "picture", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_FLAGS or ERROR_INVALID_PARAMETER for an unknown locale, flag combination, time or picture, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "datetimeapi.h GetTimeFormatA",
+        tests: &["runtime_nls_timezone::date_time_and_duration_pictures_in_every_form"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetTimeFormatW",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "time", kind: "ptr" }, Parameter { name: "picture", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_FLAGS or ERROR_INVALID_PARAMETER for an unknown locale, flag combination, time or picture, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "datetimeapi.h GetTimeFormatW",
+        tests: &["runtime_nls_timezone::date_time_and_duration_pictures_in_every_form"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetDurationFormatEx",
+        parameters: &[Parameter { name: "locale", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "duration", kind: "ptr" }, Parameter { name: "ticks", kind: "u64" }, Parameter { name: "picture", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a picture, ERROR_INVALID_PARAMETER for an unknown locale or date, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "datetimeapi.h GetDurationFormatEx",
+        tests: &["runtime_nls_timezone::date_time_and_duration_pictures_in_every_form"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetNumberFormatA",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "value", kind: "ptr" }, Parameter { name: "format", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a custom format, ERROR_INVALID_PARAMETER for an unknown locale, value or incomplete structure, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h GetNumberFormatA",
+        tests: &["runtime_nls_timezone::number_currency_and_locale_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetNumberFormatW",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "value", kind: "ptr" }, Parameter { name: "format", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a custom format, ERROR_INVALID_PARAMETER for an unknown locale, value or incomplete structure, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h GetNumberFormatW",
+        tests: &["runtime_nls_timezone::number_currency_and_locale_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetNumberFormatEx",
+        parameters: &[Parameter { name: "locale", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "value", kind: "ptr" }, Parameter { name: "format", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a custom format, ERROR_INVALID_PARAMETER for an unknown locale, value or incomplete structure, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h GetNumberFormatEx",
+        tests: &["runtime_nls_timezone::number_currency_and_locale_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetCurrencyFormatA",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "value", kind: "ptr" }, Parameter { name: "format", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a custom format, ERROR_INVALID_PARAMETER for an unknown locale, value or incomplete structure, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h GetCurrencyFormatA",
+        tests: &["runtime_nls_timezone::number_currency_and_locale_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetCurrencyFormatW",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "value", kind: "ptr" }, Parameter { name: "format", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a custom format, ERROR_INVALID_PARAMETER for an unknown locale, value or incomplete structure, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h GetCurrencyFormatW",
+        tests: &["runtime_nls_timezone::number_currency_and_locale_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetCurrencyFormatEx",
+        parameters: &[Parameter { name: "locale", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "value", kind: "ptr" }, Parameter { name: "format", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a custom format, ERROR_INVALID_PARAMETER for an unknown locale, value or incomplete structure, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h GetCurrencyFormatEx",
+        tests: &["runtime_nls_timezone::number_currency_and_locale_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetCalendarInfoA",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "calendar", kind: "u32" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }, Parameter { name: "value", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for an unknown locale, calendar or type, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h GetCalendarInfoA",
+        tests: &["runtime_nls_timezone::number_currency_and_locale_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetCalendarInfoW",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "calendar", kind: "u32" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }, Parameter { name: "value", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for an unknown locale, calendar or type, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h GetCalendarInfoW",
+        tests: &["runtime_nls_timezone::number_currency_and_locale_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetCalendarInfoEx",
+        parameters: &[Parameter { name: "locale", kind: "ptr" }, Parameter { name: "calendar", kind: "u32" }, Parameter { name: "reserved", kind: "ptr" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }, Parameter { name: "value", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for a non-null reserved argument, an unknown locale, calendar or type, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h GetCalendarInfoEx",
+        tests: &["runtime_nls_timezone::number_currency_and_locale_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetSystemDefaultLocaleName",
+        parameters: &[Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "count", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INSUFFICIENT_BUFFER for a small or null buffer, and ERROR_INVALID_PARAMETER for a negative count; stops the guest for memory that faults",
+        reference: "winnls.h GetSystemDefaultLocaleName",
+        tests: &["runtime_nls_timezone::locale_identity_and_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetSystemDefaultLangID",
+        parameters: &[],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "never",
+        reference: "winnls.h GetSystemDefaultLangID",
+        tests: &["runtime_nls_timezone::locale_identity_and_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetUserDefaultUILanguage",
+        parameters: &[],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "never",
+        reference: "winnls.h GetUserDefaultUILanguage",
+        tests: &["runtime_nls_timezone::locale_identity_and_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetSystemDefaultUILanguage",
+        parameters: &[],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "never",
+        reference: "winnls.h GetSystemDefaultUILanguage",
+        tests: &["runtime_nls_timezone::locale_identity_and_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "IsValidLocale",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_FLAGS for zero or unknown flags",
+        reference: "winnls.h IsValidLocale",
+        tests: &["runtime_nls_timezone::locale_identity_and_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "IsValidLocaleName",
+        parameters: &[Parameter { name: "name", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null name; stops the guest for memory that faults",
+        reference: "winnls.h IsValidLocaleName",
+        tests: &["runtime_nls_timezone::locale_identity_and_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "LCIDToLocaleName",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "count", kind: "i32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for an unknown locale or flag, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h LCIDToLocaleName",
+        tests: &["runtime_nls_timezone::locale_identity_and_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "ResolveLocaleName",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "count", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for a null or unknown name, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h ResolveLocaleName",
+        tests: &["runtime_nls_timezone::locale_identity_and_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CompareStringEx",
+        parameters: &[Parameter { name: "locale", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "left", kind: "ptr" }, Parameter { name: "left_count", kind: "i32" }, Parameter { name: "right", kind: "ptr" }, Parameter { name: "right_count", kind: "i32" }, Parameter { name: "version", kind: "ptr" }, Parameter { name: "reserved", kind: "ptr" }, Parameter { name: "lparam", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_FLAGS for unknown flags and ERROR_INVALID_PARAMETER for an unknown locale or non-null reserved argument; stops the guest for memory that faults",
+        reference: "stringapiset.h CompareStringEx",
+        tests: &["runtime_nls_timezone::compare_search_and_mapping"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CompareStringOrdinal",
+        parameters: &[Parameter { name: "left", kind: "ptr" }, Parameter { name: "left_count", kind: "i32" }, Parameter { name: "right", kind: "ptr" }, Parameter { name: "right_count", kind: "i32" }, Parameter { name: "ignore_case", kind: "bool32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for a count below -1; stops the guest for memory that faults",
+        reference: "stringapiset.h CompareStringOrdinal",
+        tests: &["runtime_nls_timezone::compare_search_and_mapping"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "FindNLSString",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "source_count", kind: "i32" }, Parameter { name: "value", kind: "ptr" }, Parameter { name: "value_count", kind: "i32" }, Parameter { name: "found", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "-1 with ERROR_INVALID_PARAMETER for an unknown locale, and ERROR_INVALID_FLAGS for unknown flags; a null result pointer is accepted; stops the guest for memory that faults",
+        reference: "winnls.h FindNLSString",
+        tests: &["runtime_nls_timezone::compare_search_and_mapping"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "FindNLSStringEx",
+        parameters: &[Parameter { name: "locale", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "source_count", kind: "i32" }, Parameter { name: "value", kind: "ptr" }, Parameter { name: "value_count", kind: "i32" }, Parameter { name: "found", kind: "ptr" }, Parameter { name: "sort_handle", kind: "ptr" }, Parameter { name: "lparam", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "-1 with ERROR_INVALID_PARAMETER for an unknown locale or a non-null sort handle, and ERROR_INVALID_FLAGS for unknown flags; a null result pointer is accepted; stops the guest for memory that faults",
+        reference: "winnls.h FindNLSStringEx",
+        tests: &["runtime_nls_timezone::compare_search_and_mapping"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "LCMapStringA",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "source_count", kind: "i32" }, Parameter { name: "destination", kind: "ptr" }, Parameter { name: "destination_count", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for an unknown locale or count, ERROR_INVALID_FLAGS for unsupported flags, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h LCMapStringA",
+        tests: &["runtime_nls_timezone::compare_search_and_mapping"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "LCMapStringEx",
+        parameters: &[Parameter { name: "locale", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "source_count", kind: "i32" }, Parameter { name: "destination", kind: "ptr" }, Parameter { name: "destination_count", kind: "i32" }, Parameter { name: "version", kind: "ptr" }, Parameter { name: "reserved", kind: "ptr" }, Parameter { name: "lparam", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for an unknown locale, non-null version or reserved argument, ERROR_INVALID_FLAGS for unsupported flags, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h LCMapStringEx",
+        tests: &["runtime_nls_timezone::compare_search_and_mapping"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetStringTypeA",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "count", kind: "i32" }, Parameter { name: "output", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale, null output or count below -1, and ERROR_INVALID_FLAGS for an unknown kind or the CT_CTYPE2 bidirectional table; stops the guest for memory that faults",
+        reference: "winnls.h GetStringTypeA",
+        tests: &["runtime_nls_timezone::compare_search_and_mapping"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetStringTypeExA",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "count", kind: "i32" }, Parameter { name: "output", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale, null output or count below -1, and ERROR_INVALID_FLAGS for an unknown kind or the CT_CTYPE2 bidirectional table; stops the guest for memory that faults",
+        reference: "winnls.h GetStringTypeExA",
+        tests: &["runtime_nls_timezone::compare_search_and_mapping"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetStringTypeExW",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "count", kind: "i32" }, Parameter { name: "output", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale, null output or count below -1, and ERROR_INVALID_FLAGS for an unknown kind or the CT_CTYPE2 bidirectional table; stops the guest for memory that faults",
+        reference: "winnls.h GetStringTypeExW",
+        tests: &["runtime_nls_timezone::compare_search_and_mapping"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "FoldStringA",
+        parameters: &[Parameter { name: "flags", kind: "u32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "count", kind: "i32" }, Parameter { name: "destination", kind: "ptr" }, Parameter { name: "destination_count", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for a bad count, ERROR_INVALID_FLAGS for unsupported flags, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h FoldStringA",
+        tests: &["runtime_nls_timezone::compare_search_and_mapping"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "FoldStringW",
+        parameters: &[Parameter { name: "flags", kind: "u32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "count", kind: "i32" }, Parameter { name: "destination", kind: "ptr" }, Parameter { name: "destination_count", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for a bad count, ERROR_INVALID_FLAGS for unsupported flags, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h FoldStringW",
+        tests: &["runtime_nls_timezone::compare_search_and_mapping"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetGeoInfoA",
+        parameters: &[Parameter { name: "geoid", kind: "u32" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "count", kind: "i32" }, Parameter { name: "language", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for an unknown geolocation or type, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h GetGeoInfoA",
+        tests: &["runtime_nls_timezone::geo_and_codepage_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetGeoInfoW",
+        parameters: &[Parameter { name: "geoid", kind: "u32" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "count", kind: "i32" }, Parameter { name: "language", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for an unknown geolocation or type, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h GetGeoInfoW",
+        tests: &["runtime_nls_timezone::geo_and_codepage_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetGeoInfoEx",
+        parameters: &[Parameter { name: "location", kind: "ptr" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "count", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for a null, unknown or unsupported location or type, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h GetGeoInfoEx",
+        tests: &["runtime_nls_timezone::geo_and_codepage_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetUserGeoID",
+        parameters: &[Parameter { name: "geo_class", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "never; an unknown class answers zero",
+        reference: "winnls.h GetUserGeoID",
+        tests: &["runtime_nls_timezone::geo_and_codepage_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "SetUserGeoID",
+        parameters: &[Parameter { name: "geoid", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unmodelled location",
+        reference: "winnls.h SetUserGeoID",
+        tests: &["runtime_nls_timezone::geo_and_codepage_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetCPInfoExA",
+        parameters: &[Parameter { name: "codepage", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "info", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown page, non-zero flags or a null output; stops the guest for memory that faults",
+        reference: "winnls.h GetCPInfoExA",
+        tests: &["runtime_nls_timezone::geo_and_codepage_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetCPInfoExW",
+        parameters: &[Parameter { name: "codepage", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "info", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown page, non-zero flags or a null output; stops the guest for memory that faults",
+        reference: "winnls.h GetCPInfoExW",
+        tests: &["runtime_nls_timezone::geo_and_codepage_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumSystemLocalesA",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumSystemLocalesA",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumSystemLocalesW",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumSystemLocalesW",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumSystemLocalesEx",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "lparam", kind: "ptr" }, Parameter { name: "reserved", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null callback or non-null reserved argument and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumSystemLocalesEx",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumDateFormatsA",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumDateFormatsA",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumDateFormatsW",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumDateFormatsW",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumDateFormatsExA",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumDateFormatsExA",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumDateFormatsExW",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumDateFormatsExW",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumDateFormatsExEx",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "lparam", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumDateFormatsExEx",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumTimeFormatsA",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumTimeFormatsA",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumTimeFormatsW",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumTimeFormatsW",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumTimeFormatsEx",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "lparam", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumTimeFormatsEx",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumCalendarInfoA",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "u32" }, Parameter { name: "calendar", kind: "u32" }, Parameter { name: "kind", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale, calendar or callback; stops the guest for memory that faults",
+        reference: "winnls.h EnumCalendarInfoA",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumCalendarInfoW",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "u32" }, Parameter { name: "calendar", kind: "u32" }, Parameter { name: "kind", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale, calendar or callback; stops the guest for memory that faults",
+        reference: "winnls.h EnumCalendarInfoW",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumCalendarInfoExA",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "u32" }, Parameter { name: "calendar", kind: "u32" }, Parameter { name: "kind", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale, calendar or callback; stops the guest for memory that faults",
+        reference: "winnls.h EnumCalendarInfoExA",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumCalendarInfoExW",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "u32" }, Parameter { name: "calendar", kind: "u32" }, Parameter { name: "kind", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale, calendar or callback; stops the guest for memory that faults",
+        reference: "winnls.h EnumCalendarInfoExW",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumCalendarInfoExEx",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "ptr" }, Parameter { name: "calendar", kind: "u32" }, Parameter { name: "reserved", kind: "ptr" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "lparam", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a non-null reserved argument, an unknown locale, calendar or callback; stops the guest for memory that faults",
+        reference: "winnls.h EnumCalendarInfoExEx",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumSystemGeoID",
+        parameters: &[Parameter { name: "geo_class", kind: "u32" }, Parameter { name: "parent", kind: "u32" }, Parameter { name: "callback", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown class or callback; an unknown parent matches no entry; stops the guest for memory that faults",
+        reference: "winnls.h EnumSystemGeoID",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumSystemCodePagesA",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null callback or zero/unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumSystemCodePagesA",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumSystemCodePagesW",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null callback or zero/unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumSystemCodePagesW",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "normaliz.dll",
+        symbol: "NormalizeString",
+        parameters: &[Parameter { name: "form", kind: "i32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "source_length", kind: "i32" }, Parameter { name: "destination", kind: "ptr" }, Parameter { name: "destination_length", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for an unknown form or negative length, a negative required size with ERROR_INSUFFICIENT_BUFFER, and ERROR_NO_UNICODE_TRANSLATION for an unpaired surrogate; stops the guest for memory that faults",
+        reference: "winnormalize.h NormalizeString",
+        tests: &["runtime_nls_timezone::normalization_and_idn"],
+    },
+    ServiceMetadata {
+        library: "normaliz.dll",
+        symbol: "IsNormalizedString",
+        parameters: &[Parameter { name: "form", kind: "i32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "length", kind: "i32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown form or a null source, and ERROR_NO_UNICODE_TRANSLATION for an unpaired surrogate; stops the guest for memory that faults",
+        reference: "winnormalize.h IsNormalizedString",
+        tests: &["runtime_nls_timezone::normalization_and_idn"],
+    },
+    ServiceMetadata {
+        library: "normaliz.dll",
+        symbol: "IdnToAscii",
+        parameters: &[Parameter { name: "flags", kind: "u32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "length", kind: "i32" }, Parameter { name: "destination", kind: "ptr" }, Parameter { name: "destination_length", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_NAME for malformed input, control characters or an STD3 violation, ERROR_INVALID_FLAGS for IDN_EMAIL_ADDRESS, IDN_RAW_PUNYCODE or unknown bits, ERROR_INVALID_PARAMETER for a bad length, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnormalize.h IdnToAscii",
+        tests: &["runtime_nls_timezone::normalization_and_idn"],
+    },
+    ServiceMetadata {
+        library: "normaliz.dll",
+        symbol: "IdnToUnicode",
+        parameters: &[Parameter { name: "flags", kind: "u32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "length", kind: "i32" }, Parameter { name: "destination", kind: "ptr" }, Parameter { name: "destination_length", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_NAME for malformed input, control characters or an STD3 violation, ERROR_INVALID_FLAGS for IDN_EMAIL_ADDRESS, IDN_RAW_PUNYCODE or unknown bits, ERROR_INVALID_PARAMETER for a bad length, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnormalize.h IdnToUnicode",
+        tests: &["runtime_nls_timezone::normalization_and_idn"],
+    },
+    ServiceMetadata {
+        library: "normaliz.dll",
+        symbol: "IdnToNameprepUnicode",
+        parameters: &[Parameter { name: "flags", kind: "u32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "length", kind: "i32" }, Parameter { name: "destination", kind: "ptr" }, Parameter { name: "destination_length", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_NAME for malformed input, control characters or an STD3 violation, ERROR_INVALID_FLAGS for unknown bits, ERROR_NO_UNICODE_TRANSLATION for unpaired surrogates, ERROR_INVALID_PARAMETER for a bad length, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnormalize.h IdnToNameprepUnicode",
+        tests: &["runtime_nls_timezone::normalization_and_idn"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcBindingCopy",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcBindingCopy",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcBindingFree",
+        parameters: &[Parameter { name: "input", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcBindingFree",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcBindingFromStringBindingA",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcBindingFromStringBindingA",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcBindingFromStringBindingW",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcBindingFromStringBindingW",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcBindingInqObject",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcBindingInqObject",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcBindingReset",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcBindingReset",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcBindingSetObject",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "object", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcBindingSetObject",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcBindingToStringBindingA",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcBindingToStringBindingA",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcBindingToStringBindingW",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcBindingToStringBindingW",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcBindingVectorFree",
+        parameters: &[Parameter { name: "input", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcBindingVectorFree",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcEpRegisterA",
+        parameters: &[Parameter { name: "interface", kind: "ptr" }, Parameter { name: "bindings", kind: "ptr" }, Parameter { name: "objects", kind: "ptr" }, Parameter { name: "annotation", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcEpRegisterA",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcEpRegisterW",
+        parameters: &[Parameter { name: "interface", kind: "ptr" }, Parameter { name: "bindings", kind: "ptr" }, Parameter { name: "objects", kind: "ptr" }, Parameter { name: "annotation", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcEpRegisterW",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcEpResolveBinding",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "interface", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcEpResolveBinding",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcEpUnregister",
+        parameters: &[Parameter { name: "interface", kind: "ptr" }, Parameter { name: "bindings", kind: "ptr" }, Parameter { name: "objects", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcEpUnregister",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcMgmtStopServerListening",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcMgmtStopServerListening",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle", "runtime_rpcrt4_ndr::rpc_listen_scheduler_stop_and_retry"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcMgmtWaitServerListen",
+        parameters: &[],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcMgmtWaitServerListen",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle", "runtime_rpcrt4_ndr::rpc_listen_scheduler_stop_and_retry"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcServerInqBindings",
+        parameters: &[Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcServerInqBindings",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcServerListen",
+        parameters: &[Parameter { name: "minimum", kind: "u32" }, Parameter { name: "maximum", kind: "u32" }, Parameter { name: "dont_wait", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcServerListen",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle", "runtime_rpcrt4_ndr::rpc_listen_scheduler_stop_and_retry"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcServerRegisterIf",
+        parameters: &[Parameter { name: "interface", kind: "ptr" }, Parameter { name: "manager_type", kind: "ptr" }, Parameter { name: "manager_epv", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcServerRegisterIf",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcServerRegisterIf2",
+        parameters: &[Parameter { name: "interface", kind: "ptr" }, Parameter { name: "manager_type", kind: "ptr" }, Parameter { name: "manager_epv", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "max_calls", kind: "u32" }, Parameter { name: "max_rpc_size", kind: "u32" }, Parameter { name: "callback", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcServerRegisterIf2",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcServerRegisterIf3",
+        parameters: &[Parameter { name: "interface", kind: "ptr" }, Parameter { name: "manager_type", kind: "ptr" }, Parameter { name: "manager_epv", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "max_calls", kind: "u32" }, Parameter { name: "max_rpc_size", kind: "u32" }, Parameter { name: "callback", kind: "ptr" }, Parameter { name: "security_descriptor", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcServerRegisterIf3",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcServerRegisterIfEx",
+        parameters: &[Parameter { name: "interface", kind: "ptr" }, Parameter { name: "manager_type", kind: "ptr" }, Parameter { name: "manager_epv", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "max_calls", kind: "u32" }, Parameter { name: "callback", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcServerRegisterIfEx",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcServerUnregisterIf",
+        parameters: &[Parameter { name: "interface", kind: "ptr" }, Parameter { name: "manager_type", kind: "ptr" }, Parameter { name: "wait", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcServerUnregisterIf",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcServerUnregisterIfEx",
+        parameters: &[Parameter { name: "interface", kind: "ptr" }, Parameter { name: "manager_type", kind: "ptr" }, Parameter { name: "rundown", kind: "i32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcServerUnregisterIfEx",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcServerUseProtseqEpA",
+        parameters: &[Parameter { name: "protocol", kind: "ptr" }, Parameter { name: "max_calls", kind: "u32" }, Parameter { name: "endpoint", kind: "ptr" }, Parameter { name: "security_descriptor", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcServerUseProtseqEpA",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcServerUseProtseqEpW",
+        parameters: &[Parameter { name: "protocol", kind: "ptr" }, Parameter { name: "max_calls", kind: "u32" }, Parameter { name: "endpoint", kind: "ptr" }, Parameter { name: "security_descriptor", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcServerUseProtseqEpW",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcStringBindingComposeA",
+        parameters: &[Parameter { name: "object", kind: "ptr" }, Parameter { name: "protocol", kind: "ptr" }, Parameter { name: "address", kind: "ptr" }, Parameter { name: "endpoint", kind: "ptr" }, Parameter { name: "options", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcStringBindingComposeA",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcStringBindingComposeW",
+        parameters: &[Parameter { name: "object", kind: "ptr" }, Parameter { name: "protocol", kind: "ptr" }, Parameter { name: "address", kind: "ptr" }, Parameter { name: "endpoint", kind: "ptr" }, Parameter { name: "options", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcStringBindingComposeW",
+        tests: &["runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcStringBindingParseA",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "object", kind: "ptr" }, Parameter { name: "protocol", kind: "ptr" }, Parameter { name: "address", kind: "ptr" }, Parameter { name: "endpoint", kind: "ptr" }, Parameter { name: "options", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcStringBindingParseA",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcStringBindingParseW",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "object", kind: "ptr" }, Parameter { name: "protocol", kind: "ptr" }, Parameter { name: "address", kind: "ptr" }, Parameter { name: "endpoint", kind: "ptr" }, Parameter { name: "options", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcStringBindingParseW",
+        tests: &["runtime_rpcrt4_ndr::binding_and_server_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcStringFreeA",
+        parameters: &[Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcStringFreeA",
+        tests: &["runtime_rpcrt4_ndr::uuid_and_string_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcStringFreeW",
+        parameters: &[Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h RpcStringFreeW",
+        tests: &["runtime_rpcrt4_ndr::uuid_fields_and_string_ownership"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "UuidCompare",
+        parameters: &[Parameter { name: "left", kind: "ptr" }, Parameter { name: "right", kind: "ptr" }, Parameter { name: "status", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h UuidCompare",
+        tests: &["runtime_rpcrt4_ndr::uuid_fields_and_string_ownership"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "UuidCreateNil",
+        parameters: &[Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h UuidCreateNil",
+        tests: &["runtime_rpcrt4_ndr::uuid_fields_and_string_ownership"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "UuidCreateSequential",
+        parameters: &[Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h UuidCreateSequential",
+        tests: &["runtime_rpcrt4_ndr::uuid_and_string_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "UuidEqual",
+        parameters: &[Parameter { name: "left", kind: "ptr" }, Parameter { name: "right", kind: "ptr" }, Parameter { name: "status", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h UuidEqual",
+        tests: &["runtime_rpcrt4_ndr::uuid_and_string_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "UuidFromStringA",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h UuidFromStringA",
+        tests: &["runtime_rpcrt4_ndr::uuid_fields_and_string_ownership"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "UuidFromStringW",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h UuidFromStringW",
+        tests: &["runtime_rpcrt4_ndr::uuid_and_string_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "UuidHash",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "status", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        // Win64 USHORT result is zero-extended in the service register.
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h UuidHash",
+        tests: &["runtime_rpcrt4_ndr::uuid_and_string_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "UuidIsNil",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "status", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h UuidIsNil",
+        tests: &["runtime_rpcrt4_ndr::uuid_fields_and_string_ownership"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "UuidToStringA",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h UuidToStringA",
+        tests: &["runtime_rpcrt4_ndr::uuid_and_string_variants"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "UuidToStringW",
+        parameters: &[Parameter { name: "input", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for unsupported arguments or bounded resources",
+        reference: "rpcdce.h UuidToStringW",
+        tests: &["runtime_rpcrt4_ndr::uuid_fields_and_string_ownership"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "MesEncodeIncrementalHandleCreate",
+        parameters: &[Parameter { name: "user", kind: "ptr" }, Parameter { name: "allocate", kind: "ptr" }, Parameter { name: "write", kind: "ptr" }, Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for invalid handles, style, operation or storage",
+        reference: "midles.h MesEncodeIncrementalHandleCreate",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "MesDecodeIncrementalHandleCreate",
+        parameters: &[Parameter { name: "user", kind: "ptr" }, Parameter { name: "read", kind: "ptr" }, Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for invalid handles, style, operation or storage",
+        reference: "midles.h MesDecodeIncrementalHandleCreate",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "MesIncrementalHandleReset",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "user", kind: "ptr" }, Parameter { name: "allocate", kind: "ptr" }, Parameter { name: "write", kind: "ptr" }, Parameter { name: "read", kind: "ptr" }, Parameter { name: "operation", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for invalid handles, style, operation or storage",
+        reference: "midles.h MesIncrementalHandleReset",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "MesEncodeFixedBufferHandleCreate",
+        parameters: &[Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }, Parameter { name: "encoded", kind: "ptr" }, Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for invalid handles, style, operation or storage",
+        reference: "midles.h MesEncodeFixedBufferHandleCreate",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "MesDecodeBufferHandleCreate",
+        parameters: &[Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }, Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for invalid handles, style, operation or storage",
+        reference: "midles.h MesDecodeBufferHandleCreate",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "MesEncodeDynBufferHandleCreate",
+        parameters: &[Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "encoded", kind: "ptr" }, Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for invalid handles, style, operation or storage",
+        reference: "midles.h MesEncodeDynBufferHandleCreate",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "MesBufferHandleReset",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "style", kind: "u32" }, Parameter { name: "operation", kind: "u32" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "size", kind: "u32" }, Parameter { name: "encoded", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for invalid handles, style, operation or storage",
+        reference: "midles.h MesBufferHandleReset",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "MesHandleFree",
+        parameters: &[Parameter { name: "handle", kind: "handle" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for invalid handles, style, operation or storage",
+        reference: "midles.h MesHandleFree",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "MesInqProcEncodingId",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "interface", kind: "ptr" }, Parameter { name: "procnum", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "explicit RPC status for invalid handles, unknown procedure identities or invalid buffers",
+        reference: "midles.h MesInqProcEncodingId",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrMesSimpleTypeAlignSize",
+        parameters: &[Parameter { name: "handle", kind: "handle" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "RPC status, or guest SEH for invalid type descriptors and buffers",
+        reference: "midles.h NdrMesSimpleTypeAlignSize",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrMesTypeAlignSize2",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "pickling", kind: "ptr" }, Parameter { name: "stub", kind: "ptr" }, Parameter { name: "format", kind: "ptr" }, Parameter { name: "object", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "RPC status, or guest SEH for invalid type descriptors and buffers",
+        reference: "midles.h NdrMesTypeAlignSize2",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrMesTypeAlignSize3",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "pickling", kind: "ptr" }, Parameter { name: "proxy", kind: "ptr" }, Parameter { name: "offsets", kind: "ptr" }, Parameter { name: "index", kind: "u32" }, Parameter { name: "object", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "RPC status, or guest SEH for invalid type descriptors and buffers",
+        reference: "midles.h NdrMesTypeAlignSize3",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrMesSimpleTypeEncode",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "stub", kind: "ptr" }, Parameter { name: "object", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile",
+        reference: "midles.h NdrMesSimpleTypeEncode",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrMesSimpleTypeDecode",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "object", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile",
+        reference: "midles.h NdrMesSimpleTypeDecode",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrMesTypeEncode2",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "pickling", kind: "ptr" }, Parameter { name: "stub", kind: "ptr" }, Parameter { name: "format", kind: "ptr" }, Parameter { name: "object", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile",
+        reference: "midles.h NdrMesTypeEncode2",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrMesTypeDecode2",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "pickling", kind: "ptr" }, Parameter { name: "stub", kind: "ptr" }, Parameter { name: "format", kind: "ptr" }, Parameter { name: "object", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile",
+        reference: "midles.h NdrMesTypeDecode2",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrMesTypeEncode3",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "pickling", kind: "ptr" }, Parameter { name: "proxy", kind: "ptr" }, Parameter { name: "offsets", kind: "ptr" }, Parameter { name: "index", kind: "u32" }, Parameter { name: "object", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile",
+        reference: "midles.h NdrMesTypeEncode3",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrMesTypeDecode3",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "pickling", kind: "ptr" }, Parameter { name: "proxy", kind: "ptr" }, Parameter { name: "offsets", kind: "ptr" }, Parameter { name: "index", kind: "u32" }, Parameter { name: "object", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile",
+        reference: "midles.h NdrMesTypeDecode3",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrMesProcEncodeDecode2",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "stub", kind: "ptr" }, Parameter { name: "format", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for invalid DCE ES procedure metadata, encoding identity, handle or buffer",
+        reference: "midles.h NdrMesProcEncodeDecode2",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrMesProcEncodeDecode3",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "proxy", kind: "ptr" }, Parameter { name: "procnum", kind: "u32" }, Parameter { name: "ret", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for invalid DCE ES procedure metadata, encoding identity, handle or buffer",
+        reference: "midles.h NdrMesProcEncodeDecode3",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrClientCall2",
+        parameters: &[Parameter { name: "stub", kind: "ptr" }, Parameter { name: "format", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for malformed metadata, binding, syntax, server or bounded NDR data",
+        reference: "rpcndr.h NdrClientCall2",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrClientCall3",
+        parameters: &[Parameter { name: "proxy", kind: "ptr" }, Parameter { name: "procnum", kind: "u32" }, Parameter { name: "ret", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for malformed metadata, binding, syntax, server or bounded NDR data",
+        reference: "rpcndr.h NdrClientCall3",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrServerCall2",
+        parameters: &[Parameter { name: "message", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for malformed RPC_MESSAGE, binding, syntax or bounded NDR data",
+        reference: "rpcndr.h NdrServerCall2",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NdrServerCallNdr64",
+        parameters: &[Parameter { name: "message", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for malformed RPC_MESSAGE, binding, syntax or bounded NDR data",
+        reference: "rpcndr.h NdrServerCallNdr64",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NDRCContextBinding",
+        parameters: &[Parameter { name: "context", kind: "ptr" }],
+        result: "handle",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for stale or malformed process-local context identities",
+        reference: "rpcndr.h NDRCContextBinding",
+        tests: &["runtime_rpcrt4_ndr::context_wire_identity_and_exception_status"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NDRCContextMarshall",
+        parameters: &[Parameter { name: "context", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for stale or malformed process-local context identities",
+        reference: "rpcndr.h NDRCContextMarshall",
+        tests: &["runtime_rpcrt4_ndr::context_wire_identity_and_exception_status"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "NDRCContextUnmarshall",
+        parameters: &[Parameter { name: "context", kind: "ptr" }, Parameter { name: "binding", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "drep", kind: "u32" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for stale or malformed process-local context identities",
+        reference: "rpcndr.h NDRCContextUnmarshall",
+        tests: &["runtime_rpcrt4_ndr::context_wire_identity_and_exception_status"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcSsDestroyClientContext",
+        parameters: &[Parameter { name: "context", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "guest SEH for stale or malformed process-local context identities",
+        reference: "rpcndr.h RpcSsDestroyClientContext",
+        tests: &["runtime_rpcrt4_ndr::context_wire_identity_and_exception_status"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "I_RpcMapWin32Status",
+        parameters: &[Parameter { name: "code", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "maps the admitted public status values; unknown values map to STATUS_UNSUCCESSFUL",
+        reference: "rpcdcep.h I_RpcMapWin32Status",
+        tests: &["runtime_rpcrt4_ndr::context_wire_identity_and_exception_status"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcRaiseException",
+        parameters: &[Parameter { name: "code", kind: "u32" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "raises the requested noncontinuable guest SEH exception",
+        reference: "rpcdce.h RpcRaiseException",
+        tests: &["guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt"],
+    },
+    ServiceMetadata {
+        library: "rpcrt4.dll",
+        symbol: "RpcExceptionFilter",
+        parameters: &[Parameter { name: "code", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "returns the documented fatal or non-fatal disposition",
+        reference: "rpcdce.h RpcExceptionFilter",
+        tests: &["runtime_rpcrt4_ndr::context_wire_identity_and_exception_status"],
     },
 ];
 
@@ -34024,43 +36214,61 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         Ok(result.place(cpu))
     });
     let s = state.clone();
-    registry.register_with_status("d3dcompiler_47.dll", "D3DCompile", ServiceStatus::Stub, move |args, cpu, memory| {
-        let call = Call::new(args, cpu, memory);
-        let a0 = call.u64(0)?;
-        let a1 = call.u64(1)?;
-        let a2 = call.u64(2)?;
-        let a3 = call.u64(3)?;
-        let a4 = call.u64(4)?;
-        let a5 = call.u64(5)?;
-        let a6 = call.u64(6)?;
-        let a7 = call.u32(7)?;
-        let a8 = call.u32(8)?;
-        let a9 = call.u64(9)?;
-        let a10 = call.u64(10)?;
-        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
-        let result: u32 = handlers::d3d_compile(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)?;
-        Ok(result.place(cpu))
+    registry.register_callback_task("d3dcompiler_47.dll", "D3DCompile", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a5 = args.get(5, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a6 = args.get(6, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a7 = args.get(7, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a8 = args.get(8, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a9 = args.get(9, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a10 = args.get(10, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::d3d_compile(&s, memory, teb, scratch, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)
     });
     let s = state.clone();
-    registry.register_with_status("d3dcompiler_47.dll", "D3DCompile2", ServiceStatus::Stub, move |args, cpu, memory| {
-        let call = Call::new(args, cpu, memory);
-        let a0 = call.u64(0)?;
-        let a1 = call.u64(1)?;
-        let a2 = call.u64(2)?;
-        let a3 = call.u64(3)?;
-        let a4 = call.u64(4)?;
-        let a5 = call.u64(5)?;
-        let a6 = call.u64(6)?;
-        let a7 = call.u32(7)?;
-        let a8 = call.u32(8)?;
-        let a9 = call.u32(9)?;
-        let a10 = call.u64(10)?;
-        let a11 = call.u64(11)?;
-        let a12 = call.u64(12)?;
-        let a13 = call.u64(13)?;
-        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
-        let result: u32 = handlers::d3d_compile2(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13)?;
-        Ok(result.place(cpu))
+    registry.register_callback_task("d3dcompiler_47.dll", "D3DCompile2", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a5 = args.get(5, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a6 = args.get(6, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a7 = args.get(7, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a8 = args.get(8, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a9 = args.get(9, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a10 = args.get(10, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a11 = args.get(11, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a12 = args.get(12, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a13 = args.get(13, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::d3d_compile2(&s, memory, teb, scratch, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13)
+    });
+    let s = state.clone();
+    registry.register_callback_task("d3dcompiler_47.dll", "D3DCompileFromFile", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a5 = args.get(5, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a6 = args.get(6, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a7 = args.get(7, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a8 = args.get(8, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::d3d_compile_from_file(&s, memory, teb, scratch, a0, a1, a2, a3, a4, a5, a6, a7, a8)
+    });
+    let s = state.clone();
+    registry.register_callback_task("d3dcompiler_47.dll", "D3DPreprocess", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a5 = args.get(5, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a6 = args.get(6, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::d3d_preprocess(&s, memory, teb, scratch, a0, a1, a2, a3, a4, a5, a6)
     });
     let s = state.clone();
     registry.register_callback_task("winmm.dll", "timeGetTime", ServiceStatus::Implemented, move |_args, teb, memory, scratch| {
@@ -34159,6 +36367,437 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let _ = args;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: u32 = handlers::aux_get_num_devs(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveOutGetDevCapsA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_out_get_dev_caps_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveOutGetDevCapsW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_out_get_dev_caps_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveOutOpen", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a5 = args.get(5, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::wave_out_open(&s, memory, teb, scratch, a0, a1, a2, a3, a4, a5)
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveOutClose", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::wave_out_close(&s, memory, teb, scratch, a0)
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveOutPrepareHeader", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_out_prepare_header(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveOutUnprepareHeader", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_out_unprepare_header(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveOutWrite", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::wave_out_write(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveOutReset", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::wave_out_reset(&s, memory, teb, scratch, a0)
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveOutGetPosition", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::wave_out_get_position(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveOutPause", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::wave_out_pause(&s, memory, teb, scratch, a0)
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveOutRestart", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::wave_out_restart(&s, memory, teb, scratch, a0)
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveOutSetVolume", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_out_set_volume(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveOutGetVolume", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_out_get_volume(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveOutGetErrorTextA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_out_get_error_text_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveOutGetErrorTextW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_out_get_error_text_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveInGetDevCapsA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_in_get_dev_caps_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveInGetDevCapsW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_in_get_dev_caps_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveInOpen", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a5 = args.get(5, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::wave_in_open(&s, memory, teb, scratch, a0, a1, a2, a3, a4, a5)
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveInClose", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::wave_in_close(&s, memory, teb, scratch, a0)
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveInPrepareHeader", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_in_prepare_header(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveInUnprepareHeader", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_in_unprepare_header(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveInAddBuffer", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::wave_in_add_buffer(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveInReset", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::wave_in_reset(&s, memory, teb, scratch, a0)
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveInGetPosition", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::wave_in_get_position(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveInStart", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::wave_in_start(&s, memory, teb, scratch, a0)
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveInStop", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::wave_in_stop(&s, memory, teb, scratch, a0)
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "mmioOpenA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::mmio_open_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "mmioOpenW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::mmio_open_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "mmioClose", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mmio_close(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "mmioDescend", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mmio_descend(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "mmioAscend", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mmio_ascend(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "mmioRead", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::mmio_read(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "mmioSeek", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::mmio_seek(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "mmioGetInfo", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mmio_get_info(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "mmioSetInfo", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mmio_set_info(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "mmioAdvance", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mmio_advance(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "mmioStringToFOURCCA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mmio_string_to_fourcc_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "mmioStringToFOURCCW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mmio_string_to_fourcc_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("dsound.dll", "DirectSoundCreate", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::direct_sound_create(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("dsound.dll", "DirectSoundCreate8", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::direct_sound_create8(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("dsound.dll", "DirectSoundCaptureCreate", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::direct_sound_capture_create(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("dsound.dll", "DirectSoundCaptureCreate8", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::direct_sound_capture_create8(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_callback_task("dsound.dll", "DirectSoundEnumerateA", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::direct_sound_enumerate_a(&s, memory, teb, scratch, a0, a1)
+    });
+    let s = state.clone();
+    registry.register_callback_task("dsound.dll", "DirectSoundEnumerateW", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::direct_sound_enumerate_w(&s, memory, teb, scratch, a0, a1)
+    });
+    let s = state.clone();
+    registry.register_callback_task("dsound.dll", "DirectSoundCaptureEnumerateA", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::direct_sound_capture_enumerate_a(&s, memory, teb, scratch, a0, a1)
+    });
+    let s = state.clone();
+    registry.register_callback_task("dsound.dll", "DirectSoundCaptureEnumerateW", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::direct_sound_capture_enumerate_w(&s, memory, teb, scratch, a0, a1)
+    });
+    let s = state.clone();
+    registry.register_with_status("dsound.dll", "GetDeviceID", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_device_id(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("dsound.dll", "DirectSoundFullDuplexCreate", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let a9 = call.u64(9)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::direct_sound_full_duplex_create(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("dsound.dll", "DirectSoundFullDuplexCreate8", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let a9 = call.u64(9)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::direct_sound_full_duplex_create8(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
@@ -37944,6 +40583,1452 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let () = handlers::map_generic_mask(&mut context, a0, a1)?;
         Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetTimeZoneInformation", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_time_zone_information(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SetTimeZoneInformation", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::set_time_zone_information(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetDynamicTimeZoneInformation", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_dynamic_time_zone_information(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SetDynamicTimeZoneInformation", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::set_dynamic_time_zone_information(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetTimeZoneInformationForYear", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::get_time_zone_information_for_year(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "EnumDynamicTimeZoneInformation", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::enum_dynamic_time_zone_information(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetDynamicTimeZoneInformationEffectiveYears", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_dynamic_time_zone_information_effective_years(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SystemTimeToTzSpecificLocalTime", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::system_time_to_tz_specific_local_time(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "TzSpecificLocalTimeToSystemTime", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::tz_specific_local_time_to_system_time(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SystemTimeToTzSpecificLocalTimeEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::system_time_to_tz_specific_local_time_ex(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "TzSpecificLocalTimeToSystemTimeEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::tz_specific_local_time_to_system_time_ex(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetDateFormatA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_date_format_a(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetDateFormatW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_date_format_w(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetTimeFormatA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_time_format_a(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetTimeFormatW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_time_format_w(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetDurationFormatEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.i32(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_duration_format_ex(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetNumberFormatA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_number_format_a(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetNumberFormatW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_number_format_w(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetNumberFormatEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_number_format_ex(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetCurrencyFormatA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_currency_format_a(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetCurrencyFormatW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_currency_format_w(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetCurrencyFormatEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_currency_format_ex(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetCalendarInfoA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.i32(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_calendar_info_a(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetCalendarInfoW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.i32(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_calendar_info_w(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetCalendarInfoEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_calendar_info_ex(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetSystemDefaultLocaleName", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_system_default_locale_name(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetSystemDefaultLangID", ServiceStatus::Partial, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_system_default_langid(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetUserDefaultUILanguage", ServiceStatus::Partial, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_user_default_ui_language(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetSystemDefaultUILanguage", ServiceStatus::Partial, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_system_default_ui_language(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "IsValidLocale", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::is_valid_locale(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "IsValidLocaleName", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::is_valid_locale_name(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "LCIDToLocaleName", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::lcid_to_locale_name(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "ResolveLocaleName", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::resolve_locale_name(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CompareStringEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::compare_string_ex(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CompareStringOrdinal", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.bool32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::compare_string_ordinal(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "FindNLSString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::find_nls_string(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "FindNLSStringEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::find_nls_string_ex(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "LCMapStringA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::lcmap_string_a(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "LCMapStringEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::lcmap_string_ex(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetStringTypeA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::get_string_type_a(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetStringTypeExA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::get_string_type_ex_a(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetStringTypeExW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::get_string_type_ex_w(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "FoldStringA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.i32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::fold_string_a(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "FoldStringW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.i32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::fold_string_w(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetGeoInfoA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.u32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_geo_info_a(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetGeoInfoW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.u32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_geo_info_w(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetGeoInfoEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_geo_info_ex(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetUserGeoID", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_user_geo_id(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SetUserGeoID", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::set_user_geo_id(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetCPInfoExA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::get_cp_info_ex_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetCPInfoExW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::get_cp_info_ex_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumSystemLocalesA", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_system_locales_a(&s, memory, teb, scratch, a0, a1)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumSystemLocalesW", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_system_locales_w(&s, memory, teb, scratch, a0, a1)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumSystemLocalesEx", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::enum_system_locales_ex(&s, memory, teb, scratch, a0, a1, a2, a3)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumDateFormatsA", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_date_formats_a(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumDateFormatsW", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_date_formats_w(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumDateFormatsExA", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_date_formats_ex_a(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumDateFormatsExW", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_date_formats_ex_w(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumDateFormatsExEx", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::enum_date_formats_ex_ex(&s, memory, teb, scratch, a0, a1, a2, a3)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumTimeFormatsA", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_time_formats_a(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumTimeFormatsW", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_time_formats_w(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumTimeFormatsEx", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::enum_time_formats_ex(&s, memory, teb, scratch, a0, a1, a2, a3)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumCalendarInfoA", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_calendar_info_a(&s, memory, teb, scratch, a0, a1, a2, a3)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumCalendarInfoW", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_calendar_info_w(&s, memory, teb, scratch, a0, a1, a2, a3)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumCalendarInfoExA", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_calendar_info_ex_a(&s, memory, teb, scratch, a0, a1, a2, a3)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumCalendarInfoExW", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_calendar_info_ex_w(&s, memory, teb, scratch, a0, a1, a2, a3)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumCalendarInfoExEx", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a5 = args.get(5, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::enum_calendar_info_ex_ex(&s, memory, teb, scratch, a0, a1, a2, a3, a4, a5)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumSystemGeoID", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::enum_system_geo_id(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumSystemCodePagesA", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_system_code_pages_a(&s, memory, teb, scratch, a0, a1)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumSystemCodePagesW", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_system_code_pages_w(&s, memory, teb, scratch, a0, a1)
+    });
+    let s = state.clone();
+    registry.register_with_status("normaliz.dll", "NormalizeString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.i32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.i32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::normalize_string(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("normaliz.dll", "IsNormalizedString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.i32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::is_normalized_string(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("normaliz.dll", "IdnToAscii", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.i32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::idn_to_ascii(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("normaliz.dll", "IdnToUnicode", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.i32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::idn_to_unicode(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("normaliz.dll", "IdnToNameprepUnicode", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.i32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::idn_to_nameprep_unicode(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcBindingCopy", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_binding_copy(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcBindingFree", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_binding_free(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcBindingFromStringBindingA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_binding_from_string_binding_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcBindingFromStringBindingW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_binding_from_string_binding_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcBindingInqObject", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_binding_inq_object(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcBindingReset", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_binding_reset(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcBindingSetObject", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_binding_set_object(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcBindingToStringBindingA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_binding_to_string_binding_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcBindingToStringBindingW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_binding_to_string_binding_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcBindingVectorFree", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_binding_vector_free(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcEpRegisterA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_ep_register_a(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcEpRegisterW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_ep_register_w(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcEpResolveBinding", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_ep_resolve_binding(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcEpUnregister", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_ep_unregister(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcMgmtStopServerListening", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_mgmt_stop_server_listening(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcMgmtWaitServerListen", ServiceStatus::Partial, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_mgmt_wait_server_listen(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcServerInqBindings", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_server_inq_bindings(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcServerListen", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_server_listen(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcServerRegisterIf", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_server_register_if(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcServerRegisterIf2", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_server_register_if2(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcServerRegisterIf3", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_server_register_if3(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcServerRegisterIfEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_server_register_if_ex(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcServerUnregisterIf", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_server_unregister_if(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcServerUnregisterIfEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_server_unregister_if_ex(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcServerUseProtseqEpA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_server_use_protseq_ep_a(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcServerUseProtseqEpW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_server_use_protseq_ep_w(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcStringBindingComposeA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_string_binding_compose_a(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcStringBindingComposeW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_string_binding_compose_w(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcStringBindingParseA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_string_binding_parse_a(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcStringBindingParseW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_string_binding_parse_w(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcStringFreeA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_string_free_a(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcStringFreeW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::rpc_string_free_w(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "UuidCompare", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::uuid_compare(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "UuidCreateNil", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::uuid_create_nil(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "UuidCreateSequential", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::uuid_create_sequential(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "UuidEqual", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::uuid_equal(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "UuidFromStringA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::uuid_from_string_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "UuidFromStringW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::uuid_from_string_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "UuidHash", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::uuid_hash(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "UuidIsNil", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::uuid_is_nil(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "UuidToStringA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::uuid_to_string_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "UuidToStringW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::uuid_to_string_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "MesEncodeIncrementalHandleCreate", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mes_encode_incremental_handle_create(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "MesDecodeIncrementalHandleCreate", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mes_decode_incremental_handle_create(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "MesIncrementalHandleReset", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mes_incremental_handle_reset(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "MesEncodeFixedBufferHandleCreate", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mes_encode_fixed_buffer_handle_create(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "MesDecodeBufferHandleCreate", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mes_decode_buffer_handle_create(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "MesEncodeDynBufferHandleCreate", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mes_encode_dyn_buffer_handle_create(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "MesBufferHandleReset", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mes_buffer_handle_reset(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "MesHandleFree", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mes_handle_free(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "MesInqProcEncodingId", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::mes_inq_proc_encoding_id(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "NdrMesSimpleTypeAlignSize", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::ndr_mes_simple_type_align_size(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "NdrMesTypeAlignSize2", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::ndr_mes_type_align_size2(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "NdrMesTypeAlignSize3", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::ndr_mes_type_align_size3(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "NdrMesSimpleTypeEncode", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::ndr_mes_simple_type_encode(&s, memory, teb, scratch, a0, a1, a2, a3)
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "NdrMesSimpleTypeDecode", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::ndr_mes_simple_type_decode(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "NdrMesTypeEncode2", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::ndr_mes_type_encode2(&s, memory, teb, scratch, a0, a1, a2, a3, a4)
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "NdrMesTypeDecode2", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::ndr_mes_type_decode2(&s, memory, teb, scratch, a0, a1, a2, a3, a4)
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "NdrMesTypeEncode3", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a5 = args.get(5, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::ndr_mes_type_encode3(&s, memory, teb, scratch, a0, a1, a2, a3, a4, a5)
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "NdrMesTypeDecode3", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a5 = args.get(5, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::ndr_mes_type_decode3(&s, memory, teb, scratch, a0, a1, a2, a3, a4, a5)
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "NdrMesProcEncodeDecode2", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        handlers::ndr_mes_proc_encode_decode2(&s, memory, teb, scratch, args)
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "NdrMesProcEncodeDecode3", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        handlers::ndr_mes_proc_encode_decode3(&s, memory, teb, scratch, args)
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "NdrClientCall2", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        handlers::ndr_client_call2(&s, memory, teb, scratch, args)
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "NdrClientCall3", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        handlers::ndr_client_call3(&s, memory, teb, scratch, args)
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "NdrServerCall2", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::ndr_server_call2(&s, memory, teb, scratch, a0)
+    });
+    let s = state.clone();
+    registry.register_callback_task("rpcrt4.dll", "NdrServerCallNdr64", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::ndr_server_call_ndr64(&s, memory, teb, scratch, a0)
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "NDRCContextBinding", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::ndrc_context_binding(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "NDRCContextMarshall", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::ndrc_context_marshall(&mut context, a0, a1)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "NDRCContextUnmarshall", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::ndrc_context_unmarshall(&mut context, a0, a1, a2, a3)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcSsDestroyClientContext", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::rpc_ss_destroy_client_context(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "I_RpcMapWin32Status", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::i_rpc_map_win32_status(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcRaiseException", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::rpc_raise_exception(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("rpcrt4.dll", "RpcExceptionFilter", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::rpc_exception_filter(&mut context, a0)?;
+        Ok(result.place(cpu))
     });
     for service in &SERVICES {
         if registry.is_image_provider(service.library) { continue; }

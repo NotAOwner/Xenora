@@ -7,7 +7,7 @@ use xenora_dxbc::{
 };
 
 const MAX_BYTECODE_BYTES: usize = 8 * 1024 * 1024;
-const MAX_INPUT_ELEMENTS: u32 = 32;
+pub(super) const MAX_INPUT_ELEMENTS: u32 = 16;
 const MAX_VERTEX_STRIDE: u32 = 2048;
 
 fn read_bytes(memory: &GuestMemory, address: u64, size: usize) -> Result<Vec<u8>, u64> {
@@ -37,6 +37,7 @@ fn float(bytes: &[u8], offset: usize) -> f32 {
 
 #[derive(Debug)]
 pub(super) struct Creation {
+    pub adapter: u64,
     pub feature_level: u32,
     pub flags: u32,
 }
@@ -62,7 +63,7 @@ impl Creation {
         {
             return Err(E_INVALIDARG);
         }
-        if adapter != 0 || driver_type != 1 || software != 0 {
+        if !matches!(driver_type, 0 | 1) || software != 0 {
             return Err(E_NOTIMPL);
         }
         if flags & !0x9ef != 0 {
@@ -109,6 +110,7 @@ impl Creation {
             levels.find(|&level| level == 0xb000).ok_or(E_NOTIMPL)?
         };
         Ok(Self {
+            adapter,
             feature_level,
             flags,
         })
@@ -148,15 +150,83 @@ impl ShaderObject {
         match stage {
             ShaderStage::Compute => {
                 let group = shader.thread_group_size().ok_or(E_INVALIDARG)?;
-                let constants = super::execute::constant_words(&shader)?;
-                xenora_dxbc::msl::compute_msl_bound(
-                    &shader,
-                    constants,
-                    1,
-                    group[0] as usize,
-                    [1, 1, 1],
-                )
-                .map_err(|_| E_NOTIMPL)?;
+                let group_size = group
+                    .iter()
+                    .try_fold(1usize, |size, &n| size.checked_mul(n as usize))
+                    .ok_or(E_INVALIDARG)?;
+                if super::execute::uses_compute_slots(&shader) {
+                    let counter_mask = xenora_dxbc::interp::compute_counter_mask(&shader)
+                        .map_err(|_| E_NOTIMPL)?;
+                    let mut constants = [0usize; 8];
+                    let mut structured = [0usize; 8];
+                    let mut uavs = [0usize; 8];
+                    for slot in 0..8 {
+                        constants[slot] = super::execute::constant_words_for(&shader, slot)?;
+                        if super::execute::typed_buffer_declaration(&shader, slot).is_some() {
+                            structured[slot] = 4;
+                        } else if super::execute::declares_slot(&shader, 162, slot)
+                            || super::execute::declares_slot(&shader, 161, slot)
+                        {
+                            structured[slot] = (super::execute::declared_stride(&shader, 162, slot)
+                                .unwrap_or(4)
+                                / 4) as usize;
+                        }
+                        if super::execute::declares_slot(&shader, 157, slot)
+                            || super::execute::declares_slot(&shader, 158, slot)
+                        {
+                            // Shader creation has no bound views. Reserve a
+                            // full four-word raw store per lane, or the actual
+                            // declared structured record width.
+                            uavs[slot] = group_size
+                                .checked_mul(
+                                    (super::execute::declared_stride(&shader, 158, slot)
+                                        .unwrap_or(16)
+                                        / 4) as usize,
+                                )
+                                .ok_or(E_INVALIDARG)?;
+                            if counter_mask & (1 << slot) != 0 {
+                                uavs[slot] = uavs[slot].checked_add(1).ok_or(E_INVALIDARG)?;
+                            }
+                        }
+                    }
+                    if super::execute::uses_sampled_resources(&shader) {
+                        if counter_mask != 0 {
+                            return Err(E_NOTIMPL);
+                        }
+                        xenora_dxbc::msl::compute_msl_slots_sampled(
+                            &shader,
+                            constants,
+                            structured,
+                            uavs,
+                            [1, 1, 1],
+                            &[Default::default(); 8],
+                        )
+                        .map_err(|_| E_NOTIMPL)?;
+                    } else {
+                        let msl = if counter_mask == 0 {
+                            xenora_dxbc::msl::compute_msl_slots
+                        } else {
+                            xenora_dxbc::msl::compute_msl_counter_slots
+                        };
+                        msl(&shader, constants, structured, uavs, [1, 1, 1])
+                            .map_err(|_| E_NOTIMPL)?;
+                    }
+                } else {
+                    xenora_dxbc::msl::compute_msl_bound(
+                        &shader,
+                        super::execute::constant_words(&shader)?,
+                        (super::execute::declared_stride(&shader, 162, 0).unwrap_or(4) / 4)
+                            as usize,
+                        group_size
+                            .checked_mul(
+                                (super::execute::declared_stride(&shader, 158, 0).unwrap_or(16) / 4)
+                                    as usize,
+                            )
+                            .ok_or(E_INVALIDARG)?,
+                        [1, 1, 1],
+                    )
+                    .map_err(|_| E_NOTIMPL)?;
+                }
             }
             ShaderStage::Vertex | ShaderStage::Pixel => {
                 xenora_dxbc::interp::validate_graphics_stage(&shader).map_err(|_| E_NOTIMPL)?;
@@ -164,6 +234,44 @@ impl ShaderObject {
             _ => return Err(E_NOTIMPL),
         }
         let signature = container.input_signature().map_err(|_| E_INVALIDARG)?;
+        if stage == ShaderStage::Vertex {
+            let declarations: Vec<_> = shader
+                .instructions
+                .iter()
+                .filter(|instruction| matches!(instruction.opcode, 96 | 97))
+                .collect();
+            let system_inputs: Vec<_> = signature
+                .iter()
+                .filter(|parameter| matches!(parameter.system_value, 6 | 8))
+                .collect();
+            if declarations.len() != system_inputs.len()
+                || declarations.iter().any(|instruction| {
+                    let Some(operand) = instruction.operands.first() else {
+                        return true;
+                    };
+                    let Some(index) = operand.indices.first().and_then(|index| index.immediate)
+                    else {
+                        return true;
+                    };
+                    let Some(semantic) = instruction.data.first() else {
+                        return true;
+                    };
+                    let mask = match operand.components {
+                        xenora_dxbc::decode::ComponentSelection::Mask(mask) => mask,
+                        xenora_dxbc::decode::ComponentSelection::Scalar => 1,
+                        _ => return true,
+                    };
+                    !system_inputs.iter().any(|parameter| {
+                        parameter.system_value == *semantic
+                            && u64::from(parameter.register) == index
+                            && parameter.component_type == 1
+                            && parameter.mask == mask
+                    })
+                })
+            {
+                return Err(E_INVALIDARG);
+            }
+        }
         // Parse other signature tables as well, when present; the shader
         // interpreter/compiler still owns admission of executable semantics.
         let outputs = container.output_signature().map_err(|_| E_INVALIDARG)?;
@@ -187,7 +295,9 @@ pub(super) struct InputElement {
     pub format: u32,
     pub input_slot: u32,
     pub aligned_byte_offset: u32,
+    pub instance_step_rate: Option<u32>,
     pub register: u32,
+    pub component_mask: u8,
 }
 
 #[derive(Debug)]
@@ -198,7 +308,7 @@ pub(super) struct InputLayout {
 
 // Type, component count, byte width and natural alignment for the
 // supported DXGI vertex formats. Normalized formats deliver float values.
-fn vertex_format(format: u32) -> Option<(u32, u32, u32, u32)> {
+pub(super) fn vertex_format(format: u32) -> Option<(u32, u32, u32, u32)> {
     Some(match format {
         2 => (3, 4, 16, 4),
         3 => (1, 4, 16, 4),
@@ -217,6 +327,51 @@ fn vertex_format(format: u32) -> Option<(u32, u32, u32, u32)> {
         43 => (2, 1, 4, 4),
         _ => return None,
     })
+}
+
+/// Element width and uniform SM5 resource-return type for a typed buffer SRV.
+/// The admitted formats share the vertex fetch conversion rules.
+pub(super) fn typed_buffer_format(format: u32) -> Option<(u32, u32)> {
+    let (component_type, _, width, _) = vertex_format(format)?;
+    let return_type = match (format, component_type) {
+        (28, _) => 1,
+        (31, _) => 2,
+        (_, 2) => 3,
+        (_, 1) => 4,
+        (_, 3) => 5,
+        _ => return None,
+    };
+    Some((width, return_type * 0x1111))
+}
+
+pub(super) fn vertex_value(bytes: &[u8], format: u32) -> Result<[f32; 4], u64> {
+    let (component_type, count, width, _) = vertex_format(format).ok_or(E_NOTIMPL)?;
+    let bytes = bytes.get(..width as usize).ok_or(E_INVALIDARG)?;
+    let mut out = [0., 0., 0., 1.];
+    if component_type != 3 {
+        out[3] = f32::from_bits(1);
+    }
+    let channels = &mut out[..count as usize];
+    if width == count * 4 {
+        for (value, chunk) in channels
+            .iter_mut()
+            .zip(bytes.as_chunks::<4>().0.iter().copied())
+        {
+            *value = f32::from_bits(u32::from_le_bytes(chunk));
+        }
+    } else {
+        for (value, byte) in channels.iter_mut().zip(bytes.iter().copied()) {
+            let signed = i8::from_ne_bytes([byte]);
+            *value = match format {
+                28 => f32::from(byte) / 255.,
+                31 => (f32::from(signed) / 127.).max(-1.),
+                30 => f32::from_bits(u32::from(byte)),
+                32 => f32::from_bits(i32::from(signed) as u32),
+                _ => return Err(E_NOTIMPL),
+            };
+        }
+    }
+    Ok(out)
 }
 
 fn read_semantic(memory: &GuestMemory, address: u64) -> Result<String, u64> {
@@ -241,6 +396,25 @@ fn read_semantic(memory: &GuestMemory, address: u64) -> Result<String, u64> {
         name.push(char::from(byte));
     }
     Err(E_INVALIDARG)
+}
+
+fn claim_input_mask(
+    masks: &mut [u8; 8],
+    parameter: &SignatureParameter,
+    component_type: u32,
+    components: u32,
+) -> Result<(), u64> {
+    let mask = masks
+        .get_mut(parameter.register as usize)
+        .ok_or(E_NOTIMPL)?;
+    if parameter.component_type != component_type
+        || parameter.mask.count_ones() != components
+        || parameter.mask & *mask != 0
+    {
+        return Err(E_INVALIDARG);
+    }
+    *mask |= parameter.mask;
+    Ok(())
 }
 
 impl InputLayout {
@@ -272,6 +446,7 @@ impl InputLayout {
         let records = read_bytes(memory, elements, count as usize * 32)?;
         let mut result: Vec<InputElement> = Vec::with_capacity(count as usize);
         let mut slot_ends = [0u32; 32];
+        let mut input_masks = [0u8; 8];
         for record in records.as_chunks::<32>().0 {
             let semantic = read_semantic(
                 memory,
@@ -284,8 +459,15 @@ impl InputLayout {
             if input_slot >= 32 {
                 return Err(E_INVALIDARG);
             }
-            if word(record, 24) != 0 || word(record, 28) != 0 {
-                return Err(E_NOTIMPL);
+            let instance_step_rate = match (word(record, 24), word(record, 28)) {
+                (0, 0) => None,
+                (1, step) => Some(step),
+                _ => return Err(E_INVALIDARG),
+            };
+            if result.iter().any(|prior| {
+                prior.input_slot == input_slot && prior.instance_step_rate != instance_step_rate
+            }) {
+                return Err(E_INVALIDARG);
             }
             let (component_type, components, width, alignment) =
                 vertex_format(format).ok_or(E_NOTIMPL)?;
@@ -294,16 +476,13 @@ impl InputLayout {
             });
             let parameter = matching.next().ok_or(E_INVALIDARG)?;
             if matching.next().is_some()
-                || parameter.component_type != component_type
-                || parameter.mask != (1u8 << components) - 1
                 || result.iter().any(|e| {
-                    e.register == parameter.register
-                        || (e.semantic.eq_ignore_ascii_case(&semantic)
-                            && e.semantic_index == semantic_index)
+                    e.semantic.eq_ignore_ascii_case(&semantic) && e.semantic_index == semantic_index
                 })
             {
                 return Err(E_INVALIDARG);
             }
+            claim_input_mask(&mut input_masks, parameter, component_type, components)?;
             let previous = slot_ends[input_slot as usize];
             let aligned_byte_offset = if offset == u32::MAX {
                 previous.next_multiple_of(alignment)
@@ -321,7 +500,9 @@ impl InputLayout {
                 format,
                 input_slot,
                 aligned_byte_offset,
+                instance_step_rate,
                 register: parameter.register,
+                component_mask: parameter.mask,
             });
         }
         Ok(Self {
@@ -337,6 +518,7 @@ pub(super) enum StateDesc {
     Rasterizer(Vec<u8>),
     DepthStencil(Vec<u8>),
     Blend(Vec<u8>),
+    Blend1 { base: Vec<u8>, extended: Vec<u8> },
 }
 
 fn bool_word(value: u32) -> bool {
@@ -358,6 +540,29 @@ fn blend_factor(value: u32) -> bool {
 
 fn blend_op(value: u32) -> bool {
     (1..=5).contains(&value)
+}
+
+fn validate_blend(bytes: &[u8]) -> Result<(), u64> {
+    if !bool_word(word(bytes, 0)) || !bool_word(word(bytes, 4)) {
+        return Err(E_INVALIDARG);
+    }
+    let targets = if word(bytes, 4) != 0 { 8 } else { 1 };
+    for target in bytes[8..].as_chunks::<32>().0.iter().take(targets) {
+        if !bool_word(word(target, 0)) || target[28] & !0xf != 0 {
+            return Err(E_INVALIDARG);
+        }
+        if word(target, 0) != 0
+            && (![4, 8, 16, 20]
+                .iter()
+                .all(|&offset| blend_factor(word(target, offset)))
+                || ![12, 24]
+                    .iter()
+                    .all(|&offset| blend_op(word(target, offset))))
+        {
+            return Err(E_INVALIDARG);
+        }
+    }
+    Ok(())
 }
 
 impl StateDesc {
@@ -421,29 +626,73 @@ impl StateDesc {
             }
             Interface::Blend => {
                 let bytes = read_bytes(memory, ptr, 264)?;
-                if !bool_word(word(&bytes, 0)) || !bool_word(word(&bytes, 4)) {
-                    return Err(E_INVALIDARG);
-                }
-                let targets = if word(&bytes, 4) != 0 { 8 } else { 1 };
-                for target in bytes[8..].as_chunks::<32>().0.iter().take(targets) {
-                    if !bool_word(word(target, 0)) || target[28] & !0xf != 0 {
-                        return Err(E_INVALIDARG);
-                    }
-                    if word(target, 0) != 0
-                        && (![4, 8, 16, 20]
-                            .iter()
-                            .all(|&offset| blend_factor(word(target, offset)))
-                            || ![12, 24]
-                                .iter()
-                                .all(|&offset| blend_op(word(target, offset))))
-                    {
-                        return Err(E_INVALIDARG);
-                    }
-                }
+                validate_blend(&bytes)?;
                 Ok(Self::Blend(bytes))
             }
             _ => Err(E_INVALIDARG),
         }
+    }
+
+    pub(super) fn read_blend1(memory: &GuestMemory, ptr: u64) -> Result<Self, u64> {
+        let extended = read_bytes(memory, ptr, 328)?;
+        let mut base = vec![0; 264];
+        base[..8].copy_from_slice(&extended[..8]);
+        let target_count = if word(&extended, 4) != 0 { 8 } else { 1 };
+        for (slot, (source, dest)) in extended[8..]
+            .as_chunks::<40>()
+            .0
+            .iter()
+            .zip(base[8..].as_chunks_mut::<32>().0.iter_mut())
+            .enumerate()
+        {
+            if slot < target_count {
+                if !bool_word(word(source, 4)) || (word(source, 0) != 0 && word(source, 4) != 0) {
+                    return Err(E_INVALIDARG);
+                }
+                if word(source, 4) != 0 {
+                    if word(source, 32) > 15 {
+                        return Err(E_INVALIDARG);
+                    }
+                    return Err(E_NOTIMPL);
+                }
+            }
+            dest[..4].copy_from_slice(&source[..4]);
+            dest[4..28].copy_from_slice(&source[8..32]);
+            dest[28] = source[36];
+        }
+        validate_blend(&base)?;
+        Ok(Self::Blend1 { base, extended })
+    }
+
+    pub(super) fn blend_bytes(&self) -> Option<&[u8]> {
+        match self {
+            Self::Blend(bytes) | Self::Blend1 { base: bytes, .. } => Some(bytes),
+            _ => None,
+        }
+    }
+
+    pub(super) fn write_blend1(&self, memory: &mut GuestMemory, ptr: u64) -> Result<(), u64> {
+        if ptr == 0 {
+            return Err(E_POINTER);
+        }
+        if let Self::Blend1 { extended, .. } = self {
+            return memory.write_bytes(ptr, extended).map_err(|_| E_POINTER);
+        }
+        let base = self.blend_bytes().ok_or(E_INVALIDARG)?;
+        let mut extended = vec![0; 328];
+        extended[..8].copy_from_slice(&base[..8]);
+        for (source, dest) in base[8..]
+            .as_chunks::<32>()
+            .0
+            .iter()
+            .zip(extended[8..].as_chunks_mut::<40>().0.iter_mut())
+        {
+            dest[..4].copy_from_slice(&source[..4]);
+            dest[8..32].copy_from_slice(&source[4..28]);
+            dest[32..36].copy_from_slice(&4u32.to_le_bytes()); // D3D11_LOGIC_OP_NOOP
+            dest[36] = source[28];
+        }
+        memory.write_bytes(ptr, &extended).map_err(|_| E_POINTER)
     }
 
     pub(super) fn bytes(&self) -> &[u8] {
@@ -451,7 +700,8 @@ impl StateDesc {
             Self::Sampler(bytes)
             | Self::Rasterizer(bytes)
             | Self::DepthStencil(bytes)
-            | Self::Blend(bytes) => bytes,
+            | Self::Blend(bytes)
+            | Self::Blend1 { base: bytes, .. } => bytes,
         }
     }
 
@@ -460,5 +710,70 @@ impl StateDesc {
             return Err(E_POINTER);
         }
         memory.write_bytes(ptr, self.bytes()).map_err(|_| E_POINTER)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memory::MemoryPermissions;
+
+    #[test]
+    fn packed_input_semantics_claim_disjoint_signature_components() {
+        let mut parameter = SignatureParameter {
+            name: "TEXCOORD".into(),
+            semantic_index: 0,
+            system_value: 0,
+            component_type: 3,
+            register: 0,
+            mask: 3,
+            read_write_mask: 3,
+            stream: 0,
+            min_precision: 0,
+        };
+        let mut masks = [0; 8];
+        for register in 0..8 {
+            parameter.register = register;
+            parameter.mask = 3;
+            claim_input_mask(&mut masks, &parameter, 3, 2).unwrap();
+            parameter.mask = 12;
+            claim_input_mask(&mut masks, &parameter, 3, 2).unwrap();
+        }
+        assert_eq!(masks, [15; 8]);
+        assert_eq!(
+            claim_input_mask(&mut masks, &parameter, 3, 2),
+            Err(E_INVALIDARG)
+        );
+        parameter.register = 8;
+        assert_eq!(
+            claim_input_mask(&mut masks, &parameter, 3, 2),
+            Err(E_NOTIMPL)
+        );
+    }
+
+    #[test]
+    fn blend1_independent_masks_round_trip_and_logic_ops_refuse() {
+        let mut memory = GuestMemory::new();
+        memory
+            .map_region(0x1000, 0x1000, MemoryPermissions::READ_WRITE)
+            .unwrap();
+        let mut bytes = [0u8; 328];
+        bytes[4..8].copy_from_slice(&1u32.to_le_bytes());
+        bytes[8 + 36] = 15;
+        bytes[8 + 40 + 36] = 7;
+        memory.write_bytes(0x1000, &bytes).unwrap();
+        let state = StateDesc::read_blend1(&memory, 0x1000).unwrap();
+        let base = state.blend_bytes().unwrap();
+        assert_eq!(base[8 + 28], 15);
+        assert_eq!(base[8 + 32 + 28], 7);
+        state.write_blend1(&mut memory, 0x1400).unwrap();
+        let mut round_trip = [0; 328];
+        memory.read_bytes(0x1400, &mut round_trip).unwrap();
+        assert_eq!(round_trip, bytes);
+        memory.write_u32(0x1000 + 8 + 4, 1).unwrap();
+        assert_eq!(
+            StateDesc::read_blend1(&memory, 0x1000).unwrap_err(),
+            E_NOTIMPL
+        );
     }
 }

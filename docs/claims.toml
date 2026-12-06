@@ -547,6 +547,26 @@ test = "cargo test --locked -p xenora-streaming --test gdeflate"
 uncertainty = "Reference vectors used microsoft/DirectStorage commit 1a68f632f0c88cb69d393b02343d0f5bddc932a7 with NVIDIA libdeflate commit 8ba9502fb30d2bf728592d121f0d402e40c8cb05, generated out-of-tree. No Xbox hardware, commercial asset, GPU decoder or independent reviewer acceptance is claimed."
 
 [[claim]]
+id = "CLAIM-ZSTD-RFC8878-M1"
+class = "A"
+claim = "The original safe-Rust xenora-compress Zstandard decoder exactly reproduced deterministic plaintext for RFC 8878 vectors covering concatenated/skippable frames, checksums, all frame-content-size field widths including the two-byte +256 rule, compressed Huffman literals in one-stream and four-stream form, treeless literals, predefined/custom-FSE/RLE/repeat sequence-table modes, all six repeat-offset Offset_Value/ll0 shapes, multi-block output and raw/formatted dictionaries, while byte-by-byte truncations, 1024 random-bitstream probes and 16384 deterministic mutation/truncation/append inputs completed without a panic."
+sources = ["crates/compress/src/zstd", "crates/compress/tests/zstd_oracle.rs", "crates/compress/tests/vectors"]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, macOS, native arm64 Rust debug tests"
+test = "cargo test --locked -p xenora-compress"
+uncertainty = "Positive vectors were generated out-of-tree by the public zstd command-line tool and embedded; the implementation neither links nor invokes that library. Coverage is vector-based rather than exhaustive proof of every RFC encoder choice. No Microsoft DirectStorage bitstream comparison, Xbox hardware, commercial asset or independent maintainer acceptance is claimed."
+
+[[claim]]
+id = "CLAIM-DSTORAGE-ZSTD-D3D12-M1"
+class = "A"
+claim = "The guest DirectStorage COM adapter decoded Zstandard file requests into live COM ID3D12Resource buffer and texture destinations, decoded stored-block GDeflate requests into a second live COM texture through texture-region and multiple-subresources destinations, filled multiple mip subresources, advanced a live COM ID3D12Fence with its Win32 completion event, fed the streamed buffer to the existing DXBC compute witness, and reported checksum, alignment, bounds, wrong-COM-type and released-resource failures through the DirectStorage status array, queue error event and error record."
+sources = ["crates/loader/src/services/dstorage.rs", "crates/loader/src/services/d3d12.rs", "crates/loader/tests/dstorage_zstd_d3d12.rs", "crates/loader/tests/guest_dstorage_zstd_d3d12.rs", "fixtures/pe/dstorage-zstd-d3d12"]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, macOS, native arm64 Rust debug tests; guest PE32+ executed on ARM64 DBT and x86-64 interpreter at quanta 1 and 64"
+test = "cargo test --locked -p xenora-loader --test dstorage_zstd_d3d12 --test guest_dstorage_zstd_d3d12"
+uncertainty = "Synthetic original witnesses and Xenora's tightly packed resource backing only. Descriptor shape and writable backing are validated, but the full D3D12 barrier/resource-state machine and COPY_DEST conformance are not yet modeled. No GPU-private backing, TILES destination, GPU Zstandard decode, authentic Xbox IDStorage*X ABI, commercial title asset, Windows/Xbox hardware comparison or independent maintainer acceptance is claimed."
+
+[[claim]]
 id = "CLAIM-XGAMESAVE-PUBLIC-BOUNDS"
 class = "B"
 claim = "Public Microsoft XGameSave documentation describes a provider/container/blob model, documented container-name validation, one atomic update per container, at most one modification per blob per update, a 16 MB update and individual-blob limit, and a default 256 MB per-user/per-title quota."
@@ -667,6 +687,16 @@ test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-
 uncertainty = "One synthetic guest and one Apple GPU. The command queue and surface aliases use Xenora's graphics ABI; adapter identity, output and timing are synthetic. BGRA8 descriptors retain canonical logical RGBA8 resource bytes. The adapter uses CPU-visible transfer and headless texture readback. A scoped presentation-adapter leak check reported zero leaks; the whole guest native test reported 74 outstanding allocations in the pre-existing GameInput registration path and no DXGI or Metal roots. Independent static review covered claims and semantics, but independent runtime reruns and maintainer acceptance are pending. Physical display timing, other devices, Windows and Xbox compatibility, and commercial games remain unverified."
 
 [[claim]]
+id = "CLAIM-DXGI-PARTIAL-PRESENT-LOCAL"
+class = "A"
+claim = "Original DXGI unit tests validated bounded Present1 rectangle parsing, signed scroll offsets, and deterministic composition in a flip-sequential chain. A separate native Metal test presented the composed 4-by-2 image and matched its readback to independently specified pixels with Metal API and GPU validation enabled on Apple M1 Max. Dirty pixels take precedence over scrolled pixels."
+sources = ["crates/loader/src/graphics/dxgi.rs", "crates/loader/src/services/dxgi/swapchain.rs", "docs/runtime/dxgi-swapchain.md"]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, native ARM64 macOS"
+test = "cargo test --locked -p xenora-loader --lib partial_present; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --lib partial_present -- --test-threads=1"
+uncertainty = "Local synthetic headless composition and native texture readback on one Apple GPU. Dirty regions and scrolling are bounded to the admitted flip-sequential mode with a preceding full frame. Physical compositor timing, Windows and Xbox hardware comparison, game execution and independent maintainer acceptance remain unverified."
+
+[[claim]]
 id = "CLAIM-GUEST-WIC-SOFTWARE"
 class = "A"
 claim = "An original PE32+ guest decoded PNG, baseline JPEG, BMP and DDS via filename and memory streams through the registered WIC COM subset, validated decoded pixels, and presented four 8-by-8 frames with alternating RGBA8 and BGRA8 descriptors through Xenora's existing software graphics draw and DXGI presentation path. Pixel comparisons passed locally on both the x86-64 interpreter and ARM64 DBT at scheduler quanta 1 and 64."
@@ -675,6 +705,16 @@ retrieved = "2026-12-05"
 architecture = "Native ARM64 macOS host, original PE32+ x86-64 guest"
 test = "cargo test --locked -p xenora-loader --test guest_wincodec --test dxgi_swapchain_present"
 uncertainty = "Synthetic software reference on one local host. No native GPU imaging, Windows comparison, Xbox hardware behavior or game execution. Independent runtime rerun and maintainer acceptance remain pending."
+
+[[claim]]
+id = "CLAIM-GUEST-D2D-DWRITE-WIC-PIPELINE"
+class = "A"
+claim = "An original 64x64 PE32+ x86-64 guest decoded a composed interlaced GIF and a big-endian PackBits TIFF from the synthetic drive, scaled, rotated and clipped bitmap sources, combined an elliptical-arc/quadratic geometry with a rectangle using XOR, queried its area and contents, widened its stroke, checked DirectWrite script and bidirectional callbacks, a GSUB fi ligature and GPOS To class-pair advances, and rasterized masked layers, radial and bitmap brushes and shaped text into DXGI and WIC targets. The guest decoded its own WIC PNG and JPEG outputs from memory streams with exact PNG bytes and JPEG PSNR above 24 dB. The harness verified independently defined pixel regions and byte-exact PNG and presentation parity on the interpreter and ARM64 DBT at quanta 1 and 64 and on the DBT with native Metal presentation at quantum 64, on an Apple M1 Max with Metal API and GPU validation enabled."
+sources = ["crates/loader/tests/guest_d2d_dwrite_wic.rs", "fixtures/pe/d2d-dwrite-wic-pipeline/entry.c", "fixtures/pe/d2d-dwrite-wic-pipeline/generate_images.py", "crates/render2d/tests/extended_geometry.rs", "crates/render2d/tests/shaping.rs", "crates/imaging/tests/extended_vectors.rs", "crates/imaging/tests/imaging_oracle.py", "docs/runtime/render2d-dwrite-wic.md"]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, macOS 27.2.1, native ARM64 host and original PE32+ x86-64 guest"
+test = "cargo test --locked -p xenora-render2d -p xenora-imaging; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d2d_dwrite_wic --test guest_d2d_dwrite -- --test-threads=1"
+uncertainty = "One local Apple Silicon machine and original synthetic inputs. Rasterization, shaping and codecs are CPU operations; native Metal verification is the actual texture upload, presentation and readback. The vector engine is finite precision with a fixed object-space curve tolerance and bounded geometry and layer budgets, and the text/codec profiles are partial. The legacy FillGeometry treatment of hollow figures is retained for the prior witness. Independent static reviews identified and informed fixes; independent runtime reruns and maintainer acceptance are pending. No Windows reference, Xbox hardware agreement, other Apple GPU verification or game execution is established."
 
 [[claim]]
 id = "CLAIM-LOCAL-CNG-PFX-INTEROP"
@@ -727,6 +767,26 @@ test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-
 uncertainty = "Original synthetic shaders and one local GPU. Limited bindings, shader operators and reflection records. Independent static source review is distinct from an independent native runtime rerun. No Microsoft compiler equivalence, Windows, Xbox, game execution or production renderer compatibility evidence. Maintainer acceptance pending."
 
 [[claim]]
+id = "CLAIM-HLSL-SM5-COMPILER-LOCAL"
+class = "A"
+claim = "An original freestanding PE32+ guest compiled textual HLSL at run time through D3DCompile, D3DCompile2, D3DCompileFromFile and D3DPreprocess. It exercised macro definitions, standard synthetic-drive includes and a guest-authored ID3DInclude whose Open and Close callbacks were both observed; reflected matrix and constant-buffer offsets plus SV_Position in the generated DXBC; disassembled a generated blob; created D3D11 compute, vertex and pixel shaders directly from the fresh bytecode; verified eight computed UAV words and every pixel of an 8-by-8 textured triangle; and checked syntax diagnostics, bounded circular includes, gs_5_0 refusal and invalid pointers. The witness passed on the x86-64 interpreter and ARM64 DBT at scheduler quanta 1 and 64, and the D3D11 executions also passed on native Apple M1 Max Metal with API and shader validation after CPU-reference comparison."
+sources = ["crates/hlsl/src/lib.rs", "crates/hlsl/tests/raster_execution.rs", "crates/loader/src/services/d3dcompiler.rs", "crates/loader/tests/guest_d3dcompiler_hlsl.rs", "fixtures/pe/d3dcompiler-hlsl/witness.c", "docs/runtime/hlsl-compiler.md"]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, native ARM64 macOS and original PE32+ x86-64 guest"
+test = "cargo test --locked -p xenora-hlsl; cargo test --locked -p xenora-loader --test guest_d3dcompiler_hlsl --test guest_d3dcompiler_dxbc; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d3dcompiler_hlsl -- --test-threads=1"
+uncertainty = "Class A applies only to these original synthetic shaders and services on one local GPU. The compiler is a bounded subset, not full HLSL or fxc equivalence; unsupported forms are explicit errors. Static independent review is distinct from an independent runtime rerun. Microsoft compiler behavior, Windows, Xbox hardware, commercial games and maintainer acceptance remain unverified."
+
+[[claim]]
+id = "CLAIM-DXBC-SM5-EXTENDED-LOCAL"
+class = "A"
+claim = "Original SM5 known-answer tests exercise independent graphics and compute slots, 3D dispatch, structured strides, independent group shared registers, contiguous multiword stores and atomics, order-preserving counters, four packed render targets, depth/stencil and bias, native vertex descriptors, per-instance inputs, eight varyings, perspective coarse and fine derivatives including computed values, computed-coordinate mip selection, independent typed/raw/structured buffer SRVs, vertex and compute explicit texture operations, bounded pixel UAV stores and returning atomics, sampler bias/clamps and address modes, cube edge and corner sampling, comparison sampling, and a 2048-by-2048 render attachment. Local CPU reference and Apple M1 Max Metal tests compare the admitted words, packed pixels and depth values against analytic expectations with API and shader validation enabled."
+sources = ["crates/dxbc/tests/sm5_extended.rs", "crates/dxbc/tests/tgsm_registers.rs", "crates/dxbc/tests/structured_strides.rs", "crates/dxbc/tests/hidden_counters.rs", "crates/dxbc/tests/graphics_slots.rs", "crates/dxbc/tests/native_bound.rs", "crates/dxbc/tests/derivative_quads.rs", "crates/dxbc/tests/computed_quads.rs", "crates/dxbc/tests/graphics_buffer_srv.rs", "crates/dxbc/tests/multiword_stores.rs", "crates/dxbc/tests/pixel_uavs.rs", "crates/dxbc/tests/typed_buffer_srv.rs", "crates/dxbc/tests/stage_explicit_sampling.rs", "crates/dxbc/tests/cube_edges.rs", "crates/dxbc/tests/wireframe.rs", "crates/metal/tests/dxbc_vertex_layout.rs", "docs/runtime/dxbc-sm5.md"]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, native ARM64 macOS 27.2.1"
+test = "cargo test --locked -p xenora-dxbc; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-dxbc --features gpu-tests -- --test-threads=1; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-metal --features gpu-tests --test dxbc_vertex_layout -- --test-threads=1"
+uncertainty = "Bounded original shaders and one local GPU. Divergent or unsupported-prefix derivative execution, pixel UAVs outside the exclusive solid-raster profile, sampled compute combined with hidden counter UAVs, out-of-range shader accesses, unordered append accesses, cross-lane returning counter races, arbitrary border colors, generalized blending, geometry/tessellation, multisampling, Windows and Xbox hardware equivalence and commercial game execution remain outside the verified profile. Independent static review does not establish independent runtime acceptance."
+
+[[claim]]
 id = "CLAIM-GUEST-PEB-NTDLL-ABI"
 class = "A"
 claim = "Original PE32+ EXE/DLL witnesses exercised guest PEB/TEB pointers and client IDs, normalized process parameters, three circular loader lists across static and dynamic DLL lifetime, native process/system/thread and virtual-memory queries, counted strings, refcounted loader operations, worker TLS and DllMain notices, and isolated child-process metadata. The checked assertions passed locally on the ARM64 DBT and x86-64 interpreter at scheduler quanta 1 and 64 with preferred and rebased package placement."
@@ -775,6 +835,16 @@ retrieved = "2026-12-06"
 architecture = "Apple M1 Max, macOS 27.2.1, native ARM64 host and original PE32+ x86-64 guest"
 test = "cargo test --locked -p xenora-loader --test guest_d3d11_dxbc --test dxgi_swapchain_present; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d3d11_dxbc --test dxgi_swapchain_present -- --test-threads=1; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-dxbc --features gpu-tests -- --test-threads=1"
 uncertainty = "Original synthetic shaders and one local GPU. The device reports a bounded 11.0 profile, with limited shader operators, stages, binding slots, formats, viewport and topology. D24S8 native conversion uses depth32/stencil8 and does not establish all precision-threshold behavior. Static independent ABI and semantic review is distinct from an independent runtime rerun. Windows, Xbox hardware, game execution and maintainer acceptance remain unverified."
+
+[[claim]]
+id = "CLAIM-D3D11-GAME-PIPELINE-LOCAL"
+class = "A"
+claim = "An original unprotected four-pass PE32+ guest created a D3D11 device and DXGI 128-by-128 windowed swapchain, submitted a single-invocation order-preserving UAV allocation shader and used CopyStructureCount to construct indirect arguments for three-dimensional compute with shared memory, barriers, integer atomics and multiple UAVs, copied the computed instance stream into a vertex buffer, rendered a depth-biased D32 shadow map, and replayed a deferred indexed-instanced draw to two color targets with BC1 mips, affine derivatives, shadow comparison, packed D24S8 stencil and HDR. It then sampled both outputs and presented a frame. An isolated compute dispatch sampled mip one and checked four raw UAV words from an xyzw store. Two additional isolated draws used DrawInstancedIndirect and DrawIndexedInstancedIndirect with nonzero argument offsets and a signed indexed base vertex, and checked independent vertex and pixel shader texture, sampler, typed/raw/structured buffer views, BC1 sRGB sampling and raw and structured pixel UAVs at OM slots u1 and u2. Independently derived expected RGBA8 bytes, 16,384 raw words, 32,768 structured words and surrounding guard elements were checked. The guest checked analytic UAV and attachment values, query results and exact synthetic-clock timestamps; the host checked all 16,384 final pixels. Both guest engines at scheduler quanta 1 and 64 passed locally, including native Apple M1 Max Metal with API and shader validation enabled. Three original negative PE images rejected retired command-list identity, foreign-device replay and mismatched attachment extents."
+sources = ["fixtures/pe/d3d11-game-pipeline/witness.c", "fixtures/pe/d3d11-game-pipeline/generate.py", "crates/loader/tests/guest_d3d11_game_pipeline.rs", "crates/dxbc/tests/graphics_slots.rs", "crates/metal/tests/dxbc_vertex_layout.rs", "docs/runtime/d3d11-dxbc.md"]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, macOS 27.2.1, native ARM64 host and original PE32+ x86-64 guest"
+test = "cargo test --locked -p xenora-loader --test guest_d3d11_game_pipeline; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d3d11_game_pipeline -- --test-threads=1"
+uncertainty = "Local evidence covers the admitted synthetic profile on one GPU. Order-preserving counter allocation and consumption are bounded to a single invocation; unordered append views and concurrent allocation are unsupported. Timestamps and pipeline counters describe the synthetic guest clock and logical reference stages, respectively. Native rendering is preflighted against the CPU and precision-sensitive disagreements are refused. No Windows or Xbox hardware comparison, commercial game execution, physical presentation timing, other Apple GPU verification or independent maintainer acceptance."
 
 [[claim]]
 id = "CLAIM-OLEAUTO-SAFEARRAY-LOCAL"
@@ -887,6 +957,23 @@ test = "cargo test --locked -p xenora-loader --test runtime_psapi_toolhelp --tes
 uncertainty = "Local synthetic evidence only. Expected values come from the public tlhelp32.h and psapi.h contracts, not from a Windows runtime or Xbox observation. Memory counters, synthetic device paths, page size, empty driver and page-file lists and the bounded limits are Xenora policy. No Windows or Xbox comparison and no commercial-title compatibility is claimed; independent runtime rerun and maintainer acceptance remain pending."
 
 [[claim]]
+id = "CLAIM-GUEST-NLS-TIMEZONE"
+class = "A"
+claim = "An original freestanding PE32+ x86-64 guest exercised the session timezone state, a relative Pacific daylight rule returned by GetTimeZoneInformationForYear, daylight and standard SYSTEMTIME/FILETIME conversions, English/French/Japanese date, time and duration pictures, NUMBERFMTW and CURRENCYFMTW, locale strings and LOCALE_RETURN_NUMBER, geolocation, code-page and normalization information, comparison, search, case mapping, folding, Punycode, and early-stopping locale and date callbacks. The guest exited with status zero locally on the ARM64 dynamic binary translator at scheduler quanta 1 and 64 and on the x86-64 interpreter, alongside ten registry-level tests that also cover the invalid-parameter, invalid-flag and insufficient-buffer paths."
+sources = [
+    "crates/loader/tests/runtime_nls_timezone.rs",
+    "crates/loader/tests/guest_nls_timezone.rs",
+    "fixtures/pe/nls-timezone/entry.c",
+    "fixtures/pe/nls-timezone/build.sh",
+    "crates/loader/tests/runtime_datetime.rs",
+    "docs/runtime/nls-timezone.md",
+]
+retrieved = "2026-12-06"
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+test = "cargo test --locked -p xenora-loader --test runtime_nls_timezone --test guest_nls_timezone --test runtime_datetime --test guest_locale_iso --test runtime_sysinfo"
+uncertainty = "Local synthetic evidence only. Expected values come from the public timezoneapi.h, datetimeapi.h, winnls.h, stringapiset.h and winnormalize.h contracts, UAX #15 and RFC 3492, not from a Windows runtime or Xbox observation. The five-zone and eight-locale catalogues, the no-host-lookup policy, the input grammar, bounded normalization and the collation model are Xenora policy. No Windows or Xbox comparison, commercial-title compatibility or independent acceptance is claimed; The IDN converter rejects control characters and applies STD3 on request, but it has no Unicode assignment table, so `IDN_ALLOW_UNASSIGNED` has no effect. Independent runtime rerun and maintainer acceptance remain pending."
+[[claim]]
+
 id = "CLAIM-XAUDIO2-XMA2-RESTRUCTURING-M1"
 class = "A"
 claim = "Xenora's original XMA2 restructuring foundation parses 2,048-byte packets with their 32-bit bitstream headers, follows nonlinear multi-stream skip-chain interleaving, reassembles bit-exact length-prefixed frames across packet boundaries, and cross-validates every redundant header fact against the frame bitstream fail-closed before exposure."
@@ -940,3 +1027,43 @@ retrieved = "2026-12-06"
 architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
 test = "cargo test --locked -p xenora-loader --test guest_advapi_security_sddl --test runtime_advapi_security --test advapi_safer_levels --test advapi_security_info --test advapi_token_family --test guest_token_user_layout --test runtime_registry --test guest_registry"
 uncertainty = "Synthetic guest execution only. Expected layouts and access results were derived from public contracts. Object security is metadata on the supported guest objects, general access enforcement is outside the model, and no native Windows, Xbox or commercial-title comparison was made. Maintainer acceptance remains pending."
+
+[[claim]]
+id = "CLAIM-LOCAL-RPCRT4-NDR"
+class = "A"
+claim = "The dependency-free RPC crate passed 27 local tests including byte-exact independent Python NDR20 little/big-endian, NDR64, type-pickling and local DCE ES procedure-pickling vectors, truncated prefixes and 16,384 deterministic corrupted wire/metadata inputs. Six registry tests exercised UUIDs, tracked strings, binding/endpoint registration and server listening, context identities and RPC error statuses. An original freestanding PE32+ guest checked complex type and procedure pickles, full-pointer aliases within an object, correlation expressions, fixed/dynamic/incremental storage and callbacks, a 12,000-byte exact-demand incremental procedure array, local endpoint resolution, 6+ Win64 arguments, output allocation, context open/consume/close, direct RPC messages and real guest exception filters. The witness exited zero on the ARM64 dynamic binary translator and x86-64 interpreter at scheduler quanta 1 and 64."
+sources = ["crates/rpc/tests/ndr_wire.rs", "crates/rpc/tests/wire_oracle.py", "crates/loader/tests/runtime_rpcrt4_ndr.rs", "crates/loader/tests/guest_rpcrt4_ndr.rs", "fixtures/pe/rpcrt4-ndr/witness.c", "fixtures/pe/rpcrt4-ndr/pickling.h", "fixtures/pe/rpcrt4-ndr/procedure_pickling.h", "fixtures/pe/rpcrt4-ndr/invocation.h", "docs/runtime/rpcrt4-ndr.md"]
+retrieved = "2026-12-06"
+architecture = "Apple Silicon, native ARM64 macOS host with an original x86-64 PE32+ guest"
+test = "cargo test --locked -p xenora-rpc; cargo test --locked -p xenora-loader --test runtime_rpcrt4_ndr --test guest_rpcrt4_ndr; cargo test --locked -p xenora-loader --lib services::rpc::"
+uncertainty = "Local synthetic ABI and wire evidence only. Public specifications and PDB-derived numeric expression metadata supply expectations; the DCE ES procedure envelope is a local profile with an NDR64 extension. Windows MES wire equivalence, general MIDL format coverage, remote RPC, SSPI, ORPC/DCOM, Xbox hardware and game execution remain unverified or outside the implementation. Two independent static reviews prompted corrections. Independent runtime rerun and maintainer acceptance remain pending."
+
+[[claim]]
+id = "CLAIM-GUEST-XAUDIO2-XMA2-M2"
+class = "A"
+claim = "Original bounded Rust XMA2/WMA Pro frame decoding and packetized XMA2 source playback were exercised with independent analytical PCM vectors and original PE32+ guests on native arm64 macOS. The codec tests compare variable-length codes, scale updates, variable transform windows, generic WMA Pro rotation and default coupling, 16/32 nonzero partitions, extended quantizers, sustained sine and swept multitone signals and multistream PCM. The scheduled guest verifies stereo playback with a finite loop and fragmented 5.1 playback, checked source callbacks, an invalid format and a corrupted packet against independently generated headless PCM on the ARM64 dynamic binary translator at scheduler quanta 1 and 64 and on the x86-64 interpreter."
+sources = ["crates/xaudio2/src/xma_decoder/mod.rs", "crates/xaudio2/src/xma_decoder/tables.rs", "crates/xaudio2/src/xma_reader.rs", "crates/xaudio2/tests/xma_decode_oracle.py", "crates/xaudio2/tests/wmapro_extended.rs", "crates/xaudio2/tests/xma_decode_tones.rs", "crates/xaudio2/tests/xma_voice.rs", "crates/loader/tests/guest_xaudio2_xma2.rs", "fixtures/pe/xaudio2-xma2/scheduled.c", "docs/runtime/xaudio2.md", "https://github.com/FFmpeg/FFmpeg/blob/b08d7969c550a804a59511c7b83f2dd8cc0499b8/libavcodec/wmaprodata.h"]
+retrieved = "2026-12-06"
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guests"
+test = "python3 crates/xaudio2/tests/xma_decode_oracle.py --check; cargo test --locked -p xenora-xaudio2; cargo test --locked -p xenora-loader --test guest_xaudio2_xma2 --test xaudio2_services"
+uncertainty = "Local synthetic evidence from public format reading only. The numerical prefix codebooks, critical frequencies, run/level values and default matrices derive from FFmpeg n7.1 libavcodec/wmaprodata.h at revision b08d7969c550a804a59511c7b83f2dd8cc0499b8, licensed LGPL-2.1-or-later; copyright and modifications are recorded in tables.rs. The implementation is original Rust. No proprietary encoder, Xbox or Windows runtime comparison, hardware XMA decoder or commercial-title compatibility. Grouped fragment ownership, metadata sample coordinates and generic LFE cutoff are Xenora policy. Nonzero codec trim at the voice boundary, unknown flags, unsupported layouts and untraversed packet suffixes remain outside the demonstrated behavior. Independent maintainer acceptance is pending."
+
+[[claim]]
+id = "CLAIM-GUEST-NLS-UNICODE-IDNA"
+class = "A"
+claim = "The original dependency-free Rust NLS profile passed local comparisons of four normalization forms, full scalar case folding and canonical combining classes against Python 3.12 UCD 15.0.0 over all 1,112,064 Unicode scalars plus 2,008 multi-character records. The additional Python oracle compared 1,033 Punycode strings, five shared IDNA cases, 19 RFC 3491 Nameprep labels and 95,338 IANA time-zone records for seven named zones covering 1999–2035."
+sources = ["crates/nls/scripts/gen_ucd.py", "crates/nls/tests/nls_oracle.py", "crates/nls/tests/unicode_oracle.rs", "crates/nls/tests/ancillary_oracle.rs", "crates/nls/tests/idna.rs", "docs/runtime/nls-unicode-idna.md", "https://www.unicode.org/reports/tr15/", "https://www.rfc-editor.org/rfc/rfc3492", "https://www.rfc-editor.org/rfc/rfc5892"]
+retrieved = "2026-12-06"
+architecture = "native ARM64 macOS"
+test = "python3 crates/nls/scripts/gen_ucd.py --check; cargo test --locked -p xenora-nls"
+uncertainty = "The normalization oracle independently exercises algorithms against the same public UCD release used by the generator. The synthetic regional catalogue and Unicode-derived comparison, classification and sort keys do not reproduce proprietary Windows tables. IDNA conversion uses a bounded hybrid with conservative contextual handling. The separate Nameprep entry point uses Unicode 3.2 and RFC 3454 data derived through Python; exhaustive historical B.2 mapping equivalence is unverified. The Python IDNA conversion oracle covers only shared IDNA2003/2008 cases. Seasonal named time-zone rules cover 1999–2035, Gregorian calendar only. No Windows binary, Xbox hardware or commercial-title comparison or game execution. Independent maintainer acceptance remains pending."
+
+[[claim]]
+id = "CLAIM-GUEST-DSOUND-WINMM"
+class = "A"
+claim = "An original freestanding PE32+ guest enumerates DirectSound, controls render and capture COM objects, shares and wraps a circular PCM buffer, applies deferred spatial and effect parameters, receives play/stop events, verifies synthetic loopback PCM, navigates a WAVE virtual-drive file with MMIO and plays its exact samples through the WinMM waveform FIFO and guest function callback. The headless mix agrees across the x86-64 interpreter and ARM64 dynamic binary translator at scheduler quanta one and sixty-four. The Rust core matches independent Python analytical gain, radial Doppler, ring, RIFF, echo and parametric EQ vectors. Registry witnesses exercise wave input, reset, volume and window/thread callbacks, full-duplex creation and malformed inputs."
+sources = ["crates/dsound/tests/dsound_oracle.py", "crates/dsound/tests/oracle.rs", "crates/dsound/tests/core.rs", "crates/dsound/tests/riff.rs", "crates/loader/tests/guest_dsound_winmm.rs", "crates/loader/tests/runtime_dsound_winmm.rs", "crates/loader/tests/winmm.rs", "crates/loader/src/services/dsound/mod.rs", "crates/loader/src/services/winmm/wave.rs", "fixtures/pe/dsound-winmm-audio/entry.c", "docs/runtime/dsound-winmm.md"]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, macOS 27.2.1, native ARM64 host, original PE32+ x86-64 guest"
+test = "python3 crates/dsound/tests/dsound_oracle.py --check; cargo test --locked -p xenora-dsound; cargo test --locked -p xenora-loader --test guest_dsound_winmm --test runtime_dsound_winmm --test winmm --test guest_audio_stream; cargo test --locked -p xenora-loader --lib services::dsound::tests; cargo test --locked -p xenora-loader --lib staggered_wave_outputs_align_to_absolute_periods; fixtures/pe/dsound-winmm-audio/build.sh --check"
+uncertainty = "Local synthetic headless CPU evidence. DSP algorithms are original bounded approximations; DirectSound state changes are period-quantized, the output is stereo, WinMM capture is synthetic silence and DirectSound capture is synthetic loopback. No Windows DMO binary comparison, native audio device measurement, microphone capture, Xbox hardware, commercial game execution or independent maintainer acceptance."

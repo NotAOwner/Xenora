@@ -1649,7 +1649,7 @@ service kernel32.dll CompareStringA(lcid: u32, flags: u32, left: ptr, left_count
     handler compare_string_a
     status partial
     alias api-ms-win-core-string-l1-1-0.dll
-    fails sets ERROR_INVALID_PARAMETER for another locale or unsupported flags
+    fails sets ERROR_INVALID_PARAMETER for an unknown locale and ERROR_INVALID_FLAGS for unsupported flags
     ref winnls.h CompareStringA
     test the_string_comparison_services_answer_in_byte_order
 
@@ -1657,7 +1657,7 @@ service kernel32.dll CompareStringW(lcid: u32, flags: u32, left: ptr, left_count
     handler compare_string_w
     status partial
     alias api-ms-win-core-string-l1-1-0.dll
-    fails sets ERROR_INVALID_PARAMETER for another locale or unsupported flags
+    fails sets ERROR_INVALID_PARAMETER for an unknown locale and ERROR_INVALID_FLAGS for unsupported flags
     ref winnls.h CompareStringW
     test the_string_comparison_services_answer_in_byte_order
 
@@ -1665,7 +1665,7 @@ service kernel32.dll GetStringTypeW(kind: u32, source: ptr, count: i32, output: 
     handler get_string_type_w
     status partial
     alias api-ms-win-core-string-l1-1-0.dll
-    fails sets ERROR_INVALID_PARAMETER for CT_CTYPE2 and CT_CTYPE3
+    fails sets ERROR_INVALID_PARAMETER for a null output, and ERROR_INVALID_FLAGS for an unknown type, more than one type bit, or the CT_CTYPE2 bidirectional table
     ref winnls.h GetStringTypeW
     test the_string_comparison_services_answer_in_byte_order
 
@@ -1673,7 +1673,7 @@ service kernel32.dll LCMapStringW(lcid: u32, flags: u32, source: ptr, count: i32
     handler lcmap_string_w
     status partial
     alias api-ms-win-core-localization-l1-2-0.dll
-    fails sets ERROR_INVALID_PARAMETER for unsupported flags or another locale, ERROR_INSUFFICIENT_BUFFER for a small output
+    fails sets ERROR_INVALID_PARAMETER for an unknown locale, ERROR_INVALID_FLAGS for unsupported flags, ERROR_INSUFFICIENT_BUFFER for a small output
     ref winnls.h LCMapStringW
     test the_string_comparison_services_answer_in_byte_order
 
@@ -2817,7 +2817,7 @@ service kernel32.dll GetDateFormatEx(locale: ptr, flags: u32, time: ptr, picture
     handler get_date_format_ex
     status partial
     alias api-ms-win-core-datetime-l1-1-1.dll
-    fails 0 with ERROR_INVALID_FLAGS for unknown or contradictory flags, 0 with ERROR_INVALID_PARAMETER for a non-null reserved calendar, an unsupported locale, an unmodelled era, alternate-calendar, right-to-left, year-month or month-day request, an out-of-range date or a negative capacity, 0 with ERROR_INSUFFICIENT_BUFFER for a small or null buffer; stops the guest for memory that faults
+    fails 0 with ERROR_INVALID_FLAGS for unknown or contradictory flags, for a picture combined with any flag, or for multiple date selectors, 0 with ERROR_INVALID_PARAMETER for a non-null reserved calendar, an unsupported locale, alternate-calendar or right-to-left request, an out-of-range date or a negative capacity, 0 with ERROR_INSUFFICIENT_BUFFER for a small or null buffer; stops the guest for memory that faults
     ref datetimeapi.h GetDateFormatEx
     test runtime_datetime::date_uses_the_numeric_short_picture_and_reports_its_size
     test runtime_datetime::explicit_pictures_are_formatted_with_quotes_and_escapes
@@ -2829,7 +2829,7 @@ service kernel32.dll GetTimeFormatEx(locale: ptr, flags: u32, time: ptr, picture
     handler get_time_format_ex
     status partial
     alias api-ms-win-core-datetime-l1-1-1.dll
-    fails 0 with ERROR_INVALID_FLAGS for unknown flags, 0 with ERROR_INVALID_PARAMETER for an unsupported locale, an invalid time or a negative capacity, 0 with ERROR_INSUFFICIENT_BUFFER for a small or null buffer; stops the guest for memory that faults
+    fails 0 with ERROR_INVALID_FLAGS for unknown flags or a picture combined with any flag, 0 with ERROR_INVALID_PARAMETER for an unsupported locale, an invalid time or a negative capacity, 0 with ERROR_INSUFFICIENT_BUFFER for a small or null buffer; stops the guest for memory that faults
     ref datetimeapi.h GetTimeFormatEx
     test runtime_datetime::time_honours_seconds_marker_and_24_hour_flags
     test runtime_datetime::time_minutes_and_null_time_follow_the_documented_rules
@@ -11346,10 +11346,11 @@ service kernel32.dll DisconnectNamedPipe(handle: handle) -> bool32
 service dwrite.dll DWriteCreateFactory(factory_type: u32, iid: ptr, factory: ptr) -> i32
     handler dwrite_create_factory_typed
     status partial
-    fails E_INVALIDARG for an unknown factory type, E_POINTER for a null IID or out pointer, E_NOINTERFACE for a foreign IID; the out pointer is nulled first; IDWriteFactory covers system font collection enumeration, VFS-bounded font file references, font faces, text formats and text layouts
+    fails E_INVALIDARG for an unknown factory type, E_POINTER for a null IID or out pointer, E_NOINTERFACE for a foreign IID; the out pointer is nulled first; IDWriteFactory covers system font collection enumeration, VFS-bounded font file references, font faces, text formats, text layouts and a bounded text analyzer
     ref dwrite.h DWriteCreateFactory
     test guest_d2d_dwrite::guest_d2d_dwrite_interpreter
     test guest_d2d_dwrite::guest_d2d_dwrite_arm64_dbt
+    test guest_d2d_dwrite_wic::guest_d2d_dwrite_wic_cpu_engines
 
 service d3d11.dll D3D11CreateDevice(adapter: ptr, driver_type: u32, software: ptr, flags: u32, feature_levels: ptr, level_count: u32, sdk_version: u32, device: ptr, feature: ptr, immediate: ptr) -> i32
     handler d3d11_create_device
@@ -11370,10 +11371,11 @@ service d3d11.dll D3D11CreateDeviceAndSwapChain(adapter: ptr, driver_type: u32, 
 service d2d1.dll D2D1CreateFactory(factory_type: u32, riid: ptr, options: ptr, factory: ptr) -> i32
     handler d2d1_create_factory_typed
     status partial
-    fails E_INVALIDARG for an unknown factory type, E_POINTER for a null out pointer; the out pointer is nulled first; ID2D1Factory covers rectangle/rounded-rectangle/ellipse/path geometry construction, stroke styles and DXGI surface render targets
+    fails E_INVALIDARG for an unknown factory type, E_POINTER for a null out pointer; the out pointer is nulled first; ID2D1Factory covers rectangle/rounded-rectangle/ellipse/path geometry construction, stroke styles, DXGI surface render targets and WIC bitmap render targets
     ref d2d1.h D2D1CreateFactory
     test guest_d2d_dwrite::guest_d2d_dwrite_interpreter
     test guest_d2d_dwrite::guest_d2d_dwrite_arm64_dbt
+    test guest_d2d_dwrite_wic::guest_d2d_dwrite_wic_cpu_engines
 
 service windowscodecs.dll WICCreateImagingFactory_Proxy(sdk_version: u32, output: ptr) -> i32
     handler wic_create_imaging_factory
@@ -11381,6 +11383,7 @@ service windowscodecs.dll WICCreateImagingFactory_Proxy(sdk_version: u32, output
     fails HRESULT for invalid SDK version or output pointer
     ref wincodec.h WICCreateImagingFactory_Proxy
     test guest_wincodec::wic_guest_pipeline
+    test guest_d2d_dwrite_wic::guest_d2d_dwrite_wic_cpu_engines
 
 service windowscodecs.dll WICConvertBitmapSource(format: ptr, input: ptr, output: ptr) -> i32
     handler wic_convert_bitmap_source
@@ -12221,19 +12224,33 @@ service d3dcompiler_47.dll D3DDisassemble(src: ptr, size: u64, flags: u32, comme
     ref d3dcompiler.h D3DDisassemble
     test guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines
 
-service d3dcompiler_47.dll D3DCompile(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, code: ptr, errors: ptr) -> u32
+callback d3dcompiler_47.dll D3DCompile(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, code: ptr, errors: ptr) -> u32
     handler d3d_compile
-    status stub
-    fails E_NOTIMPL with an optional error blob for unsupported HLSL compilation
+    status partial
+    fails E_INVALIDARG or E_POINTER for invalid inputs, E_NOTIMPL for unsupported targets, E_FAIL with an optional diagnostic blob for HLSL errors or bounded guest ID3DInclude failures
     ref d3dcompiler.h D3DCompile
-    test guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines
+    test guest_d3dcompiler_hlsl::original_hlsl_guest_on_both_engines
 
-service d3dcompiler_47.dll D3DCompile2(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, secondary_flags: u32, secondary: ptr, secondary_size: u64, code: ptr, errors: ptr) -> u32
+callback d3dcompiler_47.dll D3DCompile2(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, secondary_flags: u32, secondary: ptr, secondary_size: u64, code: ptr, errors: ptr) -> u32
     handler d3d_compile2
-    status stub
-    fails E_NOTIMPL with an optional error blob for unsupported HLSL compilation
+    status partial
+    fails E_INVALIDARG or E_POINTER for invalid inputs, E_NOTIMPL for unsupported targets, E_FAIL with an optional diagnostic blob for HLSL errors or bounded guest ID3DInclude failures
     ref d3dcompiler.h D3DCompile2
-    test guest_d3dcompiler_dxbc::original_dxbc_guest_on_both_engines
+    test guest_d3dcompiler_hlsl::original_hlsl_guest_on_both_engines
+
+callback d3dcompiler_47.dll D3DCompileFromFile(file_name: ptr, defines: ptr, include: ptr, entry: ptr, target: ptr, flags1: u32, flags2: u32, code: ptr, errors: ptr) -> u32
+    handler d3d_compile_from_file
+    status partial
+    fails E_INVALIDARG for a missing file or invalid argument, E_NOTIMPL for unsupported targets, E_FAIL with an optional diagnostic blob for HLSL errors or bounded guest ID3DInclude failures
+    ref d3dcompiler.h D3DCompileFromFile
+    test guest_d3dcompiler_hlsl::original_hlsl_guest_on_both_engines
+
+callback d3dcompiler_47.dll D3DPreprocess(src: ptr, size: u64, source_name: ptr, defines: ptr, include: ptr, code: ptr, errors: ptr) -> u32
+    handler d3d_preprocess
+    status partial
+    fails E_INVALIDARG or E_POINTER for invalid inputs, E_FAIL with an optional diagnostic blob for preprocessing errors or bounded guest ID3DInclude failures
+    ref d3dcompiler.h D3DPreprocess
+    test guest_d3dcompiler_hlsl::original_hlsl_guest_on_both_engines
 
 # Multimedia time, timers, joystick snapshots and wave-device counts
 # (winmm.dll). The multimedia clock is the injected guest clock; due timer
@@ -12298,37 +12315,382 @@ service winmm.dll joyGetPosEx(id: u32, info: ptr) -> u32
 service winmm.dll waveOutGetNumDevs() -> u32
     handler wave_out_get_num_devs
     status implemented
-    fails never: no waveform-audio output device class is modelled
+    fails never: one synthetic waveform-output device
     ref mmeapi.h waveOutGetNumDevs
-    test winmm::wave_counts_report_no_devices
+    test winmm::wave_counts_report_synthetic_devices
 
 service winmm.dll waveInGetNumDevs() -> u32
     handler wave_in_get_num_devs
     status implemented
-    fails never: no waveform-audio input device class is modelled
+    fails never: one synthetic waveform-input device
     ref mmeapi.h waveInGetNumDevs
-    test winmm::wave_counts_report_no_devices
+    test winmm::wave_counts_report_synthetic_devices
 
 service winmm.dll midiOutGetNumDevs() -> u32
     handler midi_out_get_num_devs
     status implemented
     fails never: no MIDI output device class is modelled
     ref mmeapi.h midiOutGetNumDevs
-    test winmm::wave_counts_report_no_devices
+    test winmm::wave_counts_report_synthetic_devices
 
 service winmm.dll midiInGetNumDevs() -> u32
     handler midi_in_get_num_devs
     status implemented
     fails never: no MIDI input device class is modelled
     ref mmeapi.h midiInGetNumDevs
-    test winmm::wave_counts_report_no_devices
+    test winmm::wave_counts_report_synthetic_devices
 
 service winmm.dll auxGetNumDevs() -> u32
     handler aux_get_num_devs
     status implemented
     fails never: no auxiliary audio device class is modelled
     ref mmeapi.h auxGetNumDevs
-    test winmm::wave_counts_report_no_devices
+    test winmm::wave_counts_report_synthetic_devices
+
+# Synthetic DirectSound and waveform audio; bounded read-only RIFF/MMIO.
+
+service winmm.dll waveOutGetDevCapsA(device: u64, caps: ptr, size: u32) -> u32
+    handler wave_out_get_dev_caps_a
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutGetDevCapsA
+    test runtime_dsound_winmm::wave_caps_volume_and_reset
+
+service winmm.dll waveOutGetDevCapsW(device: u64, caps: ptr, size: u32) -> u32
+    handler wave_out_get_dev_caps_w
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutGetDevCapsW
+    test runtime_dsound_winmm::wave_caps_volume_and_reset
+
+callback winmm.dll waveOutOpen(out: ptr, device: u64, format: ptr, callback: u64, instance: u64, flags: u32) -> u32
+    handler wave_out_open
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutOpen
+    test winmm::wave_output_fifo_advances_and_calls_completion
+
+callback winmm.dll waveOutClose(handle: ptr) -> u32
+    handler wave_out_close
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutClose
+    test winmm::wave_output_fifo_advances_and_calls_completion
+
+service winmm.dll waveOutPrepareHeader(handle: ptr, header: ptr, size: u32) -> u32
+    handler wave_out_prepare_header
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutPrepareHeader
+    test winmm::wave_output_fifo_advances_and_calls_completion
+
+service winmm.dll waveOutUnprepareHeader(handle: ptr, header: ptr, size: u32) -> u32
+    handler wave_out_unprepare_header
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutUnprepareHeader
+    test winmm::wave_output_fifo_advances_and_calls_completion
+
+callback winmm.dll waveOutWrite(handle: ptr, header: ptr, size: u32) -> u32
+    handler wave_out_write
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutWrite
+    test winmm::wave_output_fifo_advances_and_calls_completion
+
+callback winmm.dll waveOutReset(handle: ptr) -> u32
+    handler wave_out_reset
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutReset
+    test runtime_dsound_winmm::wave_caps_volume_and_reset
+
+callback winmm.dll waveOutGetPosition(handle: ptr, time: ptr, size: u32) -> u32
+    handler wave_out_get_position
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutGetPosition
+    test winmm::wave_output_fifo_advances_and_calls_completion
+
+callback winmm.dll waveOutPause(handle: ptr) -> u32
+    handler wave_out_pause
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutPause
+    test winmm::wave_output_fifo_advances_and_calls_completion
+
+callback winmm.dll waveOutRestart(handle: ptr) -> u32
+    handler wave_out_restart
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutRestart
+    test winmm::wave_output_fifo_advances_and_calls_completion
+
+service winmm.dll waveOutSetVolume(handle: ptr, volume: u32) -> u32
+    handler wave_out_set_volume
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutSetVolume
+    test runtime_dsound_winmm::wave_caps_volume_and_reset
+
+service winmm.dll waveOutGetVolume(handle: ptr, volume: ptr) -> u32
+    handler wave_out_get_volume
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutGetVolume
+    test runtime_dsound_winmm::wave_caps_volume_and_reset
+
+service winmm.dll waveOutGetErrorTextA(error: u32, text: ptr, count: u32) -> u32
+    handler wave_out_get_error_text_a
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutGetErrorTextA
+    test runtime_dsound_winmm::wave_caps_volume_and_reset
+
+service winmm.dll waveOutGetErrorTextW(error: u32, text: ptr, count: u32) -> u32
+    handler wave_out_get_error_text_w
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveOutGetErrorTextW
+    test runtime_dsound_winmm::wave_caps_volume_and_reset
+
+service winmm.dll waveInGetDevCapsA(device: u64, caps: ptr, size: u32) -> u32
+    handler wave_in_get_dev_caps_a
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveInGetDevCapsA
+    test runtime_dsound_winmm::wave_caps_volume_and_reset
+
+service winmm.dll waveInGetDevCapsW(device: u64, caps: ptr, size: u32) -> u32
+    handler wave_in_get_dev_caps_w
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveInGetDevCapsW
+    test runtime_dsound_winmm::wave_caps_volume_and_reset
+
+callback winmm.dll waveInOpen(out: ptr, device: u64, format: ptr, callback: u64, instance: u64, flags: u32) -> u32
+    handler wave_in_open
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveInOpen
+    test winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header
+
+callback winmm.dll waveInClose(handle: ptr) -> u32
+    handler wave_in_close
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveInClose
+    test winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header
+
+service winmm.dll waveInPrepareHeader(handle: ptr, header: ptr, size: u32) -> u32
+    handler wave_in_prepare_header
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveInPrepareHeader
+    test winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header
+
+service winmm.dll waveInUnprepareHeader(handle: ptr, header: ptr, size: u32) -> u32
+    handler wave_in_unprepare_header
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveInUnprepareHeader
+    test winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header
+
+callback winmm.dll waveInAddBuffer(handle: ptr, header: ptr, size: u32) -> u32
+    handler wave_in_add_buffer
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveInAddBuffer
+    test winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header
+
+callback winmm.dll waveInReset(handle: ptr) -> u32
+    handler wave_in_reset
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveInReset
+    test runtime_dsound_winmm::wave_caps_volume_and_reset
+
+callback winmm.dll waveInGetPosition(handle: ptr, time: ptr, size: u32) -> u32
+    handler wave_in_get_position
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveInGetPosition
+    test runtime_dsound_winmm::wave_caps_volume_and_reset
+
+callback winmm.dll waveInStart(handle: ptr) -> u32
+    handler wave_in_start
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveInStart
+    test winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header
+
+callback winmm.dll waveInStop(handle: ptr) -> u32
+    handler wave_in_stop
+    status partial
+    fails MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions
+    ref mmeapi.h waveInStop
+    test winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header
+
+service winmm.dll mmioOpenA(name: ptr, info: ptr, flags: u32) -> ptr
+    handler mmio_open_a
+    status partial
+    fails null handle on invalid path, mode, memory range, or resource limit
+    ref mmiscapi.h mmioOpenA
+    test runtime_dsound_winmm::mmio_ansi_and_fourcc
+
+service winmm.dll mmioOpenW(name: ptr, info: ptr, flags: u32) -> ptr
+    handler mmio_open_w
+    status partial
+    fails null handle on invalid path, mode, memory range, or resource limit
+    ref mmiscapi.h mmioOpenW
+    test winmm::mmio_memory_navigation_checks_padding_and_parent_bounds
+
+service winmm.dll mmioClose(handle: ptr, flags: u32) -> u32
+    handler mmio_close
+    status partial
+    fails MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks
+    ref mmiscapi.h mmioClose
+    test winmm::mmio_memory_navigation_checks_padding_and_parent_bounds
+
+service winmm.dll mmioDescend(handle: ptr, child: ptr, parent: ptr, flags: u32) -> u32
+    handler mmio_descend
+    status partial
+    fails MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks
+    ref mmiscapi.h mmioDescend
+    test winmm::mmio_memory_navigation_checks_padding_and_parent_bounds
+
+service winmm.dll mmioAscend(handle: ptr, chunk: ptr, flags: u32) -> u32
+    handler mmio_ascend
+    status partial
+    fails MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks
+    ref mmiscapi.h mmioAscend
+    test winmm::mmio_memory_navigation_checks_padding_and_parent_bounds
+
+service winmm.dll mmioRead(handle: ptr, output: ptr, count: i32) -> i32
+    handler mmio_read
+    status partial
+    fails -1 for invalid handle, pointer, count or offset
+    ref mmiscapi.h mmioRead
+    test winmm::mmio_memory_navigation_checks_padding_and_parent_bounds
+
+service winmm.dll mmioSeek(handle: ptr, offset: i32, origin: i32) -> i32
+    handler mmio_seek
+    status partial
+    fails -1 for invalid handle, pointer, count or offset
+    ref mmiscapi.h mmioSeek
+    test winmm::mmio_memory_navigation_checks_padding_and_parent_bounds
+
+service winmm.dll mmioGetInfo(handle: ptr, info: ptr, flags: u32) -> u32
+    handler mmio_get_info
+    status partial
+    fails MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks
+    ref mmiscapi.h mmioGetInfo
+    test winmm::mmio_memory_navigation_checks_padding_and_parent_bounds
+
+service winmm.dll mmioSetInfo(handle: ptr, info: ptr, flags: u32) -> u32
+    handler mmio_set_info
+    status partial
+    fails MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks
+    ref mmiscapi.h mmioSetInfo
+    test winmm::mmio_memory_navigation_checks_padding_and_parent_bounds
+
+service winmm.dll mmioAdvance(handle: ptr, info: ptr, flags: u32) -> u32
+    handler mmio_advance
+    status partial
+    fails MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks
+    ref mmiscapi.h mmioAdvance
+    test runtime_dsound_winmm::mmio_ansi_and_fourcc
+
+service winmm.dll mmioStringToFOURCCA(text: ptr, flags: u32) -> u32
+    handler mmio_string_to_fourcc_a
+    status partial
+    fails 0 for invalid string or flags
+    ref mmiscapi.h mmioStringToFOURCCA
+    test runtime_dsound_winmm::mmio_ansi_and_fourcc
+
+service winmm.dll mmioStringToFOURCCW(text: ptr, flags: u32) -> u32
+    handler mmio_string_to_fourcc_w
+    status partial
+    fails 0 for invalid string or flags
+    ref mmiscapi.h mmioStringToFOURCCW
+    test runtime_dsound_winmm::mmio_ansi_and_fourcc
+
+service dsound.dll DirectSoundCreate(device: ptr, output: ptr, outer: ptr) -> u32
+    handler direct_sound_create
+    status partial
+    fails DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid device, output, aggregation or bounded-object exhaustion
+    ref dsound.h DirectSoundCreate
+    test runtime_dsound_winmm::directsound_exports_and_device_ids
+
+service dsound.dll DirectSoundCreate8(device: ptr, output: ptr, outer: ptr) -> u32
+    handler direct_sound_create8
+    status partial
+    fails DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid device, output, aggregation or bounded-object exhaustion
+    ref dsound.h DirectSoundCreate8
+    test runtime_dsound_winmm::directsound_exports_and_device_ids
+
+service dsound.dll DirectSoundCaptureCreate(device: ptr, output: ptr, outer: ptr) -> u32
+    handler direct_sound_capture_create
+    status partial
+    fails DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid device, output, aggregation or bounded-object exhaustion
+    ref dsound.h DirectSoundCaptureCreate
+    test runtime_dsound_winmm::directsound_exports_and_device_ids
+
+service dsound.dll DirectSoundCaptureCreate8(device: ptr, output: ptr, outer: ptr) -> u32
+    handler direct_sound_capture_create8
+    status partial
+    fails DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid device, output, aggregation or bounded-object exhaustion
+    ref dsound.h DirectSoundCaptureCreate8
+    test runtime_dsound_winmm::directsound_exports_and_device_ids
+
+callback dsound.dll DirectSoundEnumerateA(procedure: ptr, context: ptr) -> u32
+    handler direct_sound_enumerate_a
+    status partial
+    fails DSERR_INVALIDPARAM for invalid callback or DSERR_OUTOFMEMORY for exhausted scratch memory
+    ref dsound.h DirectSoundEnumerateA
+    test runtime_dsound_winmm::directsound_exports_and_device_ids
+
+callback dsound.dll DirectSoundEnumerateW(procedure: ptr, context: ptr) -> u32
+    handler direct_sound_enumerate_w
+    status partial
+    fails DSERR_INVALIDPARAM for invalid callback or DSERR_OUTOFMEMORY for exhausted scratch memory
+    ref dsound.h DirectSoundEnumerateW
+    test runtime_dsound_winmm::directsound_exports_and_device_ids
+
+callback dsound.dll DirectSoundCaptureEnumerateA(procedure: ptr, context: ptr) -> u32
+    handler direct_sound_capture_enumerate_a
+    status partial
+    fails DSERR_INVALIDPARAM for invalid callback or DSERR_OUTOFMEMORY for exhausted scratch memory
+    ref dsound.h DirectSoundCaptureEnumerateA
+    test runtime_dsound_winmm::directsound_exports_and_device_ids
+
+callback dsound.dll DirectSoundCaptureEnumerateW(procedure: ptr, context: ptr) -> u32
+    handler direct_sound_capture_enumerate_w
+    status partial
+    fails DSERR_INVALIDPARAM for invalid callback or DSERR_OUTOFMEMORY for exhausted scratch memory
+    ref dsound.h DirectSoundCaptureEnumerateW
+    test runtime_dsound_winmm::directsound_exports_and_device_ids
+
+service dsound.dll GetDeviceID(source: ptr, destination: ptr) -> u32
+    handler get_device_id
+    status partial
+    fails E_POINTER for invalid input or output span
+    ref dsound.h GetDeviceID
+    test runtime_dsound_winmm::directsound_exports_and_device_ids
+
+service dsound.dll DirectSoundFullDuplexCreate(capture: ptr, render: ptr, capture_desc: ptr, render_desc: ptr, window: ptr, level: u32, output: ptr, capture_output: ptr, render_output: ptr, outer: ptr) -> u32
+    handler direct_sound_full_duplex_create
+    status partial
+    fails DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid descriptors, aggregation or bounded-object exhaustion
+    ref dsound.h DirectSoundFullDuplexCreate
+    test runtime_dsound_winmm::directsound_exports_and_device_ids
+
+service dsound.dll DirectSoundFullDuplexCreate8(capture: ptr, render: ptr, capture_desc: ptr, render_desc: ptr, window: ptr, level: u32, output: ptr, capture_output: ptr, render_output: ptr, outer: ptr) -> u32
+    handler direct_sound_full_duplex_create8
+    status partial
+    fails DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid descriptors, aggregation or bounded-object exhaustion
+    ref dsound.h DirectSoundFullDuplexCreate8
+    test runtime_dsound_winmm::directsound_exports_and_device_ids
 
 service xapofx1_5.dll CreateFX(clsid: ptr, effect: ptr, init_data: ptr, init_data_byte_size: u32) -> i32
     handler xapofx_create_fx
@@ -15212,3 +15574,1061 @@ service advapi32.dll MapGenericMask(mask: ptr, mapping: ptr) -> void
     fails invalid guest mask or mapping memory faults; writes the mapped mask in place
     ref securitybaseapi.h MapGenericMask
     test runtime_advapi_security::guest_security_contract
+
+# The timezone and NLS surface documented in timezoneapi.h, datetimeapi.h,
+# winnls.h, stringapiset.h and winnormalize.h. The catalogue is representative:
+# five public timezones, eight locales and seven geolocations, as
+# docs/runtime/nls-timezone.md bounds it. tests/runtime_nls_timezone.rs and
+# tests/guest_nls_timezone.rs are the witnesses.
+
+service kernel32.dll GetTimeZoneInformation(time: ptr) -> u32
+    handler get_time_zone_information
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails 0 with ERROR_INVALID_PARAMETER for a null output; stops the guest for memory that faults
+    ref timezoneapi.h GetTimeZoneInformation
+    test runtime_nls_timezone::timezone_transitions_and_session_zone
+
+service kernel32.dll SetTimeZoneInformation(info: ptr) -> bool32
+    handler set_time_zone_information
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER for a null, malformed or out-of-range structure; stops the guest for memory that faults
+    ref timezoneapi.h SetTimeZoneInformation
+    test runtime_nls_timezone::timezone_transitions_and_session_zone
+
+service kernel32.dll GetDynamicTimeZoneInformation(time: ptr) -> u32
+    handler get_dynamic_time_zone_information
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails 0 with ERROR_INVALID_PARAMETER for a null output; stops the guest for memory that faults
+    ref timezoneapi.h GetDynamicTimeZoneInformation
+    test runtime_nls_timezone::timezone_transitions_and_session_zone
+
+service kernel32.dll SetDynamicTimeZoneInformation(info: ptr) -> bool32
+    handler set_dynamic_time_zone_information
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER for a null, malformed or out-of-range structure; stops the guest for memory that faults
+    ref timezoneapi.h SetDynamicTimeZoneInformation
+    test runtime_nls_timezone::timezone_transitions_and_session_zone
+
+service kernel32.dll GetTimeZoneInformationForYear(year: u32, info: ptr, output: ptr) -> bool32
+    handler get_time_zone_information_for_year
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER for a year outside 1601..=9999, a null output, or a dynamic structure naming an unknown zone; an empty zone key or a null information pointer selects the session zone; stops the guest for memory that faults
+    ref timezoneapi.h GetTimeZoneInformationForYear
+    test runtime_nls_timezone::timezone_transitions_and_session_zone
+
+service kernel32.dll EnumDynamicTimeZoneInformation(index: u32, info: ptr) -> u32
+    handler enum_dynamic_time_zone_information
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails ERROR_NO_MORE_ITEMS past the fifth entry and ERROR_INVALID_PARAMETER for a null output; stops the guest for memory that faults
+    ref timezoneapi.h EnumDynamicTimeZoneInformation
+    test runtime_nls_timezone::timezone_transitions_and_session_zone
+
+service kernel32.dll GetDynamicTimeZoneInformationEffectiveYears(info: ptr, first: ptr, last: ptr) -> u32
+    handler get_dynamic_time_zone_information_effective_years
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails ERROR_INVALID_PARAMETER for a null pointer or malformed structure; stops the guest for memory that faults
+    ref timezoneapi.h GetDynamicTimeZoneInformationEffectiveYears
+    test runtime_nls_timezone::timezone_transitions_and_session_zone
+
+service kernel32.dll SystemTimeToTzSpecificLocalTime(info: ptr, universal: ptr, local: ptr) -> bool32
+    handler system_time_to_tz_specific_local_time
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER for a null or out-of-range time or structure; stops the guest for memory that faults
+    ref timezoneapi.h SystemTimeToTzSpecificLocalTime
+    test runtime_nls_timezone::timezone_transitions_and_session_zone
+
+service kernel32.dll TzSpecificLocalTimeToSystemTime(info: ptr, local: ptr, universal: ptr) -> bool32
+    handler tz_specific_local_time_to_system_time
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER for a null time, an out-of-range structure, or a local time in the spring-forward gap; stops the guest for memory that faults
+    ref timezoneapi.h TzSpecificLocalTimeToSystemTime
+    test runtime_nls_timezone::timezone_transitions_and_session_zone
+
+service kernel32.dll SystemTimeToTzSpecificLocalTimeEx(info: ptr, universal: ptr, local: ptr) -> bool32
+    handler system_time_to_tz_specific_local_time_ex
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER for a null or out-of-range time or structure; stops the guest for memory that faults
+    ref timezoneapi.h SystemTimeToTzSpecificLocalTimeEx
+    test runtime_nls_timezone::timezone_transitions_and_session_zone
+
+service kernel32.dll TzSpecificLocalTimeToSystemTimeEx(info: ptr, local: ptr, universal: ptr) -> bool32
+    handler tz_specific_local_time_to_system_time_ex
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER for a null time, an out-of-range structure, or a local time in the spring-forward gap; stops the guest for memory that faults
+    ref timezoneapi.h TzSpecificLocalTimeToSystemTimeEx
+    test runtime_nls_timezone::timezone_transitions_and_session_zone
+
+service kernel32.dll GetDateFormatA(locale: u32, flags: u32, time: ptr, picture: ptr, buffer: ptr, capacity: i32) -> i32
+    handler get_date_format_a
+    status partial
+    fails 0 with ERROR_INVALID_FLAGS or ERROR_INVALID_PARAMETER for an unknown locale, flag combination, date or picture, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref datetimeapi.h GetDateFormatA
+    test runtime_nls_timezone::date_time_and_duration_pictures_in_every_form
+
+service kernel32.dll GetDateFormatW(locale: u32, flags: u32, time: ptr, picture: ptr, buffer: ptr, capacity: i32) -> i32
+    handler get_date_format_w
+    status partial
+    fails 0 with ERROR_INVALID_FLAGS or ERROR_INVALID_PARAMETER for an unknown locale, flag combination, date or picture, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref datetimeapi.h GetDateFormatW
+    test runtime_nls_timezone::date_time_and_duration_pictures_in_every_form
+
+service kernel32.dll GetTimeFormatA(locale: u32, flags: u32, time: ptr, picture: ptr, buffer: ptr, capacity: i32) -> i32
+    handler get_time_format_a
+    status partial
+    fails 0 with ERROR_INVALID_FLAGS or ERROR_INVALID_PARAMETER for an unknown locale, flag combination, time or picture, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref datetimeapi.h GetTimeFormatA
+    test runtime_nls_timezone::date_time_and_duration_pictures_in_every_form
+
+service kernel32.dll GetTimeFormatW(locale: u32, flags: u32, time: ptr, picture: ptr, buffer: ptr, capacity: i32) -> i32
+    handler get_time_format_w
+    status partial
+    fails 0 with ERROR_INVALID_FLAGS or ERROR_INVALID_PARAMETER for an unknown locale, flag combination, time or picture, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref datetimeapi.h GetTimeFormatW
+    test runtime_nls_timezone::date_time_and_duration_pictures_in_every_form
+
+service kernel32.dll GetDurationFormatEx(locale: ptr, flags: u32, duration: ptr, ticks: u64, picture: ptr, buffer: ptr, capacity: i32) -> i32
+    handler get_duration_format_ex
+    status partial
+    fails 0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a picture, ERROR_INVALID_PARAMETER for an unknown locale or date, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref datetimeapi.h GetDurationFormatEx
+    test runtime_nls_timezone::date_time_and_duration_pictures_in_every_form
+
+service kernel32.dll GetNumberFormatA(locale: u32, flags: u32, value: ptr, format: ptr, buffer: ptr, capacity: i32) -> i32
+    handler get_number_format_a
+    status partial
+    fails 0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a custom format, ERROR_INVALID_PARAMETER for an unknown locale, value or incomplete structure, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h GetNumberFormatA
+    test runtime_nls_timezone::number_currency_and_locale_information
+
+service kernel32.dll GetNumberFormatW(locale: u32, flags: u32, value: ptr, format: ptr, buffer: ptr, capacity: i32) -> i32
+    handler get_number_format_w
+    status partial
+    fails 0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a custom format, ERROR_INVALID_PARAMETER for an unknown locale, value or incomplete structure, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h GetNumberFormatW
+    test runtime_nls_timezone::number_currency_and_locale_information
+
+service kernel32.dll GetNumberFormatEx(locale: ptr, flags: u32, value: ptr, format: ptr, buffer: ptr, capacity: i32) -> i32
+    handler get_number_format_ex
+    status partial
+    fails 0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a custom format, ERROR_INVALID_PARAMETER for an unknown locale, value or incomplete structure, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h GetNumberFormatEx
+    test runtime_nls_timezone::number_currency_and_locale_information
+
+service kernel32.dll GetCurrencyFormatA(locale: u32, flags: u32, value: ptr, format: ptr, buffer: ptr, capacity: i32) -> i32
+    handler get_currency_format_a
+    status partial
+    fails 0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a custom format, ERROR_INVALID_PARAMETER for an unknown locale, value or incomplete structure, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h GetCurrencyFormatA
+    test runtime_nls_timezone::number_currency_and_locale_information
+
+service kernel32.dll GetCurrencyFormatW(locale: u32, flags: u32, value: ptr, format: ptr, buffer: ptr, capacity: i32) -> i32
+    handler get_currency_format_w
+    status partial
+    fails 0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a custom format, ERROR_INVALID_PARAMETER for an unknown locale, value or incomplete structure, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h GetCurrencyFormatW
+    test runtime_nls_timezone::number_currency_and_locale_information
+
+service kernel32.dll GetCurrencyFormatEx(locale: ptr, flags: u32, value: ptr, format: ptr, buffer: ptr, capacity: i32) -> i32
+    handler get_currency_format_ex
+    status partial
+    fails 0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a custom format, ERROR_INVALID_PARAMETER for an unknown locale, value or incomplete structure, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h GetCurrencyFormatEx
+    test runtime_nls_timezone::number_currency_and_locale_information
+
+service kernel32.dll GetCalendarInfoA(locale: u32, calendar: u32, kind: u32, data: ptr, capacity: i32, value: ptr) -> i32
+    handler get_calendar_info_a
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for an unknown locale, calendar or type, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h GetCalendarInfoA
+    test runtime_nls_timezone::number_currency_and_locale_information
+
+service kernel32.dll GetCalendarInfoW(locale: u32, calendar: u32, kind: u32, data: ptr, capacity: i32, value: ptr) -> i32
+    handler get_calendar_info_w
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for an unknown locale, calendar or type, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h GetCalendarInfoW
+    test runtime_nls_timezone::number_currency_and_locale_information
+
+service kernel32.dll GetCalendarInfoEx(locale: ptr, calendar: u32, reserved: ptr, kind: u32, data: ptr, capacity: i32, value: ptr) -> i32
+    handler get_calendar_info_ex
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for a non-null reserved argument, an unknown locale, calendar or type, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h GetCalendarInfoEx
+    test runtime_nls_timezone::number_currency_and_locale_information
+
+service kernel32.dll GetSystemDefaultLocaleName(buffer: ptr, count: i32) -> i32
+    handler get_system_default_locale_name
+    status partial
+    fails 0 with ERROR_INSUFFICIENT_BUFFER for a small or null buffer, and ERROR_INVALID_PARAMETER for a negative count; stops the guest for memory that faults
+    ref winnls.h GetSystemDefaultLocaleName
+    test runtime_nls_timezone::locale_identity_and_information
+
+service kernel32.dll GetSystemDefaultLangID() -> u32
+    handler get_system_default_langid
+    status partial
+    fails never
+    ref winnls.h GetSystemDefaultLangID
+    test runtime_nls_timezone::locale_identity_and_information
+
+service kernel32.dll GetUserDefaultUILanguage() -> u32
+    handler get_user_default_ui_language
+    status partial
+    fails never
+    ref winnls.h GetUserDefaultUILanguage
+    test runtime_nls_timezone::locale_identity_and_information
+
+service kernel32.dll GetSystemDefaultUILanguage() -> u32
+    handler get_system_default_ui_language
+    status partial
+    fails never
+    ref winnls.h GetSystemDefaultUILanguage
+    test runtime_nls_timezone::locale_identity_and_information
+
+service kernel32.dll IsValidLocale(locale: u32, flags: u32) -> bool32
+    handler is_valid_locale
+    status partial
+    fails FALSE with ERROR_INVALID_FLAGS for zero or unknown flags
+    ref winnls.h IsValidLocale
+    test runtime_nls_timezone::locale_identity_and_information
+
+service kernel32.dll IsValidLocaleName(name: ptr) -> bool32
+    handler is_valid_locale_name
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for a null name; stops the guest for memory that faults
+    ref winnls.h IsValidLocaleName
+    test runtime_nls_timezone::locale_identity_and_information
+
+service kernel32.dll LCIDToLocaleName(locale: u32, buffer: ptr, count: i32, flags: u32) -> i32
+    handler lcid_to_locale_name
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for an unknown locale or flag, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h LCIDToLocaleName
+    test runtime_nls_timezone::locale_identity_and_information
+
+service kernel32.dll ResolveLocaleName(name: ptr, buffer: ptr, count: i32) -> i32
+    handler resolve_locale_name
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for a null or unknown name, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h ResolveLocaleName
+    test runtime_nls_timezone::locale_identity_and_information
+
+service kernel32.dll CompareStringEx(locale: ptr, flags: u32, left: ptr, left_count: i32, right: ptr, right_count: i32, version: ptr, reserved: ptr, lparam: ptr) -> i32
+    handler compare_string_ex
+    status partial
+    fails 0 with ERROR_INVALID_FLAGS for unknown flags and ERROR_INVALID_PARAMETER for an unknown locale or non-null reserved argument; stops the guest for memory that faults
+    ref stringapiset.h CompareStringEx
+    test runtime_nls_timezone::compare_search_and_mapping
+
+service kernel32.dll CompareStringOrdinal(left: ptr, left_count: i32, right: ptr, right_count: i32, ignore_case: bool32) -> i32
+    handler compare_string_ordinal
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for a count below -1; stops the guest for memory that faults
+    ref stringapiset.h CompareStringOrdinal
+    test runtime_nls_timezone::compare_search_and_mapping
+
+service kernel32.dll FindNLSString(locale: u32, flags: u32, source: ptr, source_count: i32, value: ptr, value_count: i32, found: ptr) -> i32
+    handler find_nls_string
+    status partial
+    fails -1 with ERROR_INVALID_PARAMETER for an unknown locale, and ERROR_INVALID_FLAGS for unknown flags; a null result pointer is accepted; stops the guest for memory that faults
+    ref winnls.h FindNLSString
+    test runtime_nls_timezone::compare_search_and_mapping
+
+service kernel32.dll FindNLSStringEx(locale: ptr, flags: u32, source: ptr, source_count: i32, value: ptr, value_count: i32, found: ptr, sort_handle: ptr, lparam: ptr) -> i32
+    handler find_nls_string_ex
+    status partial
+    fails -1 with ERROR_INVALID_PARAMETER for an unknown locale or a non-null sort handle, and ERROR_INVALID_FLAGS for unknown flags; a null result pointer is accepted; stops the guest for memory that faults
+    ref winnls.h FindNLSStringEx
+    test runtime_nls_timezone::compare_search_and_mapping
+
+service kernel32.dll LCMapStringA(locale: u32, flags: u32, source: ptr, source_count: i32, destination: ptr, destination_count: i32) -> i32
+    handler lcmap_string_a
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for an unknown locale or count, ERROR_INVALID_FLAGS for unsupported flags, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h LCMapStringA
+    test runtime_nls_timezone::compare_search_and_mapping
+
+service kernel32.dll LCMapStringEx(locale: ptr, flags: u32, source: ptr, source_count: i32, destination: ptr, destination_count: i32, version: ptr, reserved: ptr, lparam: ptr) -> i32
+    handler lcmap_string_ex
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for an unknown locale, non-null version or reserved argument, ERROR_INVALID_FLAGS for unsupported flags, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h LCMapStringEx
+    test runtime_nls_timezone::compare_search_and_mapping
+
+service kernel32.dll GetStringTypeA(locale: u32, kind: u32, source: ptr, count: i32, output: ptr) -> bool32
+    handler get_string_type_a
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale, null output or count below -1, and ERROR_INVALID_FLAGS for an unknown kind or the CT_CTYPE2 bidirectional table; stops the guest for memory that faults
+    ref winnls.h GetStringTypeA
+    test runtime_nls_timezone::compare_search_and_mapping
+
+service kernel32.dll GetStringTypeExA(locale: u32, kind: u32, source: ptr, count: i32, output: ptr) -> bool32
+    handler get_string_type_ex_a
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale, null output or count below -1, and ERROR_INVALID_FLAGS for an unknown kind or the CT_CTYPE2 bidirectional table; stops the guest for memory that faults
+    ref winnls.h GetStringTypeExA
+    test runtime_nls_timezone::compare_search_and_mapping
+
+service kernel32.dll GetStringTypeExW(locale: u32, kind: u32, source: ptr, count: i32, output: ptr) -> bool32
+    handler get_string_type_ex_w
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale, null output or count below -1, and ERROR_INVALID_FLAGS for an unknown kind or the CT_CTYPE2 bidirectional table; stops the guest for memory that faults
+    ref winnls.h GetStringTypeExW
+    test runtime_nls_timezone::compare_search_and_mapping
+
+service kernel32.dll FoldStringA(flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32
+    handler fold_string_a
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for a bad count, ERROR_INVALID_FLAGS for unsupported flags, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h FoldStringA
+    test runtime_nls_timezone::compare_search_and_mapping
+
+service kernel32.dll FoldStringW(flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32
+    handler fold_string_w
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for a bad count, ERROR_INVALID_FLAGS for unsupported flags, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h FoldStringW
+    test runtime_nls_timezone::compare_search_and_mapping
+
+service kernel32.dll GetGeoInfoA(geoid: u32, kind: u32, data: ptr, count: i32, language: u32) -> i32
+    handler get_geo_info_a
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for an unknown geolocation or type, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h GetGeoInfoA
+    test runtime_nls_timezone::geo_and_codepage_information
+
+service kernel32.dll GetGeoInfoW(geoid: u32, kind: u32, data: ptr, count: i32, language: u32) -> i32
+    handler get_geo_info_w
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for an unknown geolocation or type, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h GetGeoInfoW
+    test runtime_nls_timezone::geo_and_codepage_information
+
+service kernel32.dll GetGeoInfoEx(location: ptr, kind: u32, data: ptr, count: i32) -> i32
+    handler get_geo_info_ex
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for a null, unknown or unsupported location or type, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h GetGeoInfoEx
+    test runtime_nls_timezone::geo_and_codepage_information
+
+service kernel32.dll GetUserGeoID(geo_class: u32) -> u32
+    handler get_user_geo_id
+    status partial
+    fails never; an unknown class answers zero
+    ref winnls.h GetUserGeoID
+    test runtime_nls_timezone::geo_and_codepage_information
+
+service kernel32.dll SetUserGeoID(geoid: u32) -> bool32
+    handler set_user_geo_id
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unmodelled location
+    ref winnls.h SetUserGeoID
+    test runtime_nls_timezone::geo_and_codepage_information
+
+service kernel32.dll GetCPInfoExA(codepage: u32, flags: u32, info: ptr) -> bool32
+    handler get_cp_info_ex_a
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown page, non-zero flags or a null output; stops the guest for memory that faults
+    ref winnls.h GetCPInfoExA
+    test runtime_nls_timezone::geo_and_codepage_information
+
+service kernel32.dll GetCPInfoExW(codepage: u32, flags: u32, info: ptr) -> bool32
+    handler get_cp_info_ex_w
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown page, non-zero flags or a null output; stops the guest for memory that faults
+    ref winnls.h GetCPInfoExW
+    test runtime_nls_timezone::geo_and_codepage_information
+
+callback kernel32.dll EnumSystemLocalesA(callback: ptr, flags: u32) -> bool32
+    handler enum_system_locales_a
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for a null callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumSystemLocalesA
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumSystemLocalesW(callback: ptr, flags: u32) -> bool32
+    handler enum_system_locales_w
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for a null callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumSystemLocalesW
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumSystemLocalesEx(callback: ptr, flags: u32, lparam: ptr, reserved: ptr) -> bool32
+    handler enum_system_locales_ex
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for a null callback or non-null reserved argument and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumSystemLocalesEx
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumDateFormatsA(callback: ptr, locale: u32, flags: u32) -> bool32
+    handler enum_date_formats_a
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumDateFormatsA
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumDateFormatsW(callback: ptr, locale: u32, flags: u32) -> bool32
+    handler enum_date_formats_w
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumDateFormatsW
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumDateFormatsExA(callback: ptr, locale: u32, flags: u32) -> bool32
+    handler enum_date_formats_ex_a
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumDateFormatsExA
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumDateFormatsExW(callback: ptr, locale: u32, flags: u32) -> bool32
+    handler enum_date_formats_ex_w
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumDateFormatsExW
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumDateFormatsExEx(callback: ptr, locale: ptr, flags: u32, lparam: ptr) -> bool32
+    handler enum_date_formats_ex_ex
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumDateFormatsExEx
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumTimeFormatsA(callback: ptr, locale: u32, flags: u32) -> bool32
+    handler enum_time_formats_a
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumTimeFormatsA
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumTimeFormatsW(callback: ptr, locale: u32, flags: u32) -> bool32
+    handler enum_time_formats_w
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumTimeFormatsW
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumTimeFormatsEx(callback: ptr, locale: ptr, flags: u32, lparam: ptr) -> bool32
+    handler enum_time_formats_ex
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumTimeFormatsEx
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumCalendarInfoA(callback: ptr, locale: u32, calendar: u32, kind: u32) -> bool32
+    handler enum_calendar_info_a
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale, calendar or callback; stops the guest for memory that faults
+    ref winnls.h EnumCalendarInfoA
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumCalendarInfoW(callback: ptr, locale: u32, calendar: u32, kind: u32) -> bool32
+    handler enum_calendar_info_w
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale, calendar or callback; stops the guest for memory that faults
+    ref winnls.h EnumCalendarInfoW
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumCalendarInfoExA(callback: ptr, locale: u32, calendar: u32, kind: u32) -> bool32
+    handler enum_calendar_info_ex_a
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale, calendar or callback; stops the guest for memory that faults
+    ref winnls.h EnumCalendarInfoExA
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumCalendarInfoExW(callback: ptr, locale: u32, calendar: u32, kind: u32) -> bool32
+    handler enum_calendar_info_ex_w
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale, calendar or callback; stops the guest for memory that faults
+    ref winnls.h EnumCalendarInfoExW
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumCalendarInfoExEx(callback: ptr, locale: ptr, calendar: u32, reserved: ptr, kind: u32, lparam: ptr) -> bool32
+    handler enum_calendar_info_ex_ex
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for a non-null reserved argument, an unknown locale, calendar or callback; stops the guest for memory that faults
+    ref winnls.h EnumCalendarInfoExEx
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumSystemGeoID(geo_class: u32, parent: u32, callback: ptr) -> bool32
+    handler enum_system_geo_id
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown class or callback; an unknown parent matches no entry; stops the guest for memory that faults
+    ref winnls.h EnumSystemGeoID
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumSystemCodePagesA(callback: ptr, flags: u32) -> bool32
+    handler enum_system_code_pages_a
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for a null callback or zero/unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumSystemCodePagesA
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumSystemCodePagesW(callback: ptr, flags: u32) -> bool32
+    handler enum_system_code_pages_w
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for a null callback or zero/unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumSystemCodePagesW
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+service normaliz.dll NormalizeString(form: i32, source: ptr, source_length: i32, destination: ptr, destination_length: i32) -> i32
+    handler normalize_string
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for an unknown form or negative length, a negative required size with ERROR_INSUFFICIENT_BUFFER, and ERROR_NO_UNICODE_TRANSLATION for an unpaired surrogate; stops the guest for memory that faults
+    ref winnormalize.h NormalizeString
+    test runtime_nls_timezone::normalization_and_idn
+
+service normaliz.dll IsNormalizedString(form: i32, source: ptr, length: i32) -> bool32
+    handler is_normalized_string
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown form or a null source, and ERROR_NO_UNICODE_TRANSLATION for an unpaired surrogate; stops the guest for memory that faults
+    ref winnormalize.h IsNormalizedString
+    test runtime_nls_timezone::normalization_and_idn
+
+service normaliz.dll IdnToAscii(flags: u32, source: ptr, length: i32, destination: ptr, destination_length: i32) -> i32
+    handler idn_to_ascii
+    status partial
+    fails 0 with ERROR_INVALID_NAME for malformed input, control characters or an STD3 violation, ERROR_INVALID_FLAGS for IDN_EMAIL_ADDRESS, IDN_RAW_PUNYCODE or unknown bits, ERROR_INVALID_PARAMETER for a bad length, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnormalize.h IdnToAscii
+    test runtime_nls_timezone::normalization_and_idn
+
+service normaliz.dll IdnToUnicode(flags: u32, source: ptr, length: i32, destination: ptr, destination_length: i32) -> i32
+    handler idn_to_unicode
+    status partial
+    fails 0 with ERROR_INVALID_NAME for malformed input, control characters or an STD3 violation, ERROR_INVALID_FLAGS for IDN_EMAIL_ADDRESS, IDN_RAW_PUNYCODE or unknown bits, ERROR_INVALID_PARAMETER for a bad length, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnormalize.h IdnToUnicode
+    test runtime_nls_timezone::normalization_and_idn
+
+service normaliz.dll IdnToNameprepUnicode(flags: u32, source: ptr, length: i32, destination: ptr, destination_length: i32) -> i32
+    handler idn_to_nameprep_unicode
+    status partial
+    fails 0 with ERROR_INVALID_NAME for malformed input, control characters or an STD3 violation, ERROR_INVALID_FLAGS for unknown bits, ERROR_NO_UNICODE_TRANSLATION for unpaired surrogates, ERROR_INVALID_PARAMETER for a bad length, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnormalize.h IdnToNameprepUnicode
+    test runtime_nls_timezone::normalization_and_idn
+# Process-local DCE/RPC and NDR serialization.
+
+service rpcrt4.dll RpcBindingCopy(handle: ptr, output: ptr) -> u32
+    handler rpc_binding_copy
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcBindingCopy
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcBindingFree(input: ptr) -> u32
+    handler rpc_binding_free
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcBindingFree
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcBindingFromStringBindingA(input: ptr, output: ptr) -> u32
+    handler rpc_binding_from_string_binding_a
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcBindingFromStringBindingA
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcBindingFromStringBindingW(input: ptr, output: ptr) -> u32
+    handler rpc_binding_from_string_binding_w
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcBindingFromStringBindingW
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcBindingInqObject(handle: ptr, output: ptr) -> u32
+    handler rpc_binding_inq_object
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcBindingInqObject
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcBindingReset(handle: ptr) -> u32
+    handler rpc_binding_reset
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcBindingReset
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcBindingSetObject(handle: ptr, object: ptr) -> u32
+    handler rpc_binding_set_object
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcBindingSetObject
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcBindingToStringBindingA(handle: ptr, output: ptr) -> u32
+    handler rpc_binding_to_string_binding_a
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcBindingToStringBindingA
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcBindingToStringBindingW(handle: ptr, output: ptr) -> u32
+    handler rpc_binding_to_string_binding_w
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcBindingToStringBindingW
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcBindingVectorFree(input: ptr) -> u32
+    handler rpc_binding_vector_free
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcBindingVectorFree
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcEpRegisterA(interface: ptr, bindings: ptr, objects: ptr, annotation: ptr) -> u32
+    handler rpc_ep_register_a
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcEpRegisterA
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcEpRegisterW(interface: ptr, bindings: ptr, objects: ptr, annotation: ptr) -> u32
+    handler rpc_ep_register_w
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcEpRegisterW
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcEpResolveBinding(handle: ptr, interface: ptr) -> u32
+    handler rpc_ep_resolve_binding
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcEpResolveBinding
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcEpUnregister(interface: ptr, bindings: ptr, objects: ptr) -> u32
+    handler rpc_ep_unregister
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcEpUnregister
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcMgmtStopServerListening(handle: ptr) -> u32
+    handler rpc_mgmt_stop_server_listening
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcMgmtStopServerListening
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+    test runtime_rpcrt4_ndr::rpc_listen_scheduler_stop_and_retry
+
+service rpcrt4.dll RpcMgmtWaitServerListen() -> u32
+    handler rpc_mgmt_wait_server_listen
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcMgmtWaitServerListen
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+    test runtime_rpcrt4_ndr::rpc_listen_scheduler_stop_and_retry
+
+service rpcrt4.dll RpcServerInqBindings(output: ptr) -> u32
+    handler rpc_server_inq_bindings
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcServerInqBindings
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcServerListen(minimum: u32, maximum: u32, dont_wait: u32) -> u32
+    handler rpc_server_listen
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcServerListen
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+    test runtime_rpcrt4_ndr::rpc_listen_scheduler_stop_and_retry
+
+service rpcrt4.dll RpcServerRegisterIf(interface: ptr, manager_type: ptr, manager_epv: ptr) -> u32
+    handler rpc_server_register_if
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcServerRegisterIf
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcServerRegisterIf2(interface: ptr, manager_type: ptr, manager_epv: ptr, flags: u32, max_calls: u32, max_rpc_size: u32, callback: ptr) -> u32
+    handler rpc_server_register_if2
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcServerRegisterIf2
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcServerRegisterIf3(interface: ptr, manager_type: ptr, manager_epv: ptr, flags: u32, max_calls: u32, max_rpc_size: u32, callback: ptr, security_descriptor: ptr) -> u32
+    handler rpc_server_register_if3
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcServerRegisterIf3
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcServerRegisterIfEx(interface: ptr, manager_type: ptr, manager_epv: ptr, flags: u32, max_calls: u32, callback: ptr) -> u32
+    handler rpc_server_register_if_ex
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcServerRegisterIfEx
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcServerUnregisterIf(interface: ptr, manager_type: ptr, wait: u32) -> u32
+    handler rpc_server_unregister_if
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcServerUnregisterIf
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcServerUnregisterIfEx(interface: ptr, manager_type: ptr, rundown: i32) -> u32
+    handler rpc_server_unregister_if_ex
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcServerUnregisterIfEx
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcServerUseProtseqEpA(protocol: ptr, max_calls: u32, endpoint: ptr, security_descriptor: ptr) -> u32
+    handler rpc_server_use_protseq_ep_a
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcServerUseProtseqEpA
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcServerUseProtseqEpW(protocol: ptr, max_calls: u32, endpoint: ptr, security_descriptor: ptr) -> u32
+    handler rpc_server_use_protseq_ep_w
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcServerUseProtseqEpW
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcStringBindingComposeA(object: ptr, protocol: ptr, address: ptr, endpoint: ptr, options: ptr, output: ptr) -> u32
+    handler rpc_string_binding_compose_a
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcStringBindingComposeA
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcStringBindingComposeW(object: ptr, protocol: ptr, address: ptr, endpoint: ptr, options: ptr, output: ptr) -> u32
+    handler rpc_string_binding_compose_w
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcStringBindingComposeW
+    test runtime_rpcrt4_ndr::endpoint_registry_and_binding_lifecycle
+
+service rpcrt4.dll RpcStringBindingParseA(input: ptr, object: ptr, protocol: ptr, address: ptr, endpoint: ptr, options: ptr) -> u32
+    handler rpc_string_binding_parse_a
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcStringBindingParseA
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcStringBindingParseW(input: ptr, object: ptr, protocol: ptr, address: ptr, endpoint: ptr, options: ptr) -> u32
+    handler rpc_string_binding_parse_w
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcStringBindingParseW
+    test runtime_rpcrt4_ndr::binding_and_server_variants
+
+service rpcrt4.dll RpcStringFreeA(output: ptr) -> u32
+    handler rpc_string_free_a
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcStringFreeA
+    test runtime_rpcrt4_ndr::uuid_and_string_variants
+
+service rpcrt4.dll RpcStringFreeW(output: ptr) -> u32
+    handler rpc_string_free_w
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h RpcStringFreeW
+    test runtime_rpcrt4_ndr::uuid_fields_and_string_ownership
+
+service rpcrt4.dll UuidCompare(left: ptr, right: ptr, status: ptr) -> i32
+    handler uuid_compare
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h UuidCompare
+    test runtime_rpcrt4_ndr::uuid_fields_and_string_ownership
+
+service rpcrt4.dll UuidCreateNil(output: ptr) -> u32
+    handler uuid_create_nil
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h UuidCreateNil
+    test runtime_rpcrt4_ndr::uuid_fields_and_string_ownership
+
+service rpcrt4.dll UuidCreateSequential(output: ptr) -> u32
+    handler uuid_create_sequential
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h UuidCreateSequential
+    test runtime_rpcrt4_ndr::uuid_and_string_variants
+
+service rpcrt4.dll UuidEqual(left: ptr, right: ptr, status: ptr) -> i32
+    handler uuid_equal
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h UuidEqual
+    test runtime_rpcrt4_ndr::uuid_and_string_variants
+
+service rpcrt4.dll UuidFromStringA(input: ptr, output: ptr) -> u32
+    handler uuid_from_string_a
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h UuidFromStringA
+    test runtime_rpcrt4_ndr::uuid_fields_and_string_ownership
+
+service rpcrt4.dll UuidFromStringW(input: ptr, output: ptr) -> u32
+    handler uuid_from_string_w
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h UuidFromStringW
+    test runtime_rpcrt4_ndr::uuid_and_string_variants
+
+service rpcrt4.dll UuidHash(input: ptr, status: ptr) -> u32
+    handler uuid_hash
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h UuidHash
+    test runtime_rpcrt4_ndr::uuid_and_string_variants
+    note Win64 USHORT result is zero-extended in the service register.
+
+service rpcrt4.dll UuidIsNil(input: ptr, status: ptr) -> i32
+    handler uuid_is_nil
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h UuidIsNil
+    test runtime_rpcrt4_ndr::uuid_fields_and_string_ownership
+
+service rpcrt4.dll UuidToStringA(input: ptr, output: ptr) -> u32
+    handler uuid_to_string_a
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h UuidToStringA
+    test runtime_rpcrt4_ndr::uuid_and_string_variants
+
+service rpcrt4.dll UuidToStringW(input: ptr, output: ptr) -> u32
+    handler uuid_to_string_w
+    status partial
+    fails explicit RPC status for unsupported arguments or bounded resources
+    ref rpcdce.h UuidToStringW
+    test runtime_rpcrt4_ndr::uuid_fields_and_string_ownership
+
+service rpcrt4.dll MesEncodeIncrementalHandleCreate(user: ptr, allocate: ptr, write: ptr, handle: ptr) -> u32
+    handler mes_encode_incremental_handle_create
+    status partial
+    fails explicit RPC status for invalid handles, style, operation or storage
+    ref midles.h MesEncodeIncrementalHandleCreate
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+service rpcrt4.dll MesDecodeIncrementalHandleCreate(user: ptr, read: ptr, handle: ptr) -> u32
+    handler mes_decode_incremental_handle_create
+    status partial
+    fails explicit RPC status for invalid handles, style, operation or storage
+    ref midles.h MesDecodeIncrementalHandleCreate
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+service rpcrt4.dll MesIncrementalHandleReset(handle: handle, user: ptr, allocate: ptr, write: ptr, read: ptr, operation: u32) -> u32
+    handler mes_incremental_handle_reset
+    status partial
+    fails explicit RPC status for invalid handles, style, operation or storage
+    ref midles.h MesIncrementalHandleReset
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+service rpcrt4.dll MesEncodeFixedBufferHandleCreate(buffer: ptr, size: u32, encoded: ptr, handle: ptr) -> u32
+    handler mes_encode_fixed_buffer_handle_create
+    status partial
+    fails explicit RPC status for invalid handles, style, operation or storage
+    ref midles.h MesEncodeFixedBufferHandleCreate
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+service rpcrt4.dll MesDecodeBufferHandleCreate(buffer: ptr, size: u32, handle: ptr) -> u32
+    handler mes_decode_buffer_handle_create
+    status partial
+    fails explicit RPC status for invalid handles, style, operation or storage
+    ref midles.h MesDecodeBufferHandleCreate
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+service rpcrt4.dll MesEncodeDynBufferHandleCreate(buffer: ptr, encoded: ptr, handle: ptr) -> u32
+    handler mes_encode_dyn_buffer_handle_create
+    status partial
+    fails explicit RPC status for invalid handles, style, operation or storage
+    ref midles.h MesEncodeDynBufferHandleCreate
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+service rpcrt4.dll MesBufferHandleReset(handle: handle, style: u32, operation: u32, buffer: ptr, size: u32, encoded: ptr) -> u32
+    handler mes_buffer_handle_reset
+    status partial
+    fails explicit RPC status for invalid handles, style, operation or storage
+    ref midles.h MesBufferHandleReset
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+service rpcrt4.dll MesHandleFree(handle: handle) -> u32
+    handler mes_handle_free
+    status partial
+    fails explicit RPC status for invalid handles, style, operation or storage
+    ref midles.h MesHandleFree
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback rpcrt4.dll MesInqProcEncodingId(handle: handle, interface: ptr, procnum: ptr) -> u32
+    handler mes_inq_proc_encoding_id
+    status partial
+    fails explicit RPC status for invalid handles, unknown procedure identities or invalid buffers
+    ref midles.h MesInqProcEncodingId
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+service rpcrt4.dll NdrMesSimpleTypeAlignSize(handle: handle) -> u64
+    handler ndr_mes_simple_type_align_size
+    status partial
+    fails RPC status, or guest SEH for invalid type descriptors and buffers
+    ref midles.h NdrMesSimpleTypeAlignSize
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+service rpcrt4.dll NdrMesTypeAlignSize2(handle: handle, pickling: ptr, stub: ptr, format: ptr, object: ptr) -> u64
+    handler ndr_mes_type_align_size2
+    status partial
+    fails RPC status, or guest SEH for invalid type descriptors and buffers
+    ref midles.h NdrMesTypeAlignSize2
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+service rpcrt4.dll NdrMesTypeAlignSize3(handle: handle, pickling: ptr, proxy: ptr, offsets: ptr, index: u32, object: ptr) -> u64
+    handler ndr_mes_type_align_size3
+    status partial
+    fails RPC status, or guest SEH for invalid type descriptors and buffers
+    ref midles.h NdrMesTypeAlignSize3
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback rpcrt4.dll NdrMesSimpleTypeEncode(handle: handle, stub: ptr, object: ptr, size: u32) -> void
+    handler ndr_mes_simple_type_encode
+    status partial
+    fails guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile
+    ref midles.h NdrMesSimpleTypeEncode
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback rpcrt4.dll NdrMesSimpleTypeDecode(handle: handle, object: ptr, size: u32) -> void
+    handler ndr_mes_simple_type_decode
+    status partial
+    fails guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile
+    ref midles.h NdrMesSimpleTypeDecode
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback rpcrt4.dll NdrMesTypeEncode2(handle: handle, pickling: ptr, stub: ptr, format: ptr, object: ptr) -> void
+    handler ndr_mes_type_encode2
+    status partial
+    fails guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile
+    ref midles.h NdrMesTypeEncode2
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback rpcrt4.dll NdrMesTypeDecode2(handle: handle, pickling: ptr, stub: ptr, format: ptr, object: ptr) -> void
+    handler ndr_mes_type_decode2
+    status partial
+    fails guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile
+    ref midles.h NdrMesTypeDecode2
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback rpcrt4.dll NdrMesTypeEncode3(handle: handle, pickling: ptr, proxy: ptr, offsets: ptr, index: u32, object: ptr) -> void
+    handler ndr_mes_type_encode3
+    status partial
+    fails guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile
+    ref midles.h NdrMesTypeEncode3
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback rpcrt4.dll NdrMesTypeDecode3(handle: handle, pickling: ptr, proxy: ptr, offsets: ptr, index: u32, object: ptr) -> void
+    handler ndr_mes_type_decode3
+    status partial
+    fails guest SEH for invalid handles, type descriptors, buffers or callbacks in the admitted profile
+    ref midles.h NdrMesTypeDecode3
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback_variadic rpcrt4.dll NdrMesProcEncodeDecode2(handle: handle, stub: ptr, format: ptr) -> u64
+    handler ndr_mes_proc_encode_decode2
+    status partial
+    fails guest SEH for invalid DCE ES procedure metadata, encoding identity, handle or buffer
+    ref midles.h NdrMesProcEncodeDecode2
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback_variadic rpcrt4.dll NdrMesProcEncodeDecode3(handle: handle, proxy: ptr, procnum: u32, ret: ptr) -> u64
+    handler ndr_mes_proc_encode_decode3
+    status partial
+    fails guest SEH for invalid DCE ES procedure metadata, encoding identity, handle or buffer
+    ref midles.h NdrMesProcEncodeDecode3
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback_variadic rpcrt4.dll NdrClientCall2(stub: ptr, format: ptr) -> u64
+    handler ndr_client_call2
+    status partial
+    fails guest SEH for malformed metadata, binding, syntax, server or bounded NDR data
+    ref rpcndr.h NdrClientCall2
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback_variadic rpcrt4.dll NdrClientCall3(proxy: ptr, procnum: u32, ret: ptr) -> u64
+    handler ndr_client_call3
+    status partial
+    fails guest SEH for malformed metadata, binding, syntax, server or bounded NDR data
+    ref rpcndr.h NdrClientCall3
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback rpcrt4.dll NdrServerCall2(message: ptr) -> void
+    handler ndr_server_call2
+    status partial
+    fails guest SEH for malformed RPC_MESSAGE, binding, syntax or bounded NDR data
+    ref rpcndr.h NdrServerCall2
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+callback rpcrt4.dll NdrServerCallNdr64(message: ptr) -> void
+    handler ndr_server_call_ndr64
+    status partial
+    fails guest SEH for malformed RPC_MESSAGE, binding, syntax or bounded NDR data
+    ref rpcndr.h NdrServerCallNdr64
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+service rpcrt4.dll NDRCContextBinding(context: ptr) -> handle
+    handler ndrc_context_binding
+    status partial
+    fails guest SEH for stale or malformed process-local context identities
+    ref rpcndr.h NDRCContextBinding
+    test runtime_rpcrt4_ndr::context_wire_identity_and_exception_status
+
+service rpcrt4.dll NDRCContextMarshall(context: ptr, buffer: ptr) -> void
+    handler ndrc_context_marshall
+    status partial
+    fails guest SEH for stale or malformed process-local context identities
+    ref rpcndr.h NDRCContextMarshall
+    test runtime_rpcrt4_ndr::context_wire_identity_and_exception_status
+
+service rpcrt4.dll NDRCContextUnmarshall(context: ptr, binding: handle, buffer: ptr, drep: u32) -> void
+    handler ndrc_context_unmarshall
+    status partial
+    fails guest SEH for stale or malformed process-local context identities
+    ref rpcndr.h NDRCContextUnmarshall
+    test runtime_rpcrt4_ndr::context_wire_identity_and_exception_status
+
+service rpcrt4.dll RpcSsDestroyClientContext(context: ptr) -> void
+    handler rpc_ss_destroy_client_context
+    status partial
+    fails guest SEH for stale or malformed process-local context identities
+    ref rpcndr.h RpcSsDestroyClientContext
+    test runtime_rpcrt4_ndr::context_wire_identity_and_exception_status
+
+service rpcrt4.dll I_RpcMapWin32Status(code: u32) -> i32
+    handler i_rpc_map_win32_status
+    status partial
+    fails maps the admitted public status values; unknown values map to STATUS_UNSUCCESSFUL
+    ref rpcdcep.h I_RpcMapWin32Status
+    test runtime_rpcrt4_ndr::context_wire_identity_and_exception_status
+
+service rpcrt4.dll RpcRaiseException(code: u32) -> void
+    handler rpc_raise_exception
+    status partial
+    fails raises the requested noncontinuable guest SEH exception
+    ref rpcdce.h RpcRaiseException
+    test guest_rpcrt4_ndr::guest_rpcrt4_ndr_dbt
+
+service rpcrt4.dll RpcExceptionFilter(code: u32) -> i32
+    handler rpc_exception_filter
+    status partial
+    fails returns the documented fatal or non-fatal disposition
+    ref rpcdce.h RpcExceptionFilter
+    test runtime_rpcrt4_ndr::context_wire_identity_and_exception_status

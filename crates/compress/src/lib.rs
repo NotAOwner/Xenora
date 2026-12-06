@@ -15,6 +15,7 @@ mod memory;
 pub mod mszip;
 pub mod xpress;
 pub mod xpress_huff;
+pub mod zstd;
 
 /// Compression API algorithm numbers documented in `compressapi.h`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -583,3 +583,214 @@ pub(crate) fn decode(input: &[u8]) -> Result<Image, Error> {
         }
     }
 }
+
+/// Original baseline sequential JPEG encoder using a complete canonical
+/// Huffman alphabet and one shared quantization table, with selectable 4:4:4 or 4:2:0 sampling.
+pub(crate) fn encode(image: &Image, quality: u8, subsample: bool) -> Result<Vec<u8>, Error> {
+    if !(1..=100).contains(&quality) {
+        return Err(Error::Invalid("JPEG quality"));
+    }
+    const QUANT: [u8; 64] = [
+        16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69,
+        56, 14, 17, 22, 29, 51, 87, 80, 62, 18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81,
+        104, 113, 92, 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99,
+    ];
+    let scale = if quality < 50 {
+        5000 / u32::from(quality)
+    } else {
+        200 - 2 * u32::from(quality)
+    };
+    let quant = QUANT.map(|v| ((u32::from(v) * scale + 50) / 100).clamp(1, 255) as u8);
+    let mut output = vec![0xff, 0xd8];
+    fn marker(output: &mut Vec<u8>, id: u8, data: &[u8]) {
+        output.extend_from_slice(&[0xff, id]);
+        output.extend_from_slice(&((data.len() + 2) as u16).to_be_bytes());
+        output.extend_from_slice(data);
+    }
+    marker(&mut output, 0xe0, b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0");
+    let mut dqt = vec![0];
+    dqt.extend(ZIGZAG.map(|i| quant[i]));
+    marker(&mut output, 0xdb, &dqt);
+    let mut sof = vec![8];
+    sof.extend_from_slice(&(image.height as u16).to_be_bytes());
+    sof.extend_from_slice(&(image.width as u16).to_be_bytes());
+    sof.extend_from_slice(&[
+        3,
+        1,
+        if subsample { 0x22 } else { 0x11 },
+        0,
+        2,
+        0x11,
+        0,
+        3,
+        0x11,
+        0,
+    ]);
+    marker(&mut output, 0xc0, &sof);
+    let mut dht = vec![0];
+    let mut counts = [0; 16];
+    counts[3] = 12;
+    dht.extend_from_slice(&counts);
+    dht.extend(0..12);
+    dht.push(0x10);
+    counts = [0; 16];
+    counts[7] = 162;
+    dht.extend_from_slice(&counts);
+    let mut symbols = vec![0, 0xf0];
+    for run in 0..16 {
+        for size in 1..=10 {
+            symbols.push(run * 16 + size);
+        }
+    }
+    dht.extend_from_slice(&symbols);
+    marker(&mut output, 0xc4, &dht);
+    marker(&mut output, 0xda, &[3, 1, 0, 2, 0, 3, 0, 0, 63, 0]);
+    struct Writer<'a> {
+        output: &'a mut Vec<u8>,
+        pending: u32,
+        bits: u32,
+    }
+    impl Writer<'_> {
+        fn write(&mut self, value: u32, width: u32) {
+            self.pending = (self.pending << width) | value;
+            self.bits += width;
+            while self.bits >= 8 {
+                self.bits -= 8;
+                let byte = (self.pending >> self.bits) as u8;
+                self.output.push(byte);
+                if byte == 0xff {
+                    self.output.push(0);
+                }
+            }
+            self.pending &= (1 << self.bits) - 1;
+        }
+        fn finish(&mut self) {
+            if self.bits != 0 {
+                let padding = 8 - self.bits;
+                self.write((1 << padding) - 1, padding);
+            }
+        }
+        fn magnitude(value: i32) -> (u32, u32) {
+            let size = 32 - value.unsigned_abs().leading_zeros();
+            let bits = if value < 0 {
+                ((1i32 << size) - 1 + value) as u32
+            } else {
+                value as u32
+            };
+            (size, bits)
+        }
+    }
+    let mut writer = Writer {
+        output: &mut output,
+        pending: 0,
+        bits: 0,
+    };
+    let mut predictors = [0; 3];
+    let w = image.width as usize;
+    let h = image.height as usize;
+    let mut encode_block = |component: &[[i64; 8]; 8], predictor: &mut i32| -> Result<(), Error> {
+        let mut horizontal = [[0i64; 8]; 8];
+        for (row, out) in component.iter().zip(&mut horizontal) {
+            for (u, sum) in out.iter_mut().enumerate() {
+                *sum = row
+                    .iter()
+                    .zip(&BASIS)
+                    .map(|(sample, basis)| sample * basis[u])
+                    .sum();
+            }
+        }
+        let mut coeff = [0i32; 64];
+        for v in 0..8 {
+            for u in 0..8 {
+                let sum: i64 = horizontal
+                    .iter()
+                    .zip(&BASIS)
+                    .map(|(row, basis)| row[u] * basis[v])
+                    .sum();
+                let div = (1i64 << 28) * i64::from(quant[v * 8 + u]);
+                coeff[v * 8 + u] = (sum.signum() * ((sum.abs() + div / 2) / div)) as i32;
+            }
+        }
+        let delta = coeff[0] - *predictor;
+        *predictor = coeff[0];
+        let (size, bits) = Writer::magnitude(delta);
+        if size > 11 {
+            return Err(Error::Invalid("JPEG DC range"));
+        }
+        writer.write(size, 4);
+        writer.write(bits, size);
+        let mut run = 0;
+        for &i in &ZIGZAG[1..] {
+            let value = coeff[i];
+            if value == 0 {
+                run += 1;
+                continue;
+            }
+            while run >= 16 {
+                writer.write(1, 8);
+                run -= 16;
+            }
+            let (size, bits) = Writer::magnitude(value);
+            if size > 10 {
+                return Err(Error::Invalid("JPEG AC range"));
+            }
+            writer.write(2 + run * 10 + size - 1, 8);
+            writer.write(bits, size);
+            run = 0;
+        }
+        if run > 0 {
+            writer.write(0, 8);
+        }
+        if writer.output.len() > crate::MAX_INPUT_BYTES {
+            return Err(Error::Limit);
+        }
+        Ok(())
+    };
+    let mcu = if subsample { 16 } else { 8 };
+    let sample = |x: usize, y: usize| {
+        let offset = (y.min(h - 1) * w + x.min(w - 1)) * 4;
+        let r = i64::from(image.rgba[offset]);
+        let g = i64::from(image.rgba[offset + 1]);
+        let b = i64::from(image.rgba[offset + 2]);
+        [
+            (299 * r + 587 * g + 114 * b + 500) / 1000 - 128,
+            (-169 * r - 331 * g + 500 * b + 500)
+                .div_euclid(1000)
+                .clamp(-128, 127),
+            (500 * r - 419 * g - 81 * b + 500)
+                .div_euclid(1000)
+                .clamp(-128, 127),
+        ]
+    };
+    for by in (0..h).step_by(mcu) {
+        for bx in (0..w).step_by(mcu) {
+            for dy in (0..mcu).step_by(8) {
+                for dx in (0..mcu).step_by(8) {
+                    let block = std::array::from_fn(|y| {
+                        std::array::from_fn(|x| sample(bx + dx + x, by + dy + y)[0])
+                    });
+                    encode_block(&block, &mut predictors[0])?;
+                }
+            }
+            for (component, predictor) in predictors.iter_mut().enumerate().skip(1) {
+                let block = std::array::from_fn(|y| {
+                    std::array::from_fn(|x| {
+                        if subsample {
+                            let sum = sample(bx + x * 2, by + y * 2)[component]
+                                + sample(bx + x * 2 + 1, by + y * 2)[component]
+                                + sample(bx + x * 2, by + y * 2 + 1)[component]
+                                + sample(bx + x * 2 + 1, by + y * 2 + 1)[component];
+                            (sum + 2).div_euclid(4)
+                        } else {
+                            sample(bx + x, by + y)[component]
+                        }
+                    })
+                });
+                encode_block(&block, predictor)?;
+            }
+        }
+    }
+    writer.finish();
+    output.extend_from_slice(&[0xff, 0xd9]);
+    Ok(output)
+}

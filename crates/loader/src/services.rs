@@ -54,10 +54,10 @@ mod d3d12_xs_fixture;
 pub mod d3d9;
 mod d3d_root_blob;
 mod d3dcompiler;
-mod datetime;
 mod dbghelp;
 mod delayload;
 mod dinput8;
+pub mod dsound;
 mod dstorage;
 pub mod dwrite;
 mod dxgi;
@@ -81,6 +81,7 @@ mod hid;
 mod http_request;
 mod iocp;
 pub(crate) mod jobs;
+mod legacy_audio;
 mod locale;
 mod media_foundation;
 mod mf_attributes;
@@ -113,6 +114,7 @@ mod named_pipes;
 mod names;
 mod ncrypt;
 mod network;
+mod nls;
 pub(crate) mod ntdll_abi;
 mod ole_storage;
 mod oleauto;
@@ -122,6 +124,7 @@ mod process;
 mod propsys;
 mod psapi;
 mod registry;
+mod rpc;
 mod secur32;
 mod session_namespace;
 pub(crate) mod session_schedule;
@@ -706,6 +709,9 @@ pub struct ServicesState {
     propsys: Mutex<propsys::PropSys>,
     pub(crate) network: Mutex<network::Network>,
     pub(crate) eventing: Mutex<eventing::Eventing>,
+    pub(crate) rpc_binding: Mutex<rpc::binding::BindingState>,
+    pub(crate) rpc_context: Mutex<rpc::context::ContextState>,
+    pub(crate) rpc_mes: Mutex<rpc::mes::MesState>,
     /// The process-local DirectStorage COM objects and host queue factory.
     /// Nothing here is global or shared between two `ServicesState` values.
     pub(crate) dstorage: Mutex<dstorage::DStorage>,
@@ -718,6 +724,7 @@ pub struct ServicesState {
     pub(crate) dxgi: Mutex<dxgi::DxgiState>,
     pub(crate) wic: Mutex<wincodec::WicState>,
     user32_windows: Arc<Mutex<user32::WindowState>>,
+    user32_messages: Arc<Mutex<user32::MessageState>>,
     pub(crate) winrt: Mutex<winrt::WinRt>,
     winrt_system: Mutex<winrt_system::System>,
     startup: Mutex<startup_info::StartupState>,
@@ -728,6 +735,8 @@ pub struct ServicesState {
     pub(crate) pthreads: Mutex<static_cxx::Pthreads>,
     guest_registry: Mutex<registry::GuestRegistry>,
     security_tokens: Mutex<advapi::token_state::TokenState>,
+    /// The per-session timezone and geolocation state of the NLS services.
+    pub(crate) nls: Mutex<nls::NlsState>,
     /// Lazy guest cells for the four codecvt locale identifiers.
     codecvt_ids: Mutex<[Option<u64>; 4]>,
     /// Lazy guest lock slots shared by the MSVC lock services.
@@ -855,6 +864,8 @@ pub struct ServicesState {
     crt_startup: Mutex<crt_startup::CrtStartup>,
     winhttp: Mutex<winhttp::WinHttpHandles>,
     winmm: Mutex<winmm::WinmmState>,
+    dsound: Mutex<dsound::DirectSound>,
+    legacy_audio: Mutex<legacy_audio::LegacyAudio>,
     xinput: Mutex<xinput::Slots>,
     pub(crate) xusers: Mutex<xuser::XUsers>,
     pub(crate) xgamesaves: Mutex<xgamesave::XGameSaves>,
@@ -1104,6 +1115,7 @@ impl ServicesState {
             pthreads: Mutex::default(),
             guest_registry: Mutex::default(),
             security_tokens: Mutex::default(),
+            nls: Mutex::default(),
             codecvt_ids: Mutex::new([None; 4]),
             msvc_lockit_slots: Mutex::new(None),
             msvc_locale_shared: msvc_locale::shared_state(),
@@ -1126,6 +1138,9 @@ impl ServicesState {
             propsys: Mutex::default(),
             network: Mutex::default(),
             eventing: Mutex::default(),
+            rpc_binding: Mutex::default(),
+            rpc_context: Mutex::default(),
+            rpc_mes: Mutex::default(),
             dstorage: Mutex::default(),
             d2d1: Mutex::default(),
             d3d11: Mutex::default(),
@@ -1136,6 +1151,7 @@ impl ServicesState {
             dxgi: Mutex::default(),
             wic: Mutex::default(),
             user32_windows: Arc::default(),
+            user32_messages: Arc::default(),
             winrt: Mutex::default(),
             winrt_system: Mutex::default(),
             threads: Mutex::default(),
@@ -1156,6 +1172,8 @@ impl ServicesState {
             crt_startup: Mutex::default(),
             winhttp: Mutex::default(),
             winmm: Mutex::default(),
+            dsound: Mutex::default(),
+            legacy_audio: Mutex::default(),
             xinput: Mutex::default(),
             xusers: Mutex::default(),
             xgamesaves: Mutex::default(),
@@ -1442,6 +1460,7 @@ impl ServicesState {
             }),
             guest_registry: Mutex::default(),
             security_tokens: Mutex::default(),
+            nls: Mutex::default(),
             // The image travels too: a spawn child is itself able to spawn,
             // as any Windows process is. Without it a shell re-executed as a
             // child could not run another command of its own multi-call
@@ -1941,6 +1960,8 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     winrt_system::register_object_methods(registry, &state);
     xaudio2::register(registry, &state);
     wasapi::register(registry, &state);
+    dsound::register(registry, &state);
+    legacy_audio::register(registry, &state);
     bink_workers::register(registry);
     bink_playback_fixture::register(registry, &state);
     apu_memory::register(registry);
@@ -2558,8 +2579,8 @@ pub(crate) mod handlers {
         pfx_export_cert_store_ex, pfx_import_cert_store, pfx_is_pfx_blob, pfx_verify_password,
     };
     pub(crate) use super::d3dcompiler::{
-        d3d_compile, d3d_compile2, d3d_create_blob, d3d_disassemble, d3d_get_blob_part,
-        d3d_reflect, d3d_strip_shader,
+        d3d_compile, d3d_compile_from_file, d3d_compile2, d3d_create_blob, d3d_disassemble,
+        d3d_get_blob_part, d3d_preprocess, d3d_reflect, d3d_strip_shader,
     };
     pub(crate) use super::dinput8::direct_input8_create;
     pub(crate) use super::hid::{
@@ -2584,6 +2605,7 @@ pub(crate) mod handlers {
         ncrypt_open_key, ncrypt_open_storage_provider, ncrypt_secret_agreement,
         ncrypt_set_property, ncrypt_sign_hash, ncrypt_translate_handle, ncrypt_verify_signature,
     };
+    pub(crate) use super::nls::handlers::*;
     pub(crate) use super::ntdll_abi::rtl::{
         ldr_add_ref_dll, ldr_get_dll_handle, ldr_get_procedure_address, rtl_compare_unicode_string,
         rtl_create_unicode_string, rtl_equal_unicode_string, rtl_free_ansi_string,
@@ -2619,6 +2641,24 @@ pub(crate) mod handlers {
     pub(crate) use super::wintrust::win_verify_trust;
 
     pub(crate) use super::delayload::{resolve_delay_loaded_api, resolve_delay_loads_from_dll};
+
+    pub(crate) use super::dsound::{
+        direct_sound_capture_create, direct_sound_capture_create8,
+        direct_sound_capture_enumerate_a, direct_sound_capture_enumerate_w, direct_sound_create,
+        direct_sound_create8, direct_sound_enumerate_a, direct_sound_enumerate_w,
+        direct_sound_full_duplex_create, direct_sound_full_duplex_create8, get_device_id,
+    };
+    pub(crate) use super::winmm::{
+        mmio_advance, mmio_ascend, mmio_close, mmio_descend, mmio_get_info, mmio_open_a,
+        mmio_open_w, mmio_read, mmio_seek, mmio_set_info, mmio_string_to_fourcc_a,
+        mmio_string_to_fourcc_w, wave_in_add_buffer, wave_in_close, wave_in_get_dev_caps_a,
+        wave_in_get_dev_caps_w, wave_in_get_position, wave_in_open, wave_in_prepare_header,
+        wave_in_reset, wave_in_start, wave_in_stop, wave_in_unprepare_header, wave_out_close,
+        wave_out_get_dev_caps_a, wave_out_get_dev_caps_w, wave_out_get_error_text_a,
+        wave_out_get_error_text_w, wave_out_get_position, wave_out_get_volume, wave_out_open,
+        wave_out_pause, wave_out_prepare_header, wave_out_reset, wave_out_restart,
+        wave_out_set_volume, wave_out_unprepare_header, wave_out_write,
+    };
 
     pub(crate) use super::winmm::{
         aux_get_num_devs, joy_get_pos_ex, midi_in_get_num_devs, midi_out_get_num_devs,
@@ -3842,7 +3882,7 @@ pub(crate) mod handlers {
         super::files::is_dbcs_lead_byte_ex_typed()
     }
 
-    /// LocalFileTimeToFileTime is the bounded UTC identity.
+    /// LocalFileTimeToFileTime converts through the session zone.
     pub fn local_filetime_to_filetime(
         context: &mut ServiceContext<'_>,
         input: u64,
@@ -3926,8 +3966,13 @@ pub(crate) mod handlers {
     pub(crate) use super::eventing::{
         event_activity_id_control, event_enabled, event_provider_enabled, event_register,
         event_set_information, event_unregister, event_write, event_write_string,
-        event_write_transfer, uuid_create,
+        event_write_transfer,
     };
+
+    // Process-local DCE/RPC, NDR and MES services.
+    pub(crate) use super::rpc::binding::*;
+    pub(crate) use super::rpc::context::*;
+    pub(crate) use super::rpc::*;
 
     // Controlled networking and IP Helper services.
     pub(crate) use super::network::{
@@ -7683,9 +7728,9 @@ pub(crate) mod handlers {
     // The Itanium C++ ABI guard protocol lives in `services/cxx_abi.rs`.
     pub(crate) use super::cxx_abi::{cxx_guard_abort, cxx_guard_acquire, cxx_guard_release};
 
-    /// GetDateFormatEx: the date in the caller's picture or the selected locale
-    /// candidate, returning the required length in UTF-16 units. The reserved
-    /// calendar argument must be null.
+    /// GetDateFormatEx: the date in the caller's picture or the selected
+    /// locale candidate, returning the required length in UTF-16 units. The
+    /// calendar argument is reserved and must be null.
     #[allow(clippy::too_many_arguments)] // mirrors the seven-argument Win32 contract
     pub fn get_date_format_ex(
         context: &mut ServiceContext<'_>,
@@ -7697,18 +7742,17 @@ pub(crate) mod handlers {
         capacity: u32,
         calendar: u64,
     ) -> Outcome<u32> {
-        super::datetime::get_date_format_ex(
-            context.state,
-            context.memory,
-            context.teb,
+        super::nls::handlers::date_format_ex(
+            context,
             locale,
             flags,
             time,
             picture,
             buffer,
-            capacity,
+            capacity as i32,
             calendar,
         )
+        .map(|count| count as u32)
     }
 
     /// GetTimeFormatEx: the time-of-day twin of the same contract.
@@ -7721,17 +7765,16 @@ pub(crate) mod handlers {
         buffer: u64,
         capacity: u32,
     ) -> Outcome<u32> {
-        super::datetime::get_time_format_ex(
-            context.state,
-            context.memory,
-            context.teb,
+        super::nls::handlers::time_format_ex(
+            context,
             locale,
             flags,
             time,
             picture,
             buffer,
-            capacity,
+            capacity as i32,
         )
+        .map(|count| count as u32)
     }
 
     /// WaitOnAddress: TRUE once the address no longer holds the compared
@@ -7877,9 +7920,9 @@ pub(crate) mod handlers {
     pub fn locale_name_to_lcid(
         context: &mut ServiceContext<'_>,
         name: u64,
-        _flags: u32,
+        flags: u32,
     ) -> Outcome<u32> {
-        super::sysinfo::locale_name_to_lcid_service(context.memory, name)
+        super::nls::handlers::nls_locale_name_to_lcid(context, name, flags)
     }
 
     /// GetUserDefaultGeoName: the two-letter geo name of the modeled region.
@@ -9954,46 +9997,6 @@ pub(crate) mod handlers {
         Ok(name.len() as i32)
     }
 
-    /// The shared body of the locale-info forms: the string for a type, or
-    /// the failure. `wide` chooses the output encoding; every string of the
-    /// table is ASCII, so the narrow form is the same bytes.
-    fn locale_info(
-        context: &mut ServiceContext<'_>,
-        kind: u32,
-        output: u64,
-        count: i32,
-        wide: bool,
-    ) -> Outcome<i32> {
-        let state = context.state;
-        let teb = context.teb;
-        let Some(text) = crate::services::locale::lookup(kind) else {
-            return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
-        };
-        let len = text.len() + 1;
-        if count == 0 {
-            return Ok(len as i32);
-        }
-        if output == 0 || (count as usize) < len {
-            return state.fail(teb, ERROR_INSUFFICIENT_BUFFER, 0);
-        }
-        let memory = &mut *context.memory;
-        if wide {
-            for (index, &byte) in text.as_bytes().iter().chain(&[0]).enumerate() {
-                memory
-                    .write_u16(output + index as u64 * 2, u16::from(byte))
-                    .map_err(ExitReason::MemoryFault)?;
-            }
-        } else {
-            memory
-                .write_bytes(output, text.as_bytes())
-                .map_err(ExitReason::MemoryFault)?;
-            memory
-                .write_bytes(output + text.len() as u64, &[0])
-                .map_err(ExitReason::MemoryFault)?;
-        }
-        Ok(len as i32)
-    }
-
     pub fn get_locale_info_w(
         context: &mut ServiceContext<'_>,
         lcid: u32,
@@ -10001,10 +10004,7 @@ pub(crate) mod handlers {
         output: u64,
         count: i32,
     ) -> Outcome<i32> {
-        if lcid != crate::services::locale::EN_US {
-            return context.state.fail(context.teb, ERROR_INVALID_PARAMETER, 0);
-        }
-        locale_info(context, kind, output, count, true)
+        super::nls::handlers::nls_locale_info_w(context, lcid, kind, output, count)
     }
 
     pub fn get_locale_info_a(
@@ -10014,10 +10014,7 @@ pub(crate) mod handlers {
         output: u64,
         count: i32,
     ) -> Outcome<i32> {
-        if lcid != crate::services::locale::EN_US {
-            return context.state.fail(context.teb, ERROR_INVALID_PARAMETER, 0);
-        }
-        locale_info(context, kind, output, count, false)
+        super::nls::handlers::nls_locale_info_a(context, lcid, kind, output, count)
     }
 
     pub fn get_locale_info_ex(
@@ -10027,27 +10024,7 @@ pub(crate) mod handlers {
         output: u64,
         count: i32,
     ) -> Outcome<i32> {
-        let state = context.state;
-        let teb = context.teb;
-        // A null name is the user default, as the page documents; anything
-        // else must name the one locale, letter case aside.
-        if name != 0 {
-            let memory = &mut *context.memory;
-            let mut text = Vec::new();
-            for index in 0..64u64 {
-                let unit = memory
-                    .read_u16(name + index * 2)
-                    .map_err(ExitReason::MemoryFault)?;
-                if unit == 0 {
-                    break;
-                }
-                text.push(unit as u8);
-            }
-            if !text.is_empty() && !text.eq_ignore_ascii_case(b"en-us") {
-                return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
-            }
-        }
-        locale_info(context, kind, output, count, true)
+        super::nls::handlers::nls_locale_info_ex(context, name, kind, output, count)
     }
 
     // String comparison, classification and case mapping for the one locale,
@@ -10104,25 +10081,6 @@ pub(crate) mod handlers {
         Ok(units)
     }
 
-    fn read_narrow_counted(
-        memory: &crate::memory::GuestMemory,
-        address: u64,
-        count: i32,
-    ) -> Result<Vec<u8>, crate::cpu::ExitReason> {
-        if count < 0 {
-            return read_narrow_string(memory, address);
-        }
-        let mut bytes = Vec::new();
-        for index in 0..count as u64 {
-            bytes.push(
-                memory
-                    .read_u8(address + index)
-                    .map_err(crate::cpu::ExitReason::MemoryFault)?,
-            );
-        }
-        Ok(bytes)
-    }
-
     pub fn lstrlen_a(context: &mut ServiceContext<'_>, text: u64) -> Outcome<i32> {
         let bytes = read_narrow_string(context.memory, text)?;
         Ok(bytes.len() as i32)
@@ -10170,170 +10128,6 @@ pub(crate) mod handlers {
         let a = read_narrow_string(context.memory, left)?;
         let b = read_narrow_string(context.memory, right)?;
         Ok(compare::compare_bytes(&a, &b, true))
-    }
-
-    const NORM_IGNORECASE: u32 = 0x1;
-    const CSTR_LESS_THAN: i32 = 1;
-    const CSTR_EQUAL: i32 = 2;
-    // Flags beyond the case fold are refused rather than silently ignored:
-    // the module documents that Xenora compares in byte order, not the
-    // linguistic order of Windows en-US.
-
-    fn compare_string(
-        context: &mut ServiceContext<'_>,
-        wide: bool,
-        flags: u32,
-        left: u64,
-        left_count: i32,
-        right: u64,
-        right_count: i32,
-    ) -> Outcome<i32> {
-        if flags & !NORM_IGNORECASE != 0 {
-            return context.state.fail(context.teb, ERROR_INVALID_PARAMETER, 0);
-        }
-        let fold = flags & NORM_IGNORECASE != 0;
-        let order = if wide {
-            let a = read_wide_units(context.memory, left, left_count)?;
-            let b = read_wide_units(context.memory, right, right_count)?;
-            let narrow = |units: &[u16]| -> Vec<u8> {
-                units
-                    .iter()
-                    .map(|unit| {
-                        let byte = u8::try_from(*unit).unwrap_or(0xff);
-                        if fold { compare::fold(byte) } else { byte }
-                    })
-                    .collect()
-            };
-            compare::compare_bytes(&narrow(&a), &narrow(&b), false)
-        } else {
-            let a = read_narrow_counted(context.memory, left, left_count)?;
-            let b = read_narrow_counted(context.memory, right, right_count)?;
-            compare::compare_bytes(&a, &b, fold)
-        };
-        Ok(if order < 0 {
-            CSTR_LESS_THAN
-        } else if order > 0 {
-            CSTR_LESS_THAN + 2
-        } else {
-            CSTR_EQUAL
-        })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn compare_string_a(
-        context: &mut ServiceContext<'_>,
-        lcid: u32,
-        flags: u32,
-        left: u64,
-        left_count: i32,
-        right: u64,
-        right_count: i32,
-    ) -> Outcome<i32> {
-        if lcid != 0x0409 {
-            return context.state.fail(context.teb, ERROR_INVALID_PARAMETER, 0);
-        }
-        compare_string(context, false, flags, left, left_count, right, right_count)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn compare_string_w(
-        context: &mut ServiceContext<'_>,
-        lcid: u32,
-        flags: u32,
-        left: u64,
-        left_count: i32,
-        right: u64,
-        right_count: i32,
-    ) -> Outcome<i32> {
-        if lcid != 0x0409 {
-            return context.state.fail(context.teb, ERROR_INVALID_PARAMETER, 0);
-        }
-        compare_string(context, true, flags, left, left_count, right, right_count)
-    }
-
-    pub fn get_string_type_w(
-        context: &mut ServiceContext<'_>,
-        kind: u32,
-        source: u64,
-        count: i32,
-        output: u64,
-    ) -> Outcome<bool> {
-        // CT_CTYPE1 is 1. The numeric and locale-specific type 2 and 3 tables
-        // are refused rather than answered wrong; compare.rs documents it.
-        if kind != 1 {
-            return context
-                .state
-                .fail(context.teb, ERROR_INVALID_PARAMETER, false);
-        }
-        let memory = &mut *context.memory;
-        let units = read_wide_units(memory, source, count)?;
-        let total = if count < 0 {
-            units.len() + 1
-        } else {
-            units.len()
-        };
-        for index in 0..total {
-            let unit = units.get(index).copied().unwrap_or(0);
-            memory
-                .write_u16(output + index as u64 * 2, compare::ctype1(unit))
-                .map_err(crate::cpu::ExitReason::MemoryFault)?;
-        }
-        Ok(true)
-    }
-
-    const LCMAP_LOWERCASE: u32 = 0x100;
-    const LCMAP_UPPERCASE: u32 = 0x200;
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn lcmap_string_w(
-        context: &mut ServiceContext<'_>,
-        lcid: u32,
-        flags: u32,
-        source: u64,
-        count: i32,
-        destination: u64,
-        destination_count: i32,
-    ) -> Outcome<i32> {
-        if lcid != 0x0409 {
-            return context.state.fail(context.teb, ERROR_INVALID_PARAMETER, 0);
-        }
-        // Exactly one case operation, nothing else: sort keys, the byte
-        // reversal and the linguistic modifiers are refused. compare.rs
-        // documents that only ASCII letters change.
-        if flags != LCMAP_UPPERCASE && flags != LCMAP_LOWERCASE {
-            return context.state.fail(context.teb, ERROR_INVALID_PARAMETER, 0);
-        }
-        let memory = &mut *context.memory;
-        let units = read_wide_units(memory, source, count)?;
-        let total = if count < 0 {
-            units.len() + 1
-        } else {
-            units.len()
-        };
-        let mapped: Vec<u16> = (0..total)
-            .map(|index| {
-                let unit = units.get(index).copied().unwrap_or(0);
-                match u8::try_from(unit) {
-                    Ok(byte) if flags == LCMAP_UPPERCASE => u16::from(byte.to_ascii_uppercase()),
-                    Ok(byte) => u16::from(byte.to_ascii_lowercase()),
-                    Err(_) => unit,
-                }
-            })
-            .collect();
-        if destination_count == 0 {
-            return Ok(total as i32);
-        }
-        if (destination_count as usize) < total {
-            return context
-                .state
-                .fail(context.teb, ERROR_INSUFFICIENT_BUFFER, 0);
-        }
-        for (index, unit) in mapped.iter().enumerate() {
-            memory
-                .write_u16(destination + index as u64 * 2, *unit)
-                .map_err(crate::cpu::ExitReason::MemoryFault)?;
-        }
-        Ok(total as i32)
     }
 
     // The console identity and the standard handles, package 8 first part of
@@ -11378,14 +11172,7 @@ pub(crate) mod handlers {
         input: u64,
         output: u64,
     ) -> Outcome<u32> {
-        // The machine's local time is UTC, so the conversion is the
-        // identity. Failure for an unrepresentable time cannot occur.
-        let time = context.memory.read_u64(input).map_err(crt_streams::fault)?;
-        context
-            .memory
-            .write_u64(output, time)
-            .map_err(crt_streams::fault)?;
-        Ok(1)
+        super::nls::handlers::file_time_to_local_file_time(context, input, output)
     }
 
     // The wide-character conversions and classification of package 6 of

@@ -598,6 +598,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "xenora-dsound"
+version = "0.1.0"
+
+[[package]]
 name = "xenora-dxbc"
 version = "0.1.0"
 dependencies = [
@@ -643,6 +647,13 @@ name = "xenora-hid"
 version = "0.1.0"
 
 [[package]]
+name = "xenora-hlsl"
+version = "0.1.0"
+dependencies = [
+ "xenora-dxbc",
+]
+
+[[package]]
 name = "xenora-imaging"
 version = "0.1.0"
 dependencies = [
@@ -681,19 +692,23 @@ dependencies = [
  "xenora-cng",
  "xenora-compress",
  "xenora-d3d9",
+ "xenora-dsound",
  "xenora-dxbc",
  "xenora-frame",
  "xenora-gameinput",
  "xenora-hid",
+ "xenora-hlsl",
  "xenora-imaging",
  "xenora-import-gen",
  "xenora-media",
  "xenora-metal",
+ "xenora-nls",
  "xenora-package-vfs",
  "xenora-pdb",
  "xenora-profile",
  "xenora-ref",
  "xenora-render2d",
+ "xenora-rpc",
  "xenora-save",
  "xenora-security",
  "xenora-shader",
@@ -736,6 +751,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "xenora-nls"
+version = "0.1.0"
+
+[[package]]
 name = "xenora-package-vfs"
 version = "0.1.0"
 
@@ -756,6 +775,10 @@ dependencies = [
 
 [[package]]
 name = "xenora-render2d"
+version = "0.1.0"
+
+[[package]]
+name = "xenora-rpc"
 version = "0.1.0"
 
 [[package]]
@@ -790,6 +813,7 @@ dependencies = [
  "objc2",
  "objc2-foundation",
  "objc2-metal",
+ "xenora-compress",
  "xenora-metal",
 ]
 

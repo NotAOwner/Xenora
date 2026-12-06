@@ -3,10 +3,13 @@
 //! Microsoft Learn d3dcompiler.h and the public DirectX-Headers d3d12shader.h.
 use super::ServicesState;
 use crate::cpu::ExitReason;
-use crate::imports::{ImportRegistry, ServiceStatus, Win64Args};
+use crate::imports::{
+    CallbackStart, CallbackStep, CallbackTask, ImportRegistry, ServiceStatus, Win64Args,
+};
 use crate::memory::{GuestMemory, PROCESS_HEAP};
 use crate::runtime::ServiceContext;
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use xenora_dxbc::container::{Chunk, Container};
 
@@ -16,6 +19,7 @@ const INVALID: u32 = 0x80070057;
 const OOM: u32 = 0x8007000e;
 const NOINTERFACE: u32 = 0x80004002;
 const NOTIMPL: u32 = 0x80004001;
+const FAIL: u32 = 0x80004005;
 const LIMIT: usize = 16 * 1024 * 1024;
 const MAX_OBJECTS: usize = 128;
 const FAULT: ExitReason = ExitReason::IllegalInstruction(0xfe);
@@ -85,6 +89,21 @@ fn name(m: &GuestMemory, addr: u64) -> Option<String> {
             return String::from_utf8(bytes).ok();
         }
         bytes.push(b);
+    }
+    None
+}
+
+fn wide_name(m: &GuestMemory, addr: u64) -> Option<String> {
+    if addr == 0 {
+        return None;
+    }
+    let mut units = Vec::new();
+    for i in 0..2048u64 {
+        let unit = m.read_u16(addr.checked_add(i.checked_mul(2)?)?).ok()?;
+        if unit == 0 {
+            return String::from_utf16(&units).ok();
+        }
+        units.push(unit);
     }
     None
 }
@@ -308,52 +327,908 @@ pub(crate) fn d3d_strip_shader(
     };
     output_blob(ctx, out, &result)
 }
-fn compile_refusal(ctx: &mut ServiceContext<'_>, code: u64, errors: u64) -> Outcome<u32> {
+
+fn normalize_vfs_path(text: &str) -> Option<String> {
+    let mut path = text.replace('/', "\\").to_ascii_lowercase();
+    if let Some(rest) = path.strip_prefix("c:\\") {
+        path = rest.to_owned();
+    }
+    path = path.trim_start_matches('\\').to_owned();
+    if path.is_empty()
+        || path.len() > 240
+        || path.split('\\').any(|part| {
+            part.is_empty()
+                || part == "."
+                || part == ".."
+                || part.ends_with([' ', '.'])
+                || part
+                    .chars()
+                    .any(|c| c.is_control() || "\\/:*?\"<>|".contains(c))
+        })
+    {
+        None
+    } else {
+        Some(path)
+    }
+}
+
+fn read_vfs_file(state: &ServicesState, path: &str) -> Option<Vec<u8>> {
+    let key = normalize_vfs_path(path)?;
+    state
+        .objects
+        .lock()
+        .expect("guest object state")
+        .drive_file_bytes(&key)
+}
+
+struct VfsIncludes<'a> {
+    state: &'a ServicesState,
+}
+
+impl xenora_hlsl::preproc::IncludeResolver for VfsIncludes<'_> {
+    fn resolve(
+        &self,
+        name: &str,
+        including: &str,
+        system: bool,
+    ) -> Result<Option<(String, String)>, String> {
+        let include = name.replace('/', "\\");
+        let mut candidates = Vec::new();
+        let rooted =
+            include.starts_with('\\') || include.len() > 2 && include.as_bytes()[1] == b':';
+        if !system && !rooted {
+            let parent = normalize_vfs_path(including)
+                .and_then(|path| path.rsplit_once('\\').map(|(parent, _)| parent.to_owned()))
+                .unwrap_or_default();
+            if !parent.is_empty() {
+                candidates.push(format!("{parent}\\{include}"));
+            }
+        }
+        candidates.push(include);
+        for candidate in candidates {
+            let Some(key) = normalize_vfs_path(&candidate) else {
+                continue;
+            };
+            if let Some(bytes) = read_vfs_file(self.state, &key) {
+                return Ok(Some((
+                    format!("c:\\{key}"),
+                    String::from_utf8_lossy(&bytes).into_owned(),
+                )));
+            }
+        }
+        Ok(None)
+    }
+}
+
+enum ServiceIncludes<'a> {
+    Null,
+    Vfs(VfsIncludes<'a>),
+}
+
+impl xenora_hlsl::preproc::IncludeResolver for ServiceIncludes<'_> {
+    fn resolve(
+        &self,
+        name: &str,
+        including: &str,
+        system: bool,
+    ) -> Result<Option<(String, String)>, String> {
+        match self {
+            Self::Null => xenora_hlsl::preproc::NullIncludes.resolve(name, including, system),
+            Self::Vfs(vfs) => vfs.resolve(name, including, system),
+        }
+    }
+}
+
+fn compilation_error(
+    ctx: &mut ServiceContext<'_>,
+    errors: u64,
+    error: &xenora_hlsl::CompileError,
+) -> Outcome<u32> {
+    if errors != 0 {
+        let mut message = error.text().into_bytes();
+        message.push(0);
+        let result = output_blob(ctx, errors, &message)?;
+        if result != 0 {
+            return Ok(result);
+        }
+    }
+    Ok(match error {
+        xenora_hlsl::CompileError::UnsupportedTarget(_) => NOTIMPL,
+        xenora_hlsl::CompileError::Diagnostics(_) => FAIL,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compile_text(
+    ctx: &mut ServiceContext<'_>,
+    source: &str,
+    source_name: &str,
+    defines: u64,
+    include: u64,
+    entry: u64,
+    target: u64,
+    code: u64,
+    errors: u64,
+) -> Outcome<u32> {
     if code == errors && code != 0 {
         return Ok(INVALID);
     }
     if !zero_output(ctx.memory, code) || errors != 0 && !zero_output(ctx.memory, errors) {
         return Ok(POINTER);
     }
-    if errors != 0 {
-        let result = output_blob(
+    if include > 1 {
+        return Ok(NOTIMPL);
+    }
+    let entry = name(ctx.memory, entry).unwrap_or_else(|| "main".to_owned());
+    let Some(target_text) = name(ctx.memory, target) else {
+        return Ok(POINTER);
+    };
+    let macros = match shader_macros(ctx.memory, defines) {
+        Ok(v) => v,
+        Err(e) => return Ok(e),
+    };
+    let Some(target) = xenora_hlsl::Target::parse(&target_text) else {
+        return compilation_error(
             ctx,
             errors,
-            b"HLSL source compilation is unsupported by Xenora\0",
-        )?;
-        if result != 0 {
-            return Ok(result);
+            &xenora_hlsl::CompileError::UnsupportedTarget(target_text),
+        );
+    };
+    let resolver = if include == 1 {
+        ServiceIncludes::Vfs(VfsIncludes { state: ctx.state })
+    } else {
+        ServiceIncludes::Null
+    };
+    match xenora_hlsl::compile(source, source_name, &entry, target, &macros, &resolver) {
+        Ok(compiled) => output_blob(ctx, code, &compiled.dxbc),
+        Err(error) => compilation_error(ctx, errors, &error),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CompileOperation {
+    Compile,
+    Preprocess,
+    CompileFile,
+}
+
+struct AsyncCompileRequest {
+    operation: CompileOperation,
+    source: String,
+    source_name: String,
+    macros: Vec<(String, String)>,
+    include: u64,
+    entry_text: String,
+    target_text: Option<String>,
+    code: u64,
+    errors: u64,
+}
+
+struct CompileResult {
+    status: u32,
+    code: Option<Vec<u8>>,
+    errors: Option<Vec<u8>>,
+}
+
+struct GuestInclude {
+    text: String,
+    data: u64,
+}
+
+#[derive(Clone)]
+struct NeededInclude {
+    key: String,
+    name: String,
+    system: bool,
+    parent_data: u64,
+}
+
+struct TrackingIncludes<'a> {
+    cache: &'a BTreeMap<String, GuestInclude>,
+    failed: &'a BTreeSet<String>,
+    pending: &'a RefCell<Vec<NeededInclude>>,
+}
+
+fn include_key(name: &str) -> String {
+    name.replace('/', "\\").to_ascii_lowercase()
+}
+
+impl xenora_hlsl::preproc::IncludeResolver for TrackingIncludes<'_> {
+    fn resolve(
+        &self,
+        name: &str,
+        including: &str,
+        system: bool,
+    ) -> Result<Option<(String, String)>, String> {
+        let key = include_key(name);
+        if let Some(include) = self.cache.get(&key) {
+            return Ok(Some((name.to_owned(), include.text.clone())));
+        }
+        if self.failed.contains(&key) {
+            return Ok(None);
+        }
+        let parent_data = self
+            .cache
+            .get(&include_key(including))
+            .map(|include| include.data)
+            .unwrap_or(0);
+        let mut pending = self.pending.borrow_mut();
+        if pending.len() < 32 && !pending.iter().any(|item| item.key == key) {
+            pending.push(NeededInclude {
+                key,
+                name: name.to_owned(),
+                system,
+                parent_data,
+            });
+        }
+        // An empty translation unit lets preprocessing continue far enough to
+        // discover nested literal includes. This is never accepted as final:
+        // the task always reloads and re-runs after the guest supplies data.
+        Ok(Some((name.to_owned(), String::new())))
+    }
+}
+
+fn error_blob(text: String) -> Vec<u8> {
+    let mut bytes = text.into_bytes();
+    bytes.push(0);
+    bytes
+}
+
+fn compile_result(
+    result: Result<xenora_hlsl::CompileOutput, xenora_hlsl::CompileError>,
+) -> CompileResult {
+    match result {
+        Ok(compiled) => CompileResult {
+            status: 0,
+            code: Some(compiled.dxbc),
+            errors: None,
+        },
+        Err(error) => CompileResult {
+            status: match error {
+                xenora_hlsl::CompileError::UnsupportedTarget(_) => NOTIMPL,
+                xenora_hlsl::CompileError::Diagnostics(_) => FAIL,
+            },
+            code: None,
+            errors: Some(error_blob(error.text())),
+        },
+    }
+}
+
+fn preprocess_result(result: Result<String, Vec<xenora_hlsl::Diagnostic>>) -> CompileResult {
+    match result {
+        Ok(text) => CompileResult {
+            status: 0,
+            code: Some(text.into_bytes()),
+            errors: None,
+        },
+        Err(diags) => CompileResult {
+            status: FAIL,
+            code: None,
+            errors: Some(error_blob(
+                diags
+                    .iter()
+                    .map(xenora_hlsl::Diagnostic::render)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )),
+        },
+    }
+}
+
+enum CompileAttempt {
+    Need(NeededInclude),
+    Done(CompileResult),
+}
+
+struct OpenState {
+    needed: NeededInclude,
+    name_allocation: u64,
+    data: u64,
+    text: Option<String>,
+}
+
+struct IncludeCompileTask {
+    state: Arc<ServicesState>,
+    request: AsyncCompileRequest,
+    open_entry: u64,
+    close_entry: u64,
+    scratch: u64,
+    cache: BTreeMap<String, GuestInclude>,
+    failed: BTreeSet<String>,
+    open: Option<OpenState>,
+    opened: Vec<u64>,
+    final_result: Option<CompileResult>,
+    rounds: usize,
+}
+
+impl IncludeCompileTask {
+    fn evaluate(&mut self) -> CompileAttempt {
+        if self.rounds >= 32 {
+            return CompileAttempt::Done(CompileResult {
+                status: FAIL,
+                code: None,
+                errors: Some(error_blob(
+                    "include callback resolution limit exceeded".to_owned(),
+                )),
+            });
+        }
+        self.rounds += 1;
+        let pending = RefCell::new(Vec::new());
+        let resolver = TrackingIncludes {
+            cache: &self.cache,
+            failed: &self.failed,
+            pending: &pending,
+        };
+        let result = if self.request.operation == CompileOperation::Preprocess {
+            let macros = self.request.macros.clone();
+            preprocess_result(xenora_hlsl::preprocess_only(
+                &self.request.source,
+                &self.request.source_name,
+                &macros,
+                &resolver,
+            ))
+        } else {
+            let macros = self.request.macros.clone();
+            let Some(target_text) = self.request.target_text.clone() else {
+                return CompileAttempt::Done(CompileResult {
+                    status: POINTER,
+                    code: None,
+                    errors: None,
+                });
+            };
+            let Some(target) = xenora_hlsl::Target::parse(&target_text) else {
+                return CompileAttempt::Done(compile_result(Err(
+                    xenora_hlsl::CompileError::UnsupportedTarget(target_text),
+                )));
+            };
+            compile_result(xenora_hlsl::compile(
+                &self.request.source,
+                &self.request.source_name,
+                &self.request.entry_text,
+                target,
+                &macros,
+                &resolver,
+            ))
+        };
+        let missing = pending.borrow().first().cloned();
+        if let Some(needed) = missing
+            && !self.cache.contains_key(&needed.key)
+            && !self.failed.contains(&needed.key)
+        {
+            return CompileAttempt::Need(needed);
+        }
+        CompileAttempt::Done(result)
+    }
+
+    fn begin_open(
+        &mut self,
+        memory: &mut GuestMemory,
+        needed: NeededInclude,
+    ) -> Result<CallbackStep, ExitReason> {
+        let mut bytes = needed.name.clone().into_bytes();
+        bytes.push(0);
+        let name_allocation = memory
+            .map_heap_allocation(PROCESS_HEAP, bytes.len())
+            .map_err(fault)?;
+        memory.write_bytes(name_allocation, &bytes).map_err(fault)?;
+        // TASK_SCRATCH aliases the Win64 stack slots for arguments five and
+        // six. Pass the addresses of those same slots as ppData/pBytes; the
+        // callee can then write both output words in place.
+        memory
+            .write_u64(self.scratch, self.scratch)
+            .map_err(fault)?;
+        memory
+            .write_u64(self.scratch + 8, self.scratch + 8)
+            .map_err(fault)?;
+        self.open = Some(OpenState {
+            needed: needed.clone(),
+            name_allocation,
+            data: 0,
+            text: None,
+        });
+        Ok(CallbackStep::Call {
+            entry: self.open_entry,
+            args: [
+                self.request.include,
+                u64::from(needed.system),
+                name_allocation,
+                needed.parent_data,
+            ],
+        })
+    }
+
+    fn finish(
+        &mut self,
+        memory: &mut GuestMemory,
+        result: CompileResult,
+    ) -> Result<u64, ExitReason> {
+        if let Some(bytes) = result.code {
+            let status = allocate_blob(
+                &mut self.state.d3dcompiler.lock().expect("d3dcompiler state"),
+                memory,
+                &bytes,
+                self.request.code,
+            );
+            if status != 0 {
+                return Ok(u64::from(status));
+            }
+        }
+        if let Some(bytes) = result.errors
+            && self.request.errors != 0
+        {
+            let status = allocate_blob(
+                &mut self.state.d3dcompiler.lock().expect("d3dcompiler state"),
+                memory,
+                &bytes,
+                self.request.errors,
+            );
+            if status != 0 {
+                return Ok(u64::from(status));
+            }
+        }
+        Ok(u64::from(result.status))
+    }
+
+    fn continue_compile(&mut self, memory: &mut GuestMemory) -> Result<CallbackStep, ExitReason> {
+        if self.final_result.is_some() {
+            if let Some(data) = self.opened.pop() {
+                return Ok(CallbackStep::Call {
+                    entry: self.close_entry,
+                    args: [self.request.include, data, 0, 0],
+                });
+            }
+            let result = self.final_result.take().expect("checked above");
+            let status = self.finish(memory, result)?;
+            return Ok(CallbackStep::Return(status));
+        }
+        match self.evaluate() {
+            CompileAttempt::Need(needed) => self.begin_open(memory, needed),
+            CompileAttempt::Done(result) => {
+                self.final_result = Some(result);
+                self.continue_compile(memory)
+            }
         }
     }
-    Ok(NOTIMPL)
 }
+
+impl CallbackTask for IncludeCompileTask {
+    fn resume(
+        &mut self,
+        result: u64,
+        _teb: u64,
+        memory: &mut GuestMemory,
+    ) -> Result<CallbackStep, ExitReason> {
+        let Some(mut open) = self.open.take() else {
+            // A close callback's result is void by contract. Closing is a
+            // lifecycle operation, not part of the compile result.
+            return self.continue_compile(memory);
+        };
+
+        memory.release_heap_allocation(PROCESS_HEAP, open.name_allocation);
+        if (result as u32 as i32) < 0 {
+            self.failed.insert(open.needed.key.clone());
+            return self.continue_compile(memory);
+        }
+        let data = memory.read_u64(self.scratch).map_err(fault)?;
+        let bytes_len = memory.read_u64(self.scratch + 8).map_err(fault)?;
+        open.data = data;
+        // Open succeeded, so Close is owed even when the output pointer or
+        // length is unusable. Keep the object alive until compilation ends:
+        // nested Open calls may legally receive it as parent data.
+        self.opened.push(data);
+        if data == 0 && bytes_len != 0 || bytes_len > LIMIT as u64 {
+            self.failed.insert(open.needed.key.clone());
+        } else {
+            let mut bytes = vec![0; bytes_len as usize];
+            if memory.read_bytes(data, &mut bytes).is_ok() {
+                open.text = Some(String::from_utf8_lossy(&bytes).into_owned());
+                self.cache.insert(
+                    open.needed.key.clone(),
+                    GuestInclude {
+                        text: open.text.take().expect("assigned above"),
+                        data,
+                    },
+                );
+            } else {
+                self.failed.insert(open.needed.key.clone());
+            }
+        }
+        self.continue_compile(memory)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn d3d_compile(
+fn read_async_request(
+    state: &Arc<ServicesState>,
+    memory: &mut GuestMemory,
+    operation: CompileOperation,
+    file_or_src: u64,
+    size: u64,
+    source_name: u64,
+    defines: u64,
+    include: u64,
+    entry: u64,
+    target: u64,
+    code: u64,
+    errors: u64,
+) -> Result<Result<AsyncCompileRequest, u32>, ExitReason> {
+    if code == errors && code != 0 {
+        return Ok(Err(INVALID));
+    }
+    if !zero_output(memory, code) || errors != 0 && !zero_output(memory, errors) {
+        return Ok(Err(POINTER));
+    }
+    let (source, source_name_text) = if operation == CompileOperation::CompileFile {
+        let Some(file_name) = wide_name(memory, file_or_src) else {
+            return Ok(Err(POINTER));
+        };
+        let Some(bytes) = read_vfs_file(state, &file_name) else {
+            return Ok(Err(INVALID));
+        };
+        (String::from_utf8_lossy(&bytes).into_owned(), file_name)
+    } else {
+        let bytes = match input(memory, file_or_src, size) {
+            Ok(v) => v,
+            Err(e) => return Ok(Err(e)),
+        };
+        (
+            String::from_utf8_lossy(&bytes).into_owned(),
+            name(memory, source_name).unwrap_or_else(|| "<memory>".to_owned()),
+        )
+    };
+    let macros = match shader_macros(memory, defines) {
+        Ok(v) => v,
+        Err(e) => return Ok(Err(e)),
+    };
+    Ok(Ok(AsyncCompileRequest {
+        operation,
+        source,
+        source_name: source_name_text,
+        macros,
+        include,
+        entry_text: name(memory, entry).unwrap_or_else(|| "main".to_owned()),
+        target_text: name(memory, target),
+        code,
+        errors,
+    }))
+}
+
+fn start_compile_task(
+    state: &Arc<ServicesState>,
+    memory: &mut GuestMemory,
+    scratch: u64,
+    request: AsyncCompileRequest,
+) -> Result<CallbackStart, ExitReason> {
+    let vtable = match memory.read_u64(request.include) {
+        Ok(v) => v,
+        Err(e) => return Err(fault(e)),
+    };
+    let open_entry = match memory.read_u64(vtable.checked_add(24).ok_or(FAULT)?) {
+        Ok(v) => v,
+        Err(e) => return Err(fault(e)),
+    };
+    let close_entry = match memory.read_u64(vtable.checked_add(32).ok_or(FAULT)?) {
+        Ok(v) => v,
+        Err(e) => return Err(fault(e)),
+    };
+    let mut task = IncludeCompileTask {
+        state: Arc::clone(state),
+        request,
+        open_entry,
+        close_entry,
+        scratch,
+        cache: BTreeMap::new(),
+        failed: BTreeSet::new(),
+        open: None,
+        opened: Vec::new(),
+        final_result: None,
+        rounds: 0,
+    };
+    match task.continue_compile(memory)? {
+        CallbackStep::Call { entry, args } => Ok(CallbackStart::Call {
+            task: Box::new(task),
+            entry,
+            args,
+        }),
+        CallbackStep::Return(value) => Ok(CallbackStart::Return(value)),
+    }
+}
+
+fn shader_macros(m: &GuestMemory, addr: u64) -> Result<Vec<(String, String)>, u32> {
+    if addr == 0 {
+        return Ok(Vec::new());
+    }
+    let mut result = Vec::new();
+    for index in 0..128u64 {
+        let entry = addr.checked_add(index * 16).ok_or(POINTER)?;
+        let name_ptr = m.read_u64(entry).map_err(|_| POINTER)?;
+        let definition_ptr = m.read_u64(entry + 8).map_err(|_| POINTER)?;
+        if name_ptr == 0 {
+            return Ok(result);
+        }
+        let Some(macro_name) = name(m, name_ptr) else {
+            return Err(POINTER);
+        };
+        let definition = if definition_ptr == 0 {
+            "1".to_owned()
+        } else {
+            name(m, definition_ptr).ok_or(POINTER)?
+        };
+        result.push((macro_name, definition));
+    }
+    Err(INVALID)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compile_source(
     ctx: &mut ServiceContext<'_>,
-    _src: u64,
-    _size: u64,
-    _source_name: u64,
-    _defines: u64,
-    _include: u64,
-    _entry: u64,
-    _target: u64,
+    src: u64,
+    size: u64,
+    source_name: u64,
+    defines: u64,
+    include: u64,
+    entry: u64,
+    target: u64,
+    code: u64,
+    errors: u64,
+) -> Outcome<u32> {
+    let bytes = match input(ctx.memory, src, size) {
+        Ok(v) => v,
+        Err(e) => return Ok(e),
+    };
+    let source = String::from_utf8_lossy(&bytes).into_owned();
+    let source_name = name(ctx.memory, source_name).unwrap_or_else(|| "<memory>".to_owned());
+    compile_text(
+        ctx,
+        &source,
+        &source_name,
+        defines,
+        include,
+        entry,
+        target,
+        code,
+        errors,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn preprocess_sync(
+    ctx: &mut ServiceContext<'_>,
+    src: u64,
+    size: u64,
+    source_name: u64,
+    defines: u64,
+    include: u64,
+    code: u64,
+    errors: u64,
+) -> Outcome<u32> {
+    if code == errors && code != 0 {
+        return Ok(INVALID);
+    }
+    if !zero_output(ctx.memory, code) || errors != 0 && !zero_output(ctx.memory, errors) {
+        return Ok(POINTER);
+    }
+    if include > 1 {
+        return Ok(NOTIMPL);
+    }
+    let bytes = match input(ctx.memory, src, size) {
+        Ok(v) => v,
+        Err(e) => return Ok(e),
+    };
+    let source = String::from_utf8_lossy(&bytes).into_owned();
+    let source_name = name(ctx.memory, source_name).unwrap_or_else(|| "<memory>".to_owned());
+    let macros = match shader_macros(ctx.memory, defines) {
+        Ok(v) => v,
+        Err(e) => return Ok(e),
+    };
+    let resolver = if include == 1 {
+        ServiceIncludes::Vfs(VfsIncludes { state: ctx.state })
+    } else {
+        ServiceIncludes::Null
+    };
+    match xenora_hlsl::preprocess_only(&source, &source_name, &macros, &resolver) {
+        Ok(text) => output_blob(ctx, code, text.as_bytes()),
+        Err(diags) => {
+            if errors != 0 {
+                let mut message = diags
+                    .iter()
+                    .map(xenora_hlsl::Diagnostic::render)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    .into_bytes();
+                message.push(0);
+                let result = output_blob(ctx, errors, &message)?;
+                if result != 0 {
+                    return Ok(result);
+                }
+            }
+            Ok(FAIL)
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compile_file_sync(
+    ctx: &mut ServiceContext<'_>,
+    file_name: u64,
+    defines: u64,
+    include: u64,
+    entry: u64,
+    target: u64,
     _flags1: u32,
     _flags2: u32,
     code: u64,
     errors: u64,
 ) -> Outcome<u32> {
-    compile_refusal(ctx, code, errors)
+    let Some(file_name) = wide_name(ctx.memory, file_name) else {
+        return Ok(POINTER);
+    };
+    let Some(bytes) = read_vfs_file(ctx.state, &file_name) else {
+        return Ok(INVALID);
+    };
+    let source = String::from_utf8_lossy(&bytes).into_owned();
+    compile_text(
+        ctx, &source, &file_name, defines, include, entry, target, code, errors,
+    )
 }
+
+#[allow(clippy::too_many_arguments)]
+fn compile_memory_sync(
+    ctx: &mut ServiceContext<'_>,
+    src: u64,
+    size: u64,
+    source_name: u64,
+    defines: u64,
+    include: u64,
+    entry: u64,
+    target: u64,
+    _flags1: u32,
+    _flags2: u32,
+    code: u64,
+    errors: u64,
+) -> Outcome<u32> {
+    compile_source(
+        ctx,
+        src,
+        size,
+        source_name,
+        defines,
+        include,
+        entry,
+        target,
+        code,
+        errors,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn async_or_sync_compile(
+    state: &Arc<ServicesState>,
+    memory: &mut GuestMemory,
+    teb: u64,
+    scratch: u64,
+    operation: CompileOperation,
+    file_or_src: u64,
+    size: u64,
+    source_name: u64,
+    defines: u64,
+    include: u64,
+    entry: u64,
+    target: u64,
+    code: u64,
+    errors: u64,
+) -> Result<CallbackStart, ExitReason> {
+    if include <= 1 {
+        let mut context = ServiceContext { state, memory, teb };
+        let status = match operation {
+            CompileOperation::Compile => compile_memory_sync(
+                &mut context,
+                file_or_src,
+                size,
+                source_name,
+                defines,
+                include,
+                entry,
+                target,
+                0,
+                0,
+                code,
+                errors,
+            )?,
+            CompileOperation::Preprocess => preprocess_sync(
+                &mut context,
+                file_or_src,
+                size,
+                source_name,
+                defines,
+                include,
+                code,
+                errors,
+            )?,
+            CompileOperation::CompileFile => compile_file_sync(
+                &mut context,
+                file_or_src,
+                defines,
+                include,
+                entry,
+                target,
+                0,
+                0,
+                code,
+                errors,
+            )?,
+        };
+        return Ok(CallbackStart::Return(u64::from(status)));
+    }
+    let request = read_async_request(
+        state,
+        memory,
+        operation,
+        file_or_src,
+        size,
+        source_name,
+        defines,
+        include,
+        entry,
+        target,
+        code,
+        errors,
+    )?;
+    match request {
+        Err(status) => Ok(CallbackStart::Return(u64::from(status))),
+        Ok(request) => start_compile_task(state, memory, scratch, request),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn d3d_compile(
+    state: &Arc<ServicesState>,
+    memory: &mut GuestMemory,
+    teb: u64,
+    scratch: u64,
+    src: u64,
+    size: u64,
+    source_name: u64,
+    defines: u64,
+    include: u64,
+    entry: u64,
+    target: u64,
+    _flags1: u32,
+    _flags2: u32,
+    code: u64,
+    errors: u64,
+) -> Result<CallbackStart, ExitReason> {
+    async_or_sync_compile(
+        state,
+        memory,
+        teb,
+        scratch,
+        CompileOperation::Compile,
+        src,
+        size,
+        source_name,
+        defines,
+        include,
+        entry,
+        target,
+        code,
+        errors,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn d3d_compile2(
-    ctx: &mut ServiceContext<'_>,
-    _src: u64,
-    _size: u64,
-    _source_name: u64,
-    _defines: u64,
-    _include: u64,
-    _entry: u64,
-    _target: u64,
+    state: &Arc<ServicesState>,
+    memory: &mut GuestMemory,
+    teb: u64,
+    scratch: u64,
+    src: u64,
+    size: u64,
+    source_name: u64,
+    defines: u64,
+    include: u64,
+    entry: u64,
+    target: u64,
     _flags1: u32,
     _flags2: u32,
     _secondary_flags: u32,
@@ -361,8 +1236,89 @@ pub(crate) fn d3d_compile2(
     _secondary_size: u64,
     code: u64,
     errors: u64,
-) -> Outcome<u32> {
-    compile_refusal(ctx, code, errors)
+) -> Result<CallbackStart, ExitReason> {
+    async_or_sync_compile(
+        state,
+        memory,
+        teb,
+        scratch,
+        CompileOperation::Compile,
+        src,
+        size,
+        source_name,
+        defines,
+        include,
+        entry,
+        target,
+        code,
+        errors,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn d3d_preprocess(
+    state: &Arc<ServicesState>,
+    memory: &mut GuestMemory,
+    teb: u64,
+    scratch: u64,
+    src: u64,
+    size: u64,
+    source_name: u64,
+    defines: u64,
+    include: u64,
+    code: u64,
+    errors: u64,
+) -> Result<CallbackStart, ExitReason> {
+    async_or_sync_compile(
+        state,
+        memory,
+        teb,
+        scratch,
+        CompileOperation::Preprocess,
+        src,
+        size,
+        source_name,
+        defines,
+        include,
+        0,
+        0,
+        code,
+        errors,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn d3d_compile_from_file(
+    state: &Arc<ServicesState>,
+    memory: &mut GuestMemory,
+    teb: u64,
+    scratch: u64,
+    file_name: u64,
+    defines: u64,
+    include: u64,
+    entry: u64,
+    target: u64,
+    _flags1: u32,
+    _flags2: u32,
+    code: u64,
+    errors: u64,
+) -> Result<CallbackStart, ExitReason> {
+    async_or_sync_compile(
+        state,
+        memory,
+        teb,
+        scratch,
+        CompileOperation::CompileFile,
+        file_name,
+        0,
+        0,
+        defines,
+        include,
+        entry,
+        target,
+        code,
+        errors,
+    )
 }
 
 // Each reflector owns one guest allocation containing its vtables, subobjects,

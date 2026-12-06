@@ -40,7 +40,11 @@ impl CoverageMask {
         Self {
             width,
             height,
-            alpha: vec![0; (width * height) as usize],
+            alpha: if width <= MAX_RASTER_DIMENSION && height <= MAX_RASTER_DIMENSION {
+                vec![0; (width * height) as usize]
+            } else {
+                Vec::new()
+            },
         }
     }
 
@@ -91,6 +95,18 @@ pub fn fill_coverage(
 ) -> CoverageMask {
     let mut mask = CoverageMask::empty(width, height);
     if width == 0 || height == 0 || width > MAX_RASTER_DIMENSION || height > MAX_RASTER_DIMENSION {
+        return mask;
+    }
+    if contours
+        .iter()
+        .map(Vec::len)
+        .try_fold(0usize, |sum, n| sum.checked_add(n))
+        .is_none_or(|n| n > MAX_FILL_EDGES)
+        || contours
+            .iter()
+            .flatten()
+            .any(|p| !p.x.is_finite() || !p.y.is_finite())
+    {
         return mask;
     }
     let edges = collect_edges(contours);
@@ -178,8 +194,8 @@ fn mark_span(counts: &mut [u8], x0: f64, x1: f64) {
     }
     let width = counts.len() as u32;
     // First subsample column whose center is >= x0.
-    let first = (((x0 * 4.0) - 0.5).ceil() as i64).max(0);
-    let last = ((x1 * 4.0) - 0.5).ceil() as i64 - 1;
+    let first = ((x0 * 4.0) - 0.5).ceil().clamp(0., (width * 4) as f64) as i64;
+    let last = ((x1 * 4.0) - 0.5).ceil().clamp(0., (width * 4) as f64) as i64 - 1;
     if last < first {
         return;
     }

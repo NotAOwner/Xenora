@@ -5,6 +5,7 @@
 //! https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/um/d3d11.h
 //! https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/shared/dxgi.h
 //! https://learn.microsoft.com/en-us/windows/win32/api/d3d11/
+//! https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/um/d3d11_1.h
 //! https://learn.microsoft.com/en-us/windows/win32/api/dxgi/
 //! These declarations describe the Windows ABI, not the Xbox graphics ABI.
 
@@ -29,8 +30,13 @@ pub(super) enum Interface {
     Device,
     DxgiDevice,
     Context,
+    CommandList,
+    Query,
+    Predicate,
     Buffer,
+    Texture1d,
     Texture2d,
+    Texture3d,
     VertexShader,
     PixelShader,
     ComputeShader,
@@ -50,8 +56,13 @@ impl Interface {
         Self::Device,
         Self::DxgiDevice,
         Self::Context,
+        Self::CommandList,
+        Self::Query,
+        Self::Predicate,
         Self::Buffer,
+        Self::Texture1d,
         Self::Texture2d,
+        Self::Texture3d,
         Self::VertexShader,
         Self::PixelShader,
         Self::ComputeShader,
@@ -76,6 +87,18 @@ impl Interface {
                 0xfa, 0x77, 0xec, 0x54, 0x77, 0x13, 0xe6, 0x44, 0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44,
                 0xc8, 0x4c,
             ],
+            Self::Query => [
+                0x47, 0x07, 0xc0, 0xd6, 0xb7, 0x87, 0x5e, 0x42, 0xb8, 0x4d, 0x44, 0xd1, 0x08, 0x56,
+                0x0a, 0xfd,
+            ],
+            Self::Predicate => [
+                0xdd, 0x76, 0xb5, 0x9e, 0x77, 0x9f, 0x86, 0x4d, 0x81, 0xaa, 0x8b, 0xab, 0x5f, 0xe4,
+                0x90, 0xe2,
+            ],
+            Self::CommandList => [
+                0xd1, 0xc4, 0x4b, 0xa2, 0x9e, 0x76, 0xf7, 0x43, 0x80, 0x13, 0x98, 0xff, 0x56, 0x6c,
+                0x18, 0xe2,
+            ],
             Self::Context => [
                 0x6c, 0xa9, 0xbf, 0xc0, 0x89, 0xe0, 0xfb, 0x44, 0x8e, 0xaf, 0x26, 0xf8, 0x79, 0x61,
                 0x90, 0xda,
@@ -83,6 +106,14 @@ impl Interface {
             Self::Buffer => [
                 0x85, 0x0b, 0x57, 0x48, 0xee, 0xd1, 0xcd, 0x4f, 0xa2, 0x50, 0xeb, 0x35, 0x07, 0x22,
                 0xb0, 0x37,
+            ],
+            Self::Texture1d => [
+                0x27, 0x5c, 0xfb, 0xf8, 0xb3, 0xc6, 0x75, 0x4f, 0xa4, 0xc8, 0x43, 0x9a, 0xf2, 0xef,
+                0x56, 0x4c,
+            ],
+            Self::Texture3d => [
+                0x6e, 0x86, 0x7e, 0x03, 0x6d, 0xf5, 0x57, 0x43, 0xa8, 0xaf, 0x9d, 0xab, 0xbe, 0x6e,
+                0x25, 0x0e,
             ],
             Self::Texture2d => [
                 0xf2, 0xaa, 0x15, 0x6f, 0x08, 0xd2, 0x89, 0x4e, 0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3,
@@ -148,9 +179,14 @@ impl Interface {
         }
 
         match self {
-            Self::Device => false,
+            Self::Device => {
+                *iid == [
+                    0x29, 0xfb, 0x4b, 0xa0, 0xef, 0x08, 0xd6, 0x43, 0xa4, 0x9c, 0xa9, 0xbd, 0xbd,
+                    0xcb, 0xe6, 0x86,
+                ]
+            }
             Self::DxgiDevice => *iid == IID_DXGI_OBJECT,
-            Self::Buffer | Self::Texture2d => {
+            Self::Buffer | Self::Texture1d | Self::Texture2d | Self::Texture3d => {
                 matches!(*iid, IID_DEVICE_CHILD | IID_RESOURCE)
             }
             Self::RenderTargetView
@@ -159,21 +195,45 @@ impl Interface {
             | Self::UnorderedAccessView => {
                 matches!(*iid, IID_DEVICE_CHILD | IID_VIEW)
             }
-            Self::Context
+            Self::Query | Self::Predicate => {
+                *iid == IID_DEVICE_CHILD
+                    || *iid
+                        == [
+                            0xcd, 0xd0, 0x35, 0x4b, 0x15, 0x1e, 0x58, 0x42, 0x9c, 0x98, 0x1b, 0x13,
+                            0x33, 0xf6, 0xdd, 0x3b,
+                        ]
+                    || (self == Self::Predicate && *iid == Self::Query.iid())
+            }
+            Self::Context => {
+                *iid == IID_DEVICE_CHILD
+                    || *iid
+                        == [
+                            0xaa, 0x6f, 0x2c, 0xbb, 0xfb, 0xb5, 0x82, 0x40, 0x8e, 0x6b, 0x38, 0x8b,
+                            0x8c, 0xfa, 0x90, 0xe1,
+                        ]
+            }
+            Self::Blend => {
+                *iid == IID_DEVICE_CHILD
+                    || *iid
+                        == [
+                            0xbe, 0xfa, 0x86, 0xcc, 0x55, 0xda, 0x1d, 0x40, 0x85, 0xe7, 0xe3, 0xc9,
+                            0xde, 0x28, 0x77, 0xe9,
+                        ]
+            }
+            Self::CommandList
             | Self::VertexShader
             | Self::PixelShader
             | Self::ComputeShader
             | Self::InputLayout
             | Self::Sampler
             | Self::Rasterizer
-            | Self::DepthStencil
-            | Self::Blend => *iid == IID_DEVICE_CHILD,
+            | Self::DepthStencil => *iid == IID_DEVICE_CHILD,
         }
     }
 
     pub(super) const fn methods(self) -> &'static [&'static str] {
         match self {
-            Self::Buffer | Self::Texture2d => &[
+            Self::Buffer | Self::Texture1d | Self::Texture2d | Self::Texture3d => &[
                 "QueryInterface",
                 "AddRef",
                 "Release",
@@ -218,6 +278,27 @@ impl Interface {
                 "GetPrivateData",
                 "SetPrivateData",
                 "SetPrivateDataInterface",
+            ],
+            Self::Query | Self::Predicate => &[
+                "QueryInterface",
+                "AddRef",
+                "Release",
+                "GetDevice",
+                "GetPrivateData",
+                "SetPrivateData",
+                "SetPrivateDataInterface",
+                "GetDataSize",
+                "GetDesc",
+            ],
+            Self::CommandList => &[
+                "QueryInterface",
+                "AddRef",
+                "Release",
+                "GetDevice",
+                "GetPrivateData",
+                "SetPrivateData",
+                "SetPrivateDataInterface",
+                "GetContextFlags",
             ],
             Self::Context => &[
                 "QueryInterface",
@@ -397,18 +478,63 @@ impl Interface {
             ],
         }
     }
+
+    /// The 11.1 interfaces append slots to their base ABI, so the same
+    /// controlling identity and extended vtable serve both interface IIDs.
+    pub(super) const fn extension_methods(self) -> &'static [&'static str] {
+        match self {
+            Self::Device => &[
+                "GetImmediateContext1",
+                "CreateDeferredContext1",
+                "CreateBlendState1",
+                "CreateRasterizerState1",
+                "CreateDeviceContextState",
+                "OpenSharedResource1",
+                "OpenSharedResourceByName",
+            ],
+            Self::Context => &[
+                "CopySubresourceRegion1",
+                "UpdateSubresource1",
+                "DiscardResource",
+                "DiscardView",
+                "VSSetConstantBuffers1",
+                "HSSetConstantBuffers1",
+                "DSSetConstantBuffers1",
+                "GSSetConstantBuffers1",
+                "PSSetConstantBuffers1",
+                "CSSetConstantBuffers1",
+                "VSGetConstantBuffers1",
+                "HSGetConstantBuffers1",
+                "DSGetConstantBuffers1",
+                "GSGetConstantBuffers1",
+                "PSGetConstantBuffers1",
+                "CSGetConstantBuffers1",
+                "SwapDeviceContextState",
+                "ClearView",
+                "DiscardView1",
+            ],
+            Self::Blend => &["GetDesc1"],
+            _ => &[],
+        }
+    }
 }
 
 /// Identify methods whose public ABI has no return value. An HRESULT cannot
 /// communicate an unsupported operation through one of these entry points.
 pub(super) fn is_void(interface: Interface, method: &str) -> bool {
     match interface {
-        Interface::Device => matches!(method, "CheckCounterInfo" | "GetImmediateContext"),
+        Interface::Device => matches!(
+            method,
+            "CheckCounterInfo" | "GetImmediateContext" | "GetImmediateContext1"
+        ),
         Interface::DxgiDevice => false,
+        Interface::CommandList => method == "GetDevice",
+        Interface::Query | Interface::Predicate => matches!(method, "GetDevice" | "GetDesc"),
         Interface::Context => {
             // Of the context's 115 slots, the following are the only ones
             // with non-void return types. GetResourceMinLOD returns FLOAT.
-            interface.methods().contains(&method)
+            (interface.methods().contains(&method)
+                || interface.extension_methods().contains(&method))
                 && !matches!(
                     method,
                     "QueryInterface"
@@ -425,7 +551,7 @@ pub(super) fn is_void(interface: Interface, method: &str) -> bool {
                         | "FinishCommandList"
                 )
         }
-        Interface::Buffer | Interface::Texture2d => {
+        Interface::Buffer | Interface::Texture1d | Interface::Texture2d | Interface::Texture3d => {
             matches!(
                 method,
                 "GetDevice" | "GetType" | "SetEvictionPriority" | "GetDesc"
@@ -437,7 +563,8 @@ pub(super) fn is_void(interface: Interface, method: &str) -> bool {
         | Interface::UnorderedAccessView => {
             matches!(method, "GetDevice" | "GetResource" | "GetDesc")
         }
-        Interface::Sampler | Interface::Rasterizer | Interface::DepthStencil | Interface::Blend => {
+        Interface::Blend => matches!(method, "GetDevice" | "GetDesc" | "GetDesc1"),
+        Interface::Sampler | Interface::Rasterizer | Interface::DepthStencil => {
             matches!(method, "GetDevice" | "GetDesc")
         }
         Interface::VertexShader
@@ -534,7 +661,12 @@ mod tests {
                 "GetAdapter"
             ]
         );
-        for i in [Interface::Buffer, Interface::Texture2d] {
+        for i in [
+            Interface::Buffer,
+            Interface::Texture1d,
+            Interface::Texture2d,
+            Interface::Texture3d,
+        ] {
             assert_eq!(
                 &i.methods()[7..],
                 &[

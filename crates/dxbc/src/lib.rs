@@ -2,8 +2,10 @@
 //! Original Shader Model 4/5 bytecode reader.
 #![forbid(unsafe_code)]
 
+pub mod color_format;
 pub mod container;
 pub mod decode;
+pub mod dimensional_texture;
 pub mod disasm;
 pub mod interp;
 pub mod msl;
