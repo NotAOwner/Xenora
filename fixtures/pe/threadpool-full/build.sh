@@ -63,6 +63,7 @@ EXPORTS
     LeaveCriticalSection
     DeleteCriticalSection
     WaitForSingleObject
+    CreateThread
     Sleep
     LoadLibraryA
     FreeLibrary
