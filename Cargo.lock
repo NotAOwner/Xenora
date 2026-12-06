@@ -574,6 +574,10 @@ name = "xenora-block-codec"
 version = "0.1.0"
 
 [[package]]
+name = "xenora-compress"
+version = "0.1.0"
+
+[[package]]
 name = "xenora-decoder"
 version = "0.1.0"
 dependencies = [
@@ -587,6 +591,16 @@ version = "0.1.0"
 dependencies = [
  "md-5",
  "xenora-metal",
+ "xenora-texture",
+]
+
+[[package]]
+name = "xenora-dxil"
+version = "0.1.0"
+dependencies = [
+ "xenora-dxbc",
+ "xenora-metal",
+ "xenora-ref",
  "xenora-texture",
 ]
 
@@ -647,6 +661,7 @@ dependencies = [
  "sha1",
  "sha2",
  "xenora-audio",
+ "xenora-compress",
  "xenora-dxbc",
  "xenora-frame",
  "xenora-gameinput",
@@ -655,6 +670,7 @@ dependencies = [
  "xenora-media",
  "xenora-metal",
  "xenora-package-vfs",
+ "xenora-pdb",
  "xenora-profile",
  "xenora-ref",
  "xenora-render2d",
@@ -698,6 +714,10 @@ dependencies = [
 
 [[package]]
 name = "xenora-package-vfs"
+version = "0.1.0"
+
+[[package]]
+name = "xenora-pdb"
 version = "0.1.0"
 
 [[package]]

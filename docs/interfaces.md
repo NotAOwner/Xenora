@@ -2671,14 +2671,23 @@ blocking `GetMessageA/W` loop fed by posted records, `PostQuitMessage` and
 clock-driven `SetTimer`/`KillTimer` records. `DispatchMessageA/W` invokes a
 validated `TIMERPROC` for timer records and the window procedure otherwise.
 Cross-thread blocking `SendMessage` is refused with `ERROR_NOT_SUPPORTED`
-rather than calling another thread's stack. There is no host surface,
-painting, activation, hardware input, z-order, menu or cross-thread
-callback return. The exact entry points, synthetic geometry constants,
+rather than calling another thread's stack. Native window surfaces,
+activation, hardware input, z-order, menus and cross-thread callback
+return are unsupported. The exact entry points, synthetic geometry constants,
 layouts and error codes are in
 [USER32 windows, messages and timers](runtime/thread-messages.md). An
 original PE witness runs through the ARM64 DBT and the x86-64 interpreter
 on Apple Silicon; Windows comparison and independent acceptance are
 pending.
+
+The GDI32 portion of `ServicesState` owns process-local GDI objects, mapped
+bitmap memory and headless RGBA8 window backing stores. USER32 owns
+invalidation, device-context leases and paint callbacks. `BeginPaint`
+receives a clipped context and Win64 `PAINTSTRUCT`, and `EndPaint` releases
+the matching lease. Host-side `services::gdi32::window_frame` and
+`window_frames` copy logical pixels for readback. `register_session_font`
+admits supported TrueType data to the process-local font registry.
+See [Guest GDI32 device contexts and USER32 painting](runtime/gdi32.md).
 
 ### C runtime startup configuration
 
@@ -3940,44 +3949,149 @@ ERROR_MOD_NOT_FOUND because no library is ever loaded into the address
 space as an image. This is implemented behaviour verified through the unit
 tests. Nothing here was compared with Windows or with an Xbox console.
 
-### Guest registry preferences
+### Guest registry
 
-Each guest starts with an empty in-memory `HKEY_CURRENT_USER` tree.
-`RegCreateKeyExW` creates the named key and any missing parents. The
-three-argument `RegOpenKeyW` and `RegOpenKeyExA/W` open existing keys by
-case-insensitive names. `RegOpenKeyW` with a null or empty subkey returns the
-same handle. The extended forms return a new handle for an open named key.
-`RegCloseKey` releases an open handle. Keys and values last for the guest run.
+Each guest run owns two in-memory registry trees and never reads or writes the
+host registry. `HKEY_CURRENT_USER` is writable and starts empty.
+`HKEY_LOCAL_MACHINE` is a deterministic read-only model seeded from
+`GuestSystemProfile`. Keys and values last until the guest run ends.
+`HKEY_CLASSES_ROOT`, `HKEY_USERS` and `HKEY_CURRENT_CONFIG` resolve as
+predefined handles but hold no keys. Opening a name under one returns
+`ERROR_FILE_NOT_FOUND`, and a value, enumeration or write request made directly
+on the predefined handle returns `ERROR_ACCESS_DENIED` because that handle
+carries no access rights.
 
-`RegSetValueExW` writes `REG_DWORD` values and `RegQueryValueExA/W` reads them.
-A null or empty value name addresses the default value. Named-key handles need
-the requested query or set access for that operation. Size-only queries report
-four bytes. A short data buffer returns `ERROR_MORE_DATA` and the required size.
-Missing keys and values return `ERROR_FILE_NOT_FOUND`.
+| Value type | Number | Stored form and validation |
+| --- | --- | --- |
+| `REG_NONE` | 0 | Opaque bytes, including a zero length. |
+| `REG_SZ` | 1 | UTF-16LE characters with one NUL terminator; the data must be even and terminated. |
+| `REG_EXPAND_SZ` | 2 | Same layout. The text is stored and returned unexpanded by `RegQueryValueExA/W`; only `RegGetValueA/W` expands it. |
+| `REG_BINARY` | 3 | Opaque bytes. |
+| `REG_DWORD` | 4 | Exactly four little-endian bytes. |
+| `REG_MULTI_SZ` | 7 | UTF-16LE strings, each NUL-terminated, followed by the empty-string terminator. |
+| `REG_QWORD` | 11 | Exactly eight little-endian bytes. |
 
-`RegEnumKeyExW/A` enumerate the direct subkeys of an open key by zero-based
-index in the model's deterministic name order. Enumeration needs
-`KEY_ENUMERATE_SUB_KEYS`; a predefined current-user root also enumerates its
-top-level keys. The name buffer receives the subkey name including its
-terminator, and `lpcchName` reports the required size in characters before an
-`ERROR_MORE_DATA` result and the stored character count without the terminator
-after success. Past the last subkey the call returns `ERROR_NO_MORE_ITEMS`.
-`lpReserved` must be null, and an optional class buffer receives the empty
-class. The synthetic hive records no per-key last-write time, so a requested
-`FILETIME` is the epoch. The narrow form uses the stored ASCII spelling and
-refuses a non-ASCII name rather than inventing an ANSI code page. The
-case-normalizing model stores names in uppercase.
+The wide and narrow forms share one value. Wide string data is stored as
+UTF-16LE. Narrow string data is decoded as the guest's synthetic UTF-8 and
+widened for storage; a narrow read converts the stored UTF-16 back to UTF-8 plus
+a NUL. This is Xenora's documented synthetic encoding, not an ANSI code page, so
+`café` round-trips as `caf\xC3\xA9\0`. Binary, `REG_DWORD` and `REG_QWORD`
+data is never converted. A malformed write, such as a wrong width or a missing
+terminator, returns `ERROR_INVALID_PARAMETER`; a value type outside the seven
+above returns `ERROR_NOT_SUPPORTED`.
 
-The store is isolated from the host and starts empty for a fresh guest.
-It supports up to 128 keys including the root, 256 DWORD values, 128 live
-handles and 32 key levels. Name reads are bounded to 1,024 UTF-8 bytes or UTF-16
-code units. Narrow calls use the guest's synthetic UTF-8 encoding. Names use
-simple Unicode uppercase matching. Both WOW64 selectors address the same
-synthetic view and specifying them together returns `ERROR_INVALID_PARAMETER`.
-Other predefined roots remain empty. Both normal and volatile creation options use
-the guest-run lifetime. Custom security descriptors and additional value types
-are unsupported. An original AMD64 PE verifies creation, reopening, queries,
-handle lifetime and fresh-session isolation locally on Apple Silicon.
+**Opening and creating.** `RegOpenKeyA/W` keep the three-argument legacy form:
+their third argument receives the handle, and a null or empty subkey returns the
+input handle itself. `RegOpenKeyExA/W` and `RegCreateKeyExA/W` return a new handle
+in their fifth and eighth arguments respectively and validate the reserved
+argument. Creating a missing key needs `KEY_CREATE_SUB_KEY` on the parent
+handle; opening an existing key, including the handle's own key through an empty
+subkey, does not. The extended form also validates the access mask, creates
+missing parents, and writes `REG_CREATED_NEW_KEY` or `REG_OPENED_EXISTING_KEY` when the
+disposition pointer is non-null. It accepts ordinary and volatile keys with the
+same guest-run lifetime, refuses non-null security descriptors with
+`ERROR_NOT_SUPPORTED`, and refuses the machine hive with
+`ERROR_ACCESS_DENIED`. Both WOW64 write-view bits name the same synthetic view;
+specifying both together returns `ERROR_INVALID_PARAMETER`. Names compare
+case-insensitively through simple Unicode uppercase matching.
+
+**Machine hive.** The local-machine tree holds
+`SOFTWARE\MICROSOFT\WINDOWS NT\CURRENTVERSION` with `BuildLab` (`xenora`),
+`CurrentBuild` and `CurrentBuildNumber` (`19045`),
+`CurrentMajorVersionNumber` (10), `CurrentMinorVersionNumber` (0), `EditionID`
+(`Xenora`), `InstallationType` (`Client`), `ProductName`
+(`Xenora Synthetic Windows`), `RegisteredOwner` (`Xenora Research`),
+`SystemRoot` (`C:\Windows`) and `UBR` (0). It also holds
+`HARDWARE\DESCRIPTION\SYSTEM\SystemBiosVersion` as a two-string
+`REG_MULTI_SZ` (`XENORA`, `1.0`) and one
+`HARDWARE\DESCRIPTION\SYSTEM\CentralProcessor\<n>` key per reported
+processor, each with `Identifier`, `ProcessorNameString`, `Update Status` and
+`VendorIdentifier`. The processor keys are rebuilt when the profile's processor
+count changes. Reads and enumeration work through the usual access masks; every
+write path - value set, key create, value delete, key delete, key delete with
+the extended form and tree delete - returns `ERROR_ACCESS_DENIED`.
+
+**Writing.** `RegSetValueExA/W` writes a value in the open key. A null or empty
+name addresses the default value; writes need `KEY_SET_VALUE`.
+`RegSetKeyValueA/W` writes in an existing subkey of the open key, with a null
+subkey addressing the key itself; it does not create a missing subkey and
+returns `ERROR_FILE_NOT_FOUND` instead. Both forms reject a nonzero reserved
+argument with `ERROR_INVALID_PARAMETER`.
+
+**Reading.** `RegQueryValueExA/W` returns the stored type and data. A null data
+pointer with a size pointer is the documented size-only request. A short data
+buffer returns `ERROR_MORE_DATA` with the required byte count written; a
+sufficient buffer receives the bytes and their exact size. Missing keys and
+values return `ERROR_FILE_NOT_FOUND`, and the query forms need `KEY_QUERY_VALUE`.
+
+**Enumeration and key information.** `RegEnumValueA/W` walks the values of one
+key in the model's deterministic, case-normalized name order. The name buffer
+receives the name including its terminator. On success `lpcchValueName` reports
+the stored length without the terminator. A short name buffer returns
+`ERROR_MORE_DATA` and leaves the caller's `lpcchValueName` unchanged; the
+documentation leaves its contents undefined in that case. A short data
+buffer still writes the required size and type. Past the last value the call
+returns `ERROR_NO_MORE_ITEMS`; a non-null reserved argument returns
+`ERROR_INVALID_PARAMETER`. A narrow enumeration whose stored name contains
+non-ASCII characters returns `ERROR_INVALID_PARAMETER` instead of inventing an
+ANSI code page. `RegQueryInfoKeyA/W` reports direct subkeys, values,
+the longest subkey and value names in characters, and the longest value data in
+bytes, all through optional pointers. It reports an empty class (a terminator
+only, `lpcchClass` zero), a null security descriptor and the epoch last-write
+time; a zero-length class buffer returns `ERROR_MORE_DATA`. Counts and maxima
+are the same in both widths because they describe the stored data.
+
+**`RegGetValueA/W`.** The flags restrict the accepted stored type through one
+`RRF_RT_*` bit per type; zero or `RRF_RT_ANY` accepts every modeled type. A
+stored type outside the filter returns `ERROR_UNSUPPORTED_TYPE`. A
+`REG_EXPAND_SZ` value is expanded through the guest environment unless
+`RRF_NOEXPAND` is set, and the returned type stays `REG_EXPAND_SZ`.
+`RRF_ZEROONFAILURE` zeroes the caller's data buffer, up to its declared
+capacity, whenever the call fails. A null data pointer with a size pointer is a
+size-only request; a null size pointer is invalid. The subkey argument resolves
+relative to the handle, and the machine hive is readable through this path.
+Unknown flag bits, both `RRF_SUBKEY_WOW64*` bits together and a missing size
+pointer return `ERROR_INVALID_PARAMETER`.
+
+**Deleting.** `RegDeleteValueA/W` removes one named value and returns
+`ERROR_FILE_NOT_FOUND` when it is absent; an empty name addresses the default
+value. `RegDeleteKeyA/W` removes a leaf key and its values and refuses a key
+that still has subkeys with `ERROR_ACCESS_DENIED`. As the documentation states,
+the parent handle's access rights do not affect this operation. `RegDeleteKeyExA/W`
+adds the WOW64 view argument: zero, `KEY_WOW64_64KEY` (0x0100) and
+`KEY_WOW64_32KEY` (0x0200) are accepted as the same view, both together or a
+nonzero reserved argument is invalid, and other bits in the view mask are
+ignored. `RegDeleteTreeA/W` removes a named subkey
+and everything under it; a null or empty subkey instead clears the handle's own
+values and subkeys while keeping the key. Its handle must carry `DELETE`,
+`KEY_ENUMERATE_SUB_KEYS` and `KEY_QUERY_VALUE`, and `KEY_SET_VALUE` when the
+key itself holds values. Every delete path refuses the machine hive. A
+missing key or subtree returns `ERROR_FILE_NOT_FOUND`.
+
+**Flush and close.** `RegFlushKey` is a successful no-op for an open or
+predefined handle because the hive is already in host memory; any other handle
+returns `ERROR_INVALID_HANDLE`. `RegCloseKey` releases an open handle, returns
+success for a predefined root without removing it, and returns
+`ERROR_INVALID_HANDLE` for a handle that was already closed. Xenora removes a
+deleted key immediately: unlike Windows, an already-open handle to that key then
+reports `ERROR_FILE_NOT_FOUND`. Deferred deletion until the last handle closes
+is not modeled.
+
+The store supports up to 128 keys including the root, 256 values in total, 128
+live handles, 32 key levels, 1,024 UTF-16 code units or UTF-8 bytes for a value
+name or a full key path, 255 characters per key path segment, and 65,536 bytes
+per value. Exceeding a key, value or handle limit returns
+`ERROR_NOT_ENOUGH_MEMORY`. Handles are synthetic session-local identifiers, not
+host addresses.
+
+An original freestanding AMD64 PE witness in `fixtures/pe/advapi-registry/` is
+built reproducibly with Clang and LLD and runs the wide and narrow surface
+through the production import registry. `crates/loader/tests/runtime_registry_extended.rs`
+covers the same contracts at the handler boundary, and
+`crates/loader/tests/guest_registry_extended.rs` runs the witness on the ARM64
+dynamic binary translator at scheduler quanta 1 and 64 and on the x86-64
+interpreter. These are local synthetic checks; nothing here was compared with
+Windows or Xbox, and independent acceptance is pending.
 
 ### Memory mappings
 
@@ -4986,6 +5100,18 @@ Descriptors Xenora did not create are refused rather than interpreted.
 See [OLE Automation safe arrays](runtime/oleaut32-safearray.md) for the
 dimension-order rule, the supported element types, the 4096-descriptor, 16
 dimension and 16 MiB limits, the redimension semantics and the local evidence.
+
+## Public DXIL Shader Model 6 research profile
+
+The standalone `xenora-dxil` crate reads checked DXBC containers with DXIL
+program parts, reconstructs admitted LLVM 3.7 IR records and validates a
+bounded Shader Model 6.0–6.3 execution profile. It provides a CPU SSA
+reference with wave32 and groupshared synchronization, and lowers the admitted
+compute, raster and texture-store profiles to the existing native Metal
+interfaces. The binary64 Fma lowering performs exact integer software
+arithmetic and rounds once. This standalone research component has no guest
+Direct3D or Xbox-native shader execution claim. See [Public DXIL Shader Model 6](shaders/dxil-sm6.md)
+for supported operations, concrete-input preflight and the evidence boundary.
 
 ## Guest property store and PROPVARIANT helpers
 

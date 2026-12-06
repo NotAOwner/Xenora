@@ -697,6 +697,16 @@ test = "cargo test --locked -p xenora-loader --test guest_peb_ntdll_abi"
 uncertainty = "Class A applies to these local synthetic witnesses. The selected layout is desktop Windows 10 22H2 from public symbols; undocumented fields, Windows native error conversion details, Xbox hardware and game execution remain unverified. Independent runtime rerun and maintainer acceptance are pending."
 
 [[claim]]
+id = "CLAIM-GUEST-DBGHELP-PDB"
+class = "A"
+claim = "Original PE32+ witnesses exercised MSF 7.0 program database resolution in dbghelp.dll: RSDS debug-directory discovery, guid/age authentication with mismatched and truncated negatives, synthetic-drive search paths, internal S_LPROC32 resolution by name and address with exact displacements, source file and line resolution, symbol enumeration with wildcard masks, SymLoadModuleExW validation, per-frame symbol and source-line resolution across a StackWalk64 walk, and SymPdb module reporting. The checked assertions passed locally on the x86-64 interpreter and the ARM64 DBT at scheduler quanta 1 and 64."
+sources = ["crates/pdb/src/lib.rs", "crates/pdb/tests/parse.rs", "crates/loader/src/services/dbghelp.rs", "crates/loader/src/services/dbghelp/pdb.rs", "crates/loader/tests/guest_dbghelp_pdb.rs", "fixtures/pe/dbghelp-pdb/entry.cpp", "fixtures/pdb/generate.py", "docs/runtime/dbghelp-pdb.md"]
+retrieved = "2026-12-06"
+architecture = "Native ARM64 macOS host, original PE32+ x86-64 guests"
+test = "cargo test --locked -p xenora-loader --test guest_dbghelp_pdb"
+uncertainty = "Class A applies to these local synthetic witnesses. The parser covers the documented symbol records and C13 line tables the witness exercises; type streams, multi-extent line displacements and full wildcard grammar remain unparsed, Xbox hardware and game execution remain unverified. Independent runtime rerun and maintainer acceptance are pending."
+
+[[claim]]
 id = "CLAIM-D3D11-DXBC-LOCAL"
 class = "A"
 claim = "The original D3D11 PE32+ guest creates a synthetic device/context and windowed DXGI swapchain, executes SM5 structured dispatch with independent constant and storage apertures, maps eight independently derived UAV words, and draws and presents two exact 8-by-8 RGBA8 frames including depth occlusion and back-buffer rotation. Both CPU guest engines at quanta 1 and 64 passed against the CPU reference and native Apple M1 Max Metal with API and shader validation. Separate original native known-answer raster tests cover D24S8 packed readback and preserved stencil, scissor, fractional alpha blending with a write mask, and point/linear clamp/wrap sampling."
@@ -719,6 +729,36 @@ retrieved = "2026-12-05"
 architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
 test = "cargo test --locked -p xenora-loader --test runtime_safearray --test guest_oleaut32_safearray"
 uncertainty = "Local synthetic ABI evidence only. There is no Windows runtime or Xbox observation, and the documented rgIndices order is implemented from the reference pages, so agreement with a running oleaut32.dll is unverified."
+
+[[claim]]
+id = "CLAIM-DXIL-SM6-LOCAL"
+class = "A"
+claim = "Ten original synthetic Shader Model 6 workloads passed exact CPU reference, analytic known-answer and native Metal readback comparisons on one Apple M1 Max with Metal API and shader validation. The workloads cover group-shared and wave32 operations, parallel PHI transfer, legacy and masked structured buffers, scalar conversion and arithmetic, vertex/pixel raster with discard, sampled raster, RGBA8 image stores and binary64 Fma (32 known-answer triples). An additional native Fma test passed 1,024 deterministic triples against the CPU reference."
+sources = ["crates/dxil/tests/native_metal.rs", "crates/dxil/tests/cpu.rs", "crates/dxil/tests/common/mod.rs", "crates/dxil/src/fma.metal", "fixtures/dxil/generate.py", "docs/shaders/dxil-sm6.md"]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, native ARM64 macOS"
+test = "cargo test --locked -p xenora-dxil; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-dxil --features gpu-tests -- --test-threads=1"
+uncertainty = "One local GPU and original synthetic workloads within a bounded executable profile. Concrete CPU preflight is required. Binary64 Fma uses integer software arithmetic on Metal and does not establish a native FP64 capability. General binary64 arithmetic and full LLVM or SM6 compatibility are outside the profile. DXC validation, Windows or Xbox comparison, guest graphics integration, game execution and independent runtime acceptance remain unestablished."
+
+[[claim]]
+id = "CLAIM-GUEST-CABINET-COMPRESS"
+class = "A"
+claim = "An original freestanding PE32+ guest exercised cabinet.dll compressor and decompressor handles, prior size queries, MSZIP, XPRESS, XPRESS_HUFF and LZMS round trips, information-class validation, reset, corrupt-input and closed-handle errors, FDIIsCabinet, and extraction of a synthetic multi-file MSZIP cabinet through the synthetic VFS. The witness exited with status zero locally on the ARM64 DBT at scheduler quanta 1 and 64 and on the x86-64 interpreter. xenora-compress also passed its codec, oracle, cabinet CRC and truncation/corruption tests."
+sources = ["crates/loader/tests/guest_cabinet_compress.rs", "fixtures/pe/cabinet-compress/witness.c", "crates/compress/tests/codec_contract.rs", "docs/runtime/cabinet-compress.md"]
+retrieved = "2026-12-06"
+architecture = "Apple Silicon, macOS, native ARM64 host with an x86-64 PE32+ guest"
+test = "cargo test --locked -p xenora-compress; cargo test --locked -p xenora-loader --test guest_cabinet_compress"
+uncertainty = "Original synthetic vectors and one local host. Buffer-mode container layout is reverse-engineered compatibility evidence. LZMS is LGPL-2.1-or-later vendored pure Rust, not clean-room MS-XCA implementation. No compression-ratio, Windows or Xbox comparison, game execution or independent maintainer acceptance is claimed."
+
+[[claim]]
+id = "CLAIM-GUEST-GDI32-PAINT"
+class = "A"
+claim = "An original freestanding PE32+ guest created two windows and exercised synchronous and queued paint callbacks, reentrant background erasure and update-region queries, clipped region and path drawing, packed and RLE8 DIB transfers, premultiplied alpha blending, TrueType text and raster operations. The guest checked all 1,280 backbuffer pixels and its painted client regions. The host harness compared both completed logical RGBA8 window surfaces (1,600 pixels total) against separately calculated expectations under the x86-64 interpreter and ARM64 DBT at scheduler quanta 1 and 64. Direct registry tests exercised object lifetime, region algebra, actual cubic coverage, six bitmap depths, monochrome transfers, RLE8 SetDIBits and SetDIBitsToDevice, and all 15 supported ROP3 operations on 32-bit surfaces."
+sources = ["fixtures/pe/gdi32-full/witness.c", "fixtures/pe/gdi32-full/build.sh", "crates/loader/tests/guest_gdi32_full.rs", "crates/loader/tests/runtime_gdi32.rs", "docs/runtime/gdi32.md"]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, native ARM64 macOS 27.2.1 host, original x86-64 PE32+ guest"
+test = "cargo test --locked -p xenora-loader --test guest_gdi32_full --test runtime_gdi32"
+uncertainty = "Original synthetic guest and font, one local host and bounded software rasterization. No native GPU execution, Windows raster parity, Xbox hardware, desktop composition, commercial software or game execution evidence. Independent static reviews identified and prompted corrections; independent runtime reruns and maintainer acceptance remain pending."
 
 [[claim]]
 id = "CLAIM-PROPSYS-LOCAL"
