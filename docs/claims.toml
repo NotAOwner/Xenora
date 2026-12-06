@@ -458,6 +458,16 @@ test = "cargo test --offline -j 4 -p xenora-gameinput"
 uncertainty = "Eight original host-side tests use synthetic devices and timestamps only. No COM ABI, Windows reference comparison, Xbox hardware, physical HID device, XInput behavior, guest registration or commercial-title compatibility is claimed."
 
 [[claim]]
+id = "CLAIM-GAMEINPUT-HAPTICS-M1"
+class = "A"
+claim = "Xenora's original host GameInput-style model validates per-channel haptic output commands against immutable device capabilities before mutation, retains a bounded globally sequenced timestamped command history for replay evidence, reports silence after hotplug disconnection, holds independent simultaneous output on four gamepads, and applies radial stick and linear trigger deadzones with exact deterministic boundary behavior."
+sources = ["crates/gameinput/src/lib.rs", "crates/gameinput/tests/haptics.rs", "docs/runtime/gameinput-host.md"]
+retrieved = "2026-12-05"
+architecture = "Apple M1 Max, macOS 27.2.1, native ARM64, Rust 1.100.0"
+test = "cargo test --locked -p xenora-gameinput"
+uncertainty = "Original synthetic host-model evidence on one local host only. Haptic commands are bookkeeping: no physical actuator is driven and no force-feedback effect objects, waveform playback, physical HID capture, Windows behavior, Xbox hardware behavior or commercial-title compatibility is claimed."
+
+[[claim]]
 id = "CLAIM-DSTORAGE-PUBLIC-SEMANTICS"
 class = "B"
 claim = "Public DirectStorage documentation describes prioritized capacity-bounded queues, staged requests with optional half-capacity automatic submission, cancellation-tag masks, signal/status/error records, memory destinations and a 16-byte alignment rule for compressed file offsets in the console-facing documentation."
