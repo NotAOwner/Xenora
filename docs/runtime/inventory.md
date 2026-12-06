@@ -12,12 +12,12 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 5083 |
-| Typed registry services | 1845 |
-| Manual code registrations | 3238 |
-| Canonical libraries | 109 |
+| Canonical services | 5315 |
+| Typed registry services | 1894 |
+| Manual code registrations | 3421 |
+| Canonical libraries | 112 |
 | Implemented | 546 |
-| Partial | 4455 |
+| Partial | 4687 |
 | Stub | 82 |
 | Data-import services | 24 |
 | Aliases of every kind | 1507 |
@@ -51,6 +51,7 @@ independent acceptance or compatibility claims.
 | <code>d3dcompiler_47.dll</code> | <code>other</code> | 9 | 9 | 0 | 0 | 0 | 9 | 0 | 0 |
 | <code>dbghelp.dll</code> | <code>other</code> | 33 | 0 | 33 | 0 | 0 | 33 | 0 | 0 |
 | <code>dinput8.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
+| <code>dsound.dll</code> | <code>other</code> | 11 | 11 | 0 | 0 | 0 | 11 | 0 | 0 |
 | <code>dstorage.dll</code> | <code>other</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>dwrite.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>dxgi.dll</code> | <code>other</code> | 3 | 0 | 3 | 0 | 0 | 3 | 0 | 0 |
@@ -89,7 +90,7 @@ independent acceptance or compatibility claims.
 | <code>vcruntime140_1.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>windowscodecs.dll</code> | <code>other</code> | 2 | 2 | 0 | 0 | 0 | 2 | 0 | 0 |
 | <code>winhttp.dll</code> | <code>other</code> | 26 | 0 | 26 | 0 | 0 | 26 | 0 | 0 |
-| <code>winmm.dll</code> | <code>other</code> | 13 | 13 | 0 | 0 | 8 | 5 | 0 | 0 |
+| <code>winmm.dll</code> | <code>other</code> | 51 | 51 | 0 | 0 | 8 | 43 | 0 | 0 |
 | <code>wintrust.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>wintypes.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>ws2_32.dll</code> | <code>windows-networking</code> | 71 | 8 | 63 | 0 | 7 | 64 | 0 | 6 |
@@ -111,6 +112,7 @@ independent acceptance or compatibility claims.
 | <code>xenora_d3d_blob.dll</code> | <code>xenora-fixture</code> | 5 | 0 | 5 | 0 | 0 | 5 | 0 | 0 |
 | <code>xenora_d3dcompiler_internal.dll</code> | <code>xenora-fixture</code> | 45 | 0 | 45 | 0 | 0 | 45 | 0 | 0 |
 | <code>xenora_dinput8.dll</code> | <code>xenora-fixture</code> | 56 | 0 | 56 | 0 | 0 | 56 | 0 | 0 |
+| <code>xenora_dsound.dll</code> | <code>xenora-fixture</code> | 182 | 0 | 182 | 0 | 0 | 182 | 0 | 0 |
 | <code>xenora_dstorage_internal.dll</code> | <code>xenora-fixture</code> | 31 | 0 | 31 | 0 | 0 | 31 | 0 | 0 |
 | <code>xenora_dwrite_internal.dll</code> | <code>xenora-fixture</code> | 124 | 0 | 124 | 0 | 0 | 124 | 0 | 0 |
 | <code>xenora_dxgi_internal.dll</code> | <code>xenora-fixture</code> | 82 | 0 | 82 | 0 | 0 | 82 | 0 | 0 |
@@ -129,6 +131,7 @@ independent acceptance or compatibility claims.
 | <code>xenora_texture_layout_fixture.dll</code> | <code>xenora-fixture</code> | 4 | 0 | 4 | 0 | 4 | 0 | 0 | 0 |
 | <code>xenora_wasapi.dll</code> | <code>xenora-fixture</code> | 47 | 0 | 47 | 0 | 0 | 47 | 0 | 0 |
 | <code>xenora_wic_internal.dll</code> | <code>xenora-fixture</code> | 137 | 0 | 137 | 0 | 0 | 137 | 0 | 0 |
+| <code>xenora_winmm.dll</code> | <code>xenora-fixture</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>xenora_winrt_system.dll</code> | <code>xenora-fixture</code> | 349 | 0 | 349 | 0 | 0 | 349 | 0 | 0 |
 | <code>xenora_winsock_extensions.dll</code> | <code>xenora-fixture</code> | 3 | 0 | 3 | 0 | 0 | 3 | 0 | 0 |
 | <code>xenora_xaudio2.dll</code> | <code>xenora-fixture</code> | 47 | 0 | 47 | 0 | 0 | 47 | 0 | 0 |

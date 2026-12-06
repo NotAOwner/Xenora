@@ -34,6 +34,38 @@ const IMPORTS: &[(&str, &str)] = &[
     (WINMM, "midiOutGetNumDevs"),
     (WINMM, "midiInGetNumDevs"),
     (WINMM, "auxGetNumDevs"),
+    (WINMM, "waveOutOpen"),
+    (WINMM, "waveOutClose"),
+    (WINMM, "waveOutPrepareHeader"),
+    (WINMM, "waveOutUnprepareHeader"),
+    (WINMM, "waveOutWrite"),
+    (WINMM, "waveOutGetPosition"),
+    (WINMM, "waveOutPause"),
+    (WINMM, "waveOutRestart"),
+    (WINMM, "waveOutReset"),
+    (WINMM, "waveOutGetVolume"),
+    (WINMM, "waveOutSetVolume"),
+    (WINMM, "waveOutGetDevCapsW"),
+    (WINMM, "waveOutGetErrorTextW"),
+    (WINMM, "waveInOpen"),
+    (WINMM, "waveInClose"),
+    (WINMM, "waveInPrepareHeader"),
+    (WINMM, "waveInUnprepareHeader"),
+    (WINMM, "waveInAddBuffer"),
+    (WINMM, "waveInStart"),
+    (WINMM, "waveInStop"),
+    (WINMM, "waveInReset"),
+    (WINMM, "waveInGetPosition"),
+    (WINMM, "mmioOpenW"),
+    (WINMM, "mmioClose"),
+    (WINMM, "mmioDescend"),
+    (WINMM, "mmioAscend"),
+    (WINMM, "mmioRead"),
+    (WINMM, "mmioSeek"),
+    (WINMM, "mmioGetInfo"),
+    (WINMM, "mmioSetInfo"),
+    (WINMM, "mmioAdvance"),
+    (WINMM, "mmioStringToFOURCCW"),
 ];
 
 fn guest(routines: &[Vec<u8>]) -> (Guest, Arc<MockClock>) {
@@ -273,15 +305,231 @@ fn joystick_snapshots_round_trip_through_the_documented_structures() {
 }
 
 #[test]
-fn wave_counts_report_no_devices() {
+fn wave_counts_report_synthetic_devices() {
     let (mut guest, _) = guest(&[]);
-    for symbol in [
-        "waveOutGetNumDevs",
-        "waveInGetNumDevs",
-        "midiOutGetNumDevs",
-        "midiInGetNumDevs",
-        "auxGetNumDevs",
-    ] {
+    assert_eq!(guest.call("waveOutGetNumDevs", &[]), 1);
+    assert_eq!(guest.call("waveInGetNumDevs", &[]), 1);
+    for symbol in ["midiOutGetNumDevs", "midiInGetNumDevs", "auxGetNumDevs"] {
         assert_eq!(guest.call(symbol, &[]), 0, "{symbol}");
     }
+}
+
+fn pcm_format(guest: &mut Guest) -> u64 {
+    let format = SCRATCH + 0x200;
+    // WAVEFORMATEX, PCM, stereo signed 16-bit, 48 kHz.
+    let bytes = [
+        1, 0, 2, 0, 0x80, 0xbb, 0, 0, 0, 0xee, 2, 0, 4, 0, 16, 0, 0, 0,
+    ];
+    guest.memory.write_bytes(format, &bytes).unwrap();
+    format
+}
+
+#[test]
+fn wave_output_fifo_advances_and_calls_completion() {
+    let (mut guest, clock) = guest(&[timer_routine()]);
+    let format = pcm_format(&mut guest);
+    let output = SCRATCH + 0x220;
+    let header = SCRATCH + 0x240;
+    let pcm = SCRATCH + 0x300;
+    let position = SCRATCH + 0x280;
+    let samples = [0x00, 0x20, 0x00, 0xc0].repeat(48);
+    guest.memory.write_bytes(pcm, &samples).unwrap();
+    assert_eq!(
+        guest.call("waveOutOpen", &[output, 0, format, SCRATCH, 0, 0x30000]),
+        11
+    ); // data page is not executable
+
+    assert_eq!(
+        guest.call(
+            "waveOutOpen",
+            &[output, 0xffff_ffff, format, routine(0), 0x1234, 0x30000]
+        ),
+        0
+    );
+    let handle = guest.u64_at(output);
+    assert_ne!(handle, 0);
+    assert_eq!(guest.u64_at(LOG + 8), 0x3bb); // WOM_OPEN
+    assert_eq!(guest.u64_at(LOG + 16), 0x1234);
+    guest.memory.write_u64(header, pcm).unwrap();
+    guest
+        .memory
+        .write_u32(header + 8, samples.len() as u32)
+        .unwrap();
+    assert_eq!(guest.call("waveOutWrite", &[handle, header, 48]), 34);
+    assert_eq!(guest.call("waveOutPrepareHeader", &[handle, header, 48]), 0);
+    assert_eq!(guest.u32_at(header + 24), 2);
+    let other_out = output + 8;
+    assert_eq!(
+        guest.call("waveOutOpen", &[other_out, 0, format, 0, 0, 0]),
+        0
+    );
+    let other = guest.u64_at(other_out);
+    assert_eq!(guest.call("waveOutPrepareHeader", &[other, header, 48]), 11);
+    assert_eq!(
+        guest.call("waveOutUnprepareHeader", &[other, header, 48]),
+        11
+    );
+    assert_eq!(guest.call("waveOutClose", &[other]), 0);
+
+    assert_eq!(guest.call("waveOutWrite", &[handle, header, 48]), 0);
+    assert_eq!(guest.u32_at(header + 24), 18);
+    assert_eq!(guest.call("waveOutClose", &[handle]), 33);
+    assert_eq!(
+        guest.call("waveOutUnprepareHeader", &[handle, header, 48]),
+        33
+    );
+    clock.advance(TICKS_PER_MILLI / 2);
+    guest.memory.write_u32(position, 2).unwrap(); // TIME_SAMPLES
+    assert_eq!(guest.call("waveOutGetPosition", &[handle, position, 12]), 0);
+    assert_eq!(guest.u32_at(position + 4), 24);
+    assert_eq!(guest.call("waveOutPause", &[handle]), 0);
+    clock.advance(TICKS_PER_MILLI);
+    assert_eq!(guest.call("waveOutGetPosition", &[handle, position, 12]), 0);
+    assert_eq!(guest.u32_at(position + 4), 24);
+    assert_eq!(guest.call("waveOutRestart", &[handle]), 0);
+    clock.advance(TICKS_PER_MILLI / 2);
+    assert_eq!(guest.call("waveOutGetPosition", &[handle, position, 12]), 0);
+    assert_eq!(guest.u32_at(position + 4), 48);
+    assert_eq!(guest.u32_at(header + 24), 3);
+    assert_eq!(guest.u64_at(LOG), handle);
+    assert_eq!(guest.u64_at(LOG + 8), 0x3bd); // WOM_DONE
+    assert_eq!(guest.u64_at(LOG + 24), header);
+    assert_eq!(guest.u64_at(LOG + 40), 2);
+    assert_eq!(
+        guest.call("waveOutUnprepareHeader", &[handle, header, 48]),
+        0
+    );
+    assert_eq!(guest.call("waveOutClose", &[handle]), 0);
+    assert_eq!(guest.u64_at(LOG + 8), 0x3bc); // WOM_CLOSE
+}
+
+#[test]
+fn wave_input_captures_synthetic_silence_and_stop_returns_partial_header() {
+    let (mut guest, clock) = guest(&[]);
+    let format = pcm_format(&mut guest);
+    let output = SCRATCH + 0x220;
+    let header = SCRATCH + 0x240;
+    let pcm = SCRATCH + 0x300;
+    guest.memory.write_bytes(pcm, &[0xff; 192]).unwrap();
+    guest.memory.write_u64(header, pcm).unwrap();
+    guest.memory.write_u32(header + 8, 192).unwrap();
+    assert_eq!(guest.call("waveInOpen", &[output, 0, format, 0, 0, 0]), 0);
+    let handle = guest.u64_at(output);
+    assert_eq!(guest.call("waveInPrepareHeader", &[handle, header, 48]), 0);
+    assert_eq!(guest.call("waveInAddBuffer", &[handle, header, 48]), 0);
+    assert_eq!(guest.call("waveInStart", &[handle]), 0);
+    clock.advance(TICKS_PER_MILLI / 2);
+    assert_eq!(guest.call("waveInStop", &[handle]), 0);
+    assert_eq!(guest.u32_at(header + 12), 96); // 24 stereo frames
+    assert_eq!(guest.u32_at(header + 24), 3);
+    let mut captured = [0; 192];
+    guest.memory.read_bytes(pcm, &mut captured).unwrap();
+    assert_eq!(&captured[..96], &[0; 96]);
+    assert_eq!(&captured[96..], &[0xff; 96]);
+    assert_eq!(
+        guest.call("waveInUnprepareHeader", &[handle, header, 48]),
+        0
+    );
+    assert_eq!(guest.call("waveInClose", &[handle]), 0);
+}
+
+#[test]
+fn mmio_memory_navigation_checks_padding_and_parent_bounds() {
+    let (mut guest, _) = guest(&[]);
+    let bytes = b"RIFF\x18\0\0\0WAVEJUNK\x01\0\0\0x\0data\x02\0\0\0yz";
+    let base = SCRATCH + 0x200;
+    let info = SCRATCH + 0x300;
+    let root = SCRATCH + 0x380;
+    let chunk = SCRATCH + 0x3a0;
+    let out = SCRATCH + 0x400;
+    guest.memory.write_bytes(base, bytes).unwrap();
+    guest
+        .memory
+        .write_u32(info + 4, u32::from_le_bytes(*b"MEM "))
+        .unwrap();
+    guest
+        .memory
+        .write_u32(info + 32, bytes.len() as u32)
+        .unwrap();
+    guest.memory.write_u64(info + 40, base).unwrap();
+    let handle = guest.call("mmioOpenW", &[0, info, 0]);
+    assert_ne!(handle, 0);
+    guest
+        .memory
+        .write_u32(root + 8, u32::from_le_bytes(*b"WAVE"))
+        .unwrap();
+    assert_eq!(guest.call("mmioDescend", &[handle, root, 0, 0x20]), 0);
+    assert_eq!(guest.u32_at(root), u32::from_le_bytes(*b"RIFF"));
+    assert_eq!(guest.u32_at(root + 12), 8);
+    guest
+        .memory
+        .write_u32(chunk, u32::from_le_bytes(*b"data"))
+        .unwrap();
+    assert_eq!(guest.call("mmioDescend", &[handle, chunk, root, 0x10]), 0);
+    assert_eq!(guest.u32_at(chunk + 4), 2);
+    assert_eq!(guest.u32_at(chunk + 12), 30);
+    assert_eq!(guest.call("mmioRead", &[handle, out, 8]), 2);
+    assert_eq!(
+        guest.memory.read_u16(out).unwrap(),
+        u16::from_le_bytes(*b"yz")
+    );
+    assert_eq!(guest.call("mmioAscend", &[handle, chunk, 0]), 0);
+    assert_eq!(guest.call("mmioAscend", &[handle, root, 0]), 0);
+    assert_eq!(guest.call("mmioSeek", &[handle, 0, 0]), 0);
+    assert_eq!(guest.call("mmioGetInfo", &[handle, info, 0]), 0);
+    assert_eq!(guest.u64_at(info + 48), base);
+    guest.memory.write_u64(info + 48, base + 12).unwrap();
+    assert_eq!(guest.call("mmioSetInfo", &[handle, info, 0]), 0);
+    assert_eq!(guest.call("mmioRead", &[handle, out, 4]), 4);
+    assert_eq!(guest.u32_at(out), u32::from_le_bytes(*b"JUNK"));
+    assert_eq!(guest.call("mmioClose", &[handle, 0]), 0);
+
+    // A syntactically valid root header claiming a missing last pad/data byte
+    // must not let the caller search outside the supplied memory buffer.
+    guest.memory.write_bytes(info, &[0; 112]).unwrap();
+    guest
+        .memory
+        .write_u32(info + 4, u32::from_le_bytes(*b"MEM "))
+        .unwrap();
+    guest
+        .memory
+        .write_u32(info + 32, bytes.len() as u32 - 1)
+        .unwrap();
+    guest.memory.write_u64(info + 40, base).unwrap();
+    let handle = guest.call("mmioOpenW", &[0, info, 0]);
+    assert_ne!(handle, 0);
+    assert_eq!(guest.call("mmioDescend", &[handle, root, 0, 0x20]), 265);
+    assert_eq!(guest.call("mmioClose", &[handle, 0]), 0);
+}
+
+#[test]
+fn mmio_reads_virtual_files_without_host_access() {
+    let (mut guest, _) = guest(&[]);
+    let bytes = b"RIFF\x0e\0\0\0WAVEdata\x02\0\0\0yz";
+    guest.state.install_drive_file("sound.wav", bytes);
+    let path = SCRATCH + 0x200;
+    guest
+        .memory
+        .write_bytes(
+            path,
+            &"C:\\sound.wav\0"
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+    assert_eq!(guest.call("mmioOpenW", &[path, 0, 1]), 0); // read-only VFS
+    let handle = guest.call("mmioOpenW", &[path, 0, 0]);
+    assert_ne!(handle, 0);
+    let out = SCRATCH + 0x300;
+    assert_eq!(
+        guest.call("mmioSeek", &[handle, (-2_i32) as u32 as u64, 2]),
+        (bytes.len() - 2) as u64
+    );
+    assert_eq!(guest.call("mmioRead", &[handle, out, 2]), 2);
+    assert_eq!(
+        guest.memory.read_u16(out).unwrap(),
+        u16::from_le_bytes(*b"yz")
+    );
+    assert_eq!(guest.call("mmioClose", &[handle, 0]), 0);
 }

@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1845] = [
+pub static SERVICES: [ServiceMetadata; 1894] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -16385,9 +16385,9 @@ pub static SERVICES: [ServiceMetadata; 1845] = [
         result: "u32",
         status: ServiceStatus::Implemented,
         aliases: &[],
-        failure: "never: no waveform-audio output device class is modelled",
+        failure: "never: one synthetic waveform-output device",
         reference: "mmeapi.h waveOutGetNumDevs",
-        tests: &["winmm::wave_counts_report_no_devices"],
+        tests: &["winmm::wave_counts_report_synthetic_devices"],
     },
     ServiceMetadata {
         library: "winmm.dll",
@@ -16396,9 +16396,9 @@ pub static SERVICES: [ServiceMetadata; 1845] = [
         result: "u32",
         status: ServiceStatus::Implemented,
         aliases: &[],
-        failure: "never: no waveform-audio input device class is modelled",
+        failure: "never: one synthetic waveform-input device",
         reference: "mmeapi.h waveInGetNumDevs",
-        tests: &["winmm::wave_counts_report_no_devices"],
+        tests: &["winmm::wave_counts_report_synthetic_devices"],
     },
     ServiceMetadata {
         library: "winmm.dll",
@@ -16409,7 +16409,7 @@ pub static SERVICES: [ServiceMetadata; 1845] = [
         aliases: &[],
         failure: "never: no MIDI output device class is modelled",
         reference: "mmeapi.h midiOutGetNumDevs",
-        tests: &["winmm::wave_counts_report_no_devices"],
+        tests: &["winmm::wave_counts_report_synthetic_devices"],
     },
     ServiceMetadata {
         library: "winmm.dll",
@@ -16420,7 +16420,7 @@ pub static SERVICES: [ServiceMetadata; 1845] = [
         aliases: &[],
         failure: "never: no MIDI input device class is modelled",
         reference: "mmeapi.h midiInGetNumDevs",
-        tests: &["winmm::wave_counts_report_no_devices"],
+        tests: &["winmm::wave_counts_report_synthetic_devices"],
     },
     ServiceMetadata {
         library: "winmm.dll",
@@ -16431,7 +16431,546 @@ pub static SERVICES: [ServiceMetadata; 1845] = [
         aliases: &[],
         failure: "never: no auxiliary audio device class is modelled",
         reference: "mmeapi.h auxGetNumDevs",
-        tests: &["winmm::wave_counts_report_no_devices"],
+        tests: &["winmm::wave_counts_report_synthetic_devices"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutGetDevCapsA",
+        parameters: &[Parameter { name: "device", kind: "u64" }, Parameter { name: "caps", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutGetDevCapsA",
+        tests: &["runtime_dsound_winmm::wave_caps_volume_and_reset"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutGetDevCapsW",
+        parameters: &[Parameter { name: "device", kind: "u64" }, Parameter { name: "caps", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutGetDevCapsW",
+        tests: &["runtime_dsound_winmm::wave_caps_volume_and_reset"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutOpen",
+        parameters: &[Parameter { name: "out", kind: "ptr" }, Parameter { name: "device", kind: "u64" }, Parameter { name: "format", kind: "ptr" }, Parameter { name: "callback", kind: "u64" }, Parameter { name: "instance", kind: "u64" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutOpen",
+        tests: &["winmm::wave_output_fifo_advances_and_calls_completion"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutClose",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutClose",
+        tests: &["winmm::wave_output_fifo_advances_and_calls_completion"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutPrepareHeader",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "header", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutPrepareHeader",
+        tests: &["winmm::wave_output_fifo_advances_and_calls_completion"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutUnprepareHeader",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "header", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutUnprepareHeader",
+        tests: &["winmm::wave_output_fifo_advances_and_calls_completion"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutWrite",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "header", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutWrite",
+        tests: &["winmm::wave_output_fifo_advances_and_calls_completion"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutReset",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutReset",
+        tests: &["runtime_dsound_winmm::wave_caps_volume_and_reset"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutGetPosition",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "time", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutGetPosition",
+        tests: &["winmm::wave_output_fifo_advances_and_calls_completion"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutPause",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutPause",
+        tests: &["winmm::wave_output_fifo_advances_and_calls_completion"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutRestart",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutRestart",
+        tests: &["winmm::wave_output_fifo_advances_and_calls_completion"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutSetVolume",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "volume", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutSetVolume",
+        tests: &["runtime_dsound_winmm::wave_caps_volume_and_reset"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutGetVolume",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "volume", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutGetVolume",
+        tests: &["runtime_dsound_winmm::wave_caps_volume_and_reset"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutGetErrorTextA",
+        parameters: &[Parameter { name: "error", kind: "u32" }, Parameter { name: "text", kind: "ptr" }, Parameter { name: "count", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutGetErrorTextA",
+        tests: &["runtime_dsound_winmm::wave_caps_volume_and_reset"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveOutGetErrorTextW",
+        parameters: &[Parameter { name: "error", kind: "u32" }, Parameter { name: "text", kind: "ptr" }, Parameter { name: "count", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveOutGetErrorTextW",
+        tests: &["runtime_dsound_winmm::wave_caps_volume_and_reset"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveInGetDevCapsA",
+        parameters: &[Parameter { name: "device", kind: "u64" }, Parameter { name: "caps", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveInGetDevCapsA",
+        tests: &["runtime_dsound_winmm::wave_caps_volume_and_reset"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveInGetDevCapsW",
+        parameters: &[Parameter { name: "device", kind: "u64" }, Parameter { name: "caps", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveInGetDevCapsW",
+        tests: &["runtime_dsound_winmm::wave_caps_volume_and_reset"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveInOpen",
+        parameters: &[Parameter { name: "out", kind: "ptr" }, Parameter { name: "device", kind: "u64" }, Parameter { name: "format", kind: "ptr" }, Parameter { name: "callback", kind: "u64" }, Parameter { name: "instance", kind: "u64" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveInOpen",
+        tests: &["winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveInClose",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveInClose",
+        tests: &["winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveInPrepareHeader",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "header", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveInPrepareHeader",
+        tests: &["winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveInUnprepareHeader",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "header", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveInUnprepareHeader",
+        tests: &["winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveInAddBuffer",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "header", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveInAddBuffer",
+        tests: &["winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveInReset",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveInReset",
+        tests: &["runtime_dsound_winmm::wave_caps_volume_and_reset"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveInGetPosition",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "time", kind: "ptr" }, Parameter { name: "size", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveInGetPosition",
+        tests: &["runtime_dsound_winmm::wave_caps_volume_and_reset"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveInStart",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveInStart",
+        tests: &["winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "waveInStop",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_BADDEVICEID, MMSYSERR_INVALHANDLE, MMSYSERR_INVALPARAM or WAVERR_BADFORMAT for invalid device, handle, arguments or unsupported format; WAVERR_STILLPLAYING or WAVERR_UNPREPARED for invalid queue transitions",
+        reference: "mmeapi.h waveInStop",
+        tests: &["winmm::wave_input_captures_synthetic_silence_and_stop_returns_partial_header"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "mmioOpenA",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "info", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "null handle on invalid path, mode, memory range, or resource limit",
+        reference: "mmiscapi.h mmioOpenA",
+        tests: &["runtime_dsound_winmm::mmio_ansi_and_fourcc"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "mmioOpenW",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "info", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "null handle on invalid path, mode, memory range, or resource limit",
+        reference: "mmiscapi.h mmioOpenW",
+        tests: &["winmm::mmio_memory_navigation_checks_padding_and_parent_bounds"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "mmioClose",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks",
+        reference: "mmiscapi.h mmioClose",
+        tests: &["winmm::mmio_memory_navigation_checks_padding_and_parent_bounds"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "mmioDescend",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "child", kind: "ptr" }, Parameter { name: "parent", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks",
+        reference: "mmiscapi.h mmioDescend",
+        tests: &["winmm::mmio_memory_navigation_checks_padding_and_parent_bounds"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "mmioAscend",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "chunk", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks",
+        reference: "mmiscapi.h mmioAscend",
+        tests: &["winmm::mmio_memory_navigation_checks_padding_and_parent_bounds"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "mmioRead",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "count", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "-1 for invalid handle, pointer, count or offset",
+        reference: "mmiscapi.h mmioRead",
+        tests: &["winmm::mmio_memory_navigation_checks_padding_and_parent_bounds"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "mmioSeek",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "offset", kind: "i32" }, Parameter { name: "origin", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "-1 for invalid handle, pointer, count or offset",
+        reference: "mmiscapi.h mmioSeek",
+        tests: &["winmm::mmio_memory_navigation_checks_padding_and_parent_bounds"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "mmioGetInfo",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "info", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks",
+        reference: "mmiscapi.h mmioGetInfo",
+        tests: &["winmm::mmio_memory_navigation_checks_padding_and_parent_bounds"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "mmioSetInfo",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "info", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks",
+        reference: "mmiscapi.h mmioSetInfo",
+        tests: &["winmm::mmio_memory_navigation_checks_padding_and_parent_bounds"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "mmioAdvance",
+        parameters: &[Parameter { name: "handle", kind: "ptr" }, Parameter { name: "info", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "MMSYSERR_INVALHANDLE or MMSYSERR_INVALPARAM for invalid handles, pointers or flags; MMIOERR_CHUNKNOTFOUND for missing or malformed chunks",
+        reference: "mmiscapi.h mmioAdvance",
+        tests: &["runtime_dsound_winmm::mmio_ansi_and_fourcc"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "mmioStringToFOURCCA",
+        parameters: &[Parameter { name: "text", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid string or flags",
+        reference: "mmiscapi.h mmioStringToFOURCCA",
+        tests: &["runtime_dsound_winmm::mmio_ansi_and_fourcc"],
+    },
+    ServiceMetadata {
+        library: "winmm.dll",
+        symbol: "mmioStringToFOURCCW",
+        parameters: &[Parameter { name: "text", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 for invalid string or flags",
+        reference: "mmiscapi.h mmioStringToFOURCCW",
+        tests: &["runtime_dsound_winmm::mmio_ansi_and_fourcc"],
+    },
+    ServiceMetadata {
+        library: "dsound.dll",
+        symbol: "DirectSoundCreate",
+        parameters: &[Parameter { name: "device", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "outer", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid device, output, aggregation or bounded-object exhaustion",
+        reference: "dsound.h DirectSoundCreate",
+        tests: &["runtime_dsound_winmm::directsound_exports_and_device_ids"],
+    },
+    ServiceMetadata {
+        library: "dsound.dll",
+        symbol: "DirectSoundCreate8",
+        parameters: &[Parameter { name: "device", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "outer", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid device, output, aggregation or bounded-object exhaustion",
+        reference: "dsound.h DirectSoundCreate8",
+        tests: &["runtime_dsound_winmm::directsound_exports_and_device_ids"],
+    },
+    ServiceMetadata {
+        library: "dsound.dll",
+        symbol: "DirectSoundCaptureCreate",
+        parameters: &[Parameter { name: "device", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "outer", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid device, output, aggregation or bounded-object exhaustion",
+        reference: "dsound.h DirectSoundCaptureCreate",
+        tests: &["runtime_dsound_winmm::directsound_exports_and_device_ids"],
+    },
+    ServiceMetadata {
+        library: "dsound.dll",
+        symbol: "DirectSoundCaptureCreate8",
+        parameters: &[Parameter { name: "device", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "outer", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid device, output, aggregation or bounded-object exhaustion",
+        reference: "dsound.h DirectSoundCaptureCreate8",
+        tests: &["runtime_dsound_winmm::directsound_exports_and_device_ids"],
+    },
+    ServiceMetadata {
+        library: "dsound.dll",
+        symbol: "DirectSoundEnumerateA",
+        parameters: &[Parameter { name: "procedure", kind: "ptr" }, Parameter { name: "context", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "DSERR_INVALIDPARAM for invalid callback or DSERR_OUTOFMEMORY for exhausted scratch memory",
+        reference: "dsound.h DirectSoundEnumerateA",
+        tests: &["runtime_dsound_winmm::directsound_exports_and_device_ids"],
+    },
+    ServiceMetadata {
+        library: "dsound.dll",
+        symbol: "DirectSoundEnumerateW",
+        parameters: &[Parameter { name: "procedure", kind: "ptr" }, Parameter { name: "context", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "DSERR_INVALIDPARAM for invalid callback or DSERR_OUTOFMEMORY for exhausted scratch memory",
+        reference: "dsound.h DirectSoundEnumerateW",
+        tests: &["runtime_dsound_winmm::directsound_exports_and_device_ids"],
+    },
+    ServiceMetadata {
+        library: "dsound.dll",
+        symbol: "DirectSoundCaptureEnumerateA",
+        parameters: &[Parameter { name: "procedure", kind: "ptr" }, Parameter { name: "context", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "DSERR_INVALIDPARAM for invalid callback or DSERR_OUTOFMEMORY for exhausted scratch memory",
+        reference: "dsound.h DirectSoundCaptureEnumerateA",
+        tests: &["runtime_dsound_winmm::directsound_exports_and_device_ids"],
+    },
+    ServiceMetadata {
+        library: "dsound.dll",
+        symbol: "DirectSoundCaptureEnumerateW",
+        parameters: &[Parameter { name: "procedure", kind: "ptr" }, Parameter { name: "context", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "DSERR_INVALIDPARAM for invalid callback or DSERR_OUTOFMEMORY for exhausted scratch memory",
+        reference: "dsound.h DirectSoundCaptureEnumerateW",
+        tests: &["runtime_dsound_winmm::directsound_exports_and_device_ids"],
+    },
+    ServiceMetadata {
+        library: "dsound.dll",
+        symbol: "GetDeviceID",
+        parameters: &[Parameter { name: "source", kind: "ptr" }, Parameter { name: "destination", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "E_POINTER for invalid input or output span",
+        reference: "dsound.h GetDeviceID",
+        tests: &["runtime_dsound_winmm::directsound_exports_and_device_ids"],
+    },
+    ServiceMetadata {
+        library: "dsound.dll",
+        symbol: "DirectSoundFullDuplexCreate",
+        parameters: &[Parameter { name: "capture", kind: "ptr" }, Parameter { name: "render", kind: "ptr" }, Parameter { name: "capture_desc", kind: "ptr" }, Parameter { name: "render_desc", kind: "ptr" }, Parameter { name: "window", kind: "ptr" }, Parameter { name: "level", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "capture_output", kind: "ptr" }, Parameter { name: "render_output", kind: "ptr" }, Parameter { name: "outer", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid descriptors, aggregation or bounded-object exhaustion",
+        reference: "dsound.h DirectSoundFullDuplexCreate",
+        tests: &["runtime_dsound_winmm::directsound_exports_and_device_ids"],
+    },
+    ServiceMetadata {
+        library: "dsound.dll",
+        symbol: "DirectSoundFullDuplexCreate8",
+        parameters: &[Parameter { name: "capture", kind: "ptr" }, Parameter { name: "render", kind: "ptr" }, Parameter { name: "capture_desc", kind: "ptr" }, Parameter { name: "render_desc", kind: "ptr" }, Parameter { name: "window", kind: "ptr" }, Parameter { name: "level", kind: "u32" }, Parameter { name: "output", kind: "ptr" }, Parameter { name: "capture_output", kind: "ptr" }, Parameter { name: "render_output", kind: "ptr" }, Parameter { name: "outer", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "DSERR_INVALIDPARAM, E_POINTER, DSERR_NOAGGREGATION or DSERR_OUTOFMEMORY for invalid descriptors, aggregation or bounded-object exhaustion",
+        reference: "dsound.h DirectSoundFullDuplexCreate8",
+        tests: &["runtime_dsound_winmm::directsound_exports_and_device_ids"],
     },
     ServiceMetadata {
         library: "xapofx1_5.dll",
@@ -34211,6 +34750,437 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let _ = args;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: u32 = handlers::aux_get_num_devs(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveOutGetDevCapsA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_out_get_dev_caps_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveOutGetDevCapsW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_out_get_dev_caps_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveOutOpen", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a5 = args.get(5, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::wave_out_open(&s, memory, teb, scratch, a0, a1, a2, a3, a4, a5)
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveOutClose", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::wave_out_close(&s, memory, teb, scratch, a0)
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveOutPrepareHeader", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_out_prepare_header(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveOutUnprepareHeader", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_out_unprepare_header(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveOutWrite", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::wave_out_write(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveOutReset", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::wave_out_reset(&s, memory, teb, scratch, a0)
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveOutGetPosition", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::wave_out_get_position(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveOutPause", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::wave_out_pause(&s, memory, teb, scratch, a0)
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveOutRestart", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::wave_out_restart(&s, memory, teb, scratch, a0)
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveOutSetVolume", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_out_set_volume(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveOutGetVolume", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_out_get_volume(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveOutGetErrorTextA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_out_get_error_text_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveOutGetErrorTextW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_out_get_error_text_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveInGetDevCapsA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_in_get_dev_caps_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveInGetDevCapsW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_in_get_dev_caps_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveInOpen", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a5 = args.get(5, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::wave_in_open(&s, memory, teb, scratch, a0, a1, a2, a3, a4, a5)
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveInClose", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::wave_in_close(&s, memory, teb, scratch, a0)
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveInPrepareHeader", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_in_prepare_header(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "waveInUnprepareHeader", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::wave_in_unprepare_header(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveInAddBuffer", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::wave_in_add_buffer(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveInReset", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::wave_in_reset(&s, memory, teb, scratch, a0)
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveInGetPosition", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::wave_in_get_position(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveInStart", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::wave_in_start(&s, memory, teb, scratch, a0)
+    });
+    let s = state.clone();
+    registry.register_callback_task("winmm.dll", "waveInStop", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::wave_in_stop(&s, memory, teb, scratch, a0)
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "mmioOpenA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::mmio_open_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "mmioOpenW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::mmio_open_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "mmioClose", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mmio_close(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "mmioDescend", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mmio_descend(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "mmioAscend", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mmio_ascend(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "mmioRead", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::mmio_read(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "mmioSeek", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::mmio_seek(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "mmioGetInfo", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mmio_get_info(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "mmioSetInfo", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mmio_set_info(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "mmioAdvance", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mmio_advance(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "mmioStringToFOURCCA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mmio_string_to_fourcc_a(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("winmm.dll", "mmioStringToFOURCCW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::mmio_string_to_fourcc_w(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("dsound.dll", "DirectSoundCreate", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::direct_sound_create(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("dsound.dll", "DirectSoundCreate8", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::direct_sound_create8(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("dsound.dll", "DirectSoundCaptureCreate", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::direct_sound_capture_create(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("dsound.dll", "DirectSoundCaptureCreate8", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::direct_sound_capture_create8(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_callback_task("dsound.dll", "DirectSoundEnumerateA", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::direct_sound_enumerate_a(&s, memory, teb, scratch, a0, a1)
+    });
+    let s = state.clone();
+    registry.register_callback_task("dsound.dll", "DirectSoundEnumerateW", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::direct_sound_enumerate_w(&s, memory, teb, scratch, a0, a1)
+    });
+    let s = state.clone();
+    registry.register_callback_task("dsound.dll", "DirectSoundCaptureEnumerateA", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::direct_sound_capture_enumerate_a(&s, memory, teb, scratch, a0, a1)
+    });
+    let s = state.clone();
+    registry.register_callback_task("dsound.dll", "DirectSoundCaptureEnumerateW", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::direct_sound_capture_enumerate_w(&s, memory, teb, scratch, a0, a1)
+    });
+    let s = state.clone();
+    registry.register_with_status("dsound.dll", "GetDeviceID", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_device_id(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("dsound.dll", "DirectSoundFullDuplexCreate", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let a9 = call.u64(9)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::direct_sound_full_duplex_create(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("dsound.dll", "DirectSoundFullDuplexCreate8", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let a9 = call.u64(9)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::direct_sound_full_duplex_create8(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
