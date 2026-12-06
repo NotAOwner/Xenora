@@ -133,6 +133,7 @@ mod winhttp;
 mod winmm;
 mod winrt;
 mod winrt_activation;
+mod winrt_system;
 mod winsock;
 mod wintrust;
 pub mod x3daudio;
@@ -693,6 +694,7 @@ pub struct ServicesState {
     pub(crate) wic: Mutex<wincodec::WicState>,
     user32_windows: Arc<Mutex<user32::WindowState>>,
     pub(crate) winrt: Mutex<winrt::WinRt>,
+    winrt_system: Mutex<winrt_system::System>,
     startup: Mutex<startup_info::StartupState>,
     synch: Mutex<synch::Synch>,
     pub(crate) fibers: Mutex<fibers::FiberSet>,
@@ -1065,6 +1067,7 @@ impl ServicesState {
             wic: Mutex::default(),
             user32_windows: Arc::default(),
             winrt: Mutex::default(),
+            winrt_system: Mutex::default(),
             threads: Mutex::default(),
             hooks: Arc::default(),
             atexit: Mutex::default(),
@@ -1839,6 +1842,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     xgamesave::register(registry, &state);
     com_ext::register_object_methods(registry, &state);
     propsys::register_object_methods(registry, &state);
+    winrt_system::register_object_methods(registry, &state);
     xaudio2::register(registry, &state);
     wasapi::register(registry, &state);
     bink_workers::register(registry);

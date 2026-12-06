@@ -403,6 +403,18 @@ metal_mapping = "Not applicable; software rasterization into headless logical RG
 limitations = "4,096 objects, 64 saved states per context, 32 Mi pixels aggregate backing storage and 64 MiB mapped DIB bytes. Synthetic display, paint, edge rasterization and font model. No desktop composition, native presentation, complex shaping, section-backed DIBs, full Win32 flags, Windows or Xbox comparison or game execution. Independent maintainer acceptance pending."
 test = "cargo test --locked -p xenora-loader --test guest_gdi32_full --test runtime_gdi32"
 
+[[feature]]
+id = "guest-winrt-system"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-WINRT-SYSTEM"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "Bounded desktop WinRT factory and object ABI, HSTRING/property values, weak identity, typed async completion, observable maps, VFS storage, streams, JSON/URI and host-fed Gamepad"
+metal_mapping = "Not applicable; pure CPU and guest service operations"
+limitations = "4,096 live system objects, 16 MiB JSON/stream buffers, 128 JSON nesting, typed collection combinations and cooperative LoadAsync/Gamepad event delivery. Legacy Buffer fixture IID compatibility profile alongside public SDK views. No Windows or Xbox runtime comparison, cross-apartment marshaling, real games or independent maintainer acceptance."
+test = "cargo test --locked -p xenora-winrt; cargo test --locked -p xenora-loader --test guest_winrt_system"
+
 [[instruction]]
 form = "flat_load_dword"
 encoding = "FLAT, SEG 0, VGPR address pair and destination, zero immediate offset, null SADDR, cache-control bits clear"

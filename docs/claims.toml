@@ -773,3 +773,13 @@ retrieved = "2026-12-06"
 architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
 test = "cargo test --locked -p xenora-loader --test runtime_propsys --test guest_propsys"
 uncertainty = "Local synthetic evidence only. Expected values come from public headers, Microsoft Learn and [MS-PROPSTORE], not from a Windows runtime or Xbox observation. Error codes the public pages leave open, rounding, boolean and date text, string comparison details and the layout of the opaque serialized buffer are Xenora policy and unverified against Windows. Independent runtime rerun and maintainer acceptance are pending."
+
+[[claim]]
+id = "CLAIM-GUEST-WINRT-SYSTEM"
+class = "A"
+claim = "The original freestanding x86-64 PE32+ WinRT system witness passed on the native ARM64 DBT and x86-64 interpreter at scheduler quanta 1 and 64. It checks public factory and interface IDs, HSTRING and weak lifetimes, real guest completion, Close and all four MapChanged mutation kinds, external IInspectable reference balance, Foundation property types and arrays, RFC URI/form access, synthetic storage file and folder operations, UTF-16 BOM bytes, actual stream stores/loads, status-poll completion and cancellation-before-transfer, public Buffer byte access and weak references, JSON construction and readback, and Gamepad connection events and six normalized fields. The dependency-free Rust primitive crate separately passed five tests including a Python JSON/URI oracle and 8,192 deterministic byte payloads."
+sources = ["crates/winrt/tests/primitives.rs", "crates/winrt/tests/oracle.py", "fixtures/pe/winrt-system/guest.cpp", "fixtures/pe/winrt-system/build.sh", "crates/loader/tests/guest_winrt_system.rs", "docs/runtime/winrt-system.md"]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, native ARM64 macOS 27.2.1 host, original PE32+ x86-64 guest"
+test = "cargo test --locked -p xenora-winrt; cargo test --locked -p xenora-loader --test guest_winrt_system"
+uncertainty = "Local synthetic evidence only. Public interface and generic ID facts and expected outputs were independently rederived, and two independent static reviews prompted corrections. Completion and controller notifications are cooperative; the existing Buffer legacy ID profile remains supported. Mounted P: commit behavior was reviewed statically. No Windows or Xbox runtime, physical controllers, native GPU or real game evidence; independent runtime rerun and maintainer acceptance remain pending."
