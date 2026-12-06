@@ -49,7 +49,9 @@ mod cxx;
 mod cxx_abi;
 pub mod d2d1;
 pub mod d3d11;
+mod d3d12;
 mod d3d12_xs_fixture;
+pub mod d3d9;
 mod d3d_root_blob;
 mod d3dcompiler;
 mod datetime;
@@ -708,6 +710,8 @@ pub struct ServicesState {
     pub(crate) dstorage: Mutex<dstorage::DStorage>,
     pub(crate) d2d1: Mutex<d2d1::D2D1>,
     pub(crate) d3d11: Mutex<d3d11::D3d11>,
+    pub(crate) d3d12: Mutex<d3d12::D3d12>,
+    pub(crate) d3d9: Mutex<d3d9::D3d9>,
     pub(crate) gdi32: Mutex<gdi32::GdiState>,
     pub(crate) dwrite: Mutex<dwrite::DWrite>,
     pub(crate) dxgi: Mutex<dxgi::DxgiState>,
@@ -1122,6 +1126,8 @@ impl ServicesState {
             dstorage: Mutex::default(),
             d2d1: Mutex::default(),
             d3d11: Mutex::default(),
+            d3d12: Mutex::default(),
+            d3d9: Mutex::default(),
             gdi32: Mutex::default(),
             dwrite: Mutex::default(),
             dxgi: Mutex::default(),
@@ -2138,6 +2144,8 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     user32::register(registry, &state);
     dxgi::register(registry, &state);
     d3d11::register(registry, &state);
+    d3d12::register(registry, &state);
+    d3d9::register(registry, &state);
     dwrite::register(registry, &state);
     d2d1::register(registry, &state);
     wincodec::register(registry, &state);
@@ -3850,7 +3858,13 @@ pub(crate) mod handlers {
     // serialized property storage and the in-memory property store. Its
     // `PropVariantClear` extends the COM base implementation.
     pub(crate) use super::d2d1::d2d1_create_factory_typed;
+    pub(crate) use super::d3d9::dxva2::dxva2_create_direct3d_device_manager9;
+    pub(crate) use super::d3d9::{
+        d3dperf_begin_event, d3dperf_end_event, d3dperf_get_status, d3dperf_set_marker,
+        d3dperf_set_options, direct3d_create9, direct3d_create9_ex,
+    };
     pub(crate) use super::d3d11::{d3d11_create_device, d3d11_create_device_and_swapchain};
+    pub(crate) use super::d3d12::{d3d12_create_device, d3d12_get_debug_interface};
     pub(crate) use super::gdi32::api::*;
     pub(crate) use super::user32::paint::{
         begin_paint, end_paint, get_dc, get_dc_ex, get_update_rect, get_update_rgn, get_window_dc,

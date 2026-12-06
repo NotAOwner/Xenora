@@ -367,6 +367,19 @@ limitations = "Windows 10 22H2 selected public-symbol offsets, bounded closed-wo
 test = "cargo test --locked -p xenora-loader --test guest_peb_ntdll_abi"
 
 [[feature]]
+id = "guest-d3d9-sm3-metal"
+implementation = "implemented"
+correctness = "local-cpu-metal-guest-witness-passed"
+hardware_verification = "verified"
+hardware_target = "Apple M1 Max"
+claims = ["CLAIM-LOCAL-D3D9-SM3"]
+architecture = "ARM64 macOS, admitted SM1–SM3 bytecode and original PE32+ x86-64 guest"
+semantics = "Bounded D3D9/9Ex COM interfaces, validated shader bytecode and fixed-function translation, resource pools and maps, state blocks, multi-target draws, queries, presentation and software DXVA2 device-manager lifetimes"
+metal_mapping = "Native MSL, typed vertex descriptors and indexed instancing, mipmapped textures, four color attachments, logical depth/stencil and exact CPU/Metal attachment and visibility-count comparisons"
+limitations = "Original synthetic shaders and one local Apple M1 Max. Limited shader profiles, solid single-sample triangle rasterization, bounded formats and resources, explicit depth quantization using Depth32Float_Stencil8 with Apple GPU family 7 capability check. No full SM1–SM3, HLSL, full Windows precision equivalence, hardware DXVA2 decoding, Xbox or commercial game execution. Independent runtime rerun and maintainer acceptance pending."
+test = "cargo test --locked -p xenora-d3d9; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-metal --features gpu-tests --test d3d9 -- --test-threads=1; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader --features gpu-tests --test guest_d3d9_scene -- --test-threads=1"
+
+[[feature]]
 id = "guest-d3d11-dxbc"
 implementation = "implemented"
 correctness = "local-cpu-metal-guest-witness-passed"
