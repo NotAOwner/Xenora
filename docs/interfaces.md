@@ -2299,11 +2299,15 @@ adapters. Xenora models pool handles and their minimum/maximum metadata,
 the documented return finalizers for events, mutexes, semaphores, critical
 sections and runtime-loaded libraries. `CallbackMayRunLong` and
 `DisassociateCurrentThreadFromCallback` update bounded instance metadata.
-`CloseThreadpoolCleanupGroupMembers` either drains queued members before
-returning or, when cancellation is requested, cancels them deterministically and
-invokes their cancellation callbacks. The `Ex` timer/wait forms return whether a
-still-pending callback was recalled, and `DisassociateCurrentThreadFromCallback`
-completes the object's wait accounting before the callback's return finalizers.
+`CloseThreadpoolCleanupGroupMembers` remains blocked until running member
+callbacks finish; without cancellation it also waits for outstanding members,
+while cancellation removes callbacks that have not started. Closing prevents
+member timers from rearming, invokes cleanup callbacks as per-object destructors
+for current explicit members (and for still-pending simple submissions that were
+canceled), and releases member objects before returning. The `Ex` timer/wait forms return
+whether a still-pending callback was recalled. `DisassociateCurrentThreadFromCallback`
+completes the object's wait accounting before the callback's return finalizers,
+while the callback remains associated with its cleanup group until it returns.
 The environment manipulation operations remain inline guest-side helpers as on
 Windows; they are not invented kernel32 exports.
 
