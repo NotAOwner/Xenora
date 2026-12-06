@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use xenora_compress::cab;
-use xenora_compress::crc32::crc32;
+use xenora_compress::crc32::cfdata_block_checksum;
 use xenora_compress::lzms;
 use xenora_compress::mszip;
 use xenora_compress::xpress;
@@ -115,7 +115,9 @@ fn uncompressed_cabinet_extracts_two_files() {
         archive.extend_from_slice(&0x20u16.to_le_bytes());
         archive.extend_from_slice(name);
     }
-    archive.extend_from_slice(&crc32(&payload).to_le_bytes());
+    archive.extend_from_slice(
+        &cfdata_block_checksum(payload.len() as u16, payload.len() as u16, &payload).to_le_bytes(),
+    );
     archive.extend_from_slice(&(payload.len() as u16).to_le_bytes());
     archive.extend_from_slice(&(payload.len() as u16).to_le_bytes());
     archive.extend_from_slice(&payload);
@@ -142,6 +144,97 @@ fn lzms_compressed_block_round_trips() {
     assert!(encoded.len() < input.len());
     assert_ne!(encoded, input);
     assert_eq!(lzms::decompress(&encoded, input.len()).unwrap(), input);
+}
+
+fn append_cffile(archive: &mut Vec<u8>, name: &[u8], size: usize, offset: usize) {
+    archive.extend_from_slice(&(size as u32).to_le_bytes());
+    archive.extend_from_slice(&(offset as u32).to_le_bytes());
+    archive.extend_from_slice(&0u16.to_le_bytes());
+    archive.extend_from_slice(&0x211eu16.to_le_bytes());
+    archive.extend_from_slice(&0x6d42u16.to_le_bytes());
+    archive.extend_from_slice(&0x20u16.to_le_bytes());
+    archive.extend_from_slice(name);
+    archive.push(0);
+}
+
+fn cabinet_header(
+    total: usize,
+    files_offset: usize,
+    folder_count: u16,
+    file_count: u16,
+) -> Vec<u8> {
+    let mut archive = Vec::new();
+    archive.extend_from_slice(b"MSCF\0\0\0\0");
+    archive.extend_from_slice(&(total as u32).to_le_bytes());
+    archive.extend_from_slice(&0u32.to_le_bytes());
+    archive.extend_from_slice(&(files_offset as u32).to_le_bytes());
+    archive.extend_from_slice(&0u32.to_le_bytes());
+    archive.extend_from_slice(&[3, 1]);
+    archive.extend_from_slice(&folder_count.to_le_bytes());
+    archive.extend_from_slice(&file_count.to_le_bytes());
+    archive.extend_from_slice(&0u16.to_le_bytes());
+    archive.extend_from_slice(&0x5150u16.to_le_bytes());
+    archive.extend_from_slice(&0u16.to_le_bytes());
+    archive
+}
+
+#[test]
+fn mszip_cabinet_uses_independent_zlib_streams_and_sliding_dictionary() {
+    // Independent Python/zlib oracle:
+    // first plaintext is (b"abcabcabcabc" * 100)[:1200], compressed with a
+    // raw DEFLATE stream; second plaintext is (b"abcabcabcabc" * 50)+b"tail",
+    // compressed with the first plaintext as zdict. Both are prefixed by the
+    // MSZIP "CK" signature as MS-CAB requires.
+    let first_plain = b"abcabcabcabc".repeat(100)[..1200].to_vec();
+    let second_plain = [b"abcabcabcabc".repeat(50), b"tail".to_vec()].concat();
+    let first_payload = [
+        0x43, 0x4b, 0x4b, 0x4c, 0x4a, 0x4e, 0x1c, 0x45, 0xa3, 0x68, 0x14, 0x8d, 0xa2, 0xa1, 0x80,
+        0x00,
+    ];
+    let second_payload = [
+        0x43, 0x4b, 0x1b, 0x45, 0xa3, 0x88, 0x16, 0xa8, 0x24, 0x31, 0x33, 0x07, 0x00,
+    ];
+    assert_eq!(
+        mszip::decompress(&first_payload, first_plain.len(), b"").unwrap(),
+        first_plain
+    );
+    assert_eq!(
+        mszip::decompress(&second_payload, second_plain.len(), &first_plain).unwrap(),
+        second_plain
+    );
+
+    let files_offset = 36 + 8;
+    let names = [b"first.bin".as_slice(), b"second.bin".as_slice()];
+    let data_offset = files_offset + (16 + names[0].len() + 1) + (16 + names[1].len() + 1);
+    let blocks_len = (8 + first_payload.len()) + (8 + second_payload.len());
+    let total = data_offset + blocks_len;
+    let mut archive = cabinet_header(total, files_offset, 1, 2);
+    archive.extend_from_slice(&(data_offset as u32).to_le_bytes());
+    archive.extend_from_slice(&2u16.to_le_bytes());
+    archive.extend_from_slice(&1u16.to_le_bytes()); // MSZIP
+    append_cffile(&mut archive, names[0], first_plain.len(), 0);
+    append_cffile(
+        &mut archive,
+        names[1],
+        second_plain.len(),
+        first_plain.len(),
+    );
+    assert_eq!(archive.len(), data_offset);
+    // Checksums are the independently calculated MS-CAB XOR checksums for
+    // these exact oracle payloads, not values produced by the Rust implementation.
+    archive.extend_from_slice(&0x8073cc18u32.to_le_bytes());
+    archive.extend_from_slice(&(first_payload.len() as u16).to_le_bytes());
+    archive.extend_from_slice(&(first_plain.len() as u16).to_le_bytes());
+    archive.extend_from_slice(&first_payload);
+    archive.extend_from_slice(&0xe862f2c9u32.to_le_bytes());
+    archive.extend_from_slice(&(second_payload.len() as u16).to_le_bytes());
+    archive.extend_from_slice(&(second_plain.len() as u16).to_le_bytes());
+    archive.extend_from_slice(&second_payload);
+    assert_eq!(archive.len(), total);
+
+    let parsed = cab::parse(&archive).unwrap();
+    assert_eq!(parsed.extract("first.bin").unwrap(), first_plain);
+    assert_eq!(parsed.extract("second.bin").unwrap(), second_plain);
 }
 
 #[test]

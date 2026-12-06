@@ -7008,5 +7008,5 @@ claims = ["CLAIM-GUEST-CABINET-COMPRESS"]
 architecture = "arm64 macOS, original PE32+ x86-64 guest"
 semantics = "cabinet.dll Compression API buffer/raw services and bounded FDI extraction over the synthetic VFS"
 metal_mapping = "not applicable"
-limitations = "CPU-only synthetic witness. XPRESS_HUFF compressed input is bounded to one 64 KiB block and larger encoder input uses the unexpanded representation. LZMS is licensed vendored pure Rust rather than clean-room MS-XCA work because public MS-XCA does not specify it. FDICopy does not invoke arbitrary guest callbacks. Compression ratio, Windows/Xbox comparison, games and independent acceptance are not claimed."
+limitations = "CPU-only synthetic witness. LZMS is licensed vendored pure Rust rather than clean-room MS-XCA work because public MS-XCA does not specify it. FDICopy does not invoke arbitrary guest callbacks. Compression ratio, Windows/Xbox comparison, games and independent acceptance are not claimed."
 test = "cargo test --locked -p xenora-loader --test guest_cabinet_compress"

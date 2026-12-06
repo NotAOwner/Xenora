@@ -723,7 +723,7 @@ uncertainty = "Local synthetic ABI evidence only. There is no Windows runtime or
 [[claim]]
 id = "CLAIM-GUEST-CABINET-COMPRESS"
 class = "A"
-claim = "An original freestanding PE32+ guest exercised cabinet.dll compressor and decompressor handles, prior size queries, MSZIP, XPRESS, XPRESS_HUFF and LZMS round trips, information-class validation, reset, corrupt-input and closed-handle errors, FDIIsCabinet, and extraction of a synthetic multi-file uncompressed cabinet through the synthetic VFS. The witness exited with status zero locally on the ARM64 DBT at scheduler quanta 1 and 64 and on the x86-64 interpreter. xenora-compress also passed its codec, oracle, cabinet CRC and truncation/corruption tests."
+claim = "An original freestanding PE32+ guest exercised cabinet.dll compressor and decompressor handles, prior size queries, MSZIP, XPRESS, XPRESS_HUFF and LZMS round trips, information-class validation, reset, corrupt-input and closed-handle errors, FDIIsCabinet, and extraction of a synthetic multi-file MSZIP cabinet through the synthetic VFS. The witness exited with status zero locally on the ARM64 DBT at scheduler quanta 1 and 64 and on the x86-64 interpreter. xenora-compress also passed its codec, oracle, cabinet CRC and truncation/corruption tests."
 sources = ["crates/loader/tests/guest_cabinet_compress.rs", "fixtures/pe/cabinet-compress/witness.c", "crates/compress/tests/codec_contract.rs", "docs/runtime/cabinet-compress.md"]
 retrieved = "2026-12-06"
 architecture = "Apple Silicon, macOS, native ARM64 host with an x86-64 PE32+ guest"

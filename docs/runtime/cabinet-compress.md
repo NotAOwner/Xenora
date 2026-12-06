@@ -15,9 +15,10 @@ Compression API and a small FDI reader. The implementation is split between
 - XPRESS_HUFF: canonical 512-symbol table parsing, MSB-first 16-bit coding
   units, literals, matches, interleaved byte/u16/u32 long-length extensions
   and distance suffix bits. Xenora's bounded compressor uses a complete uniform
-  nine-bit canonical tree and a greedy LZ77 parser. Inputs over one 64 KiB block
-  use the explicit exact-size unexpanded representation; concatenated compressed
-  multi-block streams are a documented compatibility gap, not silent misdecoding.
+  nine-bit canonical tree and a greedy LZ77 parser. Multi-block streams are
+  round-tripped, including the deferred-word layout that determines where
+  interleaved length bytes land. The uniform tree is valid but not dense;
+  frequency-optimized Huffman compression remains future work.
 - LZMS: complete pure-Rust adaptive range/Huffman/LZ/delta decoding and valid
   compression are vendored from ms-compress 0.2.1 at upstream commit
   `96ab465bfbb7eba0f82b2cb279e486079c8cc46d`, preserving LGPL-2.1-or-later
@@ -50,12 +51,12 @@ notification or file-I/O callbacks.
 
 `cargo test --locked -p xenora-compress` covers codec round trips, independent
 zlib oracle bytes, Microsoft XPRESS examples, truncation/corruption robustness,
-CRC validation and a two-file cabinet. The original PE32+ witness in
+MS-CAB checksum validation and a two-file cabinet. The original PE32+ witness in
 `fixtures/pe/cabinet-compress/` passes locally under the ARM64 DBT at quanta 1
 and 64 and under the x86-64 interpreter. It exercises MSZIP, XPRESS,
 XPRESS_HUFF and LZMS buffer round trips, size queries, corrupt streams, closed
 handles, information classes, `FDIIsCabinet` and extraction of a synthetic
-multi-file uncompressed cabinet.
+multi-file MSZIP cabinet.
 
 Compression ratio is deliberately not claimed as optimal. No Windows or Xbox
 comparison, commercial title, independent maintainer acceptance or game

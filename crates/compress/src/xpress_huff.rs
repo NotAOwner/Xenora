@@ -18,8 +18,8 @@ const BLOCK: usize = 65_536;
 /// the bit stream itself.
 struct BitWriter {
     bytes: Vec<u8>,
-    unit: u16,
-    used: u32,
+    buffer: u32,
+    count: u32,
     position1: usize,
     position2: usize,
     output_position: usize,
@@ -29,8 +29,8 @@ impl BitWriter {
     fn new() -> Self {
         Self {
             bytes: Vec::new(),
-            unit: 0,
-            used: 0,
+            buffer: 0,
+            count: 0,
             position1: 0,
             position2: 2,
             output_position: 4,
@@ -43,23 +43,29 @@ impl BitWriter {
         self.bytes[position] = byte;
     }
     fn flush_unit(&mut self) {
-        let low = (self.unit & 0xff) as u8;
-        let high = (self.unit >> 8) as u8;
+        let word = (self.buffer >> self.count) as u16;
+        let low = (word & 0xff) as u8;
+        let high = (word >> 8) as u8;
         self.write_at(self.position1, low);
         self.write_at(self.position1 + 1, high);
         self.position1 = self.position2;
         self.position2 = self.output_position;
         self.output_position += 2;
-        self.unit = 0;
-        self.used = 0;
+        if self.count == 0 {
+            self.buffer = 0;
+        } else {
+            self.buffer &= (1u32 << self.count) - 1;
+        }
     }
     fn bits(&mut self, value: u32, count: u32) {
-        for index in (0..count).rev() {
-            self.unit = (self.unit << 1) | ((value >> index) & 1) as u16;
-            self.used += 1;
-            if self.used == 16 {
-                self.flush_unit();
-            }
+        self.buffer = (self.buffer << count) | value;
+        self.count += count;
+        // The documented writer is not bit-aligned at invocation boundaries:
+        // it emits a word only when more than sixteen bits have accumulated.
+        // That deferred flush determines where interleaved length bytes land.
+        if self.count > 16 {
+            self.count -= 16;
+            self.flush_unit();
         }
     }
     fn byte(&mut self, byte: u8) {
@@ -77,14 +83,15 @@ impl BitWriter {
         }
     }
     fn finish(mut self) -> Vec<u8> {
-        if self.used != 0 {
-            self.unit <<= 16 - self.used;
-            self.used = 16;
-        }
+        let word = if self.count == 0 {
+            0
+        } else {
+            (self.buffer << (16 - self.count)) as u16
+        };
         // Flush the final coding unit at position1 and write the documented
         // zero word at position2. The output cursor is the compressed size.
-        let low = (self.unit & 0xff) as u8;
-        let high = (self.unit >> 8) as u8;
+        let low = (word & 0xff) as u8;
+        let high = (word >> 8) as u8;
         self.write_at(self.position1, low);
         self.write_at(self.position1 + 1, high);
         self.write_at(self.position2, 0);
@@ -327,7 +334,7 @@ pub fn compress(input: &[u8]) -> Result<Vec<u8>> {
     // Very small inputs cannot recover the fixed 256-byte table cost. As in
     // the Compression API's block-mode behavior, an exact-size block is the
     // stored/unexpanded representation rather than a compressed bitstream.
-    if input.len() < 512 || input.len() > BLOCK {
+    if input.len() < 512 {
         // Inputs larger than one public XPRESS Huffman block use the exact-size
         // unexpanded representation in this bounded implementation. Concatenated
         // compressed multi-block streams remain a documented compatibility gap;
@@ -449,7 +456,14 @@ pub fn decompress(input: &[u8], expected: usize) -> Result<Vec<u8>> {
         // The byte cursor includes every complete coding unit fetched by the
         // reader plus any interleaved long-length bytes consumed from the same
         // physical stream. That cursor is exactly the start of the next block.
-        let consumed_bytes = bits.consumed();
+        let mut consumed_bytes = bits.consumed();
+        // Each compressed block emitted by the final-phase writer reserves a
+        // terminal zero coding word after its last data word. Long-length
+        // extension bytes can already have moved the byte cursor beyond that
+        // word; otherwise consume it before the next block's Huffman table.
+        if stream.get(consumed_bytes..consumed_bytes + 2) == Some(&[0, 0]) {
+            consumed_bytes += 2;
+        }
         rest = stream
             .get(consumed_bytes..)
             .ok_or(CompressError::Truncated)?;
@@ -503,10 +517,22 @@ mod tests {
     }
 
     #[test]
-    fn multi_block_input_uses_explicit_unexpanded_representation() {
+    fn repetitive_multi_block_round_trip() {
         let input = vec![b'm'; BLOCK + 1];
         let encoded = compress(&input).unwrap();
-        assert_eq!(encoded, input);
+        assert!(encoded.len() < 1024, "{}", encoded.len());
+        assert_eq!(decompress(&encoded, input.len()).unwrap(), input);
+    }
+
+    #[test]
+    fn binary_multi_block_round_trip() {
+        let mut input = Vec::new();
+        for i in 0..70_000usize {
+            input.push((i * 19 + i / 17) as u8);
+        }
+        let repeated = input[..4096].to_vec();
+        input.extend_from_slice(&repeated);
+        let encoded = compress(&input).unwrap();
         assert_eq!(decompress(&encoded, input.len()).unwrap(), input);
     }
 }

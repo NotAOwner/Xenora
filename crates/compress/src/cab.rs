@@ -155,8 +155,12 @@ pub fn parse(input: &[u8]) -> Result<Cabinet> {
             let bytes = input
                 .get(pos..pos.checked_add(compressed).ok_or(CompressError::Corrupt)?)
                 .ok_or(CompressError::Truncated)?;
-            if checksum != 0 && crc32::crc32(bytes) != checksum {
-                return Err(CompressError::CrcMismatch);
+            if checksum != 0 {
+                let actual =
+                    crc32::cfdata_block_checksum(compressed as u16, uncompressed as u16, bytes);
+                if actual != checksum {
+                    return Err(CompressError::CrcMismatch);
+                }
             }
             if uncompressed > 32 * 1024 * 1024 || compressed > input.len() {
                 return Err(CompressError::Corrupt);
