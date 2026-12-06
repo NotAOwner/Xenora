@@ -5126,6 +5126,26 @@ source compilation returns E_NOTIMPL with an optional diagnostic blob. See
 supported binding layouts, execution limits, evidence and remaining research.
 
 
+## Guest Direct3D 9, Shader Model 3 and DXVA2
+
+The dependency-free `xenora-d3d9` crate parses the admitted desktop
+D3D9 bytecode and lowers fixed-function vertex, lighting and texture
+state into the same shader instruction representation. The CPU
+reference applies quad derivatives, texture sampling, clipping,
+triangle rasterization and bounded color/depth/stencil state.
+The isolated Metal module generates native shaders and typed vertex
+descriptors, binds raw streams and runs indexed native instancing.
+Concrete CPU preflight and exact attachment/sample comparison precede
+guest publication.
+
+The typed D3D9/9Ex services expose synthetic COM adapters and
+devices, checked resource pools and guest maps, shader/declaration
+objects, state blocks, synchronous queries and USER32 back-buffer
+presentation. A separate generation-aware DXVA2 software device
+manager retains a validated device and enforces handle and lock
+lifetimes. See the [D3D9 contract](runtime/d3d9-sm3.md) for the public
+ABI, supported operations, explicit limits and local evidence.
+
 ## Guest Direct3D 11 device, context and DXBC execution
 
 The typed `d3d11.dll` exports create a process-local synthetic hardware

@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1755 |
+| Services with a declared ABI | 1763 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1740 |
-| Unique handler implementations | 1633 |
+| Generated adapters | 1748 |
+| Unique handler implementations | 1641 |
 | Implemented | 377 |
-| Partial | 1369 |
+| Partial | 1377 |
 | Stub | 9 |
-| Conformance-tested through guest dispatch | 1755 |
+| Conformance-tested through guest dispatch | 1763 |
 | API-set aliases (not services) | 1270 |
 | Independently accepted | 0 |
 
@@ -1730,6 +1730,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `propsys.dll!VariantToPropVariant` | `(variant: ptr, value: ptr) -> i32` | partial | E_INVALIDARG for a null pointer, a SAFEARRAY this runtime did not create or one with more than one dimension; DISP_E_BADVARTYPE for the by-reference date, string and interface forms Learn lists and for PROPVARIANT-only types; stops the guest for other by-reference forms, VARIANT arrays, interface, record and decimal types; a VT_BSTR stays VT_BSTR because Learn states no conversion |
 | `propsys.dll!PropVariantToVariant` | `(value: ptr, variant: ptr) -> i32` | partial | E_INVALIDARG for a null pointer; applies the conversions Learn lists (LPSTR, LPWSTR and CLSID to VT_BSTR, FILETIME to VT_DATE, vectors to one-dimensional SAFEARRAYs); stops the guest for VT_BLOB (the IStream bridge is not modelled), an empty vector (SafeArrayCreate refuses zero elements) and the types Learn lists as unconvertible |
 | `shlwapi.dll!SHStrDupW` | `(source: ptr, copy: ptr) -> i32` | partial | E_INVALIDARG for a null pointer, with the output nulled; E_OUTOFMEMORY when the task allocator fails; the guest frees the copy with CoTaskMemFree; exists because the SDK inline InitPropVariantFromString calls it, as propsys.dll exports no such function |
+| `d3d9.dll!Direct3DCreate9` | `(sdk: u32) -> ptr` | partial | NULL for unsupported SDK version or resource exhaustion |
+| `d3d9.dll!Direct3DCreate9Ex` | `(sdk: u32, out: ptr) -> i32` | partial | HRESULT for unsupported SDK version, pointer or resource exhaustion |
+| `d3d9.dll!D3DPERF_BeginEvent` | `(color: u32, name: ptr) -> i32` | partial | -1 for invalid marker or exhausted bounded event depth |
+| `d3d9.dll!D3DPERF_EndEvent` | `() -> i32` | partial | -1 without a live event |
+| `d3d9.dll!D3DPERF_SetMarker` | `(color: u32, name: ptr) -> void` | partial | guest terminates with D3DERR_INVALIDCALL on invalid marker |
+| `d3d9.dll!D3DPERF_GetStatus` | `() -> u32` | partial | returns zero because no external profiler is attached |
+| `d3d9.dll!D3DPERF_SetOptions` | `(options: u32) -> void` | partial | guest terminates with D3DERR_INVALIDCALL on unsupported bits |
+| `dxva2.dll!DXVA2CreateDirect3DDeviceManager9` | `(token_out: ptr, manager_out: ptr) -> i32` | partial | HRESULT for invalid pointers or bounded resource exhaustion |
 | `bcrypt.dll!BCryptGenerateKeyPair` | `(algorithm_handle: handle, output: ptr, bits: u32, flags: u32) -> u64` | partial | STATUS_INVALID_PARAMETER for unsupported size or arguments, STATUS_INVALID_HANDLE for a foreign provider |
 | `bcrypt.dll!BCryptFinalizeKeyPair` | `(handle: handle, flags: u32) -> u64` | partial | STATUS_INVALID_HANDLE for foreign or already finalized handles, STATUS_INVALID_PARAMETER for flags |
 | `bcrypt.dll!BCryptImportKeyPair` | `(algorithm_handle: handle, import_key: handle, blob_type: ptr, output: ptr, input: ptr, input_length: u32, flags: u32) -> u64` | partial | STATUS_INVALID_PARAMETER for malformed or incompatible blobs, STATUS_INVALID_HANDLE for foreign provider |

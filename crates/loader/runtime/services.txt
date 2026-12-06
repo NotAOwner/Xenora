@@ -14276,6 +14276,67 @@ service shlwapi.dll SHStrDupW(source: ptr, copy: ptr) -> i32
     test guest_propsys::guest_propsys_interpreter
     test guest_propsys::guest_propsys_arm64_dbt
 
+# Synthetic Direct3D 9/9Ex and DXVA2 device manager.
+service d3d9.dll Direct3DCreate9(sdk: u32) -> ptr
+    handler direct3d_create9
+    status partial
+    fails NULL for unsupported SDK version or resource exhaustion
+    note creates process-local desktop D3D9 COM adapter
+    ref d3d9.h Direct3DCreate9
+    test guest_d3d9_scene::d3d9_scene_arm64_dbt
+
+service d3d9.dll Direct3DCreate9Ex(sdk: u32, out: ptr) -> i32
+    handler direct3d_create9_ex
+    status partial
+    fails HRESULT for unsupported SDK version, pointer or resource exhaustion
+    note creates process-local desktop D3D9Ex COM adapter
+    ref d3d9.h Direct3DCreate9Ex
+    test guest_d3d9_scene::d3d9_scene_arm64_dbt
+
+service d3d9.dll D3DPERF_BeginEvent(color: u32, name: ptr) -> i32
+    handler d3dperf_begin_event
+    status partial
+    fails -1 for invalid marker or exhausted bounded event depth
+    note tracks a synthetic nested event scope
+    ref d3d9.h D3DPERF_BeginEvent
+    test guest_d3d9_scene::d3d9_scene_arm64_dbt
+
+service d3d9.dll D3DPERF_EndEvent() -> i32
+    handler d3dperf_end_event
+    status partial
+    fails -1 without a live event
+    ref d3d9.h D3DPERF_EndEvent
+    test guest_d3d9_scene::d3d9_scene_arm64_dbt
+
+service d3d9.dll D3DPERF_SetMarker(color: u32, name: ptr) -> void
+    handler d3dperf_set_marker
+    status partial
+    fails guest terminates with D3DERR_INVALIDCALL on invalid marker
+    ref d3d9.h D3DPERF_SetMarker
+    test guest_d3d9_scene::d3d9_scene_arm64_dbt
+
+service d3d9.dll D3DPERF_GetStatus() -> u32
+    handler d3dperf_get_status
+    status partial
+    fails returns zero because no external profiler is attached
+    ref d3d9.h D3DPERF_GetStatus
+    test guest_d3d9_scene::d3d9_scene_arm64_dbt
+
+service d3d9.dll D3DPERF_SetOptions(options: u32) -> void
+    handler d3dperf_set_options
+    status partial
+    fails guest terminates with D3DERR_INVALIDCALL on unsupported bits
+    ref d3d9.h D3DPERF_SetOptions
+    test guest_d3d9_scene::d3d9_scene_arm64_dbt
+
+service dxva2.dll DXVA2CreateDirect3DDeviceManager9(token_out: ptr, manager_out: ptr) -> i32
+    handler dxva2_create_direct3d_device_manager9
+    status partial
+    fails HRESULT for invalid pointers or bounded resource exhaustion
+    note synthetic software device manager with generation-aware device handles
+    ref dxva2api.h DXVA2CreateDirect3DDeviceManager9
+    test guest_d3d9_scene::d3d9_scene_arm64_dbt
+
 # Bounded asymmetric CNG services.
 service bcrypt.dll BCryptGenerateKeyPair(algorithm_handle: handle, output: ptr, bits: u32, flags: u32) -> u64
     handler bcrypt_generate_key_pair
