@@ -719,3 +719,13 @@ retrieved = "2026-12-05"
 architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
 test = "cargo test --locked -p xenora-loader --test runtime_safearray --test guest_oleaut32_safearray"
 uncertainty = "Local synthetic ABI evidence only. There is no Windows runtime or Xbox observation, and the documented rgIndices order is implemented from the reference pages, so agreement with a running oleaut32.dll is unverified."
+
+[[claim]]
+id = "CLAIM-DXIL-SM6-LOCAL"
+class = "A"
+claim = "Eight original synthetic Shader Model 6 workloads passed exact CPU reference, analytic known-answer and native Metal readback comparisons on one Apple M1 Max with Metal API and shader validation. The workloads cover group-shared and wave32 operations, parallel PHI transfer, legacy and masked structured buffers, scalar conversion, vertex/pixel raster with discard, sampled raster and RGBA8 image stores."
+sources = ["crates/dxil/tests/native_metal.rs", "crates/dxil/tests/cpu.rs", "crates/dxil/tests/common/mod.rs", "fixtures/dxil/generate.py", "docs/shaders/dxil-sm6.md"]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, native ARM64 macOS"
+test = "cargo test --locked -p xenora-dxil; MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-dxil --features gpu-tests -- --test-threads=1"
+uncertainty = "One local GPU and original synthetic workloads within a bounded executable profile. Concrete CPU preflight is required. No full LLVM or SM6 compatibility, double-precision Fma, DXC validation, Windows or Xbox comparison, guest graphics integration, game execution or independent runtime acceptance."

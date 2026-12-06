@@ -4986,3 +4986,14 @@ Descriptors Xenora did not create are refused rather than interpreted.
 See [OLE Automation safe arrays](runtime/oleaut32-safearray.md) for the
 dimension-order rule, the supported element types, the 4096-descriptor, 16
 dimension and 16 MiB limits, the redimension semantics and the local evidence.
+
+## Public DXIL Shader Model 6 research profile
+
+The standalone `xenora-dxil` crate reads checked DXBC containers with DXIL
+program parts, reconstructs admitted LLVM 3.7 IR records and validates a
+bounded Shader Model 6.0–6.3 execution profile. It provides a CPU SSA
+reference with wave32 and groupshared synchronization, and lowers the admitted
+compute, raster and texture-store profiles to the existing native Metal
+interfaces. It is a standalone research component, with no guest Direct3D or
+Xbox-native shader execution claim. See [Public DXIL Shader Model 6](shaders/dxil-sm6.md)
+for supported operations, concrete-input preflight and the evidence boundary.

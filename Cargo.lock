@@ -591,6 +591,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "xenora-dxil"
+version = "0.1.0"
+dependencies = [
+ "xenora-dxbc",
+ "xenora-metal",
+ "xenora-ref",
+ "xenora-texture",
+]
+
+[[package]]
 name = "xenora-ffi"
 version = "0.1.0"
 dependencies = [
