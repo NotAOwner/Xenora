@@ -1198,25 +1198,36 @@ pub(crate) fn stg_set_times(
     Ok(S_OK)
 }
 
-fn mark_document_reverted(ext: &mut OleStorage, document: usize) {
+fn mark_subtree_reverted(
+    ext: &mut OleStorage,
+    document: usize,
+    root: NodeId,
+    before_revert: &CompoundFile,
+) {
     for object in ext.objects.values_mut() {
-        let reverted = match &mut object.data {
+        let (object_document, object_node, reverted) = match &mut object.data {
             Data::Storage {
                 document: id,
+                node,
                 reverted,
                 ..
             }
             | Data::Stream {
                 document: id,
+                node,
                 reverted,
                 ..
-            } if *id == document => {
-                *reverted = true;
-                true
-            }
-            _ => false,
+            } => (id, *node, reverted),
+            _ => continue,
         };
-        let _ = reverted;
+        // IStorage::Revert invalidates elements opened from the reverted
+        // storage, but not the storage object on which Revert was called.
+        if *object_document == document
+            && object_node != root
+            && before_revert.is_at_or_below(root, object_node)
+        {
+            *reverted = true;
+        }
     }
 }
 
@@ -1655,16 +1666,17 @@ fn method_impl(
                 persist_document(services, &mut ext, document, Some(memory))
             }
             "StorageRevert" => {
-                let Data::Storage { document, .. } = data else {
+                let Data::Storage { document, node, .. } = data else {
                     return Ok(E_INVALIDARG);
                 };
                 let Some(doc) = ext.documents.get_mut(&document) else {
                     return Ok(invalid_handle());
                 };
                 if let Some(base) = doc.committed.clone() {
+                    let before_revert = doc.file.clone();
                     doc.file = base;
                     doc.dirty = false;
-                    mark_document_reverted(&mut ext, document);
+                    mark_subtree_reverted(&mut ext, document, node, &before_revert);
                 }
                 S_OK
             }

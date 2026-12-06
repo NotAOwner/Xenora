@@ -59,8 +59,9 @@ so overlapping or mismatched locking requests fail explicitly.
 
 Transacted documents keep a committed logical snapshot. Mutations and stream
 commits do not reach the backing file or HGlobal until `IStorage::Commit`;
-`Revert` restores the checkpoint and marks open storage/stream objects for that
-document `STG_E_REVERTED`. Direct mode persists each successful mutation.
+`Revert` restores the checkpoint and marks open elements beneath the reverted
+storage `STG_E_REVERTED`; the storage object on which `Revert` was called remains
+usable, as Microsoft Learn documents. Direct mode persists each successful mutation.
 HGlobal-backed lock bytes load the initial allocation contents and mirror the
 serialized image back into the guest allocation when capacity permits.
 

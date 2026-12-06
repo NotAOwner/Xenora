@@ -462,10 +462,15 @@ fn storage_revert_discards_mutation_and_invalidates_objects() {
         STG_E_REVERTED
     );
     write_wide(&mut guest, NAME, "other");
+    // Revert invalidates elements opened from the storage, but the reverted
+    // root storage itself remains usable and can create replacement elements.
     assert_eq!(
         invoke(&mut guest, CREATESTREAM, storage, NAME, 2, 0, OUT),
-        STG_E_REVERTED
+        S_OK
     );
+    let replacement = guest.u64_at(OUT);
+    assert_ne!(replacement, 0);
+    assert_eq!(release(&mut guest, replacement), 0);
     assert_eq!(release(&mut guest, stream), 0);
     assert_eq!(release(&mut guest, storage), 0);
 }
