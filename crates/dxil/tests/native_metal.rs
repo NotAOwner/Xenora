@@ -274,3 +274,26 @@ fn native_sm60_double_fma_seeded_bit_patterns_match_cpu() {
         assert_eq!(actual, expected, "Fma lane {lane}");
     }
 }
+
+#[test]
+fn native_sm60_scalar_ops_match_cpu_and_independent_known_answers() {
+    let compute = module(SCALAR_OPS);
+    let device = NativeCompute::new().expect("native Metal device");
+    let mut bindings = scalar_ops_bindings();
+    let config = Dispatch {
+        thread_group_count: [1, 1, 1],
+        group_width: WAVE_SIZE,
+        cbv: Vec::new(),
+        srv: std::array::from_fn(|index| bindings.srv.get(index).cloned().unwrap_or_default()),
+        uav: std::array::from_fn(|index| bindings.uav.get(index).cloned().unwrap_or_default()),
+    };
+    dispatch(&compute, &mut bindings, [1, 1, 1], WAVE_SIZE).unwrap();
+    let expected = expected_scalar_ops_words();
+    assert_eq!(bindings.uav[0], expected);
+    let source = compile(&compute).unwrap();
+    let gpu = device
+        .run_guest_dispatch(&source, &config)
+        .unwrap_or_else(|error| panic!("{error}\n{source}"));
+    assert_eq!(gpu[0], bindings.uav[0]);
+    assert_eq!(gpu[0], expected);
+}

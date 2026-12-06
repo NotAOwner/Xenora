@@ -22,6 +22,7 @@ fn original_dxbc_programs_decode_with_stage_metadata() {
         (WAVE_OPS, 5, Stage::Compute, 3),
         (SCALAR_CAST, 5, Stage::Compute, 1),
         (FMA, 5, Stage::Compute, 0),
+        (SCALAR_OPS, 5, Stage::Compute, 0),
     ] {
         let (header, blocks) = inspect_part(fixture, *b"DXIL").unwrap();
         assert_eq!(header.shader_kind, kind);
@@ -80,6 +81,7 @@ fn all_container_prefixes_and_bitcode_truncations_are_bounded() {
         WAVE_OPS,
         SCALAR_CAST,
         FMA,
+        SCALAR_OPS,
     ] {
         for size in 0..fixture.len() {
             assert!(parse_dxbc(&fixture[..size]).is_err());
@@ -104,6 +106,7 @@ fn every_single_bit_mutation_in_original_bitcodes_is_bounded() {
         WAVE_OPS,
         SCALAR_CAST,
         FMA,
+        SCALAR_OPS,
     ] {
         let (_, bitcode) = program_bitcode(&fixture[44..]).unwrap();
         let mut mutated = bitcode.to_vec();
@@ -269,6 +272,7 @@ fn seeded_multi_bit_corruption_and_truncation_are_bounded() {
         WAVE_OPS,
         SCALAR_CAST,
         FMA,
+        SCALAR_OPS,
     ];
     for trial in 0..1024 {
         let fixture = fixtures[next() % fixtures.len()];

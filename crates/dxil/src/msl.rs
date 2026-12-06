@@ -763,7 +763,10 @@ impl<'a> Lower<'a> {
                 return Ok(());
             }
             6 => format!("fabs({})", a[0]),
-            7 => format!("clamp({}, 0.0f, 1.0f)", a[0]),
+            7 => format!(
+                "((as_type<uint>({0}) & 0x7fffffffu) > 0x7f800000u ? 0.0f : clamp({0}, 0.0f, 1.0f))",
+                a[0]
+            ),
             8 => format!("isnan({})", a[0]),
             9 => format!("isinf({})", a[0]),
             10 => format!("isfinite({})", a[0]),
@@ -799,6 +802,10 @@ impl<'a> Lower<'a> {
             31 => format!("popcount({})", a[0]),
             32 => format!("({0} == 0u ? 0xffffffffu : uint(ctz({0})))", a[0]),
             33 => format!("({0} == 0u ? 0xffffffffu : uint(clz({0})))", a[0]),
+            34 => {
+                let normalized = format!("(as_type<int>({0}) < 0 ? ~{0} : {0})", a[0]);
+                format!("({normalized} == 0u ? 0xffffffffu : uint(clz({normalized})))")
+            }
             35 | 36 => format!(
                 "{}({}, {})",
                 if opcode == 35 { "fmax" } else { "fmin" },

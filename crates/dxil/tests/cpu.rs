@@ -108,3 +108,11 @@ fn sm60_double_fma_matches_independent_known_answers() {
     dispatch(&compute, &mut bindings, [1, 1, 1], WAVE_SIZE).unwrap();
     assert_eq!(bindings.uav[0], expected_fma_words());
 }
+
+#[test]
+fn sm60_scalar_ops_match_independent_known_answers() {
+    let compute = module(SCALAR_OPS);
+    let mut bindings = scalar_ops_bindings();
+    dispatch(&compute, &mut bindings, [1, 1, 1], WAVE_SIZE).unwrap();
+    assert_eq!(bindings.uav[0], expected_scalar_ops_words());
+}

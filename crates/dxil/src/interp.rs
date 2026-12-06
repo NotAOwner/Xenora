@@ -585,7 +585,16 @@ fn unary(opcode: u32, a: f32) -> Result<f32, Error> {
         19 => a.sinh(),
         20 => a.tanh(),
         21 => a.exp2(),
-        22 => a - a.floor(),
+        22 => {
+            let fraction = a - a.floor();
+            // DXIL Frc is in [0, 1). Subtraction can round a negative
+            // fraction near zero to exactly one in binary32.
+            if fraction >= 1.0 {
+                f32::from_bits(0x3f7f_ffff)
+            } else {
+                fraction
+            }
+        }
         23 => a.log2(),
         24 => a.sqrt(),
         25 => a.sqrt().recip(),

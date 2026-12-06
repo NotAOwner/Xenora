@@ -789,6 +789,76 @@ def fma_compute():
     return m.encode(fn.encode())
 
 
+def scalar_ops_compute():
+    """SM 6.0 scalar arithmetic/bit operations with dynamically loaded inputs."""
+    m = Module("cs")
+    i, f32, b, c, h = m.i32, m.f32, m.i1, m.i8, m.handle
+    entry = declare(m, [
+        ("dx.op.threadId.i32", i, (i, i)),
+        ("dx.op.createHandle", h, (i, c, i, i, b)),
+        ("dx.op.bufferLoad.i32", m.resret, (i, h, i, i)),
+        ("dx.op.bufferStore.i32", m.void, (i, h, i, i, i, i, i, i, c)),
+        ("dx.op.unary.i32", i, (i, i)),
+        ("dx.op.unaryBits.i32", i, (i, i)),
+        ("dx.op.unary.f32", f32, (i, f32)),
+        ("dx.op.tertiary.f32", f32, (i, f32, f32, f32)),
+        ("dx.op.tertiary.i32", i, (i, i, i, i)),
+        ("dx.op.dot2.f32", f32, (i, *([f32] * 4))),
+        ("dx.op.dot4.f32", f32, (i, *([f32] * 8))),
+    ])
+    resources = m.node(m.node(m.resource("src", "srv")),
+                       m.node(m.resource("dst", "uav")), 0, 0)
+    m.metadata_nodes(entry, resources=resources, threads=(32, 1, 1),
+                     flags=RAW_STRUCTURED_FLAG)
+    fn = Function(m, 1)
+    z, undef = m.ci(0), m.undef(i)
+    tid = fn.call("dx.op.threadId.i32", 93, z, result="tid")
+    src = fn.call("dx.op.createHandle", 57, m.byte(0), z, z, m.cb(0), result="src")
+    dst = fn.call("dx.op.createHandle", 57, m.byte(1), z, z, m.cb(0), result="dst")
+    offset = fn.binary("offset", tid, m.ci(16), 2)
+    loaded = fn.call("dx.op.bufferLoad.i32", 68, src, offset, undef, result="loaded")
+    x = fn.extract("x", loaded, 0)
+
+    def input_float(name, component):
+        bits = fn.extract(f"{name}_bits", loaded, component)
+        return fn.inst(3, [("rel", bits), f32, 11], name)
+
+    sat_input = input_float("sat_input", 1)
+    frc_input = input_float("frc_input", 2)
+    f = input_float("f", 3)
+
+    def output_float(name, value):
+        return fn.inst(3, [("rel", value), i, 11], name)
+
+    reverse = fn.call("dx.op.unary.i32", 30, x, result="reverse")
+    bitops = [fn.call("dx.op.unaryBits.i32", opcode, x, result=name)
+              for opcode, name in ((31, "count"), (32, "low"), (33, "high"),
+                                   (34, "signed_high"))]
+    saturation = output_float("sat_word", fn.call(
+        "dx.op.unary.f32", 7, sat_input, result="sat"))
+    fraction = output_float("frc_word", fn.call(
+        "dx.op.unary.f32", 22, frc_input, result="frc"))
+    fmad = output_float("fmad_word", fn.call(
+        "dx.op.tertiary.f32", 46, f, m.cf(2), m.cf(3), result="fmad"))
+    imad = fn.call("dx.op.tertiary.i32", 48, x, m.ci(3), m.ci(7), result="imad")
+    umad = fn.call("dx.op.tertiary.i32", 49, x, m.ci(3), m.ci(7), result="umad")
+    dot2 = output_float("dot2_word", fn.call(
+        "dx.op.dot2.f32", 54, f, m.cf(3), m.cf(2), m.cf(4), result="dot2"))
+    dot4 = output_float("dot4_word", fn.call(
+        "dx.op.dot4.f32", 56, f, m.cf(2), m.cf(3), m.cf(4),
+        m.cf(5), m.cf(6), m.cf(7), m.cf(8), result="dot4"))
+
+    # Each lane owns four input words and twelve output words.
+    output = fn.binary("output", tid, m.ci(48), 2)
+    results = [reverse, *bitops, saturation, fraction, fmad, imad, umad, dot2, dot4]
+    for index in range(3):
+        address = fn.binary(f"output{index}", output, m.ci(16 * index))
+        fn.call("dx.op.bufferStore.i32", 69, dst, address, undef,
+                *results[4 * index:4 * (index + 1)], m.byte(15))
+    fn.ret()
+    return m.encode(fn.encode())
+
+
 def retail_digest(data):
     """RFC 1321 rounds with the DXBC retail length-word padding."""
     mask = 0xffffffff
@@ -842,6 +912,7 @@ def main():
         "wave-ops.dxil": container(5, wave_ops_compute(), minor=3),
         "scalar-cast.dxil": container(5, scalar_cast_compute(), minor=1),
         "fma.dxil": container(5, fma_compute()),
+        "scalar-ops.dxil": container(5, scalar_ops_compute()),
     }
     for error in ("abbrev", "phi", "loop", "opcode"):
         outputs[f"bad-{error}.dxil"] = container(5, compute(error))

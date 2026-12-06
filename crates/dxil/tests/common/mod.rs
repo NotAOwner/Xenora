@@ -16,6 +16,7 @@ pub const STRUCTURED_LEGACY: &[u8] =
 pub const SAMPLED_PIXEL: &[u8] = include_bytes!("../../../../fixtures/dxil/sampled-pixel.dxil");
 pub const IMAGE_STORE: &[u8] = include_bytes!("../../../../fixtures/dxil/image-store.dxil");
 pub const WAVE_OPS: &[u8] = include_bytes!("../../../../fixtures/dxil/wave-ops.dxil");
+pub const SCALAR_OPS: &[u8] = include_bytes!("../../../../fixtures/dxil/scalar-ops.dxil");
 pub const FMA: &[u8] = include_bytes!("../../../../fixtures/dxil/fma.dxil");
 pub const SCALAR_CAST: &[u8] = include_bytes!("../../../../fixtures/dxil/scalar-cast.dxil");
 
@@ -505,5 +506,89 @@ pub fn expected_fma_words() -> Vec<u32> {
     FMA_CASES
         .iter()
         .flat_map(|case| double_words(case[3]))
+        .collect()
+}
+
+// Each row is [input, reversed, population count, low bit, high bit,
+// signed high bit, input*3+7 modulo 2^32]. The bit expectations are
+// obtained by examining the 32-digit binary representation from either
+// end. The signed high bit scans ones for nonnegative input and zeros
+// for negative input.
+const SCALAR_INTEGER_CASES: [[u32; 7]; 8] = [
+    [0, 0, 0, u32::MAX, u32::MAX, u32::MAX, 7],
+    [u32::MAX, u32::MAX, 32, 0, 0, u32::MAX, 4],
+    [0xffff_fffe, 0x7fff_ffff, 31, 1, 0, 31, 1],
+    [0x8000_0000, 1, 1, 31, 0, 1, 0x8000_0007],
+    [0x7fff_ffff, 0xffff_fffe, 31, 0, 1, 1, 0x8000_0004],
+    [1, 0x8000_0000, 1, 0, 31, 31, 10],
+    [0x00f0_0000, 0x0000_0f00, 4, 20, 8, 8, 0x02d0_0007],
+    [0x1234_5678, 0x1e6a_2c48, 13, 3, 3, 3, 0x369d_036f],
+];
+// Input float bits, then expected output bits. Saturate must map NaN to
+// zero. Frc must remain in [0,1), even when the exact fraction 1-2^-25
+// rounds to 1 in binary32, so that lane yields the predecessor of 1.
+const SATURATE_CASES: [(u32, u32); 8] = [
+    (0x7fc1_2345, 0),           // positive NaN
+    (0xffc1_2345, 0),           // negative NaN
+    (0xc000_0000, 0),           // -2
+    (0x4000_0000, 0x3f80_0000), // 2
+    (0x3e80_0000, 0x3e80_0000), // 1/4
+    (0, 0),
+    (0x7f80_0000, 0x3f80_0000), // positive infinity
+    (0xff80_0000, 0),           // negative infinity
+];
+const FRC_CASES: [(u32, u32); 8] = [
+    (0xb300_0000, 0x3f7f_ffff), // -2^-25
+    (0xbe80_0000, 0x3f40_0000), // -1/4 -> 3/4
+    (0x3e80_0000, 0x3e80_0000), // 1/4
+    (0x3fc0_0000, 0x3f00_0000), // 3/2 -> 1/2
+    (0xbfc0_0000, 0x3f00_0000), // -3/2 -> 1/2
+    (0x3f80_0000, 0),           // 1
+    (0, 0),
+    (0xc030_0000, 0x3e80_0000), // -11/4 -> 1/4
+];
+
+pub fn scalar_ops_bindings() -> Bindings {
+    let input = (0..WAVE_SIZE)
+        .flat_map(|lane| {
+            let index = lane as usize % SCALAR_INTEGER_CASES.len();
+            [
+                SCALAR_INTEGER_CASES[index][0],
+                SATURATE_CASES[index].0,
+                FRC_CASES[index].0,
+                ((lane + 1) as f32).to_bits(),
+            ]
+        })
+        .collect();
+    Bindings {
+        srv: vec![input],
+        uav: vec![vec![STRUCTURED_SENTINEL; WAVE_SIZE as usize * 12]],
+        ..Default::default()
+    }
+}
+
+pub fn expected_scalar_ops_words() -> Vec<u32> {
+    (0..WAVE_SIZE)
+        .flat_map(|lane| {
+            let index = lane as usize % SCALAR_INTEGER_CASES.len();
+            let [_, reverse, count, low, high, signed_high, mad] = SCALAR_INTEGER_CASES[index];
+            // For f=lane+1, all operands and sums are small exact integers:
+            // FMad=2f+3, Dot2=2f+12, Dot4=5f+12+21+32=5f+65.
+            let f = lane + 1;
+            [
+                reverse,
+                count,
+                low,
+                high,
+                signed_high,
+                SATURATE_CASES[index].1,
+                FRC_CASES[index].1,
+                ((2 * f + 3) as f32).to_bits(),
+                mad,
+                mad,
+                ((2 * f + 12) as f32).to_bits(),
+                ((5 * f + 65) as f32).to_bits(),
+            ]
+        })
         .collect()
 }

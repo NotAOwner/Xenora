@@ -41,7 +41,7 @@ pub(crate) fn validate_name(opcode: u32, name: &str) -> Result<(), Error> {
         6 | 7 | 12..=29 => &["dx.op.unary.f32"],
         8..=11 => &["dx.op.isSpecialFloat.f32"],
         30 => &["dx.op.unary.i32"],
-        31..=33 => &["dx.op.unaryBits.i32"],
+        31..=34 => &["dx.op.unaryBits.i32"],
         35..=36 => &["dx.op.binary.f32"],
         37..=40 => &["dx.op.binary.i32"],
         46 => &["dx.op.tertiary.f32"],
@@ -315,15 +315,15 @@ impl Analysis<'_> {
                     no_result(inst)
                 }
             }
-            6..=33 | 35..=40 | 46..=49 => {
-                let arity = if opcode <= 33 {
+            6..=40 | 46..=49 => {
+                let arity = if opcode <= 34 {
                     1
                 } else if opcode <= 40 {
                     2
                 } else {
                     3
                 };
-                let arg_type = if matches!(opcode, 30..=33 | 37..=40 | 48..=49) {
+                let arg_type = if matches!(opcode, 30..=34 | 37..=40 | 48..=49) {
                     &i32t
                 } else if opcode == 47 {
                     let flags = (1 << 2) | (1 << 6);
