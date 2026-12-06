@@ -112,6 +112,7 @@ mod names;
 mod ncrypt;
 mod network;
 pub(crate) mod ntdll_abi;
+mod ole_storage;
 mod oleauto;
 mod platform_fixture;
 mod pointer;
@@ -697,6 +698,7 @@ pub struct ServicesState {
     pub(crate) com_ext: Mutex<com_ext::ComExt>,
     dbghelp: Mutex<dbghelp::DebugHelpState>,
     pub(crate) oleauto: Mutex<oleauto::OleAuto>,
+    pub(crate) ole_storage: Mutex<ole_storage::OleStorage>,
     /// The in-memory property stores and their guest-visible vtables.
     propsys: Mutex<propsys::PropSys>,
     pub(crate) network: Mutex<network::Network>,
@@ -1113,6 +1115,7 @@ impl ServicesState {
             dbghelp: Mutex::default(),
             com_ext: Mutex::default(),
             oleauto: Mutex::default(),
+            ole_storage: Mutex::default(),
             propsys: Mutex::default(),
             network: Mutex::default(),
             eventing: Mutex::default(),
@@ -1923,6 +1926,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     xuser::register(registry, &state);
     xgamesave::register(registry, &state);
     com_ext::register_object_methods(registry, &state);
+    ole_storage::register_object_methods(registry, &state);
     propsys::register_object_methods(registry, &state);
     winrt_system::register_object_methods(registry, &state);
     xaudio2::register(registry, &state);
@@ -2547,6 +2551,13 @@ pub(crate) mod handlers {
         nt_allocate_virtual_memory, nt_free_virtual_memory, nt_protect_virtual_memory,
         nt_query_information_process, nt_query_information_thread, nt_query_system_information,
         nt_query_virtual_memory, nt_set_information_process,
+    };
+    pub(crate) use super::ole_storage::{
+        create_ilockbytes_on_hglobal, get_hglobal_from_ilockbytes, read_class_stg,
+        read_fmt_user_type_stg, stg_create_docfile, stg_create_docfile_on_ilockbytes,
+        stg_create_storage_ex, stg_is_storage_file, stg_is_storage_ilockbytes, stg_open_storage,
+        stg_open_storage_ex, stg_open_storage_on_ilockbytes, stg_set_times, write_class_stg,
+        write_fmt_user_type_stg,
     };
     pub(crate) use super::secur32::{
         accept_security_context, acquire_credentials_handle_a, acquire_credentials_handle_w,

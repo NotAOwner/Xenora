@@ -10049,6 +10049,114 @@ service combase.dll CoWaitForMultipleHandles(flags: u32, timeout: u32, count: u3
     ref combaseapi.h CoWaitForMultipleHandles
     test runtime_com_extensions::com_wait_for_multiple_handles_reports_signaled_index_and_timeout
 
+# ole32 structured storage: compound-file documents on the synthetic drive
+# and memory-backed ILockBytes instances. crates/loader/src/services/ole_storage.rs
+
+service ole32.dll StgCreateDocfile(name: ptr, mode: u32, reserved: u32, storage: ptr) -> i32
+    test runtime_ole32_cfb::file_storage_create_is_detected_and_reopens
+    handler stg_create_docfile
+    status partial
+    fails STG_E_INVALIDNAME for malformed names, STG_E_ACCESSDENIED for read-only creation modes, STG_E_INVALIDHEADER for an existing non-compound file opened without STGM_CREATE; distributed sharing modes are not modeled
+    ref objbase.h StgCreateDocfile
+
+service ole32.dll StgOpenStorage(name: ptr, priority: ptr, mode: u32, snb: ptr, reserved: u32, storage: ptr) -> i32
+    test runtime_ole32_cfb::file_storage_create_is_detected_and_reopens
+    handler stg_open_storage
+    status partial
+    fails STG_E_FILENOTFOUND for a missing file, STG_E_INVALIDHEADER for a non-compound file, STG_E_INVALIDNAME for malformed names
+    ref objbase.h StgOpenStorage
+
+service ole32.dll StgCreateStorageEx(name: ptr, mode: u32, format: u32, attrs: u32, options: ptr, security: ptr, riid: ptr, storage: ptr) -> i32
+    test runtime_ole32_cfb::file_storage_create_is_detected_and_reopens
+    handler stg_create_storage_ex
+    status partial
+    fails E_NOINTERFACE when riid is not IID_IStorage, STG_E_INVALIDPARAMETER for an unsupported format, or the underlying compound-file errors
+    ref objbase.h StgCreateStorageEx
+
+service ole32.dll StgOpenStorageEx(name: ptr, mode: u32, format: u32, attrs: u32, options: ptr, security: ptr, riid: ptr, storage: ptr) -> i32
+    test runtime_ole32_cfb::file_storage_create_is_detected_and_reopens
+    handler stg_open_storage_ex
+    status partial
+    fails E_NOINTERFACE when riid is not IID_IStorage, STG_E_INVALIDPARAMETER for an unsupported format, or the underlying compound-file errors
+    ref objbase.h StgOpenStorageEx
+
+service ole32.dll StgIsStorageFile(name: ptr) -> i32
+    test runtime_ole32_cfb::missing_file_and_wrong_format_have_documented_results
+    handler stg_is_storage_file
+    status partial
+    fails STG_E_FILENOTFOUND for a missing file and STG_E_INVALIDNAME for malformed names; S_FALSE for a valid non-compound file
+    ref objbase.h StgIsStorageFile
+
+service ole32.dll CreateILockBytesOnHGlobal(global: handle, delete_on_release: bool32, lock_bytes: ptr) -> i32
+    test runtime_ole32_cfb::hglobal_lockbytes_loads_initial_bytes_and_writes_back_compound_image
+    handler create_ilockbytes_on_hglobal
+    status partial
+    fails E_POINTER for a null output, E_INVALIDARG for a foreign allocation or E_OUTOFMEMORY; initial HGlobal bytes are loaded and serialized images are mirrored back when capacity permits
+    ref objbase.h CreateILockBytesOnHGlobal
+
+service ole32.dll GetHGlobalFromILockBytes(lock_bytes: ptr, global: ptr) -> i32
+    test runtime_ole32_cfb::memory_lockbytes_storage_is_detected
+    handler get_hglobal_from_ilockbytes
+    status partial
+    fails E_POINTER for a null output or E_INVALIDARG for an object not created by CreateILockBytesOnHGlobal
+    ref objbase.h GetHGlobalFromILockBytes
+
+service ole32.dll StgCreateDocfileOnILockBytes(lock_bytes: ptr, mode: u32, reserved: u32, storage: ptr) -> i32
+    test runtime_ole32_cfb::memory_lockbytes_storage_is_detected
+    handler stg_create_docfile_on_ilockbytes
+    status partial
+    fails STG_E_ACCESSDENIED for read-only creation modes or the underlying compound-file errors
+    ref objbase.h StgCreateDocfileOnILockBytes
+
+service ole32.dll StgOpenStorageOnILockBytes(lock_bytes: ptr, priority: ptr, mode: u32, snb: ptr, reserved: u32, storage: ptr) -> i32
+    test runtime_ole32_cfb::memory_lockbytes_storage_is_detected
+    handler stg_open_storage_on_ilockbytes
+    status partial
+    fails STG_E_INVALIDHEADER for bytes that are not a compound file
+    ref objbase.h StgOpenStorageOnILockBytes
+
+service ole32.dll StgIsStorageILockBytes(lock_bytes: ptr) -> i32
+    test runtime_ole32_cfb::memory_lockbytes_storage_is_detected
+    handler stg_is_storage_ilockbytes
+    status partial
+    fails E_INVALIDARG for a foreign object; S_FALSE for valid non-compound bytes
+    ref objbase.h StgIsStorageILockBytes
+
+service ole32.dll WriteClassStg(storage: ptr, clsid: ptr) -> i32
+    test runtime_ole32_cfb::class_id_round_trips_on_file_storage
+    handler write_class_stg
+    status partial
+    fails STG_E_ACCESSDENIED on a read-only storage or E_INVALIDARG for a foreign object
+    ref objidl.h WriteClassStg
+
+service ole32.dll ReadClassStg(storage: ptr, clsid: out<16>) -> i32
+    test runtime_ole32_cfb::class_id_round_trips_on_file_storage
+    handler read_class_stg
+    status partial
+    fails E_POINTER for a null output or E_INVALIDARG for a foreign object
+    ref objidl.h ReadClassStg
+
+service ole32.dll WriteFmtUserTypeStg(storage: ptr, format: u32, user_type: ptr) -> i32
+    test runtime_ole32_cfb::fmt_user_type_compobj_round_trips_and_uses_task_memory
+    handler write_fmt_user_type_stg
+    status partial
+    fails E_INVALIDARG for a null or oversized numeric clipboard format input and STG_E_ACCESSDENIED on read-only storage
+    ref objidl.h WriteFmtUserTypeStg
+
+service ole32.dll ReadFmtUserTypeStg(storage: ptr, format: ptr, user_type: ptr) -> i32
+    test runtime_ole32_cfb::fmt_user_type_compobj_round_trips_and_uses_task_memory
+    handler read_fmt_user_type_stg
+    status partial
+    fails STG_E_NOTFOUND when no CompObj stream exists or STG_E_READFAULT for malformed presentation-cache bytes
+    ref objidl.h ReadFmtUserTypeStg
+
+service ole32.dll StgSetTimes(name: ptr, creation_time: ptr, access_time: ptr, modified_time: ptr) -> i32
+    test runtime_ole32_cfb::file_storage_create_is_detected_and_reopens
+    handler stg_set_times
+    status partial
+    fails STG_E_FILENOTFOUND for a missing file or STG_E_INVALIDNAME for malformed names
+    ref objbase.h StgSetTimes
+
 service combase.dll CreateStreamOnHGlobal(global: handle, delete_on_release: bool32, stream: ptr) -> i32
     handler create_stream_on_hglobal
     status partial

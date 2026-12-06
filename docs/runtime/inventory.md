@@ -12,12 +12,12 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 4257 |
-| Typed registry services | 1740 |
-| Manual code registrations | 2517 |
-| Canonical libraries | 103 |
+| Canonical services | 4312 |
+| Typed registry services | 1755 |
+| Manual code registrations | 2557 |
+| Canonical libraries | 105 |
 | Implemented | 546 |
-| Partial | 3627 |
+| Partial | 3682 |
 | Stub | 84 |
 | Data-import services | 24 |
 | Aliases of every kind | 1507 |
@@ -72,6 +72,7 @@ independent acceptance or compatibility claims.
 | <code>msvcrt.dll</code> | <code>c-runtime</code> | 39 | 30 | 9 | 7 | 13 | 26 | 0 | 7 |
 | <code>ncrypt.dll</code> | <code>other</code> | 23 | 23 | 0 | 0 | 0 | 22 | 1 | 0 |
 | <code>ntdll.dll</code> | <code>other</code> | 49 | 45 | 4 | 0 | 16 | 33 | 0 | 0 |
+| <code>ole32.dll</code> | <code>other</code> | 15 | 15 | 0 | 0 | 0 | 15 | 0 | 0 |
 | <code>oleaut32.dll</code> | <code>other</code> | 45 | 45 | 0 | 0 | 30 | 15 | 0 | 0 |
 | <code>propsys.dll</code> | <code>other</code> | 16 | 16 | 0 | 0 | 0 | 16 | 0 | 0 |
 | <code>psapi.dll</code> | <code>windows-system</code> | 27 | 27 | 0 | 0 | 0 | 27 | 0 | 0 |
@@ -118,6 +119,7 @@ independent acceptance or compatibility claims.
 | <code>xenora_msvc_class_exception.dll</code> | <code>xenora-fixture</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>xenora_msvc_error_category.dll</code> | <code>xenora-fixture</code> | 6 | 0 | 6 | 0 | 0 | 6 | 0 | 0 |
 | <code>xenora_msvcp140_vtables.dll</code> | <code>xenora-fixture</code> | 10 | 0 | 10 | 0 | 0 | 10 | 0 | 0 |
+| <code>xenora_ole32_objects.dll</code> | <code>xenora-fixture</code> | 40 | 0 | 40 | 0 | 0 | 40 | 0 | 0 |
 | <code>xenora_propsys_objects.dll</code> | <code>xenora-fixture</code> | 16 | 0 | 16 | 0 | 0 | 16 | 0 | 0 |
 | <code>xenora_shape_fixture.dll</code> | <code>xenora-fixture</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
 | <code>xenora_texture_layout_fixture.dll</code> | <code>xenora-fixture</code> | 4 | 0 | 4 | 0 | 4 | 0 | 0 | 0 |

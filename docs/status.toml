@@ -7048,6 +7048,19 @@ limitations = "4096 live descriptors, 16 dimensions and 16 MiB of element storag
 test = "cargo test --locked -p xenora-loader --test runtime_safearray --test guest_oleaut32_safearray --test runtime_eventing_ole"
 
 [[feature]]
+id = "guest-ole32-cfb-storage"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+hardware_target = "not-applicable"
+claims = ["CLAIM-GUEST-OLE32-CFB-STORAGE"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "ole32.dll structured storage over clean-room MS-CFB compound files and process-local IStorage/IStream/IEnumSTATSTG/ILockBytes objects"
+metal_mapping = "not applicable"
+limitations = "CPU-only synthetic witness. Process-local compacting storage. OLE property sets, distributed locks, COM/RPC marshaling, stream region locking, asynchronous storage and multi-process sharing remain outside the model. Windows/Xbox comparison, games and independent acceptance are not claimed."
+test = "cargo test --locked -p xenora-cfb; cargo test --locked -p xenora-loader --test runtime_ole32_cfb --test guest_ole32_cfb"
+
+[[feature]]
 id = "guest-cabinet-compress"
 implementation = "implemented"
 correctness = "local-dbt-and-interpreter-witness-passed"
