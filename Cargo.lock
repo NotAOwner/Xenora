@@ -655,6 +655,7 @@ dependencies = [
  "xenora-media",
  "xenora-metal",
  "xenora-package-vfs",
+ "xenora-pdb",
  "xenora-profile",
  "xenora-ref",
  "xenora-render2d",
@@ -698,6 +699,10 @@ dependencies = [
 
 [[package]]
 name = "xenora-package-vfs"
+version = "0.1.0"
+
+[[package]]
+name = "xenora-pdb"
 version = "0.1.0"
 
 [[package]]

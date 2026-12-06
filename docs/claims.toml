@@ -685,3 +685,13 @@ retrieved = "2026-12-05"
 architecture = "Native ARM64 macOS host, original PE32+ x86-64 guests"
 test = "cargo test --locked -p xenora-loader --test guest_peb_ntdll_abi"
 uncertainty = "Class A applies to these local synthetic witnesses. The selected layout is desktop Windows 10 22H2 from public symbols; undocumented fields, Windows native error conversion details, Xbox hardware and game execution remain unverified. Independent runtime rerun and maintainer acceptance are pending."
+
+[[claim]]
+id = "CLAIM-GUEST-DBGHELP-PDB"
+class = "A"
+claim = "Original PE32+ witnesses exercised MSF 7.0 program database resolution in dbghelp.dll: RSDS debug-directory discovery, guid/age authentication with mismatched and truncated negatives, synthetic-drive search paths, internal S_LPROC32 resolution by name and address with exact displacements, source file and line resolution, symbol enumeration with wildcard masks, and SymPdb module reporting. The checked assertions passed locally on the x86-64 interpreter and the ARM64 DBT at scheduler quanta 1 and 64."
+sources = ["crates/pdb/src/lib.rs", "crates/pdb/tests/parse.rs", "crates/loader/src/services/dbghelp.rs", "crates/loader/src/services/dbghelp/pdb.rs", "crates/loader/tests/guest_dbghelp_pdb.rs", "fixtures/pe/dbghelp-pdb/entry.cpp", "fixtures/pdb/generate.py", "docs/runtime/dbghelp-pdb.md"]
+retrieved = "2026-12-06"
+architecture = "Native ARM64 macOS host, original PE32+ x86-64 guests"
+test = "cargo test --locked -p xenora-loader --test guest_dbghelp_pdb"
+uncertainty = "Class A applies to these local synthetic witnesses. The parser covers the documented symbol records and C13 line tables the witness exercises; type streams, multi-extent line displacements and full wildcard grammar remain unparsed, Xbox hardware and game execution remain unverified. Independent runtime rerun and maintainer acceptance are pending."

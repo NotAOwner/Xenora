@@ -219,7 +219,7 @@ fn valid_key(name: &str) -> bool {
 /// the process working directory, the drive prefix drops, and the empty key
 /// is the volume root. `None` when any component is not a name the drive
 /// accepts.
-fn resolve_bare_path(state: &ServicesState, name: &str) -> Option<String> {
+pub(super) fn resolve_bare_path(state: &ServicesState, name: &str) -> Option<String> {
     resolve_bare_path_text(state, name)
 }
 
