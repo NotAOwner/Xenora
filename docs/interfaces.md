@@ -4941,6 +4941,18 @@ CAMetalLayer frames at an 80-by-60 initial content rectangle. A forced GPU
 command fault and physical display output were not exercised.
 
 
+## Synthetic guest HID, SetupAPI and DirectInput 8
+
+The dependency-free `xenora-hid` crate parses bounded USB HID report
+descriptors and manipulates reports in little-endian bit order. The guest
+`setupapi.dll` and `hid.dll` services enumerate connected synthetic
+GameInput devices, open typed HID handles through the ordinary file services,
+and interpret or submit reports using opaque process-local preparsed data.
+The `dinput8.dll` factory provides ANSI and wide callback enumeration, data
+formats, state, buffered device events and clock-driven synthetic effects
+over the same host publications. See the [input profile and evidence
+limits](runtime/hid-setupapi-dinput8.md) for the layouts and refusal cases.
+
 ## Host GameInput-style input snapshots (`xenora_gameinput`)
 
 `GameInputHost` is a host-only deterministic input model with explicit synthetic

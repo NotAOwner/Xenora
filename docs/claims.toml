@@ -759,3 +759,19 @@ retrieved = "2026-12-06"
 architecture = "Apple M1 Max, native ARM64 macOS 27.2.1 host, original x86-64 PE32+ guest"
 test = "cargo test --locked -p xenora-loader --test guest_gdi32_full --test runtime_gdi32"
 uncertainty = "Original synthetic guest and font, one local host and bounded software rasterization. No native GPU execution, Windows raster parity, Xbox hardware, desktop composition, commercial software or game execution evidence. Independent static reviews identified and prompted corrections; independent runtime reruns and maintainer acceptance remain pending."
+
+[[claim]]
+id = "CLAIM-LOCAL-HID-DIRECTINPUT8"
+class = "A"
+claim = "The dependency-free synthetic HID parser passed nine native Rust tests, including 768 vectors from a separate Python bit-packing oracle. The original freestanding PE32+ input-stack witness passed on the x86-64 interpreter and the ARM64 dynamic binary translator at scheduler quanta 1 and 64, covering HID discovery, report transfers and usage parsing, DirectInput callback enumeration, data formats, buffered events, synthetic effect output and connection loss/reacquisition."
+sources = [
+    "crates/hid/tests/reports.rs",
+    "crates/hid/tests/oracle.py",
+    "fixtures/pe/hid-dinput8/hid_dinput8.c",
+    "crates/loader/tests/guest_hid_dinput8.rs",
+    "docs/runtime/hid-setupapi-dinput8.md",
+]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, macOS 27.2.1, native ARM64 host and original PE32+ x86-64 guest"
+test = "python3 crates/hid/tests/oracle.py --check; cargo test --locked -p xenora-hid; fixtures/pe/hid-dinput8/build.sh --check; cargo test --locked -p xenora-loader --test guest_hid_dinput8"
+uncertainty = "Local synthetic CPU and runtime evidence. Device and report layouts are derived from public documentation; physical HID/PID hardware, Windows ABI equivalence, Xbox access and game execution are unverified. Independent static source reviews were completed; independent runtime rerun and maintainer acceptance remain pending."

@@ -25,6 +25,7 @@ xenora-shader = { path = "../shader" }
 xenora-frame = { path = "../frame" }
 xenora-xaudio2 = { path = "../xaudio2" }
 xenora-gameinput = { path = "../gameinput" }
+xenora-hid = { path = "../hid" }
 xenora-import-gen = { path = "../import-gen" }
 xenora-audio = { path = "../audio" }
 xenora-package-vfs = { path = "../package-vfs" }

@@ -49,6 +49,7 @@ reproducible tests, not by estimated game compatibility percentages.
 | guest-gdi32-paint | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable | A | 4,096 objects, 64 saved states per context, 32 Mi pixels aggregate backing storage and 64 MiB mapped DIB bytes. Synthetic display, paint, edge rasterization and font model. No desktop composition, native presentation, complex shaping, section-backed DIBs, full Win32 flags, Windows or Xbox comparison or game execution. Independent maintainer acceptance pending. |
 | guest-oleaut32-safearray | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-registry-and-witness-passed | not-applicable | A | 4096 live descriptors, 16 dimensions and 16 MiB of element storage per array; VT_RECORD, VT_UNKNOWN, VT_DISPATCH, VT_DECIMAL, VT_EMPTY and VT_NULL elements, zero-element creation, foreign descriptors and array coercion in VariantChangeType are refused with documented results. SafeArrayRedim publishes a new pvData, so a guest must re-read it. The rgIndices order follows the published reference without a Windows runtime oracle. All evidence is local synthetic guest execution on Apple Silicon: no Windows or Xbox comparison, no commercial-title compatibility, and independent acceptance remains pending. |
 | guest-cabinet-compress | arm64 macOS, original PE32+ x86-64 guest | implemented | local-dbt-and-interpreter-witness-passed | not-applicable on not-applicable | A | CPU-only synthetic witness. LZMS is licensed vendored pure Rust rather than clean-room MS-XCA work because public MS-XCA does not specify it. FDICopy does not invoke arbitrary guest callbacks. Compression ratio, Windows/Xbox comparison, games and independent acceptance are not claimed. |
+| guest-hid-setupapi-dinput8 | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-hid-oracle-and-dual-engine-witness-passed | not-applicable | A | Synthetic GameInput snapshots, boot keyboard runtime profile and standalone NKRO descriptor, bounded HID and DirectInput contracts, process-owned handles and immediate overlapped completion, service-driven force feedback on mirrored vibration-capable slots. No physical device discovery or Windows comparison, Xbox hardware or game execution. Independent runtime and maintainer acceptance pending. |
 <!-- status:features:end -->
 
 ## Public DXIL Shader Model 6 profile
@@ -235,6 +236,19 @@ host model, and the session input publish path mirrors keyboard and mouse
 state. This is synthetic host-input plumbing only: no physical HID
 interception, Windows comparison, keyboard-layout translation, raw HID report,
 haptic playback, force-feedback effect or commercial-title behavior is claimed.
+
+## Synthetic guest HID and DirectInput 8
+
+The [HID, SetupAPI and DirectInput 8 runtime](runtime/hid-setupapi-dinput8.md)
+extends the synthetic host input model with a dependency-free descriptor
+parser, virtual-device discovery, report transfers, guest HID interpretation
+and DirectInput device callbacks, custom formats, buffered events and
+clock-driven synthetic effects. The independent Python bit-packing oracle
+covers 768 vectors. The original PE32+ witness passed on the x86-64
+interpreter and native ARM64 dynamic binary translator at quanta 1 and 64.
+These are local Class A synthetic results (CLAIM-LOCAL-HID-DIRECTINPUT8).
+Windows and physical HID/force-feedback behavior, Xbox hardware and game
+execution remain unverified. Independent runtime acceptance is pending.
 
 ## Synthetic frame pipeline
 
