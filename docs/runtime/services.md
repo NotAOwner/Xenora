@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1633 |
+| Services with a declared ABI | 1648 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1618 |
-| Unique handler implementations | 1538 |
+| Generated adapters | 1633 |
+| Unique handler implementations | 1553 |
 | Implemented | 377 |
-| Partial | 1248 |
+| Partial | 1263 |
 | Stub | 8 |
-| Conformance-tested through guest dispatch | 1633 |
+| Conformance-tested through guest dispatch | 1648 |
 | API-set aliases (not services) | 1126 |
 | Independently accepted | 0 |
 
@@ -1140,6 +1140,21 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `combase.dll!CoIncrementMTAUsage` | `(cookie: ptr) -> i32` | partial | E_POINTER for a null cookie output; Xenora models process-local MTA lifetime but does not create host worker threads |
 | `combase.dll!CoDecrementMTAUsage` | `(cookie: handle) -> i32` | partial | E_INVALIDARG for a foreign or already consumed cookie |
 | `combase.dll!CoWaitForMultipleHandles` | `(flags: u32, timeout: u32, count: u32, handles: ptr, index: ptr) -> i32` | partial | E_INVALIDARG for malformed inputs, RPC_E_NO_SYNC for a zero count, RPC_S_CALLPENDING on timeout; APC alertability and mutex abandonment are not modelled |
+| `ole32.dll!StgCreateStorageEx` | `(name: ptr, mode: u32, format: u32, attributes: u32, options: ptr, reserved: ptr, iid: ptr, storage: ptr) -> i32` | partial | STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage |
+| `ole32.dll!StgOpenStorageEx` | `(name: ptr, mode: u32, format: u32, attributes: u32, options: ptr, reserved: ptr, iid: ptr, storage: ptr) -> i32` | partial | STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage |
+| `ole32.dll!StgCreateDocfile` | `(name: ptr, mode: u32, reserved: u32, storage: ptr) -> i32` | partial | STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage |
+| `ole32.dll!StgOpenStorage` | `(name: ptr, priority: ptr, mode: u32, exclude: ptr, reserved: u32, storage: ptr) -> i32` | partial | STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage |
+| `ole32.dll!StgIsStorageFile` | `(name: ptr) -> i32` | partial | STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage |
+| `ole32.dll!StgIsStorageILockBytes` | `(lock: ptr) -> i32` | partial | STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage |
+| `ole32.dll!StgCreateDocfileOnILockBytes` | `(lock: ptr, mode: u32, reserved: u32, storage: ptr) -> i32` | partial | STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage |
+| `ole32.dll!StgOpenStorageOnILockBytes` | `(lock: ptr, priority: ptr, mode: u32, exclude: ptr, reserved: u32, storage: ptr) -> i32` | partial | STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage |
+| `ole32.dll!CreateILockBytesOnHGlobal` | `(global: handle, delete_on_release: bool32, lock: ptr) -> i32` | partial | STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage |
+| `ole32.dll!GetHGlobalFromILockBytes` | `(lock: ptr, global: ptr) -> i32` | partial | STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage |
+| `ole32.dll!WriteClassStg` | `(storage: ptr, clsid: ptr) -> i32` | partial | STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage |
+| `ole32.dll!ReadClassStg` | `(storage: ptr, clsid: ptr) -> i32` | partial | STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage |
+| `ole32.dll!WriteFmtUserTypeStg` | `(storage: ptr, format: u32, user_type: ptr) -> i32` | partial | STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage |
+| `ole32.dll!ReadFmtUserTypeStg` | `(storage: ptr, format: ptr, user_type: ptr) -> i32` | partial | STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage |
+| `ole32.dll!StgSetTimes` | `(name: ptr, created: ptr, accessed: ptr, modified: ptr) -> i32` | partial | STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage |
 | `combase.dll!CreateStreamOnHGlobal` | `(global: handle, delete_on_release: bool32, stream: ptr) -> i32` | partial | E_POINTER for a null output, E_INVALIDARG for memory not owned by the process heap, or E_OUTOFMEMORY; CopyTo, locking and Clone explicitly fail as unsupported |
 | `combase.dll!CoCreateFreeThreadedMarshaler` | `(outer: ptr, marshaler: ptr) -> i32` | partial | E_POINTER for a null output or E_OUTOFMEMORY; aggregation delegation is stored but cross-apartment proxy semantics are not modelled |
 | `combase.dll!CoMarshalInterface` | `(stream: ptr, iid: ptr, object: ptr, destination: u32, reserved: ptr, flags: u32) -> i32` | partial | CO_E_NOTINITIALIZED before COM initialization, E_INVALIDARG or E_NOINTERFACE for invalid inputs, CO_E_NOT_SUPPORTED outside MSHCTX_INPROC/MSHLFLAGS_NORMAL or for objects Xenora did not create |

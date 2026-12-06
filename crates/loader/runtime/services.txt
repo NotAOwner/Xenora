@@ -9437,6 +9437,111 @@ service combase.dll CoWaitForMultipleHandles(flags: u32, timeout: u32, count: u3
     ref combaseapi.h CoWaitForMultipleHandles
     test runtime_com_extensions::com_wait_for_multiple_handles_reports_signaled_index_and_timeout
 
+service ole32.dll StgCreateStorageEx(name: ptr, mode: u32, format: u32, attributes: u32, options: ptr, reserved: ptr, iid: ptr, storage: ptr) -> i32
+    handler stg_create_storage_ex
+    status partial
+    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
+    ref coml2api.h StgCreateStorageEx
+    test runtime_ole32_cfb::transacted_version_four_storage_and_class_times
+
+service ole32.dll StgOpenStorageEx(name: ptr, mode: u32, format: u32, attributes: u32, options: ptr, reserved: ptr, iid: ptr, storage: ptr) -> i32
+    handler stg_open_storage_ex
+    status partial
+    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
+    ref coml2api.h StgOpenStorageEx
+    test runtime_ole32_cfb::transacted_version_four_storage_and_class_times
+
+service ole32.dll StgCreateDocfile(name: ptr, mode: u32, reserved: u32, storage: ptr) -> i32
+    handler stg_create_docfile
+    status partial
+    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
+    ref coml2api.h StgCreateDocfile
+    test runtime_ole32_cfb::structured_storage_registry_and_com_contracts
+
+service ole32.dll StgOpenStorage(name: ptr, priority: ptr, mode: u32, exclude: ptr, reserved: u32, storage: ptr) -> i32
+    handler stg_open_storage
+    status partial
+    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
+    ref coml2api.h StgOpenStorage
+    test runtime_ole32_cfb::structured_storage_registry_and_com_contracts
+
+service ole32.dll StgIsStorageFile(name: ptr) -> i32
+    handler stg_is_storage_file
+    status partial
+    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
+    ref coml2api.h StgIsStorageFile
+    test runtime_ole32_cfb::transacted_version_four_storage_and_class_times
+
+service ole32.dll StgIsStorageILockBytes(lock: ptr) -> i32
+    handler stg_is_storage_ilock_bytes
+    status partial
+    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
+    ref coml2api.h StgIsStorageILockBytes
+    test runtime_ole32_cfb::lockbytes_vtable_and_compound_roundtrip
+
+service ole32.dll StgCreateDocfileOnILockBytes(lock: ptr, mode: u32, reserved: u32, storage: ptr) -> i32
+    handler stg_create_docfile_on_ilock_bytes
+    status partial
+    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
+    ref coml2api.h StgCreateDocfileOnILockBytes
+    test runtime_ole32_cfb::lockbytes_vtable_and_compound_roundtrip
+
+service ole32.dll StgOpenStorageOnILockBytes(lock: ptr, priority: ptr, mode: u32, exclude: ptr, reserved: u32, storage: ptr) -> i32
+    handler stg_open_storage_on_ilock_bytes
+    status partial
+    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
+    ref coml2api.h StgOpenStorageOnILockBytes
+    test runtime_ole32_cfb::lockbytes_vtable_and_compound_roundtrip
+
+service ole32.dll CreateILockBytesOnHGlobal(global: handle, delete_on_release: bool32, lock: ptr) -> i32
+    handler create_ilock_bytes_on_hglobal
+    status partial
+    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
+    ref coml2api.h CreateILockBytesOnHGlobal
+    test runtime_ole32_cfb::lockbytes_vtable_and_compound_roundtrip
+
+service ole32.dll GetHGlobalFromILockBytes(lock: ptr, global: ptr) -> i32
+    handler get_hglobal_from_ilock_bytes
+    status partial
+    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
+    ref coml2api.h GetHGlobalFromILockBytes
+    test runtime_ole32_cfb::lockbytes_vtable_and_compound_roundtrip
+
+service ole32.dll WriteClassStg(storage: ptr, clsid: ptr) -> i32
+    handler write_class_stg
+    status partial
+    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
+    ref ole2.h WriteClassStg
+    test runtime_ole32_cfb::structured_storage_registry_and_com_contracts
+
+service ole32.dll ReadClassStg(storage: ptr, clsid: ptr) -> i32
+    handler read_class_stg
+    status partial
+    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
+    ref ole2.h ReadClassStg
+    test runtime_ole32_cfb::structured_storage_registry_and_com_contracts
+
+service ole32.dll WriteFmtUserTypeStg(storage: ptr, format: u32, user_type: ptr) -> i32
+    handler write_fmt_user_type_stg
+    status partial
+    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
+    ref ole2.h WriteFmtUserTypeStg
+    test runtime_ole32_cfb::structured_storage_registry_and_com_contracts
+
+service ole32.dll ReadFmtUserTypeStg(storage: ptr, format: ptr, user_type: ptr) -> i32
+    handler read_fmt_user_type_stg
+    status partial
+    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
+    ref ole2.h ReadFmtUserTypeStg
+    test runtime_ole32_cfb::structured_storage_registry_and_com_contracts
+
+service ole32.dll StgSetTimes(name: ptr, created: ptr, accessed: ptr, modified: ptr) -> i32
+    handler stg_set_times
+    status partial
+    fails STG_E_INVALIDFLAG, STG_E_ACCESSDENIED, STG_E_INVALIDHEADER or STG_E_INVALIDFUNCTION for unsupported contracts or malformed inputs; process-local bounded structured storage
+    ref coml2api.h StgSetTimes
+    test runtime_ole32_cfb::transacted_version_four_storage_and_class_times
+
 service combase.dll CreateStreamOnHGlobal(global: handle, delete_on_release: bool32, stream: ptr) -> i32
     handler create_stream_on_hglobal
     status partial

@@ -1,0 +1,10 @@
+[package]
+name = "xenora-cfb"
+description = "Bounded clean-room Microsoft Compound File Binary Format"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true

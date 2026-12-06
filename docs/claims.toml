@@ -799,3 +799,13 @@ retrieved = "2026-12-06"
 architecture = "Apple M1 Max, native ARM64 macOS 27.2.1 host, original PE32+ x86-64 guest"
 test = "cargo test --locked -p xenora-winrt; cargo test --locked -p xenora-loader --test guest_winrt_system"
 uncertainty = "Local synthetic evidence only. Public interface and generic ID facts and expected outputs were independently rederived, and two independent static reviews prompted corrections. Completion and controller notifications are cooperative; the existing Buffer legacy ID profile remains supported. Mounted P: commit behavior was reviewed statically. No Windows or Xbox runtime, physical controllers, native GPU or real game evidence; independent runtime rerun and maintainer acceptance remain pending."
+
+[[claim]]
+id = "CLAIM-OLE32-CFB-LOCAL"
+class = "A"
+claim = "The original PE32+ OLE32 witness creates, reads, rewrites and reopens CFB version 3 and 4 documents on the synthetic C drive and on guest HGLOBAL-backed ILockBytes. The interpreter and ARM64 DBT pass at scheduler quanta 1 and 64. Direct registry tests check Win64 vtables, STATSTG ownership, directory operations, root transactions, stale handles and error results. An independent Python oracle checks reciprocal stream data, directory metadata and allocation ownership including v3 multi-sector DIFAT."
+sources = ["https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cfb/", "https://learn.microsoft.com/en-us/windows/win32/stg/istorage-compound-file-implementation", "crates/cfb/tests/oracle.py", "crates/cfb/tests/oracle.rs", "fixtures/pe/ole32-cfb-storage/witness.c", "crates/loader/tests/runtime_ole32_cfb.rs", "crates/loader/tests/guest_ole32_cfb.rs", "docs/runtime/ole32-cfb.md"]
+retrieved = "2026-12-06"
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+test = "cargo test --locked -p xenora-cfb; cargo test --locked -p xenora-loader --test runtime_ole32_cfb --test guest_ole32_cfb; fixtures/pe/ole32-cfb-storage/build.sh --check"
+uncertainty = "Synthetic process-local storage, with a 64 MiB standalone logical payload cap, 4096 directory entries, eight guest documents and a 16 MiB guest image limit. The historical Windows Unicode sort differences, external COM objects, distributed locks, child transactions, mixed-backing direct moves and full OLE clipboard formats are outside the verified profile. Static independent review is distinct from an independent runtime rerun. Windows and Xbox hardware compatibility and game execution remain unverified."

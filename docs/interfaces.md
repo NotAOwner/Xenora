@@ -5175,3 +5175,7 @@ instead of returning a guessed value.
 See [Guest property store and PROPVARIANT helpers](runtime/propsys.md) for the
 interface table, the serialized layout, the conversion and comparison policy,
 the list of Xenora's own choices, the limits and the local evidence.
+
+## Guest OLE32 structured storage
+
+`xenora-cfb` implements a bounded safe-Rust Microsoft Compound File Binary Format hierarchy with version 3 and 4 serialization, allocation-chain verification, mini-stream cutoff migration, and canonical red-black directory trees. `ole32.dll` exposes process-local `IStorage`, `IStream`, `ILockBytes`, and `IEnumSTATSTG` objects over the synthetic `C:` drive and the process heap. Direct file changes replace checked images while root transactions publish on Commit and restore a committed snapshot on Revert. Names returned in the Win64 `STATSTG` structure use the COM task allocator. See [OLE32 structured storage and compound files](runtime/ole32-cfb.md) for the supported methods, resource bounds and verification.

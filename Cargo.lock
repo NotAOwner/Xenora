@@ -574,6 +574,10 @@ name = "xenora-block-codec"
 version = "0.1.0"
 
 [[package]]
+name = "xenora-cfb"
+version = "0.1.0"
+
+[[package]]
 name = "xenora-compress"
 version = "0.1.0"
 
@@ -665,6 +669,7 @@ dependencies = [
  "sha1",
  "sha2",
  "xenora-audio",
+ "xenora-cfb",
  "xenora-compress",
  "xenora-dxbc",
  "xenora-frame",

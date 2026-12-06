@@ -3229,6 +3229,138 @@ impl super::ObjectState {
         }
     }
 
+    /// Atomically replace a CFB image inside the synthetic drive. No host paths.
+    pub(super) fn replace_cfb_file(
+        &mut self,
+        path: &str,
+        bytes: &[u8],
+        create: bool,
+    ) -> Result<(), u32> {
+        const ACCESS_DENIED: u32 = 0x80030005;
+        const NOT_FOUND: u32 = 0x80030002;
+        const MEDIUM_FULL: u32 = 0x80030070;
+        if bytes.len() > MAX_BYTES {
+            return Err(MEDIUM_FULL);
+        }
+        let mut replacement = SparsePageStorage::default();
+        replacement.write_at(0, bytes).map_err(|_| MEDIUM_FULL)?;
+        let used = self.drive_used_bytes();
+        match self.drive_entry(path) {
+            DriveEntry::File => {
+                if self.drive_is_readonly(path) {
+                    return Err(ACCESS_DENIED);
+                }
+                let canonical = self
+                    .hardlinks
+                    .get(path)
+                    .map_or(path, String::as_str)
+                    .to_owned();
+                let data = self.files.get(&canonical).ok_or(NOT_FOUND)?.clone();
+                let mut old = data.lock().expect("synthetic file");
+                if storage_used_bytes(&replacement)
+                    > MAX_BYTES.saturating_sub(used.saturating_sub(storage_used_bytes(&old)))
+                {
+                    return Err(MEDIUM_FULL);
+                }
+                *old = replacement;
+                self.touch_write_time(&canonical);
+            }
+            DriveEntry::Missing { parent: true } if create => {
+                if self.files.len() >= MAX_FILES
+                    || storage_used_bytes(&replacement) > MAX_BYTES.saturating_sub(used)
+                {
+                    return Err(MEDIUM_FULL);
+                }
+                self.files
+                    .insert(path.to_owned(), Arc::new(Mutex::new(replacement)));
+                let now = self.stamp_now();
+                self.file_times.insert(path.to_owned(), [now; 3]);
+            }
+            DriveEntry::Missing { .. } => return Err(NOT_FOUND),
+            _ => return Err(ACCESS_DENIED),
+        }
+        Ok(())
+    }
+
+    /// Publish two already-encoded compound file images under the same drive lock.
+    pub(super) fn replace_cfb_pair(
+        &mut self,
+        source: (&str, &[u8]),
+        target: (&str, &[u8]),
+    ) -> Result<(), u32> {
+        const ACCESS_DENIED: u32 = 0x80030005;
+        const NOT_FOUND: u32 = 0x80030002;
+        const MEDIUM_FULL: u32 = 0x80030070;
+        if self.drive_is_readonly(source.0) || self.drive_is_readonly(target.0) {
+            return Err(ACCESS_DENIED);
+        }
+        let from = self.files.get(source.0).ok_or(NOT_FOUND)?.clone();
+        let to = self.files.get(target.0).ok_or(NOT_FOUND)?.clone();
+        if Arc::ptr_eq(&from, &to) {
+            return Err(ACCESS_DENIED);
+        }
+        let mut replacement_from = SparsePageStorage::default();
+        replacement_from
+            .write_at(0, source.1)
+            .map_err(|_| MEDIUM_FULL)?;
+        let mut replacement_to = SparsePageStorage::default();
+        replacement_to
+            .write_at(0, target.1)
+            .map_err(|_| MEDIUM_FULL)?;
+        let used = self.drive_used_bytes();
+        let mut old_from = from.lock().expect("synthetic source file");
+        let mut old_to = to.lock().expect("synthetic destination file");
+        let other =
+            used.saturating_sub(storage_used_bytes(&old_from) + storage_used_bytes(&old_to));
+        let needed = storage_used_bytes(&replacement_from) + storage_used_bytes(&replacement_to);
+        if needed > MAX_BYTES.saturating_sub(other) {
+            return Err(MEDIUM_FULL);
+        }
+        *old_from = replacement_from;
+        *old_to = replacement_to;
+        self.touch_write_time(source.0);
+        self.touch_write_time(target.0);
+        Ok(())
+    }
+
+    pub(super) fn cfb_canonical_path(&self, path: &str) -> String {
+        self.hardlinks
+            .get(path)
+            .map_or(path, String::as_str)
+            .to_owned()
+    }
+
+    pub(super) fn cfb_times(&self, path: &str) -> Option<[u64; 3]> {
+        let canonical = self.hardlinks.get(path).map_or(path, String::as_str);
+        self.file_times.get(canonical).copied()
+    }
+
+    pub(super) fn set_cfb_times(
+        &mut self,
+        path: &str,
+        values: [Option<u64>; 3],
+    ) -> Result<(), u32> {
+        if !matches!(self.drive_entry(path), DriveEntry::File) {
+            return Err(0x80030002);
+        }
+        if self.drive_is_readonly(path) {
+            return Err(0x80030005);
+        }
+        let canonical = self
+            .hardlinks
+            .get(path)
+            .map_or(path, String::as_str)
+            .to_owned();
+        let now = self.stamp_now();
+        let times = self.file_times.entry(canonical).or_insert([now; 3]);
+        for (time, value) in times.iter_mut().zip(values) {
+            if let Some(value) = value {
+                *time = value;
+            }
+        }
+        Ok(())
+    }
+
     /// Empty a file. False when it does not exist.
     pub(super) fn drive_truncate(&mut self, path: &str) -> bool {
         if is_package_key(path) {

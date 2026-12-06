@@ -110,6 +110,7 @@ mod msvc_yarn;
 mod named_pipes;
 mod network;
 pub(crate) mod ntdll_abi;
+mod ole_storage;
 mod oleauto;
 mod platform_fixture;
 mod pointer;
@@ -681,6 +682,7 @@ pub struct ServicesState {
     mf_readwrite: mfreadwrite::Shared,
     d3dcompiler: d3dcompiler::Shared,
     pub(crate) com_ext: Mutex<com_ext::ComExt>,
+    ole_storage: Mutex<ole_storage::OleStorage>,
     dbghelp: Mutex<dbghelp::DebugHelpState>,
     pub(crate) oleauto: Mutex<oleauto::OleAuto>,
     /// The in-memory property stores and their guest-visible vtables.
@@ -1060,6 +1062,7 @@ impl ServicesState {
             d3dcompiler: Arc::default(),
             dbghelp: Mutex::default(),
             com_ext: Mutex::default(),
+            ole_storage: Mutex::default(),
             oleauto: Mutex::default(),
             propsys: Mutex::default(),
             network: Mutex::default(),
@@ -1849,6 +1852,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
     xuser::register(registry, &state);
     xgamesave::register(registry, &state);
     com_ext::register_object_methods(registry, &state);
+    ole_storage::register_object_methods(registry, &state);
     propsys::register_object_methods(registry, &state);
     winrt_system::register_object_methods(registry, &state);
     xaudio2::register(registry, &state);
@@ -3800,6 +3804,14 @@ pub(crate) mod handlers {
         safe_array_get_dim, safe_array_get_element, safe_array_get_elemsize, safe_array_get_lbound,
         safe_array_get_ubound, safe_array_get_vartype, safe_array_lock, safe_array_ptr_of_index,
         safe_array_put_element, safe_array_redim, safe_array_unaccess_data, safe_array_unlock,
+    };
+
+    pub(crate) use super::ole_storage::{
+        create_ilock_bytes_on_hglobal, get_hglobal_from_ilock_bytes, read_class_stg,
+        read_fmt_user_type_stg, stg_create_docfile, stg_create_docfile_on_ilock_bytes,
+        stg_create_storage_ex, stg_is_storage_file, stg_is_storage_ilock_bytes, stg_open_storage,
+        stg_open_storage_ex, stg_open_storage_on_ilock_bytes, stg_set_times, write_class_stg,
+        write_fmt_user_type_stg,
     };
 
     // Extended COM infrastructure services.

@@ -7071,3 +7071,15 @@ semantics = "Bounded propsys.dll PROPERTYKEY text, an in-memory property store w
 metal_mapping = "Not applicable; guest CPU runtime services"
 limitations = "4096 properties and 16 MiB of payload per store; VT_ARRAY, VT_BYREF, interface-valued types, VT_VARIANT vectors, VT_BLOB to IStream, empty-vector conversion to SAFEARRAY, non-default PropVariantChangeType flags, GUID and blob comparison, locale collation, PSGetNameFromPropertyKey, the property schema and PSCreatePropertyStoreFromPropertySetStorage stop the guest or are absent. The serialized buffer layout, DISP_E_* codes for refused conversions, rounding and text forms are Xenora policy without a Windows oracle. All evidence is local synthetic guest execution; independent acceptance is pending."
 test = "cargo test --locked -p xenora-loader --test runtime_propsys --test guest_propsys"
+
+[[feature]]
+id = "guest-ole32-structured-storage"
+implementation = "implemented"
+correctness = "local-registry-and-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-OLE32-CFB-LOCAL"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "Bounded Microsoft Compound File Binary Format v3/v4 hierarchy and allocation tables, process-local OLE32 structured storage COM vtables and direct/transactional persistence on the synthetic C drive and HGLOBAL blocks"
+metal_mapping = "Not applicable; CPU runtime services"
+limitations = "64 MiB standalone stream data, 96 MiB standalone images and 4096 directory entries; guest storage uses eight documents, 1024 COM objects and 16 MiB images. Historical Windows Unicode tables, external COM objects, distributed locks, child transactions, mixed-backing direct moves and full clipboard format metadata remain outside this profile. Static review performed; independent runtime rerun and maintainer acceptance remain pending. No Windows, Xbox or game execution comparison."
+test = "cargo test --locked -p xenora-cfb; cargo test --locked -p xenora-loader --test runtime_ole32_cfb --test guest_ole32_cfb"
