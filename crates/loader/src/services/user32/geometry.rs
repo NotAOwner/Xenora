@@ -150,6 +150,49 @@ pub(super) fn dxgi_client_extent(window: &Window) -> [u32; 2] {
     [rect.width() as u32, rect.height() as u32]
 }
 
+/// Resize the live, caller-owned window to the requested client extent,
+/// preserving its origin and frame metrics. The caller sends WM_SIZE before
+/// returning from its own callback-driven service.
+pub(super) fn dxgi_resize_client(
+    state: &ServicesState,
+    teb: u64,
+    hwnd: u64,
+    extent: [u32; 2],
+) -> Result<Option<(u64, [u64; 4])>, u32> {
+    let owner = state.thread_id_of(teb);
+    let mut windows = state.user32_windows.lock().expect("guest windows");
+    if windows.live_window(hwnd).is_none() {
+        return Err(ERROR_INVALID_WINDOW_HANDLE);
+    }
+    let window = windows.owned_window(hwnd, owner)?;
+    let [width, height] = extent;
+    if dxgi_client_extent(window) == extent {
+        return Ok(None);
+    }
+    let mut outer = creation_rect(0, 0, width as i32, height as i32)?;
+    adjust(&mut outer, window.style);
+    let rect = creation_rect(
+        window.rect.left,
+        window.rect.top,
+        outer.width(),
+        outer.height(),
+    )?;
+    window.rect = rect;
+    super::paint::resized(state, hwnd, window, true);
+    let entry = window.wndproc;
+    drop(windows);
+    state.wake_blocked();
+    Ok(Some((
+        entry,
+        [
+            hwnd,
+            WM_SIZE,
+            SIZE_RESTORED,
+            pack(width as i32, height as i32),
+        ],
+    )))
+}
+
 /// Creation geometry. `CW_USEDEFAULT` for x selects the origin and ignores y;
 /// for the width it selects the default 1280x720 size and ignores the height.
 pub(super) fn creation_rect(x: i32, y: i32, width: i32, height: i32) -> Result<Rect, u32> {

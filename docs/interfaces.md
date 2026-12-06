@@ -4945,9 +4945,11 @@ canonical swapchain back buffer through
 interop is unchanged.
 
 The loader's [`dxgi.dll` subset](runtime/dxgi-swapchain.md) maps a live USER32
-window and Xenora direct queue to a bounded flip-model swapchain. The
+window and either a Xenora direct queue or a D3D11 device to a bounded
+flip-model swapchain. Synthetic display modes, closest matching, Factory5
+tearing capability and windowed ResizeTarget are exposed. The standalone
 `IDXGISurface` guest identity returned by `GetBuffer` is a live alias of a
-swapchain-owned render target. COM references and recorded resource commands
+swapchain-owned render target; the D3D11 path retains a logical texture. COM references and recorded resource commands
 block replacement of a back-buffer. `GraphicsContext::dxgi_presented_frames`
 exposes the recent successful explicit presentations, and
 `dxgi_total_presented_frames` preserves the cumulative count. The native
@@ -5164,14 +5166,26 @@ and checked, reference-counted guest identities. A separate IDXGIDevice
 interface identifies the same controlling device and shares its synthetic
 adapter/factory with the combined swapchain.
 
-Buffer and one-subresource texture storage support validated descriptors,
-views, private byte data, mapped guest transfers and synchronous copies and
-updates. The immediate context retains bindings and records conflicting
-read/write selections. DXBC shaders are checksummed and validated for the
-admitted SM5 profile; input layouts and adjacent shader signatures are checked
-at binding and execution. Draw and Dispatch preflight concrete snapshots on
-the CPU, generate trusted MSL for native execution, and commit only the
-exactly matching results. The loader supplies typed execution requests to
+Buffer and bounded texture mip/array storage support validated descriptors,
+views, private byte data, mapped guest transfers and checked copies and
+updates. The immediate and deferred contexts retain bindings and record
+conflicting read/write selections. Deferred command lists capture references
+and CPU uploads, and replay the admitted commands with restore flags.
+D3D11.1 constant-buffer ranges, indirect work, hidden counter copies, native mip generation and
+synchronous queries are supported in the bounded profile.
+
+DXBC shaders are checksummed and validated for the admitted SM5 profile.
+Input layouts and adjacent shader signatures are checked at binding and
+execution. Up to 16 selected elements populate eight vertex registers. The bound compute path admits three-dimensional dispatch and
+eight constant, buffer/texture input, sampler and writable output slots.
+Explicit LOD/gradient and level-zero comparison sampling run in compute. Raster includes
+per-instance input gathering, native vertex-descriptor streams, eight varyings, up to four RGBA8, scalar or HDR attachments, depth/stencil,
+bounded depth bias, independent vertex and pixel texture, sampler and
+typed/raw/structured buffer SRV bindings, bounded pixel-stage UAV access,
+explicit mip and depth comparison sampling with sampler LOD controls, and
+straight-line computed-value quad derivatives. Draw and
+Dispatch preflight concrete snapshots on the CPU, generate trusted MSL for
+native execution, and commit only the exactly matching results. The loader supplies typed execution requests to
 the host backend, preserving the independent Metal crate. D3D11 logical
 swapchain buffer zero rotates through the live DXGI alias, and successful
 Present unbinds the presented render target.

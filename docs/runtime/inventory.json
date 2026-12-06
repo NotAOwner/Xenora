@@ -40421,6 +40421,16 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "Blend_GetDesc1"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "Blend_GetDevice"
     },
     {
@@ -40591,6 +40601,86 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "CommandList_AddRef"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CommandList_GetContextFlags"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CommandList_GetDevice"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CommandList_GetPrivateData"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CommandList_QueryInterface"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CommandList_Release"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CommandList_SetPrivateData"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CommandList_SetPrivateDataInterface"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "ComputeShader_AddRef"
     },
     {
@@ -40691,6 +40781,16 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "Context_CSGetConstantBuffers1"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "Context_CSGetSamplers"
     },
     {
@@ -40732,6 +40832,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "Context_CSSetConstantBuffers"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Context_CSSetConstantBuffers1"
     },
     {
       "data_import": false,
@@ -40831,6 +40941,16 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "Context_ClearView"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "Context_CopyResource"
     },
     {
@@ -40861,7 +40981,27 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "Context_CopySubresourceRegion1"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "Context_DSGetConstantBuffers"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Context_DSGetConstantBuffers1"
     },
     {
       "data_import": false,
@@ -40911,6 +41051,16 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "Context_DSSetConstantBuffers1"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "Context_DSSetSamplers"
     },
     {
@@ -40932,6 +41082,36 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "Context_DSSetShaderResources"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Context_DiscardResource"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Context_DiscardView"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Context_DiscardView1"
     },
     {
       "data_import": false,
@@ -41081,6 +41261,16 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "Context_GSGetConstantBuffers1"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "Context_GSGetSamplers"
     },
     {
@@ -41112,6 +41302,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "Context_GSSetConstantBuffers"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Context_GSSetConstantBuffers1"
     },
     {
       "data_import": false,
@@ -41241,6 +41441,16 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "Context_HSGetConstantBuffers1"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "Context_HSGetSamplers"
     },
     {
@@ -41272,6 +41482,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "Context_HSSetConstantBuffers"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Context_HSSetConstantBuffers1"
     },
     {
       "data_import": false,
@@ -41491,6 +41711,16 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "Context_PSGetConstantBuffers1"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "Context_PSGetSamplers"
     },
     {
@@ -41522,6 +41752,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "Context_PSSetConstantBuffers"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Context_PSSetConstantBuffers1"
     },
     {
       "data_import": false,
@@ -41711,6 +41951,16 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "Context_SwapDeviceContextState"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "Context_Unmap"
     },
     {
@@ -41731,7 +41981,27 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "Context_UpdateSubresource1"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "Context_VSGetConstantBuffers"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Context_VSGetConstantBuffers1"
     },
     {
       "data_import": false,
@@ -41772,6 +42042,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "Context_VSSetConstantBuffers"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Context_VSSetConstantBuffers1"
     },
     {
       "data_import": false,
@@ -42051,6 +42331,16 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "Device_CreateBlendState1"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "Device_CreateBuffer"
     },
     {
@@ -42101,6 +42391,16 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "Device_CreateDeferredContext1"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "Device_CreateDepthStencilState"
     },
     {
@@ -42112,6 +42412,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "Device_CreateDepthStencilView"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Device_CreateDeviceContextState"
     },
     {
       "data_import": false,
@@ -42202,6 +42512,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "Device_CreateRasterizerState"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Device_CreateRasterizerState1"
     },
     {
       "data_import": false,
@@ -42341,6 +42661,16 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "Device_GetImmediateContext1"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "Device_GetPrivateData"
     },
     {
@@ -42352,6 +42682,26 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "Device_OpenSharedResource"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Device_OpenSharedResource1"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Device_OpenSharedResourceByName"
     },
     {
       "data_import": false,
@@ -42662,6 +43012,186 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "PixelShader_SetPrivateDataInterface"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Predicate_AddRef"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Predicate_GetDataSize"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Predicate_GetDesc"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Predicate_GetDevice"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Predicate_GetPrivateData"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Predicate_QueryInterface"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Predicate_Release"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Predicate_SetPrivateData"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Predicate_SetPrivateDataInterface"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Query_AddRef"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Query_GetDataSize"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Query_GetDesc"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Query_GetDevice"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Query_GetPrivateData"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Query_QueryInterface"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Query_Release"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Query_SetPrivateData"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Query_SetPrivateDataInterface"
     },
     {
       "data_import": false,
@@ -43011,6 +43541,116 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "Texture1d_AddRef"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Texture1d_GetDesc"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Texture1d_GetDevice"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Texture1d_GetEvictionPriority"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Texture1d_GetPrivateData"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Texture1d_GetType"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Texture1d_QueryInterface"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Texture1d_Release"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Texture1d_SetEvictionPriority"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Texture1d_SetPrivateData"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Texture1d_SetPrivateDataInterface"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "Texture2d_AddRef"
     },
     {
@@ -43112,6 +43752,116 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "Texture2d_SetPrivateDataInterface"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Texture3d_AddRef"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Texture3d_GetDesc"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Texture3d_GetDevice"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Texture3d_GetEvictionPriority"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Texture3d_GetPrivateData"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Texture3d_GetType"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Texture3d_QueryInterface"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Texture3d_Release"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Texture3d_SetEvictionPriority"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Texture3d_SetPrivateData"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_d3d11_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "Texture3d_SetPrivateDataInterface"
     },
     {
       "data_import": false,
@@ -52102,6 +52852,16 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "AddRef"
+    },
+    {
+      "data_import": false,
+      "family": "xenora-fixture",
+      "kind": "name",
+      "library": "xenora_dxgi_internal.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "CheckFeatureSupport"
     },
     {
       "data_import": false,
@@ -65317,15 +66077,15 @@
   "summary": {
     "aliases": 1507,
     "api_set_aliases": 1214,
-    "canonical_services": 5005,
+    "canonical_services": 5081,
     "data_import_services": 24,
     "duplicate_registrations": 0,
     "implemented": 546,
     "implicit_status_services": 19,
     "libraries": 109,
-    "manual_services": 3162,
+    "manual_services": 3238,
     "ordinal_aliases": 36,
-    "partial": 4375,
+    "partial": 4451,
     "structural_consistency_findings": 6,
     "stub": 84,
     "typed_registry_entries": 1843,

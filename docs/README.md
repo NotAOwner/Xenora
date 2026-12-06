@@ -78,12 +78,12 @@ retired prototype's fixture and coverage record is in
 - [DXBC shader bytecode and D3DCompiler](runtime/dxbc-sm5.md) — Bounded SM4/5 decoding, SM5 CPU and Metal execution, and guest shader reflection.
 - [Public DXIL Shader Model 6](shaders/dxil-sm6.md) — LLVM bitstream decoding, typed SSA validation, bounded CPU and native Metal profiles.
 - [Guest Direct3D 9 and Shader Model 3 on Metal](runtime/d3d9-sm3.md) — Original bytecode, fixed-function shaders, COM devices and resources, native instancing, state blocks and DXVA2 device-manager lifecycle.
-- [Guest Direct3D 11 and DXBC execution](runtime/d3d11-dxbc.md) — Device and context COM interfaces, resources, bound SM5 execution on CPU and Metal, and DXGI presentation.
+- [Guest Direct3D 11 and DXBC](runtime/d3d11-dxbc.md) — Bounded device and context interfaces, resource transfers, deferred command lists, 3D compute, instancing, multiple render targets, depth/stencil, mip and shadow sampling, and native readback evidence.
 - [Guest graphics command path](runtime/guest-graphics.md) — The guest-callable graphics ABI, translated instancing and mip sampling, indexed indirect commands, attachment readback and ordered resource destruction.
 - [Guest Direct2D and DirectWrite](runtime/d2d-dwrite.md) — The partial public Direct2D/DirectWrite COM interfaces, the clean-room OpenType parser and vector rasterizer, the synthetic font, DXGI surface interop and the presented-frame witness.
 - [X3DAudio spatialization, IMA-ADPCM and XAPOFX](runtime/x3daudio-dsp.md) — The bounded x3daudio1_7.dll spatial math, the IMA-ADPCM codec and the FXEQ/FXEcho/FXMasteringLimiter effects behind xapofx1_5.dll!CreateFX.
 - [Guest Windows Imaging Component (WIC)](runtime/wincodec.md) — CPU PNG, JPEG, BMP and DDS decoding, guest COM pixel conversion, scaling and bitmap lock contracts.
-- [Guest DXGI swapchains](runtime/dxgi-swapchain.md) — The partial public DXGI COM interfaces, headless window swapchains, resource lifetimes, latency credits and explicit reference/Metal presentation.
+- [Guest DXGI swapchains](runtime/dxgi-swapchain.md) — Public DXGI factories, display modes, direct D3D11 swapchain creation, headless windows, resource lifetimes and reference/Metal presentation.
 - [Guest frame pipeline](runtime/guest-frame.md) — A synthetic Direct3D 12-shaped ABI with upload, default and readback heaps, constant buffer views and command lists, on the software reference and native Metal.
 - [Guest compute dispatch](runtime/guest-compute.md) — Synthetic Win64 compute pipelines, nine word-buffer views, three-dimensional threadgroups, LDS, barriers, integer atomics and CPU/Metal readback.
 - [Guest triangle ray tracing](runtime/guest-raytracing.md) — A synthetic Win64 ABI for persistent triangle/instance structures and batched primary and shadow rays through the software BVH and native Metal backends.
