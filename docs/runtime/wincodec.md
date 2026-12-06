@@ -4,6 +4,10 @@ The original `xenora-imaging` crate decodes public image formats on the CPU.
 The loader exposes a bounded Windows Imaging Component (WIC) subset through
 `windowscodecs.dll` using synthetic guest COM objects on native ARM64 macOS.
 
+This page records the original decoder and bitmap-lock witness. The
+[extended pipeline](render2d-dwrite-wic.md) documents GIF/TIFF, encoders,
+writable memory-stream and bitmap-transform additions.
+
 ## Image decoding
 
 The host crate returns one tightly packed, straight-alpha RGBA8 image (red,

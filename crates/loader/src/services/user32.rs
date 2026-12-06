@@ -484,6 +484,59 @@ fn register_message_queues(
     timers::register(registry, state, windows, messages);
 }
 
+/// Post a driver-generated multimedia notification to an existing guest
+/// window or thread message queue. Unlike guest PostMessage, these are the
+/// documented system-defined waveform completion messages.
+pub(super) fn post_multimedia(
+    state: &ServicesState,
+    target: u64,
+    window: bool,
+    message: u32,
+    handle: u64,
+    header: u64,
+) -> bool {
+    if !(0x03bb..=0x03c0).contains(&message) || target == 0 {
+        return false;
+    }
+    let windows = state.user32_windows.lock().expect("guest window state");
+    let owner = if window {
+        windows.owner_of(target)
+    } else {
+        u32::try_from(target).ok()
+    };
+    let Some(owner) = owner else { return false };
+    let mut messages = state.user32_messages.lock().expect("guest message queues");
+    prune_message_queues(state, &mut messages);
+    let owner_alive = if owner == state.thread_id {
+        state.main_thread_alive()
+    } else {
+        state.worker_object(owner).is_some()
+    };
+    if !owner_alive {
+        return false;
+    }
+    let queue = if window {
+        messages.queues.entry(owner).or_default()
+    } else {
+        let Some(queue) = messages.queues.get_mut(&owner) else {
+            return false;
+        };
+        queue
+    };
+    if queue.len() >= MAX_POSTED_MESSAGES {
+        return false;
+    }
+    queue.push_back(PostedMessage {
+        hwnd: if window { target } else { 0 },
+        message,
+        wparam: handle,
+        lparam: header,
+        time: state.uptime_millis() as u32,
+    });
+    state.hooks.signal();
+    true
+}
+
 pub(super) fn dxgi_client_extent(state: &ServicesState, hwnd: u64) -> Option<[u32; 2]> {
     let windows = state.user32_windows.lock().expect("guest window state");
     windows.live_window(hwnd).map(geometry::dxgi_client_extent)
@@ -504,7 +557,7 @@ pub(super) fn dxgi_primary_monitor() -> u64 {
 
 pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
     let windows = Arc::clone(&state.user32_windows);
-    let messages = Arc::new(Mutex::new(MessageState::default()));
+    let messages = Arc::clone(&state.user32_messages);
     register_message_queues(registry, state, &windows, &messages);
     windows::register(registry, state, &windows, &messages);
     properties::register(registry, state, &windows);

@@ -83,6 +83,7 @@ retired prototype's fixture and coverage record is in
 - [Guest Direct3D 11 and DXBC](runtime/d3d11-dxbc.md) — Bounded device and context interfaces, resource transfers, deferred command lists, 3D compute, instancing, multiple render targets, depth/stencil, mip and shadow sampling, and native readback evidence.
 - [Guest graphics command path](runtime/guest-graphics.md) — The guest-callable graphics ABI, translated instancing and mip sampling, indexed indirect commands, attachment readback and ordered resource destruction.
 - [Guest Direct2D and DirectWrite](runtime/d2d-dwrite.md) — The partial public Direct2D/DirectWrite COM interfaces, the clean-room OpenType parser and vector rasterizer, the synthetic font, DXGI surface interop and the presented-frame witness.
+- [Extended Direct2D, DirectWrite and WIC](runtime/render2d-dwrite-wic.md) — Vector boolean operations and layers, OpenType shaping, image codecs/encoding, bitmap transforms and the cross-service presentation witness.
 - [X3DAudio spatialization, IMA-ADPCM and XAPOFX](runtime/x3daudio-dsp.md) — The bounded x3daudio1_7.dll spatial math, the IMA-ADPCM codec and the FXEQ/FXEcho/FXMasteringLimiter effects behind xapofx1_5.dll!CreateFX.
 - [Guest Windows Imaging Component (WIC)](runtime/wincodec.md) — CPU PNG, JPEG, BMP and DDS decoding, guest COM pixel conversion, scaling and bitmap lock contracts.
 - [Guest DXGI swapchains](runtime/dxgi-swapchain.md) — Public DXGI factories, display modes, direct D3D11 swapchain creation, headless windows, resource lifetimes and reference/Metal presentation.
@@ -98,6 +99,7 @@ retired prototype's fixture and coverage record is in
 - [Packaged scene fixture](../fixtures/pe/package-scene/README.md) — Relocate a guest DLL, render two reference frames and export the guest file through the CLI.
 - [GDeflate tiled streams](runtime/gdeflate.md) — Bounded clean-room tiled-stream decoding, validation limits, vector provenance and non-goals.
 - [Guest audio runtime](runtime/xaudio2.md) — XAudio2 voices and deferred commands, PCM, ADPCM and bounded XMA2 decoding, audio routing, guest callback scheduling, the native CoreAudio sink and the WASAPI render, loopback, synthetic capture and stream clock boundary.
+- [Guest DirectSound and waveform audio](runtime/dsound-winmm.md) — Circular PCM buffers, spatial controls and effects, synthetic capture, WinMM waveform queues and callbacks, and bounded RIFF/MMIO navigation.
 - [cabinet.dll compression](runtime/cabinet-compress.md) — Compression API services, MSZIP/XPRESS/XPRESS_HUFF/LZMS bounds, FDI extraction and provenance.
 - [Guest DCE/RPC and NDR serialization](runtime/rpcrt4-ndr.md) — Process-local UUIDs, bindings, endpoint mapping, NDR20/NDR64 codecs, MES type and procedure pickling, guest invocation and context lifetimes.
 - [ole32 structured storage](runtime/ole32-cfb.md) — Clean-room MS-CFB compound files, process-local storage/stream COM objects, transactions and memory-backed lock bytes.

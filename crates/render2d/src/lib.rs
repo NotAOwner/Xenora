@@ -23,6 +23,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod bool_geom;
 pub mod canvas;
 pub mod geom;
 pub mod raster;

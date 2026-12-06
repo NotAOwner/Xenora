@@ -7,8 +7,10 @@
 
 mod bmp;
 mod dds;
+mod gif;
 mod jpeg;
 mod png;
+mod tiff;
 
 use std::fmt;
 
@@ -43,6 +45,8 @@ pub enum Container {
     Jpeg,
     Bmp,
     Dds,
+    Gif,
+    Tiff,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -77,6 +81,8 @@ impl PixelFormat {
 pub enum ScaleMode {
     Nearest,
     Linear,
+    Cubic,
+    Fant,
 }
 
 pub fn checked_rgba_len(width: u32, height: u32) -> Result<usize, Error> {
@@ -101,8 +107,25 @@ pub(crate) fn zeroed(len: usize) -> Result<Vec<u8>, Error> {
 }
 
 pub fn decode(input: &[u8]) -> Result<(Container, Image), Error> {
+    let (container, frames) = decode_frames(input)?;
+    Ok((
+        container,
+        frames
+            .into_iter()
+            .next()
+            .ok_or(Error::Invalid("empty frames"))?,
+    ))
+}
+
+pub fn decode_frames(input: &[u8]) -> Result<(Container, Vec<Image>), Error> {
     if input.len() > MAX_INPUT_BYTES {
         return Err(Error::Limit);
+    }
+    if input.starts_with(b"GIF87a") || input.starts_with(b"GIF89a") {
+        return Ok((Container::Gif, gif::decode(input)?));
+    }
+    if input.starts_with(b"II\x2a\x00") || input.starts_with(b"MM\x00\x2a") {
+        return Ok((Container::Tiff, tiff::decode(input)?));
     }
     let (container, image) = if input.starts_with(b"\x89PNG\r\n\x1a\n") {
         (Container::Png, png::decode(input)?)
@@ -120,7 +143,34 @@ pub fn decode(input: &[u8]) -> Result<(Container, Image), Error> {
         return Err(Error::Invalid("unrecognized signature"));
     };
     image.validate()?;
-    Ok((container, image))
+    Ok((container, vec![image]))
+}
+
+/// Encode a validated image with default JPEG quality 90.
+pub fn encode(container: Container, image: &Image) -> Result<Vec<u8>, Error> {
+    encode_quality(container, image, 90)
+}
+pub fn encode_quality(container: Container, image: &Image, quality: u8) -> Result<Vec<u8>, Error> {
+    image.validate()?;
+    match container {
+        Container::Gif => gif::encode(image),
+        Container::Png => png::encode(image),
+        Container::Bmp => bmp::encode(image, true, true),
+        Container::Jpeg => jpeg::encode(image, quality, false),
+        _ => Err(Error::Unsupported("image encoder")),
+    }
+}
+
+/// Encode BMP as 32-bit BGRA with bitfield masks or padded 24-bit BGR.
+pub fn encode_bmp(image: &Image, alpha: bool, top_down: bool) -> Result<Vec<u8>, Error> {
+    image.validate()?;
+    bmp::encode(image, alpha, top_down)
+}
+
+/// Encode baseline JPEG with optional 4:2:0 chroma subsampling.
+pub fn encode_jpeg(image: &Image, quality: u8, subsample: bool) -> Result<Vec<u8>, Error> {
+    image.validate()?;
+    jpeg::encode(image, quality, subsample)
 }
 
 fn premultiply(channel: u8, alpha: u8) -> u8 {
@@ -245,6 +295,8 @@ impl Image {
                         let sy = ((2 * y + 1) * self.height / (2 * height)).min(self.height - 1);
                         self.pixel(sx, sy)
                     }
+                    ScaleMode::Cubic => self.cubic(x, y, width, height),
+                    ScaleMode::Fant => self.fant(x, y, width, height),
                     ScaleMode::Linear => {
                         let (x0, x1, wx, dx) = axis(x, self.width, width);
                         let (y0, y1, wy, dy) = axis(y, self.height, height);
@@ -279,6 +331,114 @@ impl Image {
         })
     }
 
+    pub fn clip(&self, x: u32, y: u32, width: u32, height: u32) -> Result<Self, Error> {
+        self.validate()?;
+        let mut rgba = zeroed(checked_rgba_len(width, height)?)?;
+        if x.checked_add(width).is_none_or(|end| end > self.width)
+            || y.checked_add(height).is_none_or(|end| end > self.height)
+        {
+            return Err(Error::Invalid("clip rectangle"));
+        }
+        for row in 0..height as usize {
+            let start = ((y as usize + row) * self.width as usize + x as usize) * 4;
+            let out = row * width as usize * 4;
+            rgba[out..out + width as usize * 4]
+                .copy_from_slice(&self.rgba[start..start + width as usize * 4]);
+        }
+        Ok(Self {
+            width,
+            height,
+            rgba,
+        })
+    }
+    /// WIC rotation values 0..=3 and horizontal/vertical flip bits 8 and 16.
+    /// Flips are applied after clockwise rotation.
+    pub fn flip_rotate(&self, transform: u32) -> Result<Self, Error> {
+        self.validate()?;
+        if transform & !0x1b != 0 {
+            return Err(Error::Invalid("flip rotation"));
+        }
+        let rotation = transform & 3;
+        let (width, height) = if rotation & 1 == 1 {
+            (self.height, self.width)
+        } else {
+            (self.width, self.height)
+        };
+        let mut rgba = zeroed(self.rgba.len())?;
+        for y in 0..height {
+            for x in 0..width {
+                let a = if transform & 8 != 0 { width - 1 - x } else { x };
+                let b = if transform & 16 != 0 {
+                    height - 1 - y
+                } else {
+                    y
+                };
+                let (sx, sy) = match rotation {
+                    0 => (a, b),
+                    1 => (b, self.height - 1 - a),
+                    2 => (self.width - 1 - a, self.height - 1 - b),
+                    _ => (self.width - 1 - b, a),
+                };
+                let offset = (y as usize * width as usize + x as usize) * 4;
+                rgba[offset..offset + 4].copy_from_slice(&self.pixel(sx, sy));
+            }
+        }
+        Ok(Self {
+            width,
+            height,
+            rgba,
+        })
+    }
+    fn cubic(&self, x: u32, y: u32, width: u32, height: u32) -> [u8; 4] {
+        fn weights(t: f64) -> [f64; 4] {
+            let (t2, t3) = (t * t, t * t * t);
+            [
+                -0.5 * t + t2 - 0.5 * t3,
+                1.0 - 2.5 * t2 + 1.5 * t3,
+                0.5 * t + 2.0 * t2 - 1.5 * t3,
+                -0.5 * t2 + 0.5 * t3,
+            ]
+        }
+        let sx = (f64::from(x) + 0.5) * f64::from(self.width) / f64::from(width) - 0.5;
+        let sy = (f64::from(y) + 0.5) * f64::from(self.height) / f64::from(height) - 0.5;
+        let (wx, wy) = (weights(sx - sx.floor()), weights(sy - sy.floor()));
+        let mut sums = [0.0; 4];
+        for (dy, &v) in wy.iter().enumerate() {
+            for (dx, &u) in wx.iter().enumerate() {
+                let px =
+                    (sx.floor() as i64 + dx as i64 - 1).clamp(0, i64::from(self.width - 1)) as u32;
+                let py =
+                    (sy.floor() as i64 + dy as i64 - 1).clamp(0, i64::from(self.height - 1)) as u32;
+                for (sum, channel) in sums.iter_mut().zip(self.pixel(px, py)) {
+                    *sum += f64::from(channel) * u * v;
+                }
+            }
+        }
+        sums.map(|v| v.round().clamp(0.0, 255.0) as u8)
+    }
+    fn fant(&self, x: u32, y: u32, width: u32, height: u32) -> [u8; 4] {
+        let (x0, x1) = (
+            u64::from(x) * u64::from(self.width),
+            u64::from(x + 1) * u64::from(self.width),
+        );
+        let (y0, y1) = (
+            u64::from(y) * u64::from(self.height),
+            u64::from(y + 1) * u64::from(self.height),
+        );
+        let (w, h) = (u64::from(width), u64::from(height));
+        let mut sums = [0; 4];
+        for sy in y0 / h..y1.div_ceil(h) {
+            for sx in x0 / w..x1.div_ceil(w) {
+                let weight = (x1.min((sx + 1) * w) - x0.max(sx * w))
+                    * (y1.min((sy + 1) * h) - y0.max(sy * h));
+                for (sum, channel) in sums.iter_mut().zip(self.pixel(sx as u32, sy as u32)) {
+                    *sum += u64::from(channel) * weight;
+                }
+            }
+        }
+        let denom = (x1 - x0) * (y1 - y0);
+        sums.map(|v| ((v + denom / 2) / denom) as u8)
+    }
     fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
         let offset = (y as usize * self.width as usize + x as usize) * 4;
         self.rgba[offset..offset + 4].try_into().unwrap()

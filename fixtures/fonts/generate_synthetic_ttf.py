@@ -9,7 +9,8 @@ height (small-caps style, a documented simplification of this test font);
 'O'/'o' additionally exercise quadratic off-curve TrueType control points;
 U+00E9 (e-acute) is a composite glyph referencing 'e' plus the acute
 component with an XY translation. The font carries cmap format 4, kern
-format 0 (pair 'A','V'), loca long, and deterministic zeroed head dates so
+format 0 (pair 'A','V'), GSUB fi/fl/ffi ligatures, GPOS class-pair To,
+original Hebrew glyphs and loca long. Deterministic zeroed head dates ensure
 the output is byte-identical across runs. `--check` verifies the committed
 fixture against regeneration.
 """
@@ -164,6 +165,7 @@ def build_glyph_table_order():
     order.extend(chr(c) for c in range(32, 127))
     order.append('e-acute')   # composite: e + acute accent
     order.append('acute')     # the accent component alone
+    order.extend(['fi', 'fl', 'ffi', 'א', 'ב'])
     return order
 
 
@@ -173,6 +175,15 @@ def glyph_for(ch):
         # Empty contour set with a visible box, standard .notdef practice.
         rows = ["#####", "#...#", "#...#", "#...#", "#...#", "#...#", "#####"]
         return grid_contours(rows), ADVANCE
+    if ch in ('fi', 'fl', 'ffi'):
+        contours = []
+        for index, letter in enumerate(ch):
+            contours.extend(grid_contours(PATTERNS[letter.upper()], scale=0.8, xoff=index * 600))
+        return contours, len(ch) * 600
+    if ch == 'א':
+        return grid_contours(["#...#", ".#.#.", "..#..", ".#.#.", "#...#", "#...#", "#...#"]), ADVANCE
+    if ch == 'ב':
+        return grid_contours(["####.", "....#", "....#", "....#", "....#", "....#", "#####"]), ADVANCE
     if ch == ' ':
         return [], SPACE_ADVANCE
     if ch == 'O':
@@ -344,12 +355,12 @@ def build_font():
         '>IIIIHHqqhhhhHHhhh',
         0x00010000, 0x00010000, 0, 0x5F0F3CF5, 0, UNITS_PER_EM,
         0, 0,  # zeroed dates: determinism
-        0, 0, 1000, 1000,  # bbox conservative
+        0, 0, 1900, 1000,  # bbox conservative
         0, 8, 2, 1, 0,  # macStyle, lowestRecPPEM 8, dirHint 2, locaFormat long, glyphFormat 0
     )
     hhea = struct.pack(
         '>IhhhHhhhhhhhhhhhH',
-        0x00010000, ASCENT, DESCENT, LINE_GAP, ADVANCE, 0, 0, 1000,
+        0x00010000, ASCENT, DESCENT, LINE_GAP, max(advances.values()), 0, 0, 1900,
         1, 0, 0, 0, 0, 0, 0, 0, n_glyphs,
     )
     maxp = struct.pack('>IH', 0x00010000, n_glyphs) + b'\0' * 26
@@ -359,6 +370,8 @@ def build_font():
     for c in range(32, 127):
         mapping[c] = glyph_index[chr(c)]
     mapping[0xE9] = glyph_index['e-acute']
+    mapping[0x05d0] = glyph_index['א']
+    mapping[0x05d1] = glyph_index['ב']
     cmap4 = build_cmap4(mapping)
     cmap_header = struct.pack('>HH', 0, 1) + struct.pack('>HHI', 3, 1, 12)
     cmap = cmap_header + cmap4
@@ -388,8 +401,49 @@ def build_font():
     tables = {
         'cmap': cmap, 'glyf': glyf, 'head': head, 'hhea': hhea,
         'hmtx': hmtx, 'kern': kern, 'loca': loca, 'maxp': maxp, 'name': name,
+        'GSUB': ligature_table(glyph_index), 'GPOS': pair_table(glyph_index),
     }
     return assemble_sfnt(tables)
+
+
+def words(*values):
+    return struct.pack('>' + 'H' * len(values), *(v & 0xffff for v in values))
+
+
+def layout_table(feature_tag, lookup_type, subtable):
+    # ScriptList with Latin default LangSys, single feature and lookup.
+    scripts = words(1) + b'latn' + words(8) + words(4, 0, 0, 0xffff, 1, 0)
+    features = words(1) + feature_tag + words(8) + words(0, 1, 0)
+    lookups = words(1, 4, lookup_type, 0, 1, 8) + subtable
+    return words(1, 0, 10, 10 + len(scripts), 10 + len(scripts) + len(features)) + scripts + features + lookups
+
+
+def ligature_table(g):
+    # OpenType LigatureSet order defines preference; ffi precedes fi.
+    entries = [words(g['ffi'], 3, g['f'], g['i']),
+               words(g['fi'], 2, g['i']), words(g['fl'], 2, g['l'])]
+    offsets = []
+    pos = 2 + 2 * len(entries)
+    for entry in entries:
+        offsets.append(pos)
+        pos += len(entry)
+    lig_set = words(len(entries), *offsets) + b''.join(entries)
+    coverage = words(1, 1, g['f'])
+    subtable = words(1, 8 + len(lig_set), 1, 8) + lig_set + coverage
+    return layout_table(b'liga', 4, subtable)
+
+
+def pair_table(g):
+    # PairPos format 2: T in class 1, o in class 1; T/o xAdvance -80.
+    # Class 0 contains all unlisted glyphs. AV remains legacy kern only.
+    values = words(0, 0, 0, -80)
+    coverage = words(1, 1, g['T'])
+    left = words(1, g['T'], 1, 1)
+    right = words(1, g['o'], 1, 1)
+    subtable = words(2, 16 + len(values), 4, 0,
+                     16 + len(values) + len(coverage),
+                     16 + len(values) + len(coverage) + len(left), 2, 2)
+    return layout_table(b'kern', 2, subtable + values + coverage + left + right)
 
 
 def build_cmap4(mapping):

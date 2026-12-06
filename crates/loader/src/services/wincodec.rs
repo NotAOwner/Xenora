@@ -120,6 +120,30 @@ const BITMAP: Guid = source_guid(0x121);
 const LOCK: Guid = source_guid(0x123);
 const CONVERTER: Guid = source_guid(0x301);
 const SCALER: Guid = source_guid(0x302);
+const CLIPPER: Guid = guid(
+    0xe4fbcf03,
+    0x223d,
+    0x4e81,
+    [0x93, 0x33, 0xd6, 0x35, 0x55, 0x6d, 0xd1, 0xb5],
+);
+const FLIP_ROTATOR: Guid = guid(
+    0x5009834f,
+    0x2d6a,
+    0x41ce,
+    [0x9e, 0x1b, 0x17, 0xc5, 0xaf, 0xf7, 0xa7, 0x82],
+);
+const ENCODER: Guid = guid(
+    0x00000103,
+    0xa8f2,
+    0x4877,
+    [0xba, 0x0a, 0xfd, 0x2b, 0x66, 0x45, 0xfb, 0x94],
+);
+const FRAME_ENCODE: Guid = guid(
+    0x00000105,
+    0xa8f2,
+    0x4877,
+    [0xba, 0x0a, 0xfd, 0x2b, 0x66, 0x45, 0xfb, 0x94],
+);
 
 fn format_guid(format: PixelFormat) -> Guid {
     match format {
@@ -185,6 +209,18 @@ fn container_guid(container: Container) -> Guid {
             0x4fc5,
             [0xa0, 0xc0, 0x17, 0x58, 0x02, 0x8e, 0x10, 0x57],
         ),
+        Container::Gif => guid(
+            0x1f8a5601,
+            0x7d4d,
+            0x4cbd,
+            [0x9c, 0x82, 0x1b, 0xc8, 0xd4, 0xee, 0xb9, 0xa5],
+        ),
+        Container::Tiff => guid(
+            0x163bcc30,
+            0xe2e9,
+            0x4f0b,
+            [0x96, 0x1d, 0xa3, 0xe9, 0xfd, 0xb7, 0x88, 0xa3],
+        ),
         Container::Dds => guid(
             0x9967cb95,
             0x2e85,
@@ -203,6 +239,10 @@ enum Kind {
     Frame,
     Converter,
     Scaler,
+    Clipper,
+    FlipRotator,
+    Encoder,
+    FrameEncode,
     Bitmap,
     Lock,
 }
@@ -321,6 +361,18 @@ impl Rect {
 struct Stream {
     bytes: Arc<Vec<u8>>,
     position: usize,
+    memory: Option<(u64, usize)>,
+}
+impl Stream {
+    // Encoders replace the snapshot and shrink its logical extent at commit.
+    // Embedded images at a nonzero stream offset are not supported.
+    fn encoder_target(&self) -> Hr<(u64, usize)> {
+        let target = self.memory.ok_or(E_NOTIMPL)?;
+        if self.position != 0 {
+            return Err(WRONG_STATE);
+        }
+        Ok(target)
+    }
 }
 struct BitmapLock {
     parent: u64,
@@ -331,10 +383,29 @@ struct BitmapLock {
     format: PixelFormat,
 }
 
+struct Encoder {
+    container: Container,
+    stream: Option<u64>,
+    frame: Option<u64>,
+    encoded: Option<Vec<u8>>,
+    committed: bool,
+}
+struct FrameEncode {
+    parent: u64,
+    initialized: bool,
+    committed: bool,
+    width: u32,
+    height: u32,
+    format: Option<PixelFormat>,
+    pixels: Vec<u8>,
+    rows: u32,
+}
 enum Data {
     Empty,
     Stream(Stream),
-    Decoder(Container, Arc<Pixels>),
+    Decoder(Container, Vec<Arc<Pixels>>),
+    Encoder(Encoder),
+    FrameEncode(FrameEncode),
     Pixels(Arc<Pixels>),
     Lock(BitmapLock),
 }
@@ -358,6 +429,10 @@ impl Object {
             Kind::Frame => matches!(iid, FRAME | SOURCE),
             Kind::Converter => matches!(iid, CONVERTER | SOURCE),
             Kind::Scaler => matches!(iid, SCALER | SOURCE),
+            Kind::Clipper => matches!(iid, CLIPPER | SOURCE),
+            Kind::FlipRotator => matches!(iid, FLIP_ROTATOR | SOURCE),
+            Kind::Encoder => iid == ENCODER,
+            Kind::FrameEncode => iid == FRAME_ENCODE,
             Kind::Bitmap => matches!(iid, BITMAP | SOURCE),
             Kind::Lock => iid == LOCK,
         }
@@ -365,8 +440,13 @@ impl Object {
 
     fn size(&self) -> usize {
         match &self.data {
-            Data::Stream(stream) => stream.bytes.len(),
-            Data::Decoder(_, image) | Data::Pixels(image) => image.bytes.len(),
+            Data::Stream(stream) => stream
+                .memory
+                .map_or(stream.bytes.len(), |(_, capacity)| capacity),
+            Data::Decoder(_, frames) => frames.iter().map(|image| image.bytes.len()).sum(),
+            Data::Pixels(image) => image.bytes.len(),
+            Data::Encoder(encoder) => encoder.encoded.as_ref().map_or(0, Vec::len),
+            Data::FrameEncode(frame) => frame.pixels.len(),
             Data::Lock(lock) => lock.stride * lock.rect.height,
             Data::Empty => 0,
         }
@@ -455,6 +535,56 @@ impl WicState {
                 _ => None,
             })
     }
+    pub(super) fn bitmap_source(&self, address: u64) -> Option<(u32, u32, Vec<u8>)> {
+        let image = self.pixels(address).ok()?.image().ok()?;
+        Some((image.width, image.height, image.rgba))
+    }
+    pub(super) fn retain_bitmap_target(&mut self, address: u64) -> Option<(u32, u32, Vec<u8>)> {
+        if self.object(address).ok()?.kind != Kind::Bitmap || self.locks(address).next().is_some() {
+            return None;
+        }
+        let snapshot = self.bitmap_source(address)?;
+        self.add_ref(address).ok()?;
+        Some(snapshot)
+    }
+    pub(super) fn release_bitmap_target(&mut self, memory: &mut GuestMemory, address: u64) {
+        let _ = self.release(memory, address);
+    }
+    pub(super) fn replace_bitmap_pixels(
+        &mut self,
+        address: u64,
+        width: u32,
+        height: u32,
+        pixels: Vec<u8>,
+    ) -> bool {
+        if self.locks(address).next().is_some() {
+            return false;
+        }
+        let Ok(object) = self.object_mut(address) else {
+            return false;
+        };
+        if object.kind != Kind::Bitmap {
+            return false;
+        }
+        let Data::Pixels(existing) = &object.data else {
+            return false;
+        };
+        if existing.width != width || existing.height != height {
+            return false;
+        }
+        let Ok(updated) = Pixels::from_image(
+            Image {
+                width,
+                height,
+                rgba: pixels,
+            },
+            existing.format,
+        ) else {
+            return false;
+        };
+        object.data = Data::Pixels(Arc::new(updated));
+        true
+    }
     fn pixels(&self, address: u64) -> Hr<&Pixels> {
         if self.locks(address).any(|lock| lock.flags & 2 != 0) {
             return Err(ALREADY_LOCKED);
@@ -492,6 +622,17 @@ impl WicState {
             .get_mut(&address)
             .and_then(Option::take)
             .ok_or(WRONG_STATE)?;
+        match &object.data {
+            Data::Encoder(encoder) => {
+                if let Some(stream) = encoder.stream {
+                    self.release(memory, stream)?;
+                }
+            }
+            Data::FrameEncode(frame) => {
+                self.release(memory, frame.parent)?;
+            }
+            _ => {}
+        }
         if let Data::Lock(lock) = object.data {
             let writeback = (|| {
                 if lock.flags & 2 == 0 {
@@ -617,14 +758,18 @@ fn guest_bytes(memory: &GuestMemory, pointer: u64, length: usize) -> Hr<Vec<u8>>
 }
 
 fn decode(bytes: &[u8]) -> Hr<Data> {
-    let (container, image) = xenora_imaging::decode(bytes).map_err(|error| match error {
-        xenora_imaging::Error::Limit => E_OUTOFMEMORY,
-        xenora_imaging::Error::Unsupported(_) => E_NOTIMPL,
-        xenora_imaging::Error::Truncated => BAD_HEADER,
-        xenora_imaging::Error::Invalid(_) => BAD_IMAGE,
-    })?;
-    let pixels = Pixels::from_image(image, PixelFormat::Rgba32)?;
-    Ok(Data::Decoder(container, Arc::new(pixels)))
+    let (container, frames) =
+        xenora_imaging::decode_frames(bytes).map_err(|error| match error {
+            xenora_imaging::Error::Limit => E_OUTOFMEMORY,
+            xenora_imaging::Error::Unsupported(_) => E_NOTIMPL,
+            xenora_imaging::Error::Truncated => BAD_HEADER,
+            xenora_imaging::Error::Invalid(_) => BAD_IMAGE,
+        })?;
+    let pixels = frames
+        .into_iter()
+        .map(|image| Pixels::from_image(image, PixelFormat::Rgba32).map(Arc::new))
+        .collect::<Hr<Vec<_>>>()?;
+    Ok(Data::Decoder(container, pixels))
 }
 
 fn copy_pixels(
@@ -742,6 +887,36 @@ fn factory(
             };
             wic.create(memory, Kind::Decoder, data, output)
         }
+        8 => {
+            clear_output(memory, args.r9)?;
+            let guid = read_guid(memory, args.rdx)?;
+            if args.r8 != 0 {
+                read_guid(memory, args.r8)?;
+            }
+            let container = [
+                Container::Png,
+                Container::Bmp,
+                Container::Jpeg,
+                Container::Gif,
+            ]
+            .into_iter()
+            .find(|&c| container_guid(c) == guid)
+            .ok_or(E_NOTIMPL)?;
+            wic.create(
+                memory,
+                Kind::Encoder,
+                Data::Encoder(Encoder {
+                    container,
+                    stream: None,
+                    frame: None,
+                    encoded: None,
+                    committed: false,
+                }),
+                args.r9,
+            )
+        }
+        12 => wic.create(memory, Kind::Clipper, Data::Empty, args.rdx),
+        13 => wic.create(memory, Kind::FlipRotator, Data::Empty, args.rdx),
         10 => wic.create(memory, Kind::Converter, Data::Empty, args.rdx),
         11 => wic.create(memory, Kind::Scaler, Data::Empty, args.rdx),
         14 => wic.create(memory, Kind::Stream, Data::Empty, args.rdx),
@@ -805,6 +980,7 @@ fn stream(
                 Data::Stream(stream) => Stream {
                     bytes: Arc::clone(&stream.bytes),
                     position: stream.position,
+                    memory: None,
                 },
                 Data::Empty => return Err(NOT_INITIALIZED),
                 _ => return Err(E_NOTIMPL),
@@ -816,17 +992,19 @@ fn stream(
                 Stream {
                     bytes: Arc::new(guest_file(state, memory, args.rdx)?),
                     position: 0,
+                    memory: None,
                 }
             }
             16 => Stream {
                 bytes: Arc::new(guest_bytes(memory, args.rdx, args.r8 as u32 as usize)?),
                 position: 0,
+                memory: Some((args.rdx, args.r8 as u32 as usize)),
             },
             _ => return Err(E_NOTIMPL),
         };
         return wic.initialize(args.rcx, Data::Stream(stream));
     }
-    if !matches!(slot, 3 | 5 | 12) {
+    if !matches!(slot, 3..=6 | 8 | 12) {
         return Err(E_NOTIMPL);
     }
     let Data::Stream(stream) = &mut wic.object_mut(args.rcx)?.data else {
@@ -853,6 +1031,57 @@ fn stream(
             stream.position += count;
             Ok(if count == requested { S_OK } else { S_FALSE })
         }
+        4 => {
+            let (address, capacity) = stream.memory.ok_or(E_NOTIMPL)?;
+            let requested = args.r8 as u32 as usize;
+            let end = stream
+                .position
+                .checked_add(requested)
+                .filter(|&end| end <= capacity)
+                .ok_or(INSUFFICIENT_BUFFER)?;
+            if args.r9 != 0 {
+                memory.check_write(args.r9, 4).map_err(|_| E_POINTER)?;
+            }
+            if requested != 0 {
+                let bytes = guest_bytes(memory, args.rdx, requested)?;
+                let destination = address
+                    .checked_add(stream.position as u64)
+                    .ok_or(E_POINTER)?;
+                memory
+                    .check_write(address, capacity)
+                    .map_err(|_| E_POINTER)?;
+                write_bytes(memory, destination, &bytes)?;
+                let target = Arc::make_mut(&mut stream.bytes);
+                target.resize(target.len().max(end), 0);
+                target[stream.position..end].copy_from_slice(&bytes);
+                stream.position = end;
+            }
+            if args.r9 != 0 {
+                output_u32(memory, args.r9, requested as u32)?;
+            }
+            Ok(S_OK)
+        }
+        6 => {
+            let (address, capacity) = stream.memory.ok_or(E_NOTIMPL)?;
+            let size = usize::try_from(args.rdx).map_err(|_| E_INVALIDARG)?;
+            if size > capacity {
+                return Err(INSUFFICIENT_BUFFER);
+            }
+            memory
+                .check_write(address, capacity)
+                .map_err(|_| E_POINTER)?;
+            let bytes = Arc::make_mut(&mut stream.bytes);
+            if size > bytes.len() {
+                write_bytes(
+                    memory,
+                    address + bytes.len() as u64,
+                    &vec![0; size - bytes.len()],
+                )?;
+            }
+            bytes.resize(size, 0);
+            Ok(S_OK)
+        }
+        8 if stream.memory.is_some() => Ok(S_OK),
         5 => {
             let base = match args.r8 as u32 {
                 0 => 0,
@@ -891,13 +1120,10 @@ fn decoder(wic: &mut WicState, memory: &mut GuestMemory, args: &Win64Args, slot:
     };
     match slot {
         5 => write_bytes(memory, args.rdx, &container_guid(*container)),
-        12 => output_u32(memory, args.rdx, 1),
+        12 => output_u32(memory, args.rdx, pixels.len() as u32),
         13 => {
             clear_output(memory, args.r8)?;
-            if args.rdx as u32 != 0 {
-                return Err(FRAME_MISSING);
-            }
-            let pixels = Arc::clone(pixels);
+            let pixels = Arc::clone(pixels.get(args.rdx as u32 as usize).ok_or(FRAME_MISSING)?);
             wic.create(memory, Kind::Frame, Data::Pixels(pixels), args.r8)
         }
         _ => Err(E_NOTIMPL),
@@ -988,7 +1214,9 @@ fn source(
                 }
                 let mode = match argument(args, memory, 4)? as u32 {
                     0 => ScaleMode::Nearest,
-                    1 | 3 => ScaleMode::Linear,
+                    1 => ScaleMode::Linear,
+                    2 => ScaleMode::Cubic,
+                    3 => ScaleMode::Fant,
                     _ => return Err(E_NOTIMPL),
                 };
                 let source = wic.pixels(args.rdx)?;
@@ -1000,6 +1228,30 @@ fn source(
                     .image()?
                     .scale(width, height, mode)
                     .map_err(|_| E_INVALIDARG)?;
+                let pixels = Pixels::from_image(image, source.format)?;
+                return wic.initialize(args.rcx, Data::Pixels(Arc::new(pixels)));
+            }
+            Kind::Clipper | Kind::FlipRotator => {
+                if !matches!(wic.object(args.rcx)?.data, Data::Empty) {
+                    return Err(WRONG_STATE);
+                }
+                let source = wic.pixels(args.rdx)?;
+                let image = source.image()?;
+                let image = if kind == Kind::Clipper {
+                    if args.r8 == 0 {
+                        return Err(E_POINTER);
+                    }
+                    let rect = Rect::read(memory, args.r8, source)?;
+                    image.clip(
+                        rect.x as u32,
+                        rect.y as u32,
+                        rect.width as u32,
+                        rect.height as u32,
+                    )
+                } else {
+                    image.flip_rotate(args.r8 as u32)
+                }
+                .map_err(|_| E_INVALIDARG)?;
                 let pixels = Pixels::from_image(image, source.format)?;
                 return wic.initialize(args.rcx, Data::Pixels(Arc::new(pixels)));
             }
@@ -1117,9 +1369,14 @@ fn method(
             Kind::Factory | Kind::Factory2 => factory(wic, state, memory, args, slot),
             Kind::Stream => stream(wic, state, memory, args, slot),
             Kind::Decoder => decoder(wic, memory, args, slot),
-            Kind::Frame | Kind::Converter | Kind::Scaler | Kind::Bitmap => {
-                source(wic, memory, args, kind, slot)
-            }
+            Kind::Frame
+            | Kind::Converter
+            | Kind::Scaler
+            | Kind::Clipper
+            | Kind::FlipRotator
+            | Kind::Bitmap => source(wic, memory, args, kind, slot),
+            Kind::Encoder => encode_method(wic, memory, args, slot),
+            Kind::FrameEncode => frame_encode_method(wic, memory, args, slot),
             Kind::Lock => lock_method(wic, memory, args, slot, mta),
         },
     }
@@ -1211,6 +1468,10 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
         (Kind::Frame, 11),
         (Kind::Converter, 10),
         (Kind::Scaler, 9),
+        (Kind::Clipper, 9),
+        (Kind::FlipRotator, 9),
+        (Kind::Encoder, 13),
+        (Kind::FrameEncode, 14),
         (Kind::Bitmap, 11),
         (Kind::Lock, 7),
     ] {
@@ -1242,5 +1503,264 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
             .expect("WIC state")
             .vtables
             .insert(kind, table);
+    }
+}
+
+fn encode_method(
+    wic: &mut WicState,
+    memory: &mut GuestMemory,
+    args: &Win64Args,
+    slot: usize,
+) -> Hr<u64> {
+    let Data::Encoder(encoder) = &wic.object(args.rcx)?.data else {
+        return Err(WRONG_STATE);
+    };
+    match slot {
+        3 => {
+            if encoder.stream.is_some() || args.r8 as u32 > 2 {
+                return Err(WRONG_STATE);
+            }
+            let Data::Stream(stream) = &wic.object(args.rdx)?.data else {
+                return Err(E_INVALIDARG);
+            };
+            stream.encoder_target()?;
+            wic.add_ref(args.rdx)?;
+            let Data::Encoder(encoder) = &mut wic.object_mut(args.rcx)?.data else {
+                return Err(WRONG_STATE);
+            };
+            encoder.stream = Some(args.rdx);
+            Ok(S_OK)
+        }
+        4 => write_bytes(memory, args.rdx, &container_guid(encoder.container)),
+        10 => {
+            clear_output(memory, args.rdx)?;
+            if args.r8 != 0 {
+                clear_output(memory, args.r8)?;
+                // The documented optional IPropertyBag2 output is needed
+                // only for nondefault encoding options.
+                return Err(E_NOTIMPL);
+            }
+            if encoder.stream.is_none() || encoder.frame.is_some() || encoder.committed {
+                return Err(WRONG_STATE);
+            }
+            if wic.object(args.rcx)?.refs == u32::MAX {
+                return Err(E_OUTOFMEMORY);
+            }
+            if !memory.can_read(args.rdx, 8) {
+                return Err(E_POINTER);
+            }
+            wic.create(
+                memory,
+                Kind::FrameEncode,
+                Data::FrameEncode(FrameEncode {
+                    parent: args.rcx,
+                    initialized: false,
+                    committed: false,
+                    width: 0,
+                    height: 0,
+                    format: None,
+                    pixels: Vec::new(),
+                    rows: 0,
+                }),
+                args.rdx,
+            )?;
+            let frame = memory.read_u64(args.rdx).map_err(|_| E_POINTER)?;
+            wic.add_ref(args.rcx)?;
+            let Data::Encoder(encoder) = &mut wic.object_mut(args.rcx)?.data else {
+                return Err(WRONG_STATE);
+            };
+            encoder.frame = Some(frame);
+            Ok(S_OK)
+        }
+        11 => {
+            if encoder.committed {
+                return Err(WRONG_STATE);
+            }
+            let stream = encoder.stream.ok_or(WRONG_STATE)?;
+            let encoded = encoder.encoded.as_ref().ok_or(WRONG_STATE)?;
+            let Data::Stream(target) = &wic.object(stream)?.data else {
+                return Err(WRONG_STATE);
+            };
+            let (address, capacity) = target.encoder_target()?;
+            if encoded.len() > capacity {
+                return Err(INSUFFICIENT_BUFFER);
+            }
+            write_bytes(memory, address, encoded)?;
+            let bytes = Arc::new(encoded.clone());
+            let length = bytes.len();
+            let Data::Stream(target) = &mut wic.object_mut(stream)?.data else {
+                return Err(WRONG_STATE);
+            };
+            target.bytes = bytes;
+            target.position = length;
+            let Data::Encoder(encoder) = &mut wic.object_mut(args.rcx)?.data else {
+                return Err(WRONG_STATE);
+            };
+            encoder.committed = true;
+            encoder.encoded = None;
+            Ok(S_OK)
+        }
+        _ => Err(E_NOTIMPL),
+    }
+}
+
+fn frame_encode_method(
+    wic: &mut WicState,
+    memory: &mut GuestMemory,
+    args: &Win64Args,
+    slot: usize,
+) -> Hr<u64> {
+    let Data::FrameEncode(frame) = &wic.object(args.rcx)?.data else {
+        return Err(WRONG_STATE);
+    };
+    if frame.committed {
+        return Err(WRONG_STATE);
+    }
+    if slot != 3 && !frame.initialized {
+        return Err(NOT_INITIALIZED);
+    }
+    if slot == 12 {
+        if frame.rows != frame.height || frame.height == 0 {
+            return Err(WRONG_STATE);
+        }
+        let format = frame.format.ok_or(WRONG_STATE)?;
+        let image = Image::from_pixels(
+            frame.width,
+            frame.height,
+            format,
+            frame.width as usize * format.bytes_per_pixel(),
+            &frame.pixels,
+        )
+        .map_err(|_| BAD_IMAGE)?;
+        let parent = frame.parent;
+        let Data::Encoder(encoder) = &wic.object(parent)?.data else {
+            return Err(WRONG_STATE);
+        };
+        let encoded = xenora_imaging::encode(encoder.container, &image).map_err(|_| BAD_IMAGE)?;
+        wic.budget(encoded.len())?;
+        let Data::Encoder(encoder) = &mut wic.object_mut(parent)?.data else {
+            return Err(WRONG_STATE);
+        };
+        encoder.encoded = Some(encoded);
+        let Data::FrameEncode(frame) = &mut wic.object_mut(args.rcx)?.data else {
+            return Err(WRONG_STATE);
+        };
+        frame.committed = true;
+        frame.pixels = Vec::new();
+        return Ok(S_OK);
+    }
+    if slot == 11 {
+        if frame.rows != 0 {
+            return Err(WRONG_STATE);
+        }
+        let source = wic.pixels(args.rdx)?;
+        let rect = Rect::read(memory, args.r8, source)?;
+        let width = rect.width as u32;
+        let height = rect.height as u32;
+        if frame.width != 0 && (frame.width != width || frame.height != height) {
+            return Err(E_INVALIDARG);
+        }
+        let format = frame.format.unwrap_or(source.format);
+        let image = source
+            .image()?
+            .clip(rect.x as u32, rect.y as u32, width, height)
+            .map_err(|_| E_INVALIDARG)?;
+        let bytes = image.pixels(format).map_err(|_| BAD_IMAGE)?;
+        wic.budget(bytes.len())?;
+        let Data::FrameEncode(frame) = &mut wic.object_mut(args.rcx)?.data else {
+            return Err(WRONG_STATE);
+        };
+        frame.width = width;
+        frame.height = height;
+        frame.format = Some(format);
+        frame.pixels = bytes;
+        frame.rows = height;
+        return Ok(S_OK);
+    }
+    if slot == 10 {
+        let format = frame.format.ok_or(WRONG_STATE)?;
+        let rows = args.rdx as u32;
+        let stride = args.r8 as u32 as usize;
+        if rows == 0
+            || frame
+                .rows
+                .checked_add(rows)
+                .is_none_or(|r| r > frame.height)
+            || frame.width == 0
+        {
+            return Err(E_INVALIDARG);
+        }
+        let row = frame.width as usize * format.bytes_per_pixel();
+        let required = (rows as usize - 1)
+            .checked_mul(stride)
+            .and_then(|n| n.checked_add(row))
+            .ok_or(E_INVALIDARG)?;
+        if stride < row || required > args.r9 as u32 as usize {
+            return Err(INSUFFICIENT_BUFFER);
+        }
+        let bytes = guest_bytes(memory, argument(args, memory, 4)?, required)?;
+        wic.budget(row * rows as usize)?;
+        let Data::FrameEncode(frame) = &mut wic.object_mut(args.rcx)?.data else {
+            return Err(WRONG_STATE);
+        };
+        for y in 0..rows as usize {
+            frame
+                .pixels
+                .extend_from_slice(&bytes[y * stride..y * stride + row]);
+        }
+        frame.rows += rows;
+        return Ok(S_OK);
+    }
+    let Data::FrameEncode(frame) = &mut wic.object_mut(args.rcx)?.data else {
+        return Err(WRONG_STATE);
+    };
+    match slot {
+        3 => {
+            if frame.initialized || args.rdx != 0 {
+                return Err(WRONG_STATE);
+            }
+            frame.initialized = true;
+            Ok(S_OK)
+        }
+        4 => {
+            if frame.rows != 0 {
+                return Err(WRONG_STATE);
+            }
+            let (w, h) = (args.rdx as u32, args.r8 as u32);
+            Pixels::layout(w, h, PixelFormat::Rgba32)?;
+            frame.width = w;
+            frame.height = h;
+            Ok(S_OK)
+        }
+        6 => {
+            if frame.rows != 0 {
+                return Err(WRONG_STATE);
+            }
+            let format = read_format(memory, args.rdx)?;
+            frame.format = Some(format);
+            Ok(S_OK)
+        }
+        _ => Err(E_NOTIMPL),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encoder_target_requires_memory_and_zero_position() {
+        let mut stream = Stream {
+            bytes: Arc::new(vec![0; 64]),
+            position: 0,
+            memory: Some((0x1000, 64)),
+        };
+        assert_eq!(stream.encoder_target(), Ok((0x1000, 64)));
+        stream.position = 1;
+        assert_eq!(stream.encoder_target(), Err(WRONG_STATE));
+        stream.position = 0;
+        assert_eq!(stream.encoder_target(), Ok((0x1000, 64)));
+        stream.memory = None;
+        assert_eq!(stream.encoder_target(), Err(E_NOTIMPL));
     }
 }
