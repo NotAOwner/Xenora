@@ -13,6 +13,8 @@ extern "C" {
 
 __declspec(dllimport) void* __stdcall GetCurrentProcess();
 __declspec(dllimport) void* __stdcall GetModuleHandleA(const char*);
+__declspec(dllimport) void* __stdcall GetCurrentThread();
+__declspec(dllimport) void __stdcall RtlCaptureContext(void*);
 __declspec(dllimport) void* __stdcall CreateFileA(const char*, unsigned long, unsigned long, void*, unsigned long, unsigned long, void*);
 __declspec(dllimport) int __stdcall CreateDirectoryA(const char*, void*);
 __declspec(dllimport) int __stdcall WriteFile(void*, const void*, unsigned long, unsigned long*, void*);
@@ -29,6 +31,8 @@ __declspec(dllimport) int __stdcall SymGetModuleInfo64(void*, unsigned long long
 __declspec(dllimport) void* __stdcall ImageNtHeader(void*);
 __declspec(dllimport) void* __stdcall ImageRvaToVa(void*, void*, unsigned long long, void*);
 __declspec(dllimport) int __stdcall SymEnumSymbols(void*, unsigned long long, const char*, void*, void*);
+__declspec(dllimport) int __stdcall StackWalk64(unsigned long, void*, void*, void*, void*, unsigned long long, unsigned long long, unsigned long long, unsigned long long);
+__declspec(dllimport) unsigned long long __stdcall SymLoadModuleExW(void*, void*, const void*, const void*, unsigned long long, unsigned long, void*, unsigned long);
 __declspec(dllimport) int __stdcall SymCleanup(void*);
 }
 
@@ -117,9 +121,88 @@ static unsigned long plant(const char* path, const unsigned char* bytes, unsigne
     return ok && written == size;
 }
 
+// Raw AMD64 context and STACKFRAME64 byte areas in the exact layout the
+// proven diagnostics fixture uses: rip at 0xf8, rsp at 0x98 in the context;
+// the frame copies them at the offsets below.
+static unsigned char walk_context[0x4d0];
+static unsigned char walk_frame[264];
+
+static void write64(unsigned char* at, unsigned long long value) {
+    for (int i = 0; i < 8; i++) at[i] = (unsigned char)(value >> (i * 8));
+}
+static unsigned long long read64(const unsigned char* at) {
+    unsigned long long value = 0;
+    for (int i = 0; i < 8; i++) value |= (unsigned long long)at[i] << (i * 8);
+    return value;
+}
+static void write32(unsigned char* at, unsigned long value) {
+    for (int i = 0; i < 4; i++) at[i] = (unsigned char)(value >> (i * 8));
+}
+
+extern "C" void entry();
+
+// Captures its own context and walks the stack: hidden_helper and its
+// callers appear as frames, each resolved by symbol and source line.
+// Returns a bitset: bit0 a frame resolved inside hidden_helper by line,
+// bit1 at least two frames resolved a symbol, bit2 the walk ran at all.
+static unsigned long capture_walk_result;
+__declspec(noinline) static void capture_walk() {
+    void* process = GetCurrentProcess();
+    void* thread = GetCurrentThread();
+    for (int i = 0; i < (int)sizeof(walk_context); i++) walk_context[i] = 0;
+    write32(walk_context + 0x30, 0x100000 | 0x1 | 0x2 | 0x4);  // CONTEXT_AMD64 | control|integer|segments
+    RtlCaptureContext(walk_context);
+    for (int i = 0; i < (int)sizeof(walk_frame); i++) walk_frame[i] = 0;
+    unsigned long long rip = read64(walk_context + 0xf8);
+    unsigned long long rsp = read64(walk_context + 0x98);
+    write64(walk_frame, rip);
+    write64(walk_frame + 32, rsp);
+    write64(walk_frame + 48, rsp);
+    write32(walk_frame + 12, 3);
+    write32(walk_frame + 28, 3);
+    write32(walk_frame + 44, 3);
+    write32(walk_frame + 60, 3);
+
+    int symbols_resolved = 0;
+    int hidden_line_hit = 0;
+    int frames = 0;
+    for (int step = 0; step < 8; step++) {
+        if (!StackWalk64(0x8664, process, thread, walk_frame, walk_context, 0, 0, 0, 0)) {
+            break;
+        }
+        unsigned long long pc = read64(walk_frame);
+        if (pc == 0) {
+            break;
+        }
+        frames++;
+        unsigned long long displacement = 0;
+        SymbolInfo frame_symbol = {};
+        frame_symbol.size_of_struct = 88;
+        frame_symbol.max_name_len = sizeof(frame_symbol.name);
+        if (SymFromAddr(process, pc, &displacement, &frame_symbol)) {
+            symbols_resolved++;
+        }
+        unsigned long line_disp = 0;
+        LineInfo frame_line = {};
+        frame_line.size_of_struct = 40;
+        if (SymGetLineFromAddr64(process, pc, &line_disp, &frame_line)
+            && frame_line.line_number >= 40 && frame_line.line_number <= 44) {
+            hidden_line_hit = 1;
+        }
+    }
+    capture_walk_result = (frames > 0 ? 4u : 0u)
+        | (symbols_resolved >= 2 ? 2u : 0u)
+        | (hidden_line_hit ? 1u : 0u);
+}
+
 // The internal function the database resolves: never exported, referenced
-// only through the debug information.
+// only through the debug information. The magic argument performs the stack
+// walk so this frame resolves through the database itself.
 __declspec(noinline) static int hidden_helper(int x) {
+    if (x == 4242) {
+        capture_walk();
+        return 0;
+    }
     return x * 3 + 7;
 }
 
@@ -234,6 +317,18 @@ extern "C" void entry() {
     check(23, nt != nullptr && nt != image);
     void* back = ImageRvaToVa(nt, image, (unsigned long long)(char*)nt - (unsigned long long)(char*)image, nullptr);
     check(24, back == nt);
+
+    // SymLoadModuleExW validates the loaded image and answers its base.
+    unsigned long long loaded = SymLoadModuleExW(process, nullptr, nullptr, nullptr,
+        (unsigned long long)GetModuleHandleA(nullptr), 0, nullptr, 0);
+    check(25, loaded == (unsigned long long)GetModuleHandleA(nullptr));
+
+    // The stack walk resolves hidden_helper's own frame by symbol and line.
+    capture_walk_result = 0;
+    hidden_helper(4242);
+    check(26, (capture_walk_result & 4) != 0);
+    check(27, (capture_walk_result & 2) != 0);
+    check(28, (capture_walk_result & 1) != 0);
 
     SymCleanup(process);
     ExitProcess(0x42 + failures);

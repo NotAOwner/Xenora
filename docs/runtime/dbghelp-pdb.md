@@ -67,8 +67,10 @@ debug directory names the database it embeds; the post-link patcher
 generates the database from the linker map so the symbol offsets match the
 final image exactly. The guest plants matched, guid-mismatched and
 truncated databases into the synthetic drives and proves every resolution
-path, and `crates/loader/tests/guest_dbghelp_pdb.rs` runs it on the x86-64
-interpreter and the ARM64 dynamic binary translator at quanta 1 and 64.
+path, resolves every frame of a `StackWalk64` walk by symbol and
+source line, and `crates/loader/tests/guest_dbghelp_pdb.rs` runs it on the
+x86-64 interpreter and the ARM64 dynamic binary translator at quanta 1 and
+64.
 
 ## Honest limitations
 

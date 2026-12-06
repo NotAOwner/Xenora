@@ -982,13 +982,16 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
             },
         );
     }
-    {
+    for (symbol, wide) in [
+        ("SymGetLineFromName64", false),
+        ("SymGetLineFromNameW64", true),
+    ] {
         // SymGetLineFromName64: resolve the symbol by name, then its line.
         let state = Arc::clone(state);
         let catalog = catalog.clone();
         registry.register_with_status(
             DLL,
-            "SymGetLineFromName64",
+            symbol,
             ServiceStatus::Partial,
             move |args, cpu, memory| {
                 let result = (|| {
@@ -996,7 +999,7 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
                         return Err(ERROR_INVALID_HANDLE);
                     }
                     let modules = session_modules(&catalog, &state, memory, args.rcx)?;
-                    let query = read_string(memory, args.rdx, false)?;
+                    let query = read_string(memory, args.rdx, wide)?;
                     let search = state
                         .dbghelp
                         .lock()
@@ -1021,7 +1024,7 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
                                     }
                                     let file_start =
                                         args.r9.checked_add(40).ok_or(ERROR_NOACCESS)?;
-                                    let (name_bytes, _) = encoded(file, false);
+                                    let (name_bytes, _) = encoded(file, wide);
                                     memory
                                         .write_bytes(file_start, &name_bytes)
                                         .map_err(|_| ERROR_NOACCESS)?;

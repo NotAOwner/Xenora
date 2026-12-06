@@ -55,6 +55,7 @@ def main():
     # The map file names the functions by segment:offset and flat address.
     map_path = exe_path + ".map"
     functions = {}
+    text_addresses = []
     for line in open(map_path):
         parts = line.split()
         if len(parts) >= 3 and ":" in parts[0]:
@@ -68,6 +69,8 @@ def main():
             except ValueError:
                 continue
             name = parts[1]
+            if segment == 1 and not name.startswith("??"):
+                text_addresses.append(address)
             for wanted, mangled in (("hidden_helper", "?hidden_helper@@YAHH@Z"), ("exported_entry", "?exported_entry@@YAHH@Z")):
                 if name == mangled or name == wanted:
                     functions[wanted] = (segment, address)
@@ -94,8 +97,15 @@ def main():
     layout = dict(pdbgen.DEFAULT_LAYOUT)
     layout["hidden_offset"] = hidden_off
     layout["exported_offset"] = exported_off
-    layout["hidden_length"] = 0x10
-    layout["exported_length"] = 0x10
+    # Each function's length reaches the next text symbol: the line table
+    # then covers the whole body, never a byte beyond it.
+    def length_of(name):
+        segment, address = functions[name]
+        later = [other for other in sorted(text_addresses) if other > address]
+        span = (later[0] - address) if later else 0x10
+        return max(8, min(span, 0x100))
+    layout["hidden_length"] = length_of("hidden_helper")
+    layout["exported_length"] = length_of("exported_entry")
     layout["sections"] = [(s["vsize"], s["vaddr"], s["rawsize"]) for s in sections]
     valid = pdbgen.build(pdbgen.GUID, layout)
     mismatched = pdbgen.build(pdbgen.ALT_GUID, layout)
