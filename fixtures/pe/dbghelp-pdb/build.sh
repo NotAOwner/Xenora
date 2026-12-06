@@ -23,7 +23,7 @@ trap 'rm -rf "$scratch"' EXIT
 cd "$scratch"
 printf '%s\n' 'LIBRARY kernel32.dll' EXPORTS ExitProcess GetCurrentProcess GetModuleHandleA \
     CreateFileA CreateDirectoryA WriteFile CloseHandle GetCurrentThread RtlCaptureContext > kernel32.def
-printf '%s\n' 'LIBRARY dbghelp.dll' EXPORTS SymInitialize SymCleanup SymSetSearchPath SymGetSearchPath \
+printf '%s\n' 'LIBRARY dbghelp.dll' EXPORTS SymInitialize SymCleanup SymSetSearchPathW SymGetSearchPathW \
     SymFromName SymFromAddr SymGetLineFromAddr64 SymGetModuleInfo64 ImageNtHeader ImageRvaToVa \
     SymEnumSymbols SymSetOptions SymLoadModuleExW StackWalk64 > dbghelp.def
 case "${linker##*/}" in

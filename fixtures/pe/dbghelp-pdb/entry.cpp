@@ -22,8 +22,8 @@ __declspec(dllimport) int __stdcall CloseHandle(void*);
 __declspec(dllimport) void __stdcall ExitProcess(unsigned int) __attribute__((noreturn));
 
 __declspec(dllimport) int __stdcall SymInitialize(void*, const char*, int);
-__declspec(dllimport) int __stdcall SymSetSearchPath(void*, const char*);
-__declspec(dllimport) int __stdcall SymGetSearchPath(void*, char*, unsigned long);
+__declspec(dllimport) int __stdcall SymSetSearchPathW(void*, const void*);
+__declspec(dllimport) int __stdcall SymGetSearchPathW(void*, void*, unsigned long);
 __declspec(dllimport) int __stdcall SymFromName(void*, const char*, void*);
 __declspec(dllimport) int __stdcall SymFromAddr(void*, unsigned long long, unsigned long long*, void*);
 __declspec(dllimport) int __stdcall SymGetLineFromAddr64(void*, unsigned long long, unsigned long*, void*);
@@ -231,10 +231,6 @@ static int __stdcall enum_callback(SymbolInfo* info, unsigned long, void* contex
     return 1;
 }
 
-static int starts_with_c(const char* text) {
-    return text[0] == 'C' && text[1] == ':';
-}
-
 extern "C" void entry() {
     void* process = GetCurrentProcess();
 
@@ -246,10 +242,10 @@ extern "C" void entry() {
     check(2, plant("C:\\corrupt\\witness.pdb", witness_pdb_blob + 16, blob_size(witness_pdb_blob) / 2));
 
     check(3, SymInitialize(process, nullptr, 1));
-    check(4, SymSetSearchPath(process, "C:\\wrong"));
-    char path[260] = {};
-    check(5, SymGetSearchPath(process, path, sizeof(path)));
-    check(6, starts_with_c(path));
+    check(4, SymSetSearchPathW(process, L"C:\\wrong"));
+    unsigned short path[260] = {};
+    check(5, SymGetSearchPathW(process, path, 260));
+    check(6, path[0] == 'C' && path[1] == ':');
 
     SymbolInfo symbol = {};
     symbol.size_of_struct = 88;
@@ -260,12 +256,12 @@ extern "C" void entry() {
     check(7, !SymFromName(process, "hidden_helper", &symbol));
 
     // The corrupt database is rejected the same way.
-    check(8, SymSetSearchPath(process, "C:\\corrupt"));
+    check(8, SymSetSearchPathW(process, L"C:\\corrupt"));
     check(9, !SymFromName(process, "hidden_helper", &symbol));
 
     // With the correct database the internal symbol resolves to the exact
     // function address.
-    check(10, SymSetSearchPath(process, "C:\\right"));
+    check(10, SymSetSearchPathW(process, L"C:\\right"));
     check(11, SymFromName(process, "hidden_helper", &symbol));
     unsigned long long expected = (unsigned long long)&hidden_helper;
     check(12, symbol.address == expected);
