@@ -15741,6 +15741,26 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "ImageNtHeader"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "dbghelp.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "ImageRvaToVa"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "dbghelp.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "MiniDumpWriteDump"
     },
     {
@@ -15762,6 +15782,26 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "SymCleanup"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "dbghelp.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "SymEnumSymbols"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "dbghelp.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "SymEnumSymbolsW"
     },
     {
       "data_import": false,
@@ -15821,6 +15861,36 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "SymGetLineFromAddr64"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "dbghelp.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "SymGetLineFromAddrW64"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "dbghelp.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "SymGetLineFromName64"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "dbghelp.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "SymGetModuleBase64"
     },
     {
@@ -15861,6 +15931,26 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "SymGetSearchPath"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "dbghelp.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "SymGetSearchPathW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "dbghelp.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "SymInitialize"
     },
     {
@@ -15881,6 +15971,36 @@
       "source": "manual",
       "status": "partial",
       "status_explicit": true,
+      "symbol": "SymLoadModule64"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "dbghelp.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "SymLoadModuleEx"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "dbghelp.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "SymLoadModuleExW"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "dbghelp.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
       "symbol": "SymRefreshModuleList"
     },
     {
@@ -15892,6 +16012,26 @@
       "status": "partial",
       "status_explicit": true,
       "symbol": "SymSetOptions"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "dbghelp.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "SymSetSearchPath"
+    },
+    {
+      "data_import": false,
+      "family": "other",
+      "kind": "name",
+      "library": "dbghelp.dll",
+      "source": "manual",
+      "status": "partial",
+      "status_explicit": true,
+      "symbol": "SymSetSearchPathW"
     },
     {
       "data_import": false,
@@ -45657,15 +45797,15 @@
   "summary": {
     "aliases": 1362,
     "api_set_aliases": 1096,
-    "canonical_services": 3184,
+    "canonical_services": 3198,
     "data_import_services": 24,
     "duplicate_registrations": 0,
     "implemented": 526,
     "implicit_status_services": 19,
     "libraries": 88,
-    "manual_services": 1791,
+    "manual_services": 1805,
     "ordinal_aliases": 36,
-    "partial": 2575,
+    "partial": 2589,
     "structural_consistency_findings": 6,
     "stub": 83,
     "typed_registry_entries": 1393,
