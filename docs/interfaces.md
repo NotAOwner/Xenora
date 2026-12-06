@@ -4133,6 +4133,18 @@ sections backed by shared sparse page storage. `MapViewOfFile` and
 views. The paging-file and synthetic-file-backed mapping limits and the name
 and access contracts are described in [guest process sessions and named IPC](runtime/session-ipc.md).
 
+### Compression codecs
+
+The independent `xenora-compress` crate is safe Rust with unsafe code forbidden.
+In addition to the Microsoft MSZIP, XPRESS, XPRESS_HUFF and LZMS codecs used by
+`cabinet.dll`, it contains an original bounded RFC 8878 Zstandard decoder. The
+decoder covers standard/skippable/concatenated frames, canonical Huffman and
+FSE entropy streams, repeat offsets, xxHash-64 content checksums and raw or
+formatted dictionaries. It is decode-only, does not link a host Zstandard
+library, caps windows and outputs, and returns typed errors for malformed input.
+The detailed evidence boundary is in
+[Zstandard DirectStorage to D3D12](runtime/dstorage-zstd.md).
+
 ### Host archive streaming
 
 The independent `xenora-streaming` crate accepts the original `XSTRM01` synthetic
@@ -4152,7 +4164,7 @@ A separate DirectStorage-style host model in the same crate adds memory-only
 `StorageFactory` queues with priorities, capacity and byte budgets, automatic
 half-capacity request submission, cancellation tags, fence/event/status markers
 and first-failure records. It decodes independent zlib, raw DEFLATE, raw LZ4 and
-LZ4-frame payloads. Focused tests include 10,000-cycle queue and request churn
+LZ4-frame and RFC 8878 Zstandard payloads. Focused tests include 10,000-cycle queue and request churn
 with post-cycle budget checks. The optional Metal batch path executes up to 64
 consecutive compatible requests from the priority-selected queue in one
 synchronous compute dispatch, with 16 MiB aggregate input and output budgets,
@@ -4170,11 +4182,13 @@ never leave the synthetic guest drive. The public header has no
 LZ4 are exposed only through Xenora's application-defined custom-format slots,
 not as Windows built-ins. Public GDeflate decodes through the clean-room
 tiled decoder, buffer/texture-region/multiple-subresources destinations write
-into live `xenora_graphics.dll` resources through opaque handles, and
-`EnqueueSignal` signals graphics fences FIFO at `Submit`. The TILES
-destination, Zstandard, GPU-private destinations and the Xbox `IDStorage*X`
-ABI remain refused or unsupported. Exact layouts, bounds and evidence are documented in
-[DirectStorage-style host streaming](runtime/directstorage.md).
+into live `xenora_graphics.dll` resources through opaque handles or into
+registered COM `ID3D12Resource` objects, and `EnqueueSignal` signals legacy
+graphics fences or live COM `ID3D12Fence` objects FIFO at `Submit`. The TILES
+destination, GPU Zstandard decompression, GPU-private destinations and the
+Xbox `IDStorage*X` ABI remain refused or unsupported. Exact layouts, bounds and evidence are documented in
+[DirectStorage-style host streaming](runtime/directstorage.md) and
+[Zstandard DirectStorage to D3D12](runtime/dstorage-zstd.md).
 
 The crate also decodes the public tiled GDeflate container on the CPU. The original scalar implementation validates the container and tile table, independent 64 KiB pages, 32-lane packet scheduling, stored/static/dynamic Huffman blocks and DEFLATE64 length and distance extensions. Input is limited to 128 MiB and output to 64 MiB. Test vectors are independently authored plaintext compressed out-of-tree by the public Microsoft/NVIDIA reference compressor. Focused negative stress covers exhaustive short prefixes, deterministic byte corruption and 10,000 repeated decode cycles. This is not guest registration, GPU decompression, an authentic Xbox ABI or commercial-title compatibility; GDeflate is wired into the DirectStorage host queue and guest COM adapter.
 

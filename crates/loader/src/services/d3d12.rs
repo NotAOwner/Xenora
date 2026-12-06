@@ -368,6 +368,8 @@ pub(crate) struct Resource {
     pub dimension_buffer: bool,
     pub width: u64,
     pub height: u32,
+    pub depth_or_array_size: u16,
+    pub mip_levels: u16,
     pub format: u32,
     pub bytes: Vec<u8>,
     pub state: u32,
@@ -837,6 +839,8 @@ impl D3d12 {
                 let dimension = memory.read_u32(desc).map_err(|_| E_POINTER)?;
                 let width = memory.read_u64(desc + 8).map_err(|_| E_POINTER)?;
                 let height = memory.read_u32(desc + 16).map_err(|_| E_POINTER)?;
+                let depth_or_array_size = memory.read_u16(desc + 20).map_err(|_| E_POINTER)?.max(1);
+                let mip_levels = memory.read_u16(desc + 22).map_err(|_| E_POINTER)?.max(1);
                 let format = memory.read_u32(desc + 24).map_err(|_| E_POINTER)?;
                 if dimension != 0 && dimension != 2 {
                     return Err(E_INVALIDARG);
@@ -844,12 +848,22 @@ impl D3d12 {
                 let size = if dimension == 0 {
                     width
                 } else {
-                    let bpp = match format {
-                        28 | 87 | 10 => 4u64,
-                        40 | 61 => 4,
-                        _ => 4,
-                    };
-                    width.max(1) * height.max(1) as u64 * bpp
+                    let mut total = 0u64;
+                    for array in 0..u32::from(depth_or_array_size) {
+                        let _ = array;
+                        for mip in 0..u32::from(mip_levels) {
+                            let mip_width = width.checked_shr(mip).unwrap_or(0).max(1);
+                            let mip_height = u64::from(height.checked_shr(mip).unwrap_or(0)).max(1);
+                            total = total
+                                .checked_add(mip_width.saturating_mul(mip_height).saturating_mul(4))
+                                .ok_or(E_INVALIDARG)?;
+                        }
+                    }
+                    // These are the uncompressed four-byte formats already
+                    // admitted by Xenora's compute/raster service. Other DXGI
+                    // formats still allocate four bytes per texel for backward
+                    // compatibility with that bounded model.
+                    total
                 };
                 if size == 0 || size > 64 * 1024 * 1024 {
                     return Err(E_INVALIDARG);
@@ -876,6 +890,8 @@ impl D3d12 {
                         dimension_buffer: dimension == 0,
                         width,
                         height,
+                        depth_or_array_size,
+                        mip_levels,
                         format,
                         bytes,
                         state,
@@ -1408,6 +1424,213 @@ impl D3d12 {
         }
     }
 
+    /// Whether `address` currently identifies any live object owned by this
+    /// COM registry, irrespective of interface kind.
+    pub(crate) fn has_live_object(&self, address: u64) -> bool {
+        self.live(address).is_some()
+    }
+
+    /// Whether `address` is exactly a live COM `ID3D12Fence` object.
+    pub(crate) fn is_live_fence(&self, address: u64) -> bool {
+        self.live(address)
+            .is_some_and(|object| matches!(object.kind, Kind::Fence(_)))
+    }
+
+    /// Whether `address` is exactly a live COM `ID3D12Device` object.
+    pub(crate) fn is_live_device(&self, address: u64) -> bool {
+        self.live(address)
+            .is_some_and(|object| matches!(object.kind, Kind::Device(_)))
+    }
+
+    /// Validate that `address` is a live COM `ID3D12Resource` buffer and
+    /// copy bytes into its exact bounded range.
+    pub(crate) fn write_resource_buffer(
+        &mut self,
+        address: u64,
+        offset: u64,
+        bytes: &[u8],
+    ) -> Result<(), u64> {
+        let object = self.live_mut(address).ok_or(E_INVALIDARG)?;
+        let Kind::Resource(resource) = &mut object.kind else {
+            return Err(E_INVALIDARG);
+        };
+        if !resource.dimension_buffer {
+            return Err(E_INVALIDARG);
+        }
+        let end = offset.checked_add(bytes.len() as u64).ok_or(E_INVALIDARG)?;
+        if end > resource.bytes.len() as u64 || bytes.is_empty() {
+            return Err(E_INVALIDARG);
+        }
+        resource.bytes[offset as usize..end as usize].copy_from_slice(bytes);
+        Ok(())
+    }
+
+    pub(crate) fn validate_resource_buffer_write(
+        &self,
+        address: u64,
+        offset: u64,
+        size: usize,
+    ) -> Result<(), u64> {
+        let resource = self.kind(address, |kind| match kind {
+            Kind::Resource(resource) if resource.dimension_buffer => Some(resource),
+            _ => None,
+        })?;
+        let end = offset.checked_add(size as u64).ok_or(E_INVALIDARG)?;
+        if size == 0 || end > resource.bytes.len() as u64 {
+            return Err(E_INVALIDARG);
+        }
+        Ok(())
+    }
+
+    fn texture_layout(resource: &Resource) -> Result<Vec<(usize, u32, u32, usize)>, u64> {
+        if resource.dimension_buffer {
+            return Err(E_INVALIDARG);
+        }
+        let array_count = u32::from(resource.depth_or_array_size.max(1));
+        let mip_count = u32::from(resource.mip_levels.max(1));
+        let mut layout = Vec::with_capacity((array_count * mip_count) as usize);
+        let mut offset = 0usize;
+        for _array in 0..array_count {
+            for mip in 0..mip_count {
+                let width = resource.width.checked_shr(mip).unwrap_or(0).max(1);
+                let height = resource.height.checked_shr(mip).unwrap_or(0).max(1);
+                if width > u64::from(u32::MAX) || u64::from(height) > u64::from(u32::MAX) {
+                    return Err(E_INVALIDARG);
+                }
+                let width = width as u32;
+                let bytes = usize::try_from(width)
+                    .ok()
+                    .and_then(|w| usize::try_from(height).ok().map(|h| w * h * 4))
+                    .ok_or(E_INVALIDARG)?;
+                layout.push((offset, width, height, bytes));
+                offset = offset.checked_add(bytes).ok_or(E_INVALIDARG)?;
+            }
+        }
+        if offset > resource.bytes.len() {
+            return Err(E_INVALIDARG);
+        }
+        Ok(layout)
+    }
+
+    pub(crate) fn texture_region_byte_count(
+        &self,
+        address: u64,
+        subresource: u32,
+        region: [u32; 6],
+    ) -> Result<usize, u64> {
+        let resource = self.kind(address, |kind| match kind {
+            Kind::Resource(resource) if !resource.dimension_buffer => Some(resource),
+            _ => None,
+        })?;
+        let layout = Self::texture_layout(resource)?;
+        let (_, width, height, _) = layout
+            .get(subresource as usize)
+            .copied()
+            .ok_or(E_INVALIDARG)?;
+        let [left, top, front, right, bottom, back] = region;
+        if left >= right || top >= bottom || front >= back || back != 1 {
+            return Err(E_INVALIDARG);
+        }
+        if right > width || bottom > height {
+            return Err(E_INVALIDARG);
+        }
+        let row = usize::try_from(right - left)
+            .ok()
+            .and_then(|v| v.checked_mul(4))
+            .ok_or(E_INVALIDARG)?;
+        row.checked_mul((bottom - top) as usize)
+            .and_then(|v| v.checked_mul((back - front) as usize))
+            .ok_or(E_INVALIDARG)
+    }
+
+    pub(crate) fn write_texture_region(
+        &mut self,
+        address: u64,
+        subresource: u32,
+        region: [u32; 6],
+        bytes: &[u8],
+    ) -> Result<(), u64> {
+        if self.texture_region_byte_count(address, subresource, region)? != bytes.len() {
+            return Err(E_INVALIDARG);
+        }
+        let object = self.live_mut(address).ok_or(E_INVALIDARG)?;
+        let Kind::Resource(resource) = &mut object.kind else {
+            return Err(E_INVALIDARG);
+        };
+        let layout = Self::texture_layout(resource)?;
+        let (base, width, _height, _) = layout[subresource as usize];
+        let [left, top, front, right, bottom, back] = region;
+        let row_bytes = (right - left) as usize * 4;
+        let mut source = 0usize;
+        for _z in front..back {
+            for y in top..bottom {
+                let start = base + (y as usize * width as usize + left as usize) * 4;
+                let end = start + row_bytes;
+                resource.bytes[start..end].copy_from_slice(&bytes[source..source + row_bytes]);
+                source += row_bytes;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn texture_subresources_byte_count(
+        &self,
+        address: u64,
+        first_subresource: u32,
+    ) -> Result<usize, u64> {
+        let resource = self.kind(address, |kind| match kind {
+            Kind::Resource(resource) if !resource.dimension_buffer => Some(resource),
+            _ => None,
+        })?;
+        let layout = Self::texture_layout(resource)?;
+        if first_subresource as usize >= layout.len() {
+            return Err(E_INVALIDARG);
+        }
+        layout[first_subresource as usize..]
+            .iter()
+            .try_fold(0usize, |sum, entry| sum.checked_add(entry.3))
+            .ok_or(E_INVALIDARG)
+    }
+
+    pub(crate) fn write_texture_subresources(
+        &mut self,
+        address: u64,
+        first_subresource: u32,
+        bytes: &[u8],
+    ) -> Result<(), u64> {
+        if self.texture_subresources_byte_count(address, first_subresource)? != bytes.len() {
+            return Err(E_INVALIDARG);
+        }
+        let object = self.live_mut(address).ok_or(E_INVALIDARG)?;
+        let Kind::Resource(resource) = &mut object.kind else {
+            return Err(E_INVALIDARG);
+        };
+        let layout = Self::texture_layout(resource)?;
+        let mut source = 0usize;
+        for (offset, _, _, size) in &layout[first_subresource as usize..] {
+            let end = source + size;
+            resource.bytes[*offset..*offset + size].copy_from_slice(&bytes[source..end]);
+            source = end;
+        }
+        Ok(())
+    }
+
+    /// Signal a live COM `ID3D12Fence` and fire every completion event whose
+    /// threshold is now met. Foreign, released or wrong-type pointers fail.
+    pub(crate) fn signal_fence_object(
+        &mut self,
+        state: &ServicesState,
+        address: u64,
+        value: u64,
+    ) -> Result<(), u64> {
+        self.kind(address, |kind| match kind {
+            Kind::Fence(fence) => Some(fence),
+            _ => None,
+        })?;
+        self.fence_update(state, address, value);
+        Ok(())
+    }
+
     fn fence_invoke(
         &mut self,
         state: &Arc<ServicesState>,
@@ -1454,7 +1677,7 @@ impl D3d12 {
     }
 
     /// Advance a fence and fire every event whose threshold is now met.
-    fn fence_update(&mut self, state: &Arc<ServicesState>, this: u64, value: u64) {
+    fn fence_update(&mut self, state: &ServicesState, this: u64, value: u64) {
         let mut fire = Vec::new();
         if let Some(object) = self.live_mut(this)
             && let Kind::Fence(fence) = &mut object.kind
