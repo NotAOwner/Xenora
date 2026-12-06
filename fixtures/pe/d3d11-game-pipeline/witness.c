@@ -318,8 +318,33 @@ static const float fullscreen[3][4]={{-1,1,.5f,1},{-1,-3,.5f,1},{3,1,.5f,1}};
 static const float uv_transform[8]={.5f,-.5f,0,0,.5f,.5f,0,0};
 static const struct InputElement post_input={"POSITION",0,2,0,0,0,0};
 
-// A full-screen draw exercises the same t6/t7/s3 slots independently in
-// VS and PS, including raw and structured nonzero SRV first elements.
+// One compute invocation reads the vertex texture's blue mip through
+// independent CS slots and writes its four raw float words to a UAV.
+static void sampled_compute(Obj *dev,Obj *ctx,Obj *srv,Obj *sampler) {
+    Obj *output=buffer(dev,(struct BufferDesc){16,0,128,0,0x20,0},0);
+    Obj *readback=buffer(dev,(struct BufferDesc){16,3,0,0x20000,0,0},0);
+    static const u32 raw_uav_desc[5]={39,1,0,4,1};
+    Obj *uav=0;
+    OK(CALL(dev,8,output,raw_uav_desc,&uav));
+    Obj *cs=shader(dev,18,sample_compute_dxbc,sizeof(sample_compute_dxbc));
+    CALL(ctx,69,cs,0ULL,0ULL);
+    CALL(ctx,67,6ULL,1ULL,&srv);
+    CALL(ctx,70,3ULL,1ULL,&sampler);
+    CALL(ctx,68,0ULL,1ULL,&uav,0ULL);
+    CALL(ctx,41,1ULL,1ULL,1ULL);
+    CALL(ctx,110,0ULL);
+    CALL(ctx,47,readback,output);
+    struct Mapped map;
+    OK(CALL(ctx,14,readback,0ULL,1ULL,0ULL,&map));
+    const u32 *words=(const u32 *)map.data;
+    CHECK(words[0]==0 && words[1]==0 && words[2]==0x3f800000u && words[3]==0);
+    CALL(ctx,15,readback,0ULL);
+    RELEASE(output); RELEASE(readback); RELEASE(uav); RELEASE(cs);
+}
+
+// A full-screen draw exercises the same t5/t6/t7/s3 slots independently in
+// VS and PS, including typed, raw and structured nonzero SRV first elements.
+// Each pixel owns one raw UAV word and one structured UAV record.
 // VS contributes (.25,0,1,0). PS adds (.25,.25,-.5,0) and a
 // BC1 sRGB sample: RGB565 0x8410 expands to (132,130,132).
 // Applying the sRGB transfer before addition and RGBA8 conversion
@@ -333,12 +358,25 @@ static void stage_resources(Obj *dev,Obj *ctx) {
     static const struct Subresource ps_data[1]={{pixel_base,8,8}};
     static const struct TextureDesc vs_desc={2,2,2,1,28,1,0,1,8,0,0};
     static const struct TextureDesc ps_desc={4,4,1,1,72,1,0,1,8,0,0};
-    static const float raw_data[5]={99,.25f,0,0,0};
+    static const float raw_data[5]={99,.125f,0,0,0};
+    static const float vs_typed_data[2]={99,.125f};
+    static const u32 ps_typed_data[2]={99,6};
+    static const u32 vs_typed_view[6]={41,1,1,1,0,0};
+    static const u32 ps_typed_view[6]={42,1,1,1,0,0};
     static const float structured_data[10]={99,99,99,99,99,88,.25f,.25f,-.5f,0};
     static const u32 raw_view[6]={39,11,1,4,1,0};
     static const u32 structured_view[6]={0,1,1,1,0,0};
     static const struct Sampler vs_sample={.filter=0,.u=3,.v=3,.w=3,.anisotropy=1,.compare=8,.max_lod=1};
     static const struct Sampler ps_sample={.filter=0,.u=3,.v=3,.w=3,.anisotropy=1,.compare=8,.max_lod=0};
+    static u32 raw_output[SIDE*SIDE+2];
+    static u32 structured_output[SIDE*SIDE+2][2];
+    static const u32 raw_uav_desc[5]={39,1,1,SIDE*SIDE,1};
+    static const u32 structured_uav_desc[5]={0,1,1,SIDE*SIDE,0};
+    for (u32 i=0;i<SIDE*SIDE+2;++i) {
+        raw_output[i]=0xdeadbeefu;
+        structured_output[i][0]=13;
+        structured_output[i][1]=99;
+    }
     static const struct DepthStencil no_depth={.enabled=0,.write=0,.compare=8};
     Obj *vs_tex=0,*ps_tex=0,*vs_sampler=0,*ps_sampler=0;
     OK(CALL(dev,5,&vs_desc,vs_data,&vs_tex));
@@ -347,14 +385,24 @@ static void stage_resources(Obj *dev,Obj *ctx) {
     OK(CALL(dev,23,&ps_sample,&ps_sampler));
     Obj *raw=buffer(dev,(struct BufferDesc){20,1,8,0,0x20,0},raw_data);
     Obj *structured=buffer(dev,(struct BufferDesc){40,1,8,0,0x40,20},structured_data);
-    Obj *vs_srvs[2]={view(dev,7,vs_tex),0},*ps_srvs[2]={view(dev,7,ps_tex),0};
-    OK(CALL(dev,7,raw,raw_view,&vs_srvs[1]));
-    OK(CALL(dev,7,structured,structured_view,&ps_srvs[1]));
+    Obj *vs_typed=buffer(dev,(struct BufferDesc){8,1,8,0,0,0},vs_typed_data);
+    Obj *ps_typed=buffer(dev,(struct BufferDesc){8,1,8,0,0,0},ps_typed_data);
+    Obj *vs_srvs[3]={0,view(dev,7,vs_tex),0},*ps_srvs[3]={0,view(dev,7,ps_tex),0};
+    OK(CALL(dev,7,vs_typed,vs_typed_view,&vs_srvs[0]));
+    OK(CALL(dev,7,ps_typed,ps_typed_view,&ps_srvs[0]));
+    OK(CALL(dev,7,raw,raw_view,&vs_srvs[2]));
+    OK(CALL(dev,7,structured,structured_view,&ps_srvs[2]));
+    sampled_compute(dev,ctx,vs_srvs[1],vs_sampler);
     Obj *screen=buffer(dev,(struct BufferDesc){48,1,1,0,0,0},fullscreen);
     Obj *vs=shader(dev,12,stage_vertex_dxbc,sizeof(stage_vertex_dxbc));
     Obj *ps=shader(dev,15,stage_pixel_dxbc,sizeof(stage_pixel_dxbc));
     Obj *il=layout(dev,&post_input,1,stage_vertex_dxbc,sizeof(stage_vertex_dxbc));
     Obj *target=texture(dev,28,0,32,0),*rtv=view(dev,9,target);
+    Obj *raw_uav_buffer=buffer(dev,(struct BufferDesc){sizeof(raw_output),0,128,0,0x20,0},raw_output);
+    Obj *structured_uav_buffer=buffer(dev,(struct BufferDesc){sizeof(structured_output),0,128,0,0x40,8},structured_output);
+    Obj *uavs[2]={0,0};
+    OK(CALL(dev,8,raw_uav_buffer,raw_uav_desc,&uavs[0]));
+    OK(CALL(dev,8,structured_uav_buffer,structured_uav_desc,&uavs[1]));
     Obj *rs=0,*ds=0;
     OK(CALL(dev,22,&rasterizer,&rs));
     OK(CALL(dev,21,&no_depth,&ds));
@@ -364,11 +412,11 @@ static void stage_resources(Obj *dev,Obj *ctx) {
     CALL(ctx,24,4ULL);
     CALL(ctx,11,vs,0ULL,0ULL);
     CALL(ctx,9,ps,0ULL,0ULL);
-    CALL(ctx,25,6ULL,2ULL,vs_srvs);
+    CALL(ctx,25,5ULL,3ULL,vs_srvs);
     CALL(ctx,26,3ULL,1ULL,&vs_sampler);
-    CALL(ctx,8,6ULL,2ULL,ps_srvs);
+    CALL(ctx,8,5ULL,3ULL,ps_srvs);
     CALL(ctx,10,3ULL,1ULL,&ps_sampler);
-    CALL(ctx,33,1ULL,&rtv,0ULL);
+    CALL(ctx,34,1ULL,&rtv,0ULL,1ULL,2ULL,uavs,0ULL);
     CALL(ctx,36,ds,0ULL);
     CALL(ctx,43,rs);
     CALL(ctx,44,1ULL,&viewport);
@@ -383,9 +431,30 @@ static void stage_resources(Obj *dev,Obj *ctx) {
     for (u32 i=0;i<SIDE*SIDE;++i)
         CHECK(((const u32 *)map.data)[i]==0xffba79bau);
     CALL(ctx,15,staging,0ULL);
+    // Each view starts at element one; both guard elements stay unchanged.
+    Obj *raw_readback=buffer(dev,(struct BufferDesc){sizeof(raw_output),3,0,0x20000,0,0},0);
+    Obj *structured_readback=buffer(dev,(struct BufferDesc){sizeof(structured_output),3,0,0x20000,0,0},0);
+    CALL(ctx,47,raw_readback,raw_uav_buffer);
+    OK(CALL(ctx,14,raw_readback,0ULL,1ULL,0ULL,&map));
+    const u32 *raw_words=(const u32 *)map.data;
+    CHECK(raw_words[0]==0xdeadbeefu && raw_words[SIDE*SIDE+1]==0xdeadbeefu);
+    for (u32 i=0;i<SIDE*SIDE;++i) CHECK(raw_words[i+1]==i);
+    CALL(ctx,15,raw_readback,0ULL);
+    CALL(ctx,47,structured_readback,structured_uav_buffer);
+    OK(CALL(ctx,14,structured_readback,0ULL,1ULL,0ULL,&map));
+    const u32 *structured_words=(const u32 *)map.data;
+    CHECK(structured_words[0]==13 && structured_words[1]==99);
+    CHECK(structured_words[2*(SIDE*SIDE+1)]==13 && structured_words[2*(SIDE*SIDE+1)+1]==99);
+    for (u32 i=0;i<SIDE*SIDE;++i)
+        CHECK(structured_words[2*(i+1)]==20 && structured_words[2*(i+1)+1]==13);
+    CALL(ctx,15,structured_readback,0ULL);
+    RELEASE(raw_readback); RELEASE(structured_readback);
+    RELEASE(raw_uav_buffer); RELEASE(structured_uav_buffer);
+    RELEASE(uavs[0]); RELEASE(uavs[1]);
     RELEASE(staging); RELEASE(target); RELEASE(rtv); RELEASE(rs); RELEASE(ds);
     RELEASE(screen); RELEASE(vs); RELEASE(ps); RELEASE(il);
-    RELEASE(vs_srvs[0]); RELEASE(vs_srvs[1]); RELEASE(ps_srvs[0]); RELEASE(ps_srvs[1]);
+    for (u32 i=0;i<3;++i) { RELEASE(vs_srvs[i]); RELEASE(ps_srvs[i]); }
+    RELEASE(vs_typed); RELEASE(ps_typed);
     RELEASE(vs_sampler); RELEASE(ps_sampler); RELEASE(vs_tex); RELEASE(ps_tex);
     RELEASE(raw); RELEASE(structured);
 }

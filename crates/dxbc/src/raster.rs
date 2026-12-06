@@ -13,6 +13,7 @@ use super::{
     DxbcError, Invocation, MAX_TOTAL_STEPS, SamplerBinding, Shader, ShaderStage, Shared, Texture,
     TextureBinding, TextureBindings, Word4, pixel_quad_requirements, run_pixel_quad,
     run_until_stop_bound, validate_graphics_bound, validate_graphics_buffer_extents,
+    validate_graphics_uav_extents, validate_stage_texture_bindings,
 };
 
 const MAX_VERTICES: usize = 1023;
@@ -284,6 +285,12 @@ pub struct GraphicsStageSampling<'a> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GraphicsBufferBindings<'a> {
     pub vertex: [&'a [u32]; super::COMPUTE_SLOTS],
+    pub pixel: [&'a [u32]; super::COMPUTE_SLOTS],
+}
+
+/// Initial pixel-stage writable raw and structured UAV snapshots.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GraphicsUavBindings<'a> {
     pub pixel: [&'a [u32]; super::COMPUTE_SLOTS],
 }
 
@@ -869,6 +876,7 @@ pub fn render_bound_mrt_stencil(
         None,
         None,
         None,
+        None,
         false,
     )
 }
@@ -906,6 +914,7 @@ pub fn render_bound_mrt_sampled(
         None,
         None,
         None,
+        None,
         false,
     )
 }
@@ -935,6 +944,7 @@ pub fn render_bound_mrt_shadow(
         &[],
         None,
         Some((shadow, compare)),
+        None,
         None,
         None,
         None,
@@ -982,6 +992,7 @@ pub fn render_bound_mrt_full(
         None,
         None,
         None,
+        None,
         false,
     )
 }
@@ -1023,6 +1034,7 @@ pub fn render_bound_mrt_full_ids(
         None,
         None,
         None,
+        None,
         false,
     )
 }
@@ -1055,6 +1067,7 @@ pub fn render_bound_mrt_slots(
         bias,
         ids,
         Some(sampling),
+        None,
         None,
         None,
         None,
@@ -1092,6 +1105,7 @@ pub fn render_bound_formatted(
         ids,
         Some(sampling),
         Some(colors),
+        None,
         None,
         None,
         false,
@@ -1170,12 +1184,41 @@ pub fn render_bound_extended_resources(
     vertex_sampling: Option<&GraphicsStageSampling<'_>>,
     buffers: &GraphicsBufferBindings<'_>,
 ) -> Result<MrtRasterResult, DxbcError> {
+    let (result, _) = render_bound_extended_uavs(
+        vertex,
+        pixel,
+        inputs,
+        state,
+        options,
+        vertex_sampling,
+        buffers,
+        &GraphicsUavBindings::default(),
+    )?;
+    Ok(result)
+}
+
+/// Execute with independently staged pixel UAVs. Failed ownership checks or
+/// any shader/raster error return no attachment or UAV snapshot.
+#[allow(clippy::too_many_arguments)]
+pub fn render_bound_extended_uavs(
+    vertex: &Shader,
+    pixel: &Shader,
+    inputs: &RasterInputs<'_>,
+    state: &RasterState,
+    options: RasterPassOptions<'_>,
+    vertex_sampling: Option<&GraphicsStageSampling<'_>>,
+    buffers: &GraphicsBufferBindings<'_>,
+    uavs: &GraphicsUavBindings<'_>,
+) -> Result<(MrtRasterResult, [Vec<u32>; super::COMPUTE_SLOTS]), DxbcError> {
+    let ps = validate_graphics_bound(pixel)?;
+    validate_graphics_uav_extents(&ps, uavs.pixel.map(<[u32]>::len))?;
+    let mut output = uavs.pixel.map(<[u32]>::to_vec);
     let (levels, filter, shadow) = match options.sampling {
         RasterSampling::Legacy => (&[][..], None, None),
         RasterSampling::Mips { levels, mip_filter } => (levels, Some(mip_filter), None),
         RasterSampling::Shadow { texture, compare } => (&[][..], None, Some((texture, compare))),
     };
-    render_bound_mrt_impl(
+    let result = render_bound_mrt_impl(
         vertex,
         pixel,
         inputs,
@@ -1192,8 +1235,10 @@ pub fn render_bound_extended_resources(
         options.formatted,
         vertex_sampling,
         Some(buffers),
+        Some(&mut output),
         options.wireframe,
-    )
+    )?;
+    Ok((result, output))
 }
 
 fn validate_color_mips(base: &Texture, mips: &[Texture]) -> Result<(), DxbcError> {
@@ -1227,7 +1272,7 @@ fn validate_shadow(shadow: DepthSampleTexture<'_>) -> Result<(), DxbcError> {
     Ok(())
 }
 
-fn stage_texture_bindings<'a>(
+pub(super) fn stage_texture_bindings<'a>(
     stage: &GraphicsStageSampling<'a>,
 ) -> Result<TextureBindings<'a>, DxbcError> {
     let mut textures = TextureBindings::default();
@@ -1286,6 +1331,7 @@ fn render_bound_mrt_impl(
     formatted: Option<&[FormattedColor<'_>]>,
     vertex_sampling: Option<&GraphicsStageSampling<'_>>,
     buffers: Option<&GraphicsBufferBindings<'_>>,
+    uav_outputs: Option<&mut [Vec<u32>; super::COMPUTE_SLOTS]>,
     wireframe: bool,
 ) -> Result<MrtRasterResult, DxbcError> {
     if vertex.stage != ShaderStage::Vertex || pixel.stage != ShaderStage::Pixel {
@@ -1345,6 +1391,22 @@ fn render_bound_mrt_impl(
     let buffers = buffers.copied().unwrap_or_default();
     validate_graphics_buffer_extents(&vs, buffers.vertex.map(<[u32]>::len))?;
     validate_graphics_buffer_extents(&ps, buffers.pixel.map(<[u32]>::len))?;
+    let mut empty_uavs = std::array::from_fn(|_| Vec::new());
+    let uav_outputs = uav_outputs.unwrap_or(&mut empty_uavs);
+    validate_graphics_uav_extents(&ps, uav_outputs.each_ref().map(Vec::len))?;
+    let has_pixel_uavs = ps.uav_mask() != 0;
+    if has_pixel_uavs
+        && (inputs.depth.is_some() || stencil.is_some() || bias.is_some() || wireframe)
+    {
+        return Err(DxbcError::new(
+            0,
+            "pixel UAV draw requires solid raster without depth or stencil",
+        ));
+    }
+    let mut uav_owners: [Vec<usize>; super::COMPUTE_SLOTS] = std::array::from_fn(|slot| {
+        let words_per_record = (ps.structured_uav[slot] / 4).max(1);
+        vec![usize::MAX; uav_outputs[slot].len() / words_per_record]
+    });
     let (quad_inputs, replay_end) = pixel_quad_requirements(pixel, &ps, &textures);
     let needs_quad = replay_end.is_some() || quad_inputs.iter().any(|&needed| needed);
     if wireframe && (needs_quad || bias.is_some() || ps.front_face.is_some()) {
@@ -1461,27 +1523,7 @@ fn render_bound_mrt_impl(
             }
         }
     }
-    for slot in 0..super::COMPUTE_SLOTS {
-        if ps.textures[slot] != 0
-            && textures.textures[slot].is_none_or(|texture| {
-                texture.is_depth() != ps.depth_textures[slot].unwrap_or(false)
-                    || texture.dimension() != ps.textures[slot]
-            })
-        {
-            return Err(DxbcError::new(
-                0,
-                "missing or mismatched pixel texture slot",
-            ));
-        }
-        if let Some(comparison) = ps.samplers[slot]
-            && textures.samplers[slot].is_none_or(|sampler| sampler.compare.is_some() != comparison)
-        {
-            return Err(DxbcError::new(
-                0,
-                "missing or mismatched pixel sampler slot",
-            ));
-        }
-    }
+    validate_stage_texture_bindings(&ps, &textures)?;
     if slots.is_none() && shadow.is_some() && !ps.has_comparison_sampler() {
         return Err(DxbcError::new(
             0,
@@ -1492,26 +1534,7 @@ fn render_bound_mrt_impl(
         .map(stage_texture_bindings)
         .transpose()?
         .unwrap_or_default();
-    for slot in 0..super::COMPUTE_SLOTS {
-        if vs.textures[slot] != 0
-            && vertex_textures.textures[slot].is_none_or(|texture| {
-                texture.is_depth() || texture.dimension() != vs.textures[slot]
-            })
-        {
-            return Err(DxbcError::new(
-                0,
-                "missing or mismatched vertex texture slot",
-            ));
-        }
-        if vs.samplers[slot].is_some()
-            && vertex_textures.samplers[slot].is_none_or(|sampler| sampler.compare.is_some())
-        {
-            return Err(DxbcError::new(
-                0,
-                "missing or mismatched vertex sampler slot",
-            ));
-        }
-    }
+    validate_stage_texture_bindings(&vs, &vertex_textures)?;
     let mut steps = 0;
     let mut transformed = Vec::with_capacity(inputs.vertices.len());
     for (i, (position, auxiliary)) in inputs.vertices.iter().zip(inputs.auxiliary).enumerate() {
@@ -1794,7 +1817,8 @@ fn render_bound_mrt_impl(
                     }
                     let sum = weights.iter().sum::<f64>();
                     weights = weights.map(|v| v / sum);
-                    let mut lane = Invocation::new(&ps, 0, [[0; 4]; 2]);
+                    let mut lane =
+                        Invocation::new(&ps, statistics.pixel_invocations as usize, [[0; 4]; 2]);
                     for register in 0..8 {
                         let register_weights = if ps.interpolation[register] == 2 {
                             weights
@@ -1913,11 +1937,23 @@ fn render_bound_mrt_impl(
                             &ps,
                             pixel_constants,
                             buffers.pixel,
-                            &mut std::array::from_fn(|_| Vec::new()),
+                            uav_outputs,
                             &mut Shared::default(),
                             &textures,
                         )?;
                         steps += lane.steps;
+                    }
+                    for &(slot, record) in &lane.uav_accesses {
+                        let owner = &mut uav_owners[slot][record];
+                        if *owner != usize::MAX && *owner != lane.tid {
+                            return Err(DxbcError::new(
+                                0,
+                                format!(
+                                    "pixel UAV u{slot} record {record} access overlaps another fragment"
+                                ),
+                            ));
+                        }
+                        *owner = lane.tid;
                     }
                     if steps > MAX_TOTAL_STEPS {
                         return Err(DxbcError::new(0, "render instruction budget exhausted"));

@@ -6,7 +6,7 @@ use super::{
         Bindings, StageBindings, color_format, raster_target, read_resource_bytes, read_target,
         write_resource_bytes, write_target,
     },
-    device::{MAX_INPUT_ELEMENTS, ShaderObject, StateDesc, vertex_format},
+    device::{MAX_INPUT_ELEMENTS, ShaderObject, StateDesc, vertex_format, vertex_value},
     resources::ResourceDesc,
 };
 use crate::graphics::GraphicsBackendId;
@@ -16,12 +16,13 @@ use xenora_dxbc::{
     interp::{
         AddressMode, AlphaBlend, BlendState, BorderColor, Compare, CullMode, DepthAttachment,
         DepthFormat, DepthSampleTexture, Filter, FormattedColor, GraphicsBufferBindings,
-        GraphicsSampler, GraphicsSampling, GraphicsStageSampling, GraphicsTexture, RasterBias,
-        RasterInputs, RasterPassOptions, RasterSampling, RasterState, SamplerLod, SamplerState,
-        StencilFace, StencilOp, StencilState, Texture, execute_compute_bound, pixel_writes_depth,
-        render_bound, render_bound_extended_resources, vertex_uses_system_ids,
+        GraphicsSampler, GraphicsSampling, GraphicsStageSampling, GraphicsTexture,
+        GraphicsUavBindings, MrtRasterResult, RasterBias, RasterInputs, RasterPassOptions,
+        RasterSampling, RasterState, SamplerLod, SamplerState, StencilFace, StencilOp,
+        StencilState, Texture, execute_compute_bound, pixel_writes_depth, render_bound,
+        render_bound_extended_uavs, vertex_uses_system_ids,
     },
-    msl::{compute_msl_bound, graphics_msl_bound_with_stage_resources},
+    msl::{compute_msl_bound, graphics_msl_bound_with_stage_uavs},
 };
 
 fn shader(d: &D3d11, id: u64, stage: ShaderStage) -> Result<&ShaderObject, u64> {
@@ -55,13 +56,35 @@ pub(super) fn declares_slot(shader: &Shader, opcode: u16, slot: usize) -> bool {
     declaration_for(shader, opcode, slot).is_some()
 }
 
+pub(super) fn typed_buffer_declaration(
+    shader: &Shader,
+    slot: usize,
+) -> Option<&xenora_dxbc::decode::Instruction> {
+    declaration_for(shader, 88, slot).filter(|decl| (decl.controls >> 11) & 31 == 1)
+}
+
+fn declares_buffer_srv(shader: &Shader, slot: usize) -> bool {
+    declares_slot(shader, 161, slot)
+        || declares_slot(shader, 162, slot)
+        || typed_buffer_declaration(shader, slot).is_some()
+}
+
 pub(super) fn declared_stride(shader: &Shader, opcode: u16, slot: usize) -> Option<u32> {
     let declaration = declaration_for(shader, opcode, slot)?;
     declaration.data.first().copied()
 }
 
+pub(super) fn uses_sampled_resources(shader: &Shader) -> bool {
+    shader.instructions.iter().any(|instruction| {
+        instruction.opcode == 90
+            || instruction.opcode == 88 && (instruction.controls >> 11) & 31 != 1
+    })
+}
+
 pub(super) fn uses_compute_slots(shader: &Shader) -> bool {
-    declares(shader, 161)
+    uses_sampled_resources(shader)
+        || declares(shader, 161)
+        || (0..8).any(|slot| typed_buffer_declaration(shader, slot).is_some())
         || shader
             .instructions
             .iter()
@@ -170,6 +193,13 @@ fn bound_buffer_srv(
     slot: usize,
     view_id: u64,
 ) -> Result<Vec<u32>, u64> {
+    if let Some(declaration) = typed_buffer_declaration(shader, slot) {
+        let srv = view(d, view_id)?;
+        let resource = d.resource(srv.resource)?;
+        let backing = read_resource_bytes(d, state, srv.resource)?;
+        let return_types = declaration.data.first().copied().ok_or(E_INVALIDARG)?;
+        return resource.typed_buffer_words(&backing, srv.desc, return_types);
+    }
     let srv = view(d, view_id)?;
     let ResourceDesc::Buffer(desc) = d.resource(srv.resource)?.desc else {
         return Err(E_INVALIDARG);
@@ -193,6 +223,100 @@ fn bound_buffer_srv(
         return Err(E_INVALIDARG);
     }
     words(&backing[range])
+}
+
+struct PixelUavSnapshot {
+    resource: u64,
+    backing: Vec<u8>,
+    range: std::ops::Range<usize>,
+}
+
+#[derive(Default)]
+struct PixelUavSnapshots {
+    initial: [Vec<u32>; 8],
+    outputs: [Option<PixelUavSnapshot>; 8],
+}
+
+impl PixelUavSnapshots {
+    fn read(
+        d: &D3d11,
+        state: &ServicesState,
+        pixel: &Shader,
+        bindings: &Bindings,
+    ) -> Result<Self, u64> {
+        let mut snapshots = Self::default();
+        for slot in 0..8 {
+            if !declares_slot(pixel, 157, slot) && !declares_slot(pixel, 158, slot) {
+                continue;
+            }
+            let id = bindings.om_uavs[slot];
+            let uav = view(d, id)?;
+            let ResourceDesc::Buffer(desc) = d.resource(uav.resource)?.desc else {
+                return Err(E_INVALIDARG);
+            };
+            let raw = declares_slot(pixel, 157, slot)
+                && desc.misc_flags & 0x20 != 0
+                && uav.desc.format == 39
+                && uav.desc.flags == 1;
+            let structured = declares_slot(pixel, 158, slot)
+                && desc.misc_flags & 0x40 != 0
+                && uav.desc.format == 0
+                && uav.desc.flags == 0
+                && Some(desc.structure_byte_stride) == declared_stride(pixel, 158, slot);
+            if (!raw && !structured) || desc.usage == 1 {
+                return Err(E_INVALIDARG);
+            }
+            // D3D11 hazard tracking treats an entire buffer as one
+            // subresource. Refuse any duplicate resource before drawing.
+            if snapshots
+                .outputs
+                .iter()
+                .flatten()
+                .any(|output| output.resource == uav.resource)
+            {
+                return Err(E_INVALIDARG);
+            }
+            let backing = read_resource_bytes(d, state, uav.resource)?;
+            let range = subrange(d, id, &backing)?;
+            if range.len() > 65536 * 4 {
+                return Err(E_INVALIDARG);
+            }
+            snapshots.initial[slot] = words(&backing[range.clone()])?;
+            snapshots.outputs[slot] = Some(PixelUavSnapshot {
+                resource: uav.resource,
+                backing,
+                range,
+            });
+        }
+        Ok(snapshots)
+    }
+
+    fn bindings(&self) -> GraphicsUavBindings<'_> {
+        GraphicsUavBindings {
+            pixel: std::array::from_fn(|slot| self.initial[slot].as_slice()),
+        }
+    }
+
+    // Validate every output length and prepare all complete backing
+    // snapshots before any observable guest write.
+    fn merge(&mut self, output: [Vec<u32>; 8]) -> Result<(), u64> {
+        for (slot, (snapshot, data)) in self.outputs.iter_mut().zip(output).enumerate() {
+            if data.len() != self.initial[slot].len() {
+                return Err(E_FAIL);
+            }
+            if let Some(snapshot) = snapshot {
+                snapshot.backing[snapshot.range.clone()].copy_from_slice(&bytes(&data));
+            }
+        }
+        Ok(())
+    }
+
+    fn write(self, d: &mut D3d11, state: &ServicesState) -> Result<(), u64> {
+        for snapshot in self.outputs.into_iter().flatten() {
+            write_resource_bytes(d, state, snapshot.resource, &snapshot.backing)?;
+        }
+        Ok(())
+    }
 }
 
 fn only_slot_zero(slots: &[u64]) -> bool {
@@ -358,12 +482,29 @@ fn dispatch_slots(
     groups: [u32; 3],
 ) -> Result<u64, u64> {
     let bindings = d.context(context)?;
-    if groups.iter().any(|&n| n > 65535) || bindings.cs.samplers.iter().any(|&id| id != 0) {
+    let cs = &shader(d, bindings.cs.shader, ShaderStage::Compute)?.shader;
+    let sampled = uses_sampled_resources(cs);
+    if groups.iter().any(|&n| n > 65535)
+        || !sampled && bindings.cs.samplers.iter().any(|&id| id != 0)
+    {
         return Err(E_NOTIMPL);
     }
-    let cs = &shader(d, bindings.cs.shader, ShaderStage::Compute)?.shader;
     let group = cs.thread_group_size().ok_or(E_INVALIDARG)?;
     let counter_mask = xenora_dxbc::interp::compute_counter_mask(cs).map_err(|_| E_INVALIDARG)?;
+    if sampled && counter_mask != 0 {
+        return Err(E_NOTIMPL);
+    }
+    let sampled_textures = if sampled {
+        Some(bound_stage_textures(d, state, cs, &bindings.cs, &mut 0)?)
+    } else {
+        None
+    };
+    let sampling = sampled_textures
+        .as_ref()
+        .map(|textures| {
+            stage_graphics_sampling(textures, bound_stage_samplers(d, cs, &bindings.cs)?)
+        })
+        .transpose()?;
     let counter_views = bindings.uavs;
     let mut constants: [Vec<u32>; 8] = std::array::from_fn(|_| Vec::new());
     let mut structured: [Vec<u32>; 8] = std::array::from_fn(|_| Vec::new());
@@ -377,7 +518,7 @@ fn dispatch_slots(
             bindings.cs.constants[slot],
             bindings.cs.constant_ranges[slot],
         )?;
-        if declares_slot(cs, 162, slot) || declares_slot(cs, 161, slot) {
+        if declares_buffer_srv(cs, slot) {
             structured[slot] = bound_buffer_srv(d, state, cs, slot, bindings.cs.resources[slot])?;
         }
         if declares_slot(cs, 157, slot) || declares_slot(cs, 158, slot) {
@@ -412,31 +553,68 @@ fn dispatch_slots(
     let constants = std::array::from_fn(|slot| constants[slot].as_slice());
     let structured = std::array::from_fn(|slot| structured[slot].as_slice());
     let initial_uavs = std::array::from_fn(|slot| initial_uavs[slot].as_slice());
-    let cpu = if counter_mask == 0 {
-        xenora_dxbc::interp::execute_compute_slots
+    let expected = if let Some(sampling) = &sampling {
+        xenora_dxbc::interp::execute_compute_slots_sampled(
+            cs,
+            constants,
+            structured,
+            initial_uavs,
+            groups,
+            sampling,
+        )
+    } else if counter_mask == 0 {
+        xenora_dxbc::interp::execute_compute_slots(cs, constants, structured, initial_uavs, groups)
     } else {
-        xenora_dxbc::interp::execute_compute_counter_slots
-    };
-    let expected = cpu(cs, constants, structured, initial_uavs, groups).map_err(|error| {
+        xenora_dxbc::interp::execute_compute_counter_slots(
+            cs,
+            constants,
+            structured,
+            initial_uavs,
+            groups,
+        )
+    }
+    .map_err(|error| {
         eprintln!("D3D11 multi-slot compute refused: {error}");
         E_INVALIDARG
     })?;
-    let msl = if counter_mask == 0 {
-        xenora_dxbc::msl::compute_msl_slots
+    let constant_words = constants.map(<[u32]>::len);
+    let structured_words = structured.map(<[u32]>::len);
+    let uav_words = initial_uavs.map(<[u32]>::len);
+    let source = if let Some(sampling) = &sampling {
+        let lod = sampling
+            .samplers
+            .map(|sampler| sampler.map_or_else(SamplerLod::default, |sampler| sampler.lod));
+        xenora_dxbc::msl::compute_msl_slots_sampled(
+            cs,
+            constant_words,
+            structured_words,
+            uav_words,
+            groups,
+            &lod,
+        )
+    } else if counter_mask == 0 {
+        xenora_dxbc::msl::compute_msl_slots(cs, constant_words, structured_words, uav_words, groups)
     } else {
-        xenora_dxbc::msl::compute_msl_counter_slots
-    };
-    let source = msl(
-        cs,
-        constants.map(|v| v.len()),
-        structured.map(|v| v.len()),
-        initial_uavs.map(|v| v.len()),
-        groups,
-    )
+        xenora_dxbc::msl::compute_msl_counter_slots(
+            cs,
+            constant_words,
+            structured_words,
+            uav_words,
+            groups,
+        )
+    }
     .map_err(|_| E_INVALIDARG)?;
-    let actual = match backend(
-        d,
-        state,
+    let request = if let Some(sampling) = &sampling {
+        Execution::ComputeSampled {
+            source: &source,
+            constants: &constants,
+            structured: &structured,
+            initial_uavs: &initial_uavs,
+            group: group.map(|n| n as usize),
+            groups: groups.map(|n| n as usize),
+            sampling,
+        }
+    } else {
         Execution::ComputeSlots {
             source: &source,
             constants: &constants,
@@ -444,8 +622,9 @@ fn dispatch_slots(
             initial_uavs: &initial_uavs,
             group: group.map(|n| n as usize),
             groups: groups.map(|n| n as usize),
-        },
-    )? {
+        }
+    };
+    let actual = match backend(d, state, request)? {
         None => expected,
         Some(ExecutionResult::ComputeSlots(actual)) if actual == expected => actual,
         Some(_) => return Err(E_FAIL),
@@ -762,7 +941,7 @@ fn sampled_depth(
     Ok((layout.width as usize, layout.height as usize, data))
 }
 
-fn bound_graphics_textures(
+fn bound_stage_textures(
     d: &D3d11,
     state: &ServicesState,
     shader: &Shader,
@@ -771,7 +950,10 @@ fn bound_graphics_textures(
 ) -> Result<[Option<BoundGraphicsTexture>; 8], u64> {
     let mut textures = std::array::from_fn(|_| None);
     for (slot, destination) in textures.iter_mut().enumerate() {
-        if !declares_slot(shader, 88, slot) {
+        let Some(declaration) = declaration_for(shader, 88, slot) else {
+            continue;
+        };
+        if (declaration.controls >> 11) & 31 == 1 {
             continue;
         }
         let srv = view(d, b.resources[slot])?;
@@ -832,7 +1014,7 @@ fn bound_graphics_textures(
     Ok(textures)
 }
 
-fn bound_graphics_samplers(
+fn bound_stage_samplers(
     d: &D3d11,
     shader: &Shader,
     b: &StageBindings,
@@ -893,7 +1075,7 @@ fn bound_graphics_buffers(
 ) -> Result<[Vec<u32>; 8], u64> {
     let mut buffers: [Vec<u32>; 8] = std::array::from_fn(|_| Vec::new());
     for (slot, words) in buffers.iter_mut().enumerate() {
-        if declares_slot(shader, 161, slot) || declares_slot(shader, 162, slot) {
+        if declares_buffer_srv(shader, slot) {
             *words = bound_buffer_srv(d, state, shader, slot, stage.resources[slot])?;
         }
     }
@@ -1174,36 +1356,6 @@ fn vertex_indices(
         .collect()
 }
 
-fn vertex_value(bytes: &[u8], format: u32) -> Result<[f32; 4], u64> {
-    let (component_type, count, width, _) = vertex_format(format).ok_or(E_NOTIMPL)?;
-    let bytes = bytes.get(..width as usize).ok_or(E_INVALIDARG)?;
-    let mut out = [0., 0., 0., 1.];
-    if component_type != 3 {
-        out[3] = f32::from_bits(1);
-    }
-    let channels = &mut out[..count as usize];
-    if width == count * 4 {
-        for (value, chunk) in channels
-            .iter_mut()
-            .zip(bytes.as_chunks::<4>().0.iter().copied())
-        {
-            *value = f32::from_bits(u32::from_le_bytes(chunk));
-        }
-    } else {
-        for (value, byte) in channels.iter_mut().zip(bytes.iter().copied()) {
-            let signed = i8::from_ne_bytes([byte]);
-            *value = match format {
-                28 => f32::from(byte) / 255.,
-                31 => (f32::from(signed) / 127.).max(-1.),
-                30 => f32::from_bits(u32::from(byte)),
-                32 => f32::from_bits(i32::from(signed) as u32),
-                _ => return Err(E_NOTIMPL),
-            };
-        }
-    }
-    Ok(out)
-}
-
 fn write_vertex_components(register: &mut [f32; 4], value: [f32; 4], mask: u8) {
     for ((_, channel), source) in register
         .iter_mut()
@@ -1412,6 +1564,7 @@ fn graphics_source(
     sampling: Option<&GraphicsSampling<'_>>,
     vertex_sampling: Option<&GraphicsStageSampling<'_>>,
     buffers: &GraphicsBufferBindings<'_>,
+    uavs: &GraphicsUavBindings<'_>,
     native_layout: bool,
 ) -> Result<String, u64> {
     let lod = sampling.map_or([SamplerLod::default(); 8], |sampling| {
@@ -1424,7 +1577,7 @@ fn graphics_source(
             .samplers
             .map(|sampler| sampler.map_or_else(SamplerLod::default, |sampler| sampler.lod))
     });
-    graphics_msl_bound_with_stage_resources(
+    graphics_msl_bound_with_stage_uavs(
         vertex,
         pixel,
         (instances > 1).then_some(count as usize),
@@ -1433,6 +1586,7 @@ fn graphics_source(
         native_layout,
         buffers.vertex.map(<[u32]>::len),
         buffers.pixel.map(<[u32]>::len),
+        uavs.pixel.map(<[u32]>::len),
     )
     .map_err(|_| E_INVALIDARG)
 }
@@ -1462,17 +1616,18 @@ pub(super) fn draw(
         color_format(format)?;
         formatted |= !matches!(format, 28 | 87);
     }
-    let extended_texture = if declares_slot(ps, 88, 0) {
-        let srv = view(d, b.ps.resources[0])?;
-        (matches!(
-            srv.desc.format,
-            61 | 41 | 10 | 26 | 95 | 96 | 81 | 84 | 72 | 75 | 78 | 99
-        ) && !declares(ps, 70)
-            && !declares(ps, 71))
-            || srv.desc.num_elements > 1 && declares(ps, 69)
-    } else {
-        false
-    };
+    let extended_texture =
+        if declaration_for(ps, 88, 0).is_some_and(|decl| (decl.controls >> 11) & 31 != 1) {
+            let srv = view(d, b.ps.resources[0])?;
+            (matches!(
+                srv.desc.format,
+                61 | 41 | 10 | 26 | 95 | 96 | 81 | 84 | 72 | 75 | 78 | 99
+            ) && !declares(ps, 70)
+                && !declares(ps, 71))
+                || srv.desc.num_elements > 1 && declares(ps, 69)
+        } else {
+            false
+        };
     let extended_constants = (1..8).any(|slot| declares_slot(&vs.shader, 89, slot))
         || (0..8).any(|slot| declares_slot(ps, 89, slot));
     let extended_inputs = vs
@@ -1486,11 +1641,13 @@ pub(super) fn draw(
             .try_fold(false, |extended, id| {
                 Ok::<_, u64>(extended || sampler_lod(d, id)? != SamplerLod::default())
             })?;
-    let vertex_uses_sampling = declares(&vs.shader, 88) || declares(&vs.shader, 90);
+    let vertex_uses_sampling = uses_sampled_resources(&vs.shader);
     let uses_buffers = [&vs.shader, ps]
         .iter()
-        .any(|shader| declares(shader, 161) || declares(shader, 162));
-    let use_slots = uses_buffers
+        .any(|shader| (0..8).any(|slot| declares_buffer_srv(shader, slot)));
+    let uses_uavs = declares(ps, 157) || declares(ps, 158);
+    let use_slots = uses_uavs
+        || uses_buffers
         || vertex_uses_sampling
         || graphics_uses_slots(ps)
         || formatted
@@ -1527,6 +1684,12 @@ pub(super) fn draw(
         .map_or(0, |slot| slot + 1);
     if target_count > 4 || b.render_targets[..target_count].contains(&0) {
         return Err(E_NOTIMPL);
+    }
+    if uses_uavs
+        && (0..target_count)
+            .any(|slot| declares_slot(ps, 157, slot) || declares_slot(ps, 158, slot))
+    {
+        return Err(E_INVALIDARG);
     }
     let mut extras = Vec::new();
     let mut blends = Vec::new();
@@ -1648,7 +1811,7 @@ pub(super) fn draw(
     };
     let mut decoded_bytes = 0;
     let slot_textures = if use_slots {
-        Some(bound_graphics_textures(
+        Some(bound_stage_textures(
             d,
             state,
             ps,
@@ -1659,7 +1822,7 @@ pub(super) fn draw(
         None
     };
     let slot_sampling = if let Some(textures) = &slot_textures {
-        let stage = stage_graphics_sampling(textures, bound_graphics_samplers(d, ps, &b.ps)?)?;
+        let stage = stage_graphics_sampling(textures, bound_stage_samplers(d, ps, &b.ps)?)?;
         Some(GraphicsSampling {
             extra_vertex_registers: &extra_vertex_registers,
             textures: stage.textures,
@@ -1671,7 +1834,7 @@ pub(super) fn draw(
         None
     };
     let vertex_textures = if vertex_uses_sampling {
-        Some(bound_graphics_textures(
+        Some(bound_stage_textures(
             d,
             state,
             &vs.shader,
@@ -1684,7 +1847,7 @@ pub(super) fn draw(
     let vertex_sampling = vertex_textures
         .as_ref()
         .map(|textures| {
-            stage_graphics_sampling(textures, bound_graphics_samplers(d, &vs.shader, &b.vs)?)
+            stage_graphics_sampling(textures, bound_stage_samplers(d, &vs.shader, &b.vs)?)
         })
         .transpose()?;
     let vertex_buffers = bound_graphics_buffers(d, state, &vs.shader, &b.vs)?;
@@ -1693,6 +1856,8 @@ pub(super) fn draw(
         vertex: std::array::from_fn(|slot| vertex_buffers[slot].as_slice()),
         pixel: std::array::from_fn(|slot| pixel_buffers[slot].as_slice()),
     };
+    let mut pixel_outputs = PixelUavSnapshots::read(d, state, ps, b)?;
+    let uavs = pixel_outputs.bindings();
     let comparison = !use_slots && (declares(ps, 70) || declares(ps, 71));
     let shadow = if comparison {
         let (width, height, data) = sampled_depth(d, state, b.ps.resources[0])?;
@@ -1801,7 +1966,7 @@ pub(super) fn draw(
         if formatted && slot_sampling.is_none() {
             return Err(E_FAIL);
         }
-        let expected = render_bound_extended_resources(
+        let (expected, expected_uavs) = render_bound_extended_uavs(
             &vs.shader,
             ps,
             &inputs,
@@ -1823,6 +1988,7 @@ pub(super) fn draw(
             },
             vertex_sampling.as_ref(),
             &buffers,
+            &uavs,
         )
         .map_err(|error| {
             eprintln!("D3D11 MRT raster refused: {error}");
@@ -1840,9 +2006,25 @@ pub(super) fn draw(
             slot_sampling.as_ref(),
             vertex_sampling.as_ref(),
             &buffers,
+            &uavs,
             native_layout,
         )?;
-        let request = if formatted {
+        let request = if uses_uavs {
+            Execution::DrawWithUavs {
+                source: &source,
+                instance_count: instances as usize,
+                inputs: &inputs,
+                state: &raster,
+                additional_colors: if formatted { &[] } else { &additional_colors },
+                additional_blends: if formatted { &[] } else { &blends },
+                formatted: formatted.then_some(formatted_colors.as_slice()),
+                sampling: slot_sampling.as_ref().ok_or(E_FAIL)?,
+                vertex_sampling: vertex_sampling.as_ref(),
+                buffers: &buffers,
+                uavs: &uavs,
+                system_ids: system_ids.as_deref(),
+            }
+        } else if formatted {
             Execution::DrawFormatted {
                 source: &source,
                 instance_count: instances as usize,
@@ -1893,18 +2075,25 @@ pub(super) fn draw(
                 system_ids: system_ids.as_deref(),
             }
         };
-        let result = match backend(d, state, request)? {
-            None => expected,
-            Some(ExecutionResult::DrawMrt(actual))
-                if actual.colors == expected.colors
-                    && actual.depth == expected.depth
-                    && actual.visible_fragments == expected.visible_fragments
-                    && actual.effective_depth_bias_bits == expected.effective_depth_bias_bits =>
+        let agrees = |actual: &MrtRasterResult| {
+            actual.colors == expected.colors
+                && actual.depth == expected.depth
+                && actual.visible_fragments == expected.visible_fragments
+                && actual.effective_depth_bias_bits == expected.effective_depth_bias_bits
+        };
+        let (result, result_uavs) = match backend(d, state, request)? {
+            None => (expected, expected_uavs),
+            Some(ExecutionResult::DrawMrt(actual)) if !uses_uavs && agrees(&actual) => {
+                (actual, expected_uavs)
+            }
+            Some(ExecutionResult::DrawWithUavs(actual, uavs))
+                if uses_uavs && agrees(&actual) && uavs == expected_uavs =>
             {
-                actual
+                (actual, uavs)
             }
             Some(_) => return Err(E_FAIL),
         };
+        pixel_outputs.merge(result_uavs)?;
         let targets = target
             .into_iter()
             .chain(extras.iter().map(|(target, _)| *target));
@@ -1919,6 +2108,7 @@ pub(super) fn draw(
         if let Some((target, _, _)) = depth {
             write_target(d, state, target, &bytes(&result.depth.ok_or(E_FAIL)?))?;
         }
+        pixel_outputs.write(d, state)?;
         super::queries::add_visible(d, context, result.visible_fragments)?;
         let mut counters = [0; 11];
         counters[0] = positions.len() as u64;
@@ -1942,6 +2132,7 @@ pub(super) fn draw(
         slot_sampling.as_ref(),
         None,
         &buffers,
+        &uavs,
         native_layout,
     )?;
     let mut result = match backend(

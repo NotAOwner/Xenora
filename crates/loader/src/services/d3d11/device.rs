@@ -162,7 +162,9 @@ impl ShaderObject {
                     let mut uavs = [0usize; 8];
                     for slot in 0..8 {
                         constants[slot] = super::execute::constant_words_for(&shader, slot)?;
-                        if super::execute::declares_slot(&shader, 162, slot)
+                        if super::execute::typed_buffer_declaration(&shader, slot).is_some() {
+                            structured[slot] = 4;
+                        } else if super::execute::declares_slot(&shader, 162, slot)
                             || super::execute::declares_slot(&shader, 161, slot)
                         {
                             structured[slot] = (super::execute::declared_stride(&shader, 162, slot)
@@ -172,10 +174,13 @@ impl ShaderObject {
                         if super::execute::declares_slot(&shader, 157, slot)
                             || super::execute::declares_slot(&shader, 158, slot)
                         {
+                            // Shader creation has no bound views. Reserve a
+                            // full four-word raw store per lane, or the actual
+                            // declared structured record width.
                             uavs[slot] = group_size
                                 .checked_mul(
                                     (super::execute::declared_stride(&shader, 158, slot)
-                                        .unwrap_or(4)
+                                        .unwrap_or(16)
                                         / 4) as usize,
                                 )
                                 .ok_or(E_INVALIDARG)?;
@@ -184,12 +189,28 @@ impl ShaderObject {
                             }
                         }
                     }
-                    let msl = if counter_mask == 0 {
-                        xenora_dxbc::msl::compute_msl_slots
+                    if super::execute::uses_sampled_resources(&shader) {
+                        if counter_mask != 0 {
+                            return Err(E_NOTIMPL);
+                        }
+                        xenora_dxbc::msl::compute_msl_slots_sampled(
+                            &shader,
+                            constants,
+                            structured,
+                            uavs,
+                            [1, 1, 1],
+                            &[Default::default(); 8],
+                        )
+                        .map_err(|_| E_NOTIMPL)?;
                     } else {
-                        xenora_dxbc::msl::compute_msl_counter_slots
-                    };
-                    msl(&shader, constants, structured, uavs, [1, 1, 1]).map_err(|_| E_NOTIMPL)?;
+                        let msl = if counter_mask == 0 {
+                            xenora_dxbc::msl::compute_msl_slots
+                        } else {
+                            xenora_dxbc::msl::compute_msl_counter_slots
+                        };
+                        msl(&shader, constants, structured, uavs, [1, 1, 1])
+                            .map_err(|_| E_NOTIMPL)?;
+                    }
                 } else {
                     xenora_dxbc::msl::compute_msl_bound(
                         &shader,
@@ -198,7 +219,7 @@ impl ShaderObject {
                             as usize,
                         group_size
                             .checked_mul(
-                                (super::execute::declared_stride(&shader, 158, 0).unwrap_or(4) / 4)
+                                (super::execute::declared_stride(&shader, 158, 0).unwrap_or(16) / 4)
                                     as usize,
                             )
                             .ok_or(E_INVALIDARG)?,
@@ -306,6 +327,51 @@ pub(super) fn vertex_format(format: u32) -> Option<(u32, u32, u32, u32)> {
         43 => (2, 1, 4, 4),
         _ => return None,
     })
+}
+
+/// Element width and uniform SM5 resource-return type for a typed buffer SRV.
+/// The admitted formats share the vertex fetch conversion rules.
+pub(super) fn typed_buffer_format(format: u32) -> Option<(u32, u32)> {
+    let (component_type, _, width, _) = vertex_format(format)?;
+    let return_type = match (format, component_type) {
+        (28, _) => 1,
+        (31, _) => 2,
+        (_, 2) => 3,
+        (_, 1) => 4,
+        (_, 3) => 5,
+        _ => return None,
+    };
+    Some((width, return_type * 0x1111))
+}
+
+pub(super) fn vertex_value(bytes: &[u8], format: u32) -> Result<[f32; 4], u64> {
+    let (component_type, count, width, _) = vertex_format(format).ok_or(E_NOTIMPL)?;
+    let bytes = bytes.get(..width as usize).ok_or(E_INVALIDARG)?;
+    let mut out = [0., 0., 0., 1.];
+    if component_type != 3 {
+        out[3] = f32::from_bits(1);
+    }
+    let channels = &mut out[..count as usize];
+    if width == count * 4 {
+        for (value, chunk) in channels
+            .iter_mut()
+            .zip(bytes.as_chunks::<4>().0.iter().copied())
+        {
+            *value = f32::from_bits(u32::from_le_bytes(chunk));
+        }
+    } else {
+        for (value, byte) in channels.iter_mut().zip(bytes.iter().copied()) {
+            let signed = i8::from_ne_bytes([byte]);
+            *value = match format {
+                28 => f32::from(byte) / 255.,
+                31 => (f32::from(signed) / 127.).max(-1.),
+                30 => f32::from_bits(u32::from(byte)),
+                32 => f32::from_bits(i32::from(signed) as u32),
+                _ => return Err(E_NOTIMPL),
+            };
+        }
+    }
+    Ok(out)
 }
 
 fn read_semantic(memory: &GuestMemory, address: u64) -> Result<String, u64> {

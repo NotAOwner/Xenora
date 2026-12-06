@@ -71,7 +71,7 @@ inline float3 dxbc_cube_direction(float3 direction) {
 }
 // Normalize before computing the norm to avoid overflow in texel scaling
 // or squared components, keeping the gradient calculation finite.
-inline float dxbc_quad_lod(float2 dx, float2 dy, float2 extent, thread bool& valid) {
+inline float dxbc_gradient_lod(float2 dx, float2 dy, float2 extent, thread bool& valid) {
     if (!all(isfinite(dx)) || !all(isfinite(dy))) { valid = false; return 0.0f; }
     float2 largest = max(abs(dx), abs(dy));
     float scale = max(largest.x, largest.y);
@@ -105,7 +105,7 @@ fn words(values: &[u32]) -> String {
 
 fn buffer_name(layout: &Layout, name: &str, slot: usize) -> String {
     if layout.compute_slots
-        || name == "input" && layout.stage != ShaderStage::Compute
+        || matches!(name, "input" | "output") && layout.stage != ShaderStage::Compute
         || name == "cb" && (layout.stage == ShaderStage::Pixel || slot > 0)
     {
         format!("{name}_{slot}")
@@ -306,7 +306,7 @@ fn condition(instruction: &Instruction, layout: &Layout) -> Result<String, DxbcE
     Ok(format!("({expression}).x {compare} 0u"))
 }
 
-fn shared_bounds(source: &mut String, words: usize, address: &str) {
+fn raw_bounds(source: &mut String, words: usize, address: &str) {
     emit(
         source,
         format_args!(
@@ -314,6 +314,42 @@ fn shared_bounds(source: &mut String, words: usize, address: &str) {
             words
         ),
     );
+}
+
+// The compute profile reserves a disjoint word window for each lane and raw
+// UAV. The independent pixel preflight instead proves concrete ownership.
+fn raw_uav_bounds(source: &mut String, layout: &Layout, slot: usize, words: usize, address: &str) {
+    raw_bounds(source, words, address);
+    if layout.stage == ShaderStage::Compute {
+        emit(
+            source,
+            format_args!(
+                "    if ({address} / 4u / {}u != lane_index) valid = false;\n",
+                layout.raw_uav_words_per_lane[slot]
+            ),
+        );
+    }
+}
+
+// SM5 multiword stores use a contiguous low-component mask. Validate every
+// destination first so a fault cannot leave a partially emitted store.
+fn store_offsets(
+    source: &mut String,
+    base: &str,
+    width: usize,
+    mut bounds: impl FnMut(&mut String, usize, &str),
+) {
+    for i in 0..width {
+        let offset = i * 4;
+        let address = format!("addr_{i}");
+        emit(
+            source,
+            format_args!(
+                "    if ({base} > 0xffffffffu - {offset}u) valid = false;\n    uint {address} = {base} + {offset}u;\n"
+            ),
+        );
+        bounds(source, i, &address);
+    }
 }
 
 fn structured_bounds(
@@ -338,6 +374,7 @@ fn atomic_msl(
     source: &mut String,
     instruction: &Instruction,
     layout: &Layout,
+    uav_words: [usize; COMPUTE_SLOTS],
 ) -> Result<(), DxbcError> {
     let op = instruction.opcode;
     let returning = op >= 180;
@@ -350,7 +387,7 @@ fn atomic_msl(
     let (address_space, pointer) = if resource.kind == 31 {
         let region = layout.tgsm_region(resource);
         if stride == 0 {
-            shared_bounds(source, region.words, "a.x");
+            raw_bounds(source, region.words, "a.x");
             source.push_str("    uint word = a.x / 4u;\n");
         } else {
             structured_bounds(source, stride, region.words, "a.x", "a.y", "word");
@@ -360,30 +397,21 @@ fn atomic_msl(
         let slot = literal_index(resource, 0).expect("validated UAV slot");
         let output = buffer_name(layout, "output", slot);
         if stride == 0 {
-            source.push_str("    if (a.x != lane_index * 4u) valid = false;\n");
+            raw_uav_bounds(source, layout, slot, uav_words[slot], "a.x");
+            source.push_str("    uint word = a.x / 4u;\n");
         } else {
+            if layout.stage == ShaderStage::Compute {
+                source.push_str("    if (a.x != lane_index) valid = false;\n");
+            }
+            structured_bounds(source, stride, uav_words[slot], "a.x", "a.y", "word");
+        }
+        if layout.stage == ShaderStage::Compute {
             emit(
                 source,
-                format_args!(
-                    "    if (a.x != lane_index || (a.y & 3u) != 0u || a.y >= {stride}u) valid = false;\n"
-                ),
+                format_args!("    if (valid) written_mask |= {}u;\n", 1u32 << slot),
             );
         }
-        emit(
-            source,
-            format_args!("    if (valid) written_mask |= {}u;\n", 1u32 << slot),
-        );
-        (
-            "device",
-            if stride == 0 {
-                format!("(device atomic_uint*)&{output}[lane_index]")
-            } else {
-                format!(
-                    "(device atomic_uint*)&{output}[lane_index * {}u + a.y / 4u]",
-                    stride / 4
-                )
-            },
-        )
+        ("device", format!("(device atomic_uint*)&{output}[word]"))
     };
     source.push_str("    uint old = 0u;\n");
     if operation == 172 {
@@ -549,7 +577,7 @@ fn lower(
                     emit(
                         source,
                         format_args!(
-                            "    float4 direct_coord = as_type<float4>({coord});\n    float direct_lod = 0.0f;\n    if (quad_limit == 0u{mip_condition}) direct_lod = dxbc_quad_lod(dfdx(direct_coord).xy, dfdy(direct_coord).xy, float2({tex}.get_width(), {tex}.get_height()), valid);\n"
+                            "    float4 direct_coord = as_type<float4>({coord});\n    float direct_lod = 0.0f;\n    if (quad_limit == 0u{mip_condition}) direct_lod = dxbc_gradient_lod(dfdx(direct_coord).xy, dfdy(direct_coord).xy, float2({tex}.get_width(), {tex}.get_height()), valid);\n"
                         ),
                     );
                 }
@@ -645,6 +673,34 @@ fn lower(
                         }
                         destination(source, instruction, &instruction.operands[0], "result");
                     }
+                    45 => {
+                        // Bound typed-buffer elements are canonical DWORD4
+                        // snapshots, prepared in the declared return type.
+                        operand_variable(source, instruction, layout, 1, "a", true)?;
+                        let resource = &instruction.operands[2];
+                        let slot = literal_index(resource, 0).expect("validated typed SRV slot");
+                        let input = buffer_name(layout, "input", slot);
+                        let elements = structured_words[slot] / 4;
+                        emit(
+                            source,
+                            format_args!(
+                                "    uint4 result(0u);\n    if (a.x >= {elements}u) valid = false;\n"
+                            ),
+                        );
+                        for i in 0..4 {
+                            if mask(&instruction.operands[0]) & (1 << i) != 0 {
+                                let c = component(i);
+                                let offset = channels(resource)[i];
+                                emit(
+                                    source,
+                                    format_args!(
+                                        "    if (valid) result.{c} = {input}[a.x * 4u + {offset}u];\n"
+                                    ),
+                                );
+                            }
+                        }
+                        destination(source, instruction, &instruction.operands[0], "result");
+                    }
                     70 | 71 => {
                         operand_variable(source, instruction, layout, 1, "a", false)?;
                         operand_variable(source, instruction, layout, 4, "reference", false)?;
@@ -691,7 +747,24 @@ fn lower(
                             73 => {
                                 operand_variable(source, instruction, layout, 4, "dx", false)?;
                                 operand_variable(source, instruction, layout, 5, "dy", false)?;
-                                if control.bias == 0.0 {
+                                if layout.stage != ShaderStage::Pixel {
+                                    // Explicit gradients require no fragment-quad state.
+                                    // The reference profile uses isotropic LOD and the
+                                    // same sampler bias/clamp as explicit levels.
+                                    let tex = sample_name("tex", &instruction.operands[2]);
+                                    emit(
+                                        source,
+                                        format_args!(
+                                            "    float explicit_gradient_lod = dxbc_gradient_lod(as_type<float4>(dx).xy, as_type<float4>(dy).xy, float2({tex}.get_width(), {tex}.get_height()), valid);\n"
+                                        ),
+                                    );
+                                    format!(
+                                        ", level(clamp(explicit_gradient_lod + {}, {}, {}))",
+                                        constant(control.bias),
+                                        constant(control.minimum),
+                                        constant(control.maximum)
+                                    )
+                                } else if control.bias == 0.0 {
                                     ", gradient2d(as_type<float4>(dx).xy, as_type<float4>(dy).xy)"
                                         .to_string()
                                 } else {
@@ -707,10 +780,10 @@ fn lower(
                                 // the reference profile. Biased samples always use it.
                                 let lod = if op == 69 {
                                     format!(
-                                        "{tex}.get_num_mip_levels() == 1u ? 0.0f : dxbc_quad_lod(dx, dy, extent, valid)"
+                                        "{tex}.get_num_mip_levels() == 1u ? 0.0f : dxbc_gradient_lod(dx, dy, extent, valid)"
                                     )
                                 } else {
-                                    "dxbc_quad_lod(dx, dy, extent, valid)".into()
+                                    "dxbc_gradient_lod(dx, dy, extent, valid)".into()
                                 };
                                 let lod = if matches!(direct, Some(1 | 4)) {
                                     format!("quad_limit == 0u ? direct_lod : ({lod})")
@@ -870,7 +943,9 @@ fn lower(
                         } else {
                             (uav_words[slot], layout.raw_uav[slot])
                         };
-                        let count = if raw {
+                        let count = if resource.kind == 7 && layout.typed_srv[slot] != 0 {
+                            len / 4
+                        } else if raw {
                             len * 4
                         } else {
                             len / (layout.structured_stride(resource) / 4)
@@ -898,7 +973,7 @@ fn lower(
                             match resource.kind {
                                 31 => {
                                     let region = layout.tgsm_region(resource);
-                                    shared_bounds(source, region.words, &format!("addr_{c}"));
+                                    raw_bounds(source, region.words, &format!("addr_{c}"));
                                     emit(
                                         source,
                                         format_args!(
@@ -919,10 +994,17 @@ fn lower(
                                 }
                                 30 => {
                                     let output = buffer_name(layout, "output", slot);
+                                    raw_uav_bounds(
+                                        source,
+                                        layout,
+                                        slot,
+                                        uav_words[slot],
+                                        &format!("addr_{c}"),
+                                    );
                                     emit(
                                         source,
                                         format_args!(
-                                            "    if (addr_{c} != lane_index * 4u) valid = false;\n    if (valid) result.{c} = {output}[lane_index];\n"
+                                            "    if (valid) result.{c} = {output}[addr_{c} / 4u];\n"
                                         ),
                                     );
                                 }
@@ -934,27 +1016,47 @@ fn lower(
                     166 => {
                         operand_variable(source, instruction, layout, 1, "a", true)?;
                         operand_variable(source, instruction, layout, 2, "b", true)?;
-                        if instruction.operands[0].kind == 31 {
-                            let region = layout.tgsm_region(&instruction.operands[0]);
-                            shared_bounds(source, region.words, "a.x");
-                            emit(
-                                source,
-                                format_args!(
-                                    "    if (valid) atomic_store_explicit(&tgsm[{}u + a.x / 4u], b.x, memory_order_relaxed);\n",
-                                    region.base
-                                ),
-                            );
+                        let resource = &instruction.operands[0];
+                        let width = mask(resource).count_ones() as usize;
+                        if resource.kind == 31 {
+                            let region = layout.tgsm_region(resource);
+                            store_offsets(source, "a.x", width, |source, _, address| {
+                                raw_bounds(source, region.words, address);
+                            });
+                            for i in 0..width {
+                                let c = component(i);
+                                emit(
+                                    source,
+                                    format_args!(
+                                        "    if (valid) atomic_store_explicit(&tgsm[{}u + addr_{i} / 4u], b.{c}, memory_order_relaxed);\n",
+                                        region.base
+                                    ),
+                                );
+                            }
                         } else {
-                            let slot = literal_index(&instruction.operands[0], 0)
-                                .expect("validated UAV slot");
+                            let slot = literal_index(resource, 0).expect("validated UAV slot");
                             let output = buffer_name(layout, "output", slot);
-                            emit(
-                                source,
-                                format_args!(
-                                    "    if (a.x != lane_index * 4u) valid = false;\n    if (valid) {{ {output}[lane_index] = b.x; written_mask |= {}u; }}\n",
-                                    1u32 << slot
-                                ),
-                            );
+                            store_offsets(source, "a.x", width, |source, _, address| {
+                                raw_uav_bounds(source, layout, slot, uav_words[slot], address);
+                            });
+                            for i in 0..width {
+                                let c = component(i);
+                                emit(
+                                    source,
+                                    format_args!(
+                                        "    if (valid) {output}[addr_{i} / 4u] = b.{c};\n"
+                                    ),
+                                );
+                            }
+                            if layout.stage == ShaderStage::Compute {
+                                emit(
+                                    source,
+                                    format_args!(
+                                        "    if (valid) written_mask |= {}u;\n",
+                                        1u32 << slot
+                                    ),
+                                );
+                            }
                         }
                     }
                     167 => {
@@ -968,7 +1070,7 @@ fn lower(
                             30 => uav_words[slot],
                             _ => structured_words[slot],
                         };
-                        if resource.kind == 30 {
+                        if resource.kind == 30 && layout.stage == ShaderStage::Compute {
                             source.push_str("    if (a.x != lane_index) valid = false;\n");
                         }
                         source.push_str("    uint4 result = uint4(0u);\n");
@@ -1018,42 +1120,64 @@ fn lower(
                         operand_variable(source, instruction, layout, 2, "b", true)?;
                         operand_variable(source, instruction, layout, 3, "c", true)?;
                         let resource = &instruction.operands[0];
+                        let width = mask(resource).count_ones() as usize;
                         if resource.kind == 31 {
                             let region = layout.tgsm_region(resource);
-                            structured_bounds(
-                                source,
-                                region.stride,
-                                region.words,
-                                "a.x",
-                                "b.x",
-                                "word",
-                            );
-                            emit(
-                                source,
-                                format_args!(
-                                    "    if (valid) atomic_store_explicit(&tgsm[{}u + word], c.x, memory_order_relaxed);\n",
-                                    region.base
-                                ),
-                            );
+                            store_offsets(source, "b.x", width, |source, i, address| {
+                                structured_bounds(
+                                    source,
+                                    region.stride,
+                                    region.words,
+                                    "a.x",
+                                    address,
+                                    &format!("word_{i}"),
+                                );
+                            });
+                            for i in 0..width {
+                                let channel = component(i);
+                                emit(
+                                    source,
+                                    format_args!(
+                                        "    if (valid) atomic_store_explicit(&tgsm[{}u + word_{i}], c.{channel}, memory_order_relaxed);\n",
+                                        region.base
+                                    ),
+                                );
+                            }
                         } else {
                             let slot = literal_index(resource, 0).expect("validated UAV slot");
                             let output = buffer_name(layout, "output", slot);
                             let stride = layout.structured_stride(resource);
-                            structured_bounds(
-                                source,
-                                stride,
-                                uav_words[slot],
-                                "a.x",
-                                "b.x",
-                                "word",
-                            );
-                            emit(
-                                source,
-                                format_args!(
-                                    "    if (a.x != lane_index) valid = false;\n    if (valid) {{ {output}[word] = c.x; written_mask |= {}u; }}\n",
-                                    1u32 << slot
-                                ),
-                            );
+                            if layout.stage == ShaderStage::Compute {
+                                source.push_str("    if (a.x != lane_index) valid = false;\n");
+                            }
+                            store_offsets(source, "b.x", width, |source, i, address| {
+                                structured_bounds(
+                                    source,
+                                    stride,
+                                    uav_words[slot],
+                                    "a.x",
+                                    address,
+                                    &format!("word_{i}"),
+                                );
+                            });
+                            for i in 0..width {
+                                let channel = component(i);
+                                emit(
+                                    source,
+                                    format_args!(
+                                        "    if (valid) {output}[word_{i}] = c.{channel};\n"
+                                    ),
+                                );
+                            }
+                            if layout.stage == ShaderStage::Compute {
+                                emit(
+                                    source,
+                                    format_args!(
+                                        "    if (valid) written_mask |= {}u;\n",
+                                        1u32 << slot
+                                    ),
+                                );
+                            }
                         }
                     }
                     178 | 179 => {
@@ -1072,7 +1196,7 @@ fn lower(
                         );
                         destination(source, instruction, &instruction.operands[0], "result");
                     }
-                    169..=177 | 180..=189 => atomic_msl(source, instruction, layout)?,
+                    169..=177 | 180..=189 => atomic_msl(source, instruction, layout, uav_words)?,
                     38 | 77 | 81 => {
                         operand_variable(source, instruction, layout, 2, "a", op != 77)?;
                         if op == 77 {
@@ -1281,6 +1405,7 @@ pub fn compute_msl(shader: &Shader, word_count: usize) -> Result<String, DxbcErr
         interp::slot_zero_extent(word_count),
         interp::slot_zero_extent(word_count),
         false,
+        None,
     )
 }
 
@@ -1307,6 +1432,7 @@ pub fn compute_msl_bound(
         interp::slot_zero_extent(structured_words),
         interp::slot_zero_extent(uav_words),
         true,
+        None,
     )
 }
 
@@ -1324,7 +1450,45 @@ pub fn compute_msl_slots(
     }
     let layout = interp::validate_compute_slots(shader)?;
     interp::validate_slot_dispatch(&layout, constant_words, structured_words, uav_words, groups)?;
-    compute_source(shader, &layout, groups, structured_words, uav_words, true)
+    compute_source(
+        shader,
+        &layout,
+        groups,
+        structured_words,
+        uav_words,
+        true,
+        None,
+    )
+}
+
+/// Translate the sampled eight-slot compute profile. The existing buffer
+/// slots remain independent of Metal texture and sampler slots 0..7. The
+/// host must preflight the concrete resources and use the same LOD controls.
+pub fn compute_msl_slots_sampled(
+    shader: &Shader,
+    constant_words: [usize; COMPUTE_SLOTS],
+    structured_words: [usize; COMPUTE_SLOTS],
+    uav_words: [usize; COMPUTE_SLOTS],
+    groups: [u32; 3],
+    sampler_lod: &[SamplerLod; COMPUTE_SLOTS],
+) -> Result<String, DxbcError> {
+    if shader.stage != ShaderStage::Compute {
+        return Err(DxbcError::new(0, "expected compute shader"));
+    }
+    let layout = interp::validate_compute_slots(shader)?;
+    interp::validate_slot_dispatch(&layout, constant_words, structured_words, uav_words, groups)?;
+    for control in sampler_lod {
+        control.validate()?;
+    }
+    compute_source(
+        shader,
+        &layout,
+        groups,
+        structured_words,
+        uav_words,
+        true,
+        Some(sampler_lod),
+    )
 }
 
 /// Translate a single-invocation shader with trailing hidden counter DWORDs
@@ -1348,7 +1512,15 @@ pub fn compute_msl_counter_slots(
         packed_uav_words,
         groups,
     )?;
-    compute_source(shader, &layout, groups, structured_words, data_words, true)
+    compute_source(
+        shader,
+        &layout,
+        groups,
+        structured_words,
+        data_words,
+        true,
+        None,
+    )
 }
 
 fn compute_source(
@@ -1358,7 +1530,17 @@ fn compute_source(
     structured_words: [usize; COMPUTE_SLOTS],
     uav_words: [usize; COMPUTE_SLOTS],
     bound: bool,
+    sampling: Option<&[SamplerLod; COMPUTE_SLOTS]>,
 ) -> Result<String, DxbcError> {
+    if sampling.is_none()
+        && (layout.textures.iter().any(|&dimension| dimension != 0)
+            || layout.samplers.iter().any(Option::is_some))
+    {
+        return Err(DxbcError::new(
+            0,
+            "sampled compute resources require explicit sampled aperture API",
+        ));
+    }
     let mut source = HEADER.to_string();
     let parameters = if layout.compute_slots {
         let mut parameters = Vec::new();
@@ -1381,10 +1563,10 @@ fn compute_source(
     };
     emit(
         &mut source,
-        format_args!(
-            "kernel void dxbc_compute({parameters}, uint3 tid [[thread_position_in_grid]], uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]], uint3 grid [[threads_per_grid]], uint3 group_size [[threads_per_threadgroup]]) {{\n"
-        ),
+        format_args!("kernel void dxbc_compute({parameters}"),
     );
+    texture_parameters(&mut source, layout);
+    source.push_str(", uint3 tid [[thread_position_in_grid]], uint3 gid [[threadgroup_position_in_grid]], uint3 lid [[thread_position_in_threadgroup]], uint3 grid [[threads_per_grid]], uint3 group_size [[threads_per_threadgroup]]) {\n");
     let extent: [u32; 3] = std::array::from_fn(|i| groups[i] * layout.group_shape[i]);
     let [x, y, z] = extent;
     let [gx, gy, gz] = layout.group_shape;
@@ -1415,8 +1597,8 @@ fn compute_source(
         &mut source,
         structured_words,
         uav_words,
-        false,
-        &[SamplerLod::default(); COMPUTE_SLOTS],
+        sampling.is_some(),
+        sampling.unwrap_or(&[SamplerLod::default(); COMPUTE_SLOTS]),
     )?;
     let required = layout.uav_mask().max(1);
     emit(
@@ -1430,7 +1612,7 @@ fn compute_source(
                 &mut source,
                 format_args!(
                     "    {output}[lane_index * {}u] = 0xffffffffu;\n",
-                    (layout.structured_uav[slot] / 4).max(1)
+                    (layout.structured_uav[slot] / 4).max(layout.raw_uav_words_per_lane[slot])
                 ),
             );
         }
@@ -1590,7 +1772,7 @@ fn texture_parameters(source: &mut String, layout: &Layout) {
 
 fn srv_buffer_parameters(source: &mut String, layout: &Layout) {
     for slot in 0..COMPUTE_SLOTS {
-        if layout.raw_srv[slot] || layout.structured[slot] != 0 {
+        if layout.raw_srv[slot] || layout.structured[slot] != 0 || layout.typed_srv[slot] != 0 {
             // Vertex attributes occupy 19..26 in the native stage-in path.
             let binding = if layout.stage == ShaderStage::Vertex {
                 [3, 4, 5, 6, 27, 28, 29, 30][slot]
@@ -1627,7 +1809,7 @@ pub fn graphics_msl_bound_with_stage_sampler_lod(
 }
 
 /// Translate a graphics pipeline with independent sampler controls and
-/// validated read-only raw/structured buffer extents for each stage.
+/// validated read-only raw, structured and canonical typed buffer extents for each stage.
 /// Pixel buffer SRVs t0..t7 bind at Metal buffer indices 19..26. Vertex
 /// buffer SRVs use indices 3..6 and 27..30 to avoid native vertex streams.
 #[allow(clippy::too_many_arguments)]
@@ -1640,6 +1822,34 @@ pub fn graphics_msl_bound_with_stage_resources(
     stage_in: bool,
     vertex_words: [usize; COMPUTE_SLOTS],
     pixel_words: [usize; COMPUTE_SLOTS],
+) -> Result<String, DxbcError> {
+    graphics_msl_bound_with_stage_uavs(
+        vertex,
+        pixel,
+        vertices_per_instance,
+        vertex_lod,
+        pixel_lod,
+        stage_in,
+        vertex_words,
+        pixel_words,
+        [0; COMPUTE_SLOTS],
+    )
+}
+
+/// Translate the bounded graphics profile with initial pixel UAV word extents.
+/// Pixel UAV u0..u7 use Metal fragment buffer slots 0..7. The caller must
+/// preflight the concrete draw to prove disjoint fragment ownership.
+#[allow(clippy::too_many_arguments)]
+pub fn graphics_msl_bound_with_stage_uavs(
+    vertex: &Shader,
+    pixel: &Shader,
+    vertices_per_instance: Option<usize>,
+    vertex_lod: &[SamplerLod; COMPUTE_SLOTS],
+    pixel_lod: &[SamplerLod; COMPUTE_SLOTS],
+    stage_in: bool,
+    vertex_words: [usize; COMPUTE_SLOTS],
+    pixel_words: [usize; COMPUTE_SLOTS],
+    uav_words: [usize; COMPUTE_SLOTS],
 ) -> Result<String, DxbcError> {
     if let Some(count) = vertices_per_instance
         && (!(3..=1023).contains(&count) || !count.is_multiple_of(3))
@@ -1659,6 +1869,7 @@ pub fn graphics_msl_bound_with_stage_resources(
         stage_in,
         vertex_words,
         pixel_words,
+        uav_words,
     )
 }
 
@@ -1680,6 +1891,7 @@ fn graphics_msl_profile(
         stage_in,
         [0; COMPUTE_SLOTS],
         [0; COMPUTE_SLOTS],
+        [0; COMPUTE_SLOTS],
     )
 }
 
@@ -1694,6 +1906,7 @@ fn graphics_msl_profile_stages(
     stage_in: bool,
     vertex_words: [usize; COMPUTE_SLOTS],
     pixel_words: [usize; COMPUTE_SLOTS],
+    uav_words: [usize; COMPUTE_SLOTS],
 ) -> Result<String, DxbcError> {
     if vertex.stage != ShaderStage::Vertex || pixel.stage != ShaderStage::Pixel {
         return Err(DxbcError::new(0, "expected vertex and pixel stages"));
@@ -1707,6 +1920,7 @@ fn graphics_msl_profile_stages(
     let ps = validate(pixel)?;
     interp::validate_graphics_buffer_extents(&vs, vertex_words)?;
     interp::validate_graphics_buffer_extents(&ps, pixel_words)?;
+    interp::validate_graphics_uav_extents(&ps, uav_words)?;
     if !bound && vs.has_vertex_systems() {
         return Err(DxbcError::new(
             0,
@@ -1894,6 +2108,14 @@ fn graphics_msl_profile_stages(
     }
     texture_parameters(&mut source, &ps);
     srv_buffer_parameters(&mut source, &ps);
+    for slot in 0..COMPUTE_SLOTS {
+        if ps.raw_uav[slot] || ps.structured_uav[slot] != 0 {
+            emit(
+                &mut source,
+                format_args!(", device uint* output_{slot} [[buffer({slot})]]"),
+            );
+        }
+    }
     source.push_str(") {\n  uint4 v[9] = {};\n");
     for (register, &mode) in ps.interpolation.iter().enumerate() {
         if mode != 0 {
@@ -1921,7 +2143,7 @@ fn graphics_msl_profile_stages(
         &ps,
         &mut source,
         pixel_words,
-        [0; COMPUTE_SLOTS],
+        uav_words,
         bound,
         sampler_lod,
     )?;

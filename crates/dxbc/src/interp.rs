@@ -165,9 +165,12 @@ pub(crate) struct Layout {
     pub tgsm: usize,
     pub tgsm_regions: [SharedRegion; COMPUTE_SLOTS],
     pub raw_srv: [bool; COMPUTE_SLOTS],
+    /// Homogeneous D3D resource return type for canonical DWORD4 buffer SRVs.
+    pub typed_srv: [u8; COMPUTE_SLOTS],
     pub cbv: [usize; COMPUTE_SLOTS],
     pub structured: [usize; COMPUTE_SLOTS],
     pub raw_uav: [bool; COMPUTE_SLOTS],
+    pub raw_uav_words_per_lane: [usize; COMPUTE_SLOTS],
     pub structured_uav: [usize; COMPUTE_SLOTS],
     pub counter_mask: u8,
     pub bound_compute: bool,
@@ -316,6 +319,7 @@ fn validate_operand(
             && register.is_some_and(|r| {
                 layout.structured.get(r).copied().unwrap_or(0) != 0
                     || layout.raw_srv.get(r).copied().unwrap_or(false)
+                    || layout.typed_srv.get(r).copied().unwrap_or(0) != 0
                     || layout
                         .textures
                         .get(r)
@@ -462,9 +466,11 @@ fn validate_profile(
         tgsm: 0,
         tgsm_regions: [SharedRegion::default(); COMPUTE_SLOTS],
         raw_srv: [false; COMPUTE_SLOTS],
+        typed_srv: [0; COMPUTE_SLOTS],
         cbv: [0; COMPUTE_SLOTS],
         structured: [0; COMPUTE_SLOTS],
         raw_uav: [false; COMPUTE_SLOTS],
+        raw_uav_words_per_lane: [1; COMPUTE_SLOTS],
         structured_uav: [0; COMPUTE_SLOTS],
         counter_mask: 0,
         bound_compute,
@@ -573,6 +579,7 @@ fn validate_profile(
                         layout.structured[slot] == 0
                             && !layout.raw_srv[slot]
                             && layout.textures[slot] == 0
+                            && layout.typed_srv[slot] == 0
                     })
                     && operand.is_some_and(|op| op.indices.len() == 1)
                     && ins.controls == 0 =>
@@ -594,6 +601,7 @@ fn validate_profile(
                         layout.structured[slot] == 0
                             && !layout.raw_srv[slot]
                             && layout.textures[slot] == 0
+                            && layout.typed_srv[slot] == 0
                     })
                     && operand.is_some_and(|op| op.indices.len() == 1)
                     && valid_structure_stride(&ins.data)
@@ -602,7 +610,10 @@ fn validate_profile(
                     layout.structured[binding_slot(7).expect("validated slot")] =
                         ins.data[0] as usize
                 }
-                157 if shader.stage == ShaderStage::Compute
+                157 if (shader.stage == ShaderStage::Compute
+                    || graphics_slots
+                        && shader.stage == ShaderStage::Pixel
+                        && ins.controls == 0)
                     && binding_slot(30).is_some_and(|slot| {
                         !layout.raw_uav[slot] && layout.structured_uav[slot] == 0
                     })
@@ -610,8 +621,10 @@ fn validate_profile(
                 {
                     layout.raw_uav[binding_slot(30).expect("validated slot")] = true
                 }
-                158 if shader.stage == ShaderStage::Compute
-                    && layout.bound_compute
+                158 if (shader.stage == ShaderStage::Compute && layout.bound_compute
+                    || graphics_slots
+                        && shader.stage == ShaderStage::Pixel
+                        && ins.controls == 0)
                     && binding_slot(30).is_some_and(|slot| {
                         !layout.raw_uav[slot] && layout.structured_uav[slot] == 0
                     })
@@ -625,15 +638,33 @@ fn validate_profile(
                         layout.counter_mask |= 1 << slot;
                     }
                 }
-                88 if (shader.stage == ShaderStage::Pixel
-                    || graphics_slots && shader.stage == ShaderStage::Vertex)
+                88 if (layout.bound_compute && shader.stage == ShaderStage::Compute
+                    || graphics_slots)
+                    && ins.controls == 1 << 11
                     && binding_slot(7).is_some_and(|slot| {
                         layout.textures[slot] == 0
                             && layout.structured[slot] == 0
                             && !layout.raw_srv[slot]
+                            && layout.typed_srv[slot] == 0
                     })
                     && operand.is_some_and(|op| op.indices.len() == 1)
-                    && (if graphics_slots {
+                    && matches!(
+                        ins.data.as_slice(),
+                        [0x1111 | 0x2222 | 0x3333 | 0x4444 | 0x5555]
+                    ) =>
+                {
+                    let slot = binding_slot(7).expect("validated typed buffer slot");
+                    layout.typed_srv[slot] = (ins.data[0] & 15) as u8;
+                }
+                88 if (shader.stage == ShaderStage::Pixel || graphics_slots || compute_slots)
+                    && binding_slot(7).is_some_and(|slot| {
+                        layout.textures[slot] == 0
+                            && layout.structured[slot] == 0
+                            && !layout.raw_srv[slot]
+                            && layout.typed_srv[slot] == 0
+                    })
+                    && operand.is_some_and(|op| op.indices.len() == 1)
+                    && (if graphics_slots || compute_slots {
                         matches!((ins.controls >> 11) & 31, 2 | 3 | 5 | 6 | 8)
                     } else {
                         (ins.controls >> 11) & 31 == 3
@@ -643,12 +674,10 @@ fn validate_profile(
                     layout.textures[binding_slot(7).expect("validated texture slot")] =
                         ((ins.controls >> 11) & 31) as u8;
                 }
-                90 if (shader.stage == ShaderStage::Pixel
-                    || graphics_slots && shader.stage == ShaderStage::Vertex)
+                90 if (shader.stage == ShaderStage::Pixel || graphics_slots || compute_slots)
                     && binding_slot(6).is_some_and(|slot| layout.samplers[slot].is_none())
                     && operand.is_some_and(|op| op.indices.len() == 1)
-                    && (ins.controls == 0
-                        || shader.stage == ShaderStage::Pixel && ins.controls == 0x800) =>
+                    && matches!(ins.controls, 0 | 0x800) =>
                 {
                     layout.samplers[binding_slot(6).expect("validated sampler slot")] =
                         Some(ins.controls == 0x800);
@@ -898,7 +927,13 @@ fn validate_profile(
                     "barriers must be group-wide top-level thread synchronizations",
                 ));
             }
-            45 | 163..=164 => {
+            45 if ins.operands[2].kind != 7
+                || literal_index(&ins.operands[2], 0)
+                    .is_none_or(|slot| layout.typed_srv.get(slot).copied().unwrap_or(0) == 0) =>
+            {
+                return Err(error(ins, "ld requires a declared typed Buffer SRV"));
+            }
+            163..=164 => {
                 return Err(error(
                     ins,
                     "typed resource access outside the execution profile",
@@ -906,22 +941,24 @@ fn validate_profile(
             }
             165..=189
                 if shader.stage != ShaderStage::Compute
-                    && !(graphics_slots && matches!(ins.opcode, 165 | 167)) =>
+                    && !(graphics_slots
+                        && (matches!(ins.opcode, 165 | 167)
+                            || shader.stage == ShaderStage::Pixel
+                                && matches!(ins.opcode, 166 | 168..=177 | 180..=189))) =>
             {
                 return Err(error(ins, "compute resource operation in graphics"));
             }
             61 | 69..=74 | 109
                 if shader.stage != ShaderStage::Pixel
-                    && !(graphics_slots
-                        && shader.stage == ShaderStage::Vertex
-                        && ins.opcode == 72) =>
+                    && !((graphics_slots || compute_slots)
+                        && matches!(ins.opcode, 61 | 71..=73)) =>
             {
                 return Err(error(ins, "sampling outside pixel stage"));
             }
-            61 | 73 | 74 | 109 if !graphics_slots => {
+            61 | 73 | 74 | 109 if !graphics_slots && !compute_slots => {
                 return Err(error(
                     ins,
-                    "advanced texture operations require bound graphics",
+                    "advanced texture operations require bound resource slots",
                 ));
             }
             121 if shader.stage != ShaderStage::Compute && !graphics_slots => {
@@ -960,19 +997,18 @@ fn validate_profile(
             let structured = |op: &Operand| layout.structured_stride(op) != 0;
             let atomic_resource =
                 |op: &Operand| matches!(op.kind, 30 | 31) && (raw(op) || structured(op));
-            let writable_scalar = |op: &Operand| {
+            let writable = |op: &Operand| {
                 matches!(op.kind, 30 | 31)
-                    && mask(op) == 1
                     && matches!(
                         op.components,
-                        ComponentSelection::Mask(1) | ComponentSelection::Scalar
+                        ComponentSelection::Mask(1 | 3 | 7 | 15) | ComponentSelection::Scalar
                     )
             };
             let valid = match ins.opcode {
                 165 => raw(component(2)),
-                166 => raw(component(0)) && writable_scalar(component(0)),
+                166 => raw(component(0)) && writable(component(0)),
                 167 => structured(component(3)),
-                168 => structured(component(0)) && writable_scalar(component(0)),
+                168 => structured(component(0)) && writable(component(0)),
                 169..=177 => atomic_resource(component(0)),
                 180..=189 => {
                     atomic_resource(component(1))
@@ -986,11 +1022,21 @@ fn validate_profile(
                     "resource access does not match the bounded binding layout",
                 ));
             }
+            if ins.opcode == 166 && component(0).kind == 30 && shader.stage == ShaderStage::Compute
+            {
+                let width = mask(component(0)).count_ones() as usize;
+                if width > 1 && !layout.bound_compute {
+                    return Err(error(ins, "multiword raw UAV stores require bound compute"));
+                }
+                let slot = literal_index(component(0), 0).expect("validated raw UAV");
+                layout.raw_uav_words_per_lane[slot] =
+                    layout.raw_uav_words_per_lane[slot].max(width);
+            }
         }
         for (index, operand) in ins.operands.iter().enumerate() {
             let expected_resource = matches!(
                 (ins.opcode, index),
-                (165, 2)
+                (45 | 165, 2)
                     | (166 | 168, 0)
                     | (167, 3)
                     | (169..=177, 0)
@@ -1089,6 +1135,7 @@ fn validate_profile(
             && !literal_index(&ins.operands[1], 0).is_some_and(|slot| match ins.operands[1].kind {
                 7 => {
                     layout.raw_srv.get(slot).copied().unwrap_or(false)
+                        || layout.typed_srv.get(slot).copied().unwrap_or(0) != 0
                         || layout.structured_stride(&ins.operands[1]) != 0
                 }
                 30 => {
@@ -1115,6 +1162,30 @@ fn validate_profile(
         || shader.stage == ShaderStage::Pixel && layout.pixel_target_count().is_none()
     {
         return Err(DxbcError::new(0, "incomplete graphics output declaration"));
+    }
+    if shader.stage == ShaderStage::Pixel && layout.uav_mask() != 0 {
+        let targets = layout
+            .pixel_target_count()
+            .expect("validated color targets");
+        if (0..targets).any(|slot| layout.uav_mask() & (1 << slot) != 0) {
+            return Err(DxbcError::new(
+                0,
+                "pixel UAV slots must follow color targets",
+            ));
+        }
+        if layout.depth_output
+            || seen_discard
+            || layout.derivatives
+            || shader
+                .instructions
+                .iter()
+                .any(|ins| matches!(ins.opcode, 69 | 70 | 74 | 109))
+        {
+            return Err(DxbcError::new(
+                0,
+                "pixel UAVs require a shader without discard, depth output or implicit derivatives",
+            ));
+        }
     }
     if layout.quad_replay {
         let end = shader
@@ -1224,8 +1295,10 @@ fn pixel_quad_requirements(
 
 fn source_mask(ins: &Instruction, index: usize, layout: &Layout) -> u8 {
     match ins.opcode {
+        166 if index == 2 => mask(&ins.operands[0]),
+        168 if index == 3 => mask(&ins.operands[0]),
         2 | 3 | 7 | 8 | 13 | 31 | 165..=177 | 180..=189 => 1,
-        61 | 121 => 1,
+        45 | 61 | 121 => 1,
         69..=74 | 109 => {
             if ins.opcode == 73 && matches!(index, 4 | 5) {
                 return 3;
@@ -1299,6 +1372,7 @@ struct Invocation {
     steps: usize,
     discarded: bool,
     written: u8,
+    uav_accesses: Vec<(usize, usize)>,
     derivatives: Option<[[Word4; 4]; 8]>,
     quad_end: Option<usize>,
     quad_values: Option<[Word4; 4]>,
@@ -1325,10 +1399,26 @@ impl Invocation {
             steps: 0,
             discarded: false,
             written: 0,
+            uav_accesses: Vec::new(),
             derivatives: None,
             quad_end: None,
             quad_values: None,
         }
+    }
+
+    fn check_uav_access(
+        &mut self,
+        instruction: &Instruction,
+        layout: &Layout,
+        slot: usize,
+        record: usize,
+    ) -> Result<(), DxbcError> {
+        if layout.stage == ShaderStage::Pixel {
+            self.uav_accesses.push((slot, record));
+        } else if record / layout.raw_uav_words_per_lane[slot] != self.tid {
+            return Err(error(instruction, "UAV accesses must be lane-local"));
+        }
+        Ok(())
     }
 
     fn read(
@@ -2175,6 +2265,20 @@ fn run_until_stop_bound(
                     channels(&ins.operands[2]).map(|i| sampled[i]),
                 )?;
             }
+            45 => {
+                let index = src(lane, 1, true)?[0] as usize;
+                let resource = &ins.operands[2];
+                let slot = literal_index(resource, 0).expect("validated typed buffer slot");
+                let element = index
+                    .checked_mul(4)
+                    .and_then(|start| structured[slot].get(start..start + 4))
+                    .ok_or_else(|| error(ins, "typed Buffer SRV element out of range"))?;
+                lane.write(
+                    ins,
+                    &ins.operands[0],
+                    channels(resource).map(|i| element[i]),
+                )?;
+            }
             61 => {
                 let mip = src(lane, 1, true)?[0] as usize;
                 let resource = &ins.operands[2];
@@ -2214,6 +2318,8 @@ fn run_until_stop_bound(
                 };
                 let count = if raw {
                     len * 4
+                } else if resource.kind == 7 && layout.typed_srv[slot] != 0 {
+                    len / 4
                 } else {
                     len / (layout.structured_stride(resource) / 4)
                 } as u32;
@@ -2299,9 +2405,7 @@ fn run_until_stop_bound(
                         }
                         30 => {
                             let word = word_address(ins, offset, uavs[slot].len())?;
-                            if word != lane.tid {
-                                return Err(error(ins, "UAV reads must be lane-local"));
-                            }
+                            lane.check_uav_access(ins, layout, slot, word)?;
                             uavs[slot][word]
                         }
                         _ => unreachable!(),
@@ -2311,21 +2415,26 @@ fn run_until_stop_bound(
             }
             166 => {
                 let address = src(lane, 1, true)?[0];
-                let value = src(lane, 2, true)?[0];
-                if ins.operands[0].kind == 31 {
-                    let region = layout.tgsm_region(&ins.operands[0]);
-                    let word = region.base + word_address(ins, address, region.words)?;
-                    tgsm.touch(ins, word, SharedAccess::Write(lane.tid))?;
-                    tgsm.words[word] = value;
-                } else {
-                    let slot = literal_index(&ins.operands[0], 0).expect("validated UAV slot");
-                    let uav = &mut uavs[slot];
-                    let word = word_address(ins, address, uav.len())?;
-                    if word != lane.tid {
-                        return Err(error(ins, "UAV writes must be lane-local"));
+                let values = src(lane, 2, true)?;
+                let resource = &ins.operands[0];
+                let width = mask(resource).count_ones() as usize;
+                for (i, &value) in values[..width].iter().enumerate() {
+                    let offset = address
+                        .checked_add(4 * i as u32)
+                        .ok_or_else(|| error(ins, "raw store address overflow"))?;
+                    if resource.kind == 31 {
+                        let region = layout.tgsm_region(resource);
+                        let word = region.base + word_address(ins, offset, region.words)?;
+                        tgsm.touch(ins, word, SharedAccess::Write(lane.tid))?;
+                        tgsm.words[word] = value;
+                    } else {
+                        let slot = literal_index(resource, 0).expect("validated UAV slot");
+                        let uav = &mut uavs[slot];
+                        let word = word_address(ins, offset, uav.len())?;
+                        lane.check_uav_access(ins, layout, slot, word)?;
+                        uav[word] = value;
+                        lane.written |= 1 << slot;
                     }
-                    uav[word] = value;
-                    lane.written |= 1 << slot;
                 }
             }
             167 => {
@@ -2368,9 +2477,7 @@ fn run_until_stop_bound(
                                 stride,
                                 layout.uav_data_words(slot, uavs[slot].len()),
                             )?;
-                            if index as usize != lane.tid {
-                                return Err(error(ins, "UAV reads must be lane-local"));
-                            }
+                            lane.check_uav_access(ins, layout, slot, index as usize)?;
                             uavs[slot][word]
                         }
                         _ => unreachable!(),
@@ -2380,31 +2487,35 @@ fn run_until_stop_bound(
             }
             168 => {
                 let index = src(lane, 1, true)?[0];
-                let offset = src(lane, 2, true)?[0];
-                let value = src(lane, 3, true)?[0];
+                let base = src(lane, 2, true)?[0];
+                let values = src(lane, 3, true)?;
                 let resource = &ins.operands[0];
                 let stride = layout.structured_stride(resource);
-                if resource.kind == 31 {
-                    let region = layout.tgsm_region(resource);
-                    let word =
-                        region.base + structured_word(ins, index, offset, stride, region.words)?;
-                    tgsm.touch(ins, word, SharedAccess::Write(lane.tid))?;
-                    tgsm.words[word] = value;
-                } else {
-                    let slot = literal_index(resource, 0).expect("validated UAV slot");
-                    let uav = &mut uavs[slot];
-                    let word = structured_word(
-                        ins,
-                        index,
-                        offset,
-                        stride,
-                        layout.uav_data_words(slot, uav.len()),
-                    )?;
-                    if index as usize != lane.tid {
-                        return Err(error(ins, "UAV writes must be lane-local"));
+                let width = mask(resource).count_ones() as usize;
+                for (i, &value) in values[..width].iter().enumerate() {
+                    let offset = base
+                        .checked_add(4 * i as u32)
+                        .ok_or_else(|| error(ins, "structured store address overflow"))?;
+                    if resource.kind == 31 {
+                        let region = layout.tgsm_region(resource);
+                        let word = region.base
+                            + structured_word(ins, index, offset, stride, region.words)?;
+                        tgsm.touch(ins, word, SharedAccess::Write(lane.tid))?;
+                        tgsm.words[word] = value;
+                    } else {
+                        let slot = literal_index(resource, 0).expect("validated UAV slot");
+                        let uav = &mut uavs[slot];
+                        let word = structured_word(
+                            ins,
+                            index,
+                            offset,
+                            stride,
+                            layout.uav_data_words(slot, uav.len()),
+                        )?;
+                        lane.check_uav_access(ins, layout, slot, index as usize)?;
+                        uav[word] = value;
+                        lane.written |= 1 << slot;
                     }
-                    uav[word] = value;
-                    lane.written |= 1 << slot;
                 }
             }
             178 | 179 => {
@@ -2468,9 +2579,7 @@ fn run_until_stop_bound(
                     } else {
                         address[0] as usize
                     };
-                    if record != lane.tid {
-                        return Err(error(ins, "UAV atomics must be lane-local"));
-                    }
+                    lane.check_uav_access(ins, layout, slot, record)?;
                     let old = uav[word];
                     uav[word] = atomic_value(op, old, value, replacement);
                     lane.written |= 1 << slot;
@@ -2635,6 +2744,34 @@ fn run_pixel_quad(
 
 /// Graphics SRV buffer extents must contain complete records and stay in
 /// the same bounded aperture as compute SRVs.
+fn validate_stage_texture_bindings(
+    layout: &Layout,
+    textures: &TextureBindings<'_>,
+) -> Result<(), DxbcError> {
+    for slot in 0..COMPUTE_SLOTS {
+        if layout.textures[slot] != 0
+            && textures.textures[slot].is_none_or(|texture| {
+                texture.is_depth() != layout.depth_textures[slot].unwrap_or(false)
+                    || texture.dimension() != layout.textures[slot]
+            })
+        {
+            return Err(DxbcError::new(
+                0,
+                "missing or mismatched shader texture slot",
+            ));
+        }
+        if let Some(comparison) = layout.samplers[slot]
+            && textures.samplers[slot].is_none_or(|sampler| sampler.compare.is_some() != comparison)
+        {
+            return Err(DxbcError::new(
+                0,
+                "missing or mismatched shader sampler slot",
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_graphics_buffer_extents(
     layout: &Layout,
     words: [usize; COMPUTE_SLOTS],
@@ -2642,10 +2779,29 @@ pub(crate) fn validate_graphics_buffer_extents(
     for (slot, extent) in words.into_iter().enumerate() {
         let stride = layout.structured[slot] / 4;
         if extent > MAX_WORDS
-            || ((stride != 0 || layout.raw_srv[slot]) && extent == 0)
+            || ((stride != 0 || layout.raw_srv[slot] || layout.typed_srv[slot] != 0) && extent == 0)
             || (stride != 0 && !extent.is_multiple_of(stride))
+            || (layout.typed_srv[slot] != 0 && !extent.is_multiple_of(4))
         {
             return Err(DxbcError::new(0, "invalid graphics SRV buffer aperture"));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_graphics_uav_extents(
+    layout: &Layout,
+    words: [usize; COMPUTE_SLOTS],
+) -> Result<(), DxbcError> {
+    let targets = layout.pixel_target_count().unwrap_or(0);
+    for (slot, extent) in words.into_iter().enumerate() {
+        let stride = layout.structured_uav[slot] / 4;
+        if extent > MAX_WORDS
+            || ((stride != 0 || layout.raw_uav[slot]) && extent == 0)
+            || (stride != 0 && !extent.is_multiple_of(stride))
+            || (slot < targets && extent != 0)
+        {
+            return Err(DxbcError::new(0, "invalid graphics UAV buffer aperture"));
         }
     }
     Ok(())
@@ -2699,6 +2855,7 @@ pub fn execute_compute(shader: &Shader, input: &[u32]) -> Result<Vec<u32>, DxbcE
         slot_zero_words(input),
         slot_zero_output(vec![0; input.len()]),
         [(input.len() / layout.group) as u32, 1, 1],
+        &TextureBindings::default(),
     )?;
     Ok(std::mem::take(&mut output[0]))
 }
@@ -2756,14 +2913,18 @@ fn validate_data_dispatch(
                 || structured_words[slot] > MAX_WORDS
                 || uav_words[slot] > MAX_WORDS
                 || layout.cbv[slot] * 4 > constant_words[slot]
-                || ((layout.structured[slot] != 0 || layout.raw_srv[slot])
+                || ((layout.structured[slot] != 0
+                    || layout.raw_srv[slot]
+                    || layout.typed_srv[slot] != 0)
                     && structured_words[slot] == 0)
+                || (layout.typed_srv[slot] != 0 && !structured_words[slot].is_multiple_of(4))
                 || (layout.structured[slot] != 0
                     && !structured_words[slot].is_multiple_of(layout.structured[slot] / 4))
                 || (layout.structured_uav[slot] != 0
                     && (!uav_words[slot].is_multiple_of(layout.structured_uav[slot] / 4)
                         || lanes > uav_words[slot] / (layout.structured_uav[slot] / 4)))
-                || ((layout.raw_uav[slot] || uav_words[slot] != 0) && lanes > uav_words[slot])
+                || ((layout.raw_uav[slot] || uav_words[slot] != 0)
+                    && lanes > uav_words[slot] / layout.raw_uav_words_per_lane[slot])
         })
     {
         return Err(DxbcError::new(
@@ -2832,6 +2993,7 @@ pub fn execute_compute_counter_slots(
         structured,
         initial_uavs.map(<[u32]>::to_vec),
         groups,
+        &TextureBindings::default(),
     )
 }
 
@@ -2862,6 +3024,7 @@ pub fn execute_compute_bound(
         slot_zero_words(structured),
         slot_zero_output(initial_uav.to_vec()),
         groups,
+        &TextureBindings::default(),
     )?;
     Ok(std::mem::take(&mut output[0]))
 }
@@ -2894,6 +3057,40 @@ pub fn execute_compute_slots(
         structured,
         initial_uavs.map(<[u32]>::to_vec),
         groups,
+        &TextureBindings::default(),
+    )
+}
+
+/// Execute the eight-slot compute profile with explicit sampled texture and
+/// sampler bindings. Only lane-local LOD, gradients and comparisons are admitted.
+pub fn execute_compute_slots_sampled(
+    shader: &Shader,
+    constants: [&[u32]; COMPUTE_SLOTS],
+    structured: [&[u32]; COMPUTE_SLOTS],
+    initial_uavs: [&[u32]; COMPUTE_SLOTS],
+    groups: [u32; 3],
+    sampling: &GraphicsStageSampling<'_>,
+) -> Result<[Vec<u32>; COMPUTE_SLOTS], DxbcError> {
+    if shader.stage != ShaderStage::Compute {
+        return Err(DxbcError::new(0, "expected compute shader"));
+    }
+    let layout = validate_compute_slots(shader)?;
+    validate_slot_dispatch(
+        &layout,
+        constants.map(<[u32]>::len),
+        structured.map(<[u32]>::len),
+        initial_uavs.map(<[u32]>::len),
+        groups,
+    )?;
+    let textures = raster::stage_texture_bindings(sampling)?;
+    execute_compute_dispatch(
+        shader,
+        &layout,
+        constants,
+        structured,
+        initial_uavs.map(<[u32]>::to_vec),
+        groups,
+        &textures,
     )
 }
 
@@ -2912,7 +3109,9 @@ fn execute_compute_dispatch(
     structured: [&[u32]; COMPUTE_SLOTS],
     mut output: [Vec<u32>; COMPUTE_SLOTS],
     groups: [u32; 3],
+    textures: &TextureBindings<'_>,
 ) -> Result<[Vec<u32>; COMPUTE_SLOTS], DxbcError> {
+    validate_stage_texture_bindings(layout, textures)?;
     let mut steps = 0;
     let grid: [u32; 3] = std::array::from_fn(|i| groups[i] * layout.group_shape[i]);
     for group_index in 0..groups.iter().product::<u32>() {
@@ -2944,7 +3143,7 @@ fn execute_compute_dispatch(
                     structured,
                     &mut output,
                     &mut tgsm,
-                    &TextureBindings::default(),
+                    textures,
                 )?;
                 steps += lane.steps - previous;
                 if steps > MAX_TOTAL_STEPS {

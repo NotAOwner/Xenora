@@ -6,8 +6,8 @@ use xenora_loader::services::d3d11::{
     self, AddressMode, AlphaBlend, BlendState as GuestBlend, BorderColor,
     ColorFormat as GuestColorFormat, Compare, CullMode, DepthFormat, DepthSampleTexture, Execution,
     ExecutionResult, Filter, FormattedColor, GraphicsBufferBindings, GraphicsSampling,
-    GraphicsStageSampling, GraphicsTexture, MrtRasterResult, RasterInputs, RasterResult,
-    RasterState, StencilFace, StencilOp, StencilState, Texture, TextureDimension,
+    GraphicsStageSampling, GraphicsTexture, GraphicsUavBindings, MrtRasterResult, RasterInputs,
+    RasterResult, RasterState, StencilFace, StencilOp, StencilState, Texture, TextureDimension,
 };
 use xenora_metal::{
     BlendFactor, BlendOperation, BlendState, ColorWriteMask, DepthCompare, DxbcCullMode,
@@ -251,10 +251,11 @@ fn render_slots(
     sampling: &GraphicsSampling<'_>,
     vertex_sampling: Option<&GraphicsStageSampling<'_>>,
     buffers: &GraphicsBufferBindings<'_>,
+    uavs: &GraphicsUavBindings<'_>,
     ids: Option<&[[u32; 2]]>,
     formats: Option<&[FormattedColor<'_>]>,
     wireframe: bool,
-) -> Result<metal::RasterPassOutput, xenora_metal::MetalError> {
+) -> Result<(metal::RasterPassOutput, [Vec<u32>; 8]), xenora_metal::MetalError> {
     let pixel_stage = GraphicsStageSampling {
         textures: sampling.textures,
         samplers: sampling.samplers,
@@ -278,6 +279,7 @@ fn render_slots(
         vertex: buffers.vertex,
         pixel: buffers.pixel,
     };
+    let native_uavs = metal::GraphicsUavInput { pixel: uavs.pixel };
     if let Some(formats) = formats {
         let native_colors: Vec<_> = formats
             .iter()
@@ -291,7 +293,7 @@ fn render_slots(
                 }
             })
             .collect();
-        metal::render_pass_bound_extended_resources(
+        metal::render_pass_bound_extended_uavs(
             gpu,
             source,
             input,
@@ -305,9 +307,10 @@ fn render_slots(
             },
             native_vertex.as_ref(),
             &native_buffers,
+            &native_uavs,
         )
     } else {
-        metal::render_pass_bound_extended_resources(
+        metal::render_pass_bound_extended_uavs(
             gpu,
             source,
             input,
@@ -320,6 +323,7 @@ fn render_slots(
             },
             native_vertex.as_ref(),
             &native_buffers,
+            &native_uavs,
         )
     }
 }
@@ -347,6 +351,56 @@ fn render(
     instance_count: usize,
     wireframe: bool,
 ) -> Result<metal::RasterPassOutput, String> {
+    render_with_uavs(
+        gpu,
+        source,
+        inputs,
+        state,
+        additional_colors,
+        additional_blends,
+        stencil,
+        mip_levels,
+        mip_filter,
+        shadow,
+        writes_depth,
+        depth_bias,
+        system_ids,
+        graphics_sampling,
+        vertex_sampling,
+        buffers,
+        &GraphicsUavBindings::default(),
+        formats,
+        count_visibility,
+        instance_count,
+        wireframe,
+    )
+    .map(|(render, _)| render)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_with_uavs(
+    gpu: &NativeCompute,
+    source: &str,
+    inputs: &RasterInputs<'_>,
+    state: &RasterState,
+    additional_colors: &[&[u8]],
+    additional_blends: &[GuestBlend],
+    stencil: Option<StencilState>,
+    mip_levels: &[Texture],
+    mip_filter: Filter,
+    shadow: Option<(DepthSampleTexture<'_>, Compare)>,
+    writes_depth: bool,
+    depth_bias: Option<(f32, f32, f32)>,
+    system_ids: Option<&[[u32; 2]]>,
+    graphics_sampling: Option<&GraphicsSampling<'_>>,
+    vertex_sampling: Option<&GraphicsStageSampling<'_>>,
+    buffers: &GraphicsBufferBindings<'_>,
+    uavs: &GraphicsUavBindings<'_>,
+    formats: Option<&[FormattedColor<'_>]>,
+    count_visibility: bool,
+    instance_count: usize,
+    wireframe: bool,
+) -> Result<(metal::RasterPassOutput, [Vec<u32>; 8]), String> {
     if additional_colors.len() != additional_blends.len() {
         return Err("DXBC additional color attachment state mismatch".into());
     }
@@ -431,6 +485,7 @@ fn render(
             sampling,
             vertex_sampling,
             buffers,
+            uavs,
             system_ids,
             formats,
             wireframe,
@@ -459,14 +514,16 @@ fn render(
             ..Default::default()
         },
     );
-    result.map_err(|error| error.to_string())
+    result
+        .map(|render| (render, std::array::from_fn(|_| Vec::new())))
+        .map_err(|error| error.to_string())
 }
 
 fn mrt_output(
     output: metal::RasterPassOutput,
     depth_bias: Option<(f32, f32, f32)>,
-) -> Result<ExecutionResult, String> {
-    Ok(ExecutionResult::DrawMrt(MrtRasterResult {
+) -> Result<MrtRasterResult, String> {
+    Ok(MrtRasterResult {
         colors: output.colors,
         depth: output.depth,
         effective_depth_bias_bits: depth_bias.map(|(constant, _, _)| constant.to_bits()),
@@ -474,7 +531,7 @@ fn mrt_output(
         visible_fragments: output
             .visible_fragments
             .ok_or("DXBC native visibility count missing")?,
-    }))
+    })
 }
 
 pub fn install(state: &ServicesState, gpu: Arc<NativeCompute>) {
@@ -526,6 +583,29 @@ pub fn install(state: &ServicesState, gpu: Arc<NativeCompute>) {
             )
             .map(ExecutionResult::ComputeSlots)
             .map_err(|error| error.to_string()),
+        Execution::ComputeSampled {
+            source,
+            constants,
+            structured,
+            initial_uavs,
+            group,
+            groups,
+            sampling,
+        } => {
+            let levels = NativeStageTextureLevels::new(sampling.textures);
+            let native = levels.bindings(sampling);
+            gpu.run_dxbc_compute_slots_sampled(
+                source,
+                *constants,
+                *structured,
+                *initial_uavs,
+                group,
+                groups,
+                &native,
+            )
+            .map(ExecutionResult::ComputeSlots)
+            .map_err(|error| error.to_string())
+        }
         Execution::Draw {
             source,
             inputs,
@@ -605,7 +685,7 @@ pub fn install(state: &ServicesState, gpu: Arc<NativeCompute>) {
                 instance_count,
                 wireframe,
             )?;
-            mrt_output(output, depth_bias)
+            mrt_output(output, depth_bias).map(ExecutionResult::DrawMrt)
         }
         Execution::DrawSlots {
             source,
@@ -645,7 +725,49 @@ pub fn install(state: &ServicesState, gpu: Arc<NativeCompute>) {
                 instance_count,
                 wireframe,
             )?;
-            mrt_output(output, depth_bias)
+            mrt_output(output, depth_bias).map(ExecutionResult::DrawMrt)
+        }
+        Execution::DrawWithUavs {
+            source,
+            inputs,
+            state,
+            additional_colors,
+            additional_blends,
+            formatted,
+            sampling,
+            vertex_sampling,
+            buffers,
+            uavs,
+            system_ids,
+            instance_count,
+        } => {
+            let (output, pixel_uavs) = render_with_uavs(
+                &gpu,
+                source,
+                inputs,
+                state,
+                additional_colors,
+                additional_blends,
+                None,
+                &[],
+                Filter::Point,
+                None,
+                false,
+                None,
+                system_ids,
+                Some(sampling),
+                vertex_sampling,
+                buffers,
+                uavs,
+                formatted,
+                true,
+                instance_count,
+                false,
+            )?;
+            Ok(ExecutionResult::DrawWithUavs(
+                mrt_output(output, None)?,
+                pixel_uavs,
+            ))
         }
         Execution::DrawMrt {
             source,
@@ -685,7 +807,7 @@ pub fn install(state: &ServicesState, gpu: Arc<NativeCompute>) {
                 instance_count,
                 wireframe,
             )?;
-            mrt_output(output, depth_bias)
+            mrt_output(output, depth_bias).map(ExecutionResult::DrawMrt)
         }
     });
 }

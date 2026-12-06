@@ -1888,12 +1888,15 @@ pub(super) struct TranslatedNativeSurfaces {
     pub colors: Vec<NativeTexture>,
     pub depth: Option<NativeTexture>,
     visible_fragments: Option<usize>,
+    pixel_uavs: [Vec<u32>; 8],
 }
 
 // Preserve native DXBC input attributes at 19..26. The ordinary DXBC
 // vertex pass reserves b0 at 2, extra constants at 10..16, IDs at 9,
 // and explicit extra registers at 17.
 const DXBC_VERTEX_SRV_SLOTS: [usize; 8] = [3, 4, 5, 6, 27, 28, 29, 30];
+
+pub(crate) type DxbcPassReadback = (TranslatedIndexedPassOutput, Option<usize>, [Vec<u32>; 8]);
 
 pub(crate) struct DxbcStageBindings<'a> {
     pub vertex_textures: [Option<&'a ProtocolObject<dyn MTLTexture>>; 8],
@@ -1905,6 +1908,7 @@ pub(crate) struct DxbcStageBindings<'a> {
     pub pixel_constants: [&'a [u32]; 8],
     pub vertex_buffers: [&'a [u32]; 8],
     pub pixel_buffers: [&'a [u32]; 8],
+    pub pixel_uavs: [&'a [u32]; 8],
 }
 
 #[derive(Default)]
@@ -2041,7 +2045,7 @@ impl NativeCompute {
             None,
             &[],
         )
-        .map(|(output, _)| output)
+        .map(|(output, _, _)| output)
     }
 
     /// Execute the DXBC pass, optionally reading Metal's count of visible
@@ -2058,7 +2062,7 @@ impl NativeCompute {
         system_ids: Option<&[[u32; 2]]>,
         stage_bindings: Option<&DxbcStageBindings<'_>>,
         color_formats: &[crate::dxbc::ColorFormat],
-    ) -> Result<(TranslatedIndexedPassOutput, Option<usize>), MetalError> {
+    ) -> Result<DxbcPassReadback, MetalError> {
         let [x, y, width, height, near, far] = viewport;
         if viewport.iter().any(|value| !value.is_finite())
             || width <= 0.0
@@ -2121,7 +2125,7 @@ impl NativeCompute {
                 ..Default::default()
             },
         )?;
-        Ok((output, surfaces.visible_fragments))
+        Ok((output, surfaces.visible_fragments, surfaces.pixel_uavs))
     }
 
     pub(super) fn render_translated_pass_inner(
@@ -2571,6 +2575,7 @@ impl NativeCompute {
                 .collect::<Result<Vec<_>, _>>()?;
             let mut dxbc_vertex_constants = Vec::new();
             let mut dxbc_pixel_constants = Vec::new();
+            let mut dxbc_pixel_uavs = Vec::new();
             if let Some(bindings) = extended.dxbc_stage_bindings {
                 if native_layout.is_none() && !bindings.extra_vertex_registers.is_empty() {
                     let words: Vec<u32> = bindings
@@ -2601,6 +2606,11 @@ impl NativeCompute {
                 for (slot, words) in bindings.pixel_buffers.iter().enumerate() {
                     if !words.is_empty() {
                         dxbc_pixel_constants.push((19 + slot, self.new_buffer(words)?));
+                    }
+                }
+                for (slot, words) in bindings.pixel_uavs.iter().enumerate() {
+                    if !words.is_empty() {
+                        dxbc_pixel_uavs.push((slot, self.new_buffer(words)?));
                     }
                 }
             }
@@ -2758,6 +2768,9 @@ impl NativeCompute {
                 for (slot, buffer) in &dxbc_pixel_constants {
                     encoder.setFragmentBuffer_offset_atIndex(Some(buffer), 0, *slot);
                 }
+                for (slot, buffer) in &dxbc_pixel_uavs {
+                    encoder.setFragmentBuffer_offset_atIndex(Some(buffer), 0, *slot);
+                }
                 if let Some(range) = &dxbc_depth_range {
                     encoder.setFragmentBuffer_offset_atIndex(Some(range), 0, 18);
                 }
@@ -2844,10 +2857,21 @@ impl NativeCompute {
                         .map_err(|_| MetalError::new("DXBC visibility", "sample count overflow"))
                 })
                 .transpose()?;
+            let mut pixel_uavs = std::array::from_fn(|_| Vec::new());
+            for (slot, buffer) in &dxbc_pixel_uavs {
+                let words = buffer.length() / size_of::<u32>();
+                // SAFETY: this shared buffer holds an aligned, initialized
+                // u32 aperture; the render command has completed.
+                pixel_uavs[*slot] = unsafe {
+                    std::slice::from_raw_parts(buffer.contents().cast::<u32>().as_ptr(), words)
+                }
+                .to_vec();
+            }
             let retained = TranslatedNativeSurfaces {
                 colors: colors.clone(),
                 depth: depth_texture.clone(),
                 visible_fragments,
+                pixel_uavs,
             };
             let colors = colors
                 .into_iter()
@@ -3552,39 +3576,47 @@ fn validate_translated_reflection(
             if !binding.isUsed() {
                 continue;
             }
-            binding.access() == MTLBindingAccess::ReadOnly
-                && match binding.r#type() {
-                    MTLBindingType::Texture => bindings
-                        .textures
-                        .get(slot)
-                        .and_then(|texture| *texture)
-                        .or_else(|| {
-                            scene
-                                .sampled_textures
-                                .iter()
-                                .find(|resource| usize::from(resource.slot) == slot)
-                                .map(|resource| resource.texture)
-                        })
-                        .or_else(|| {
-                            if slot == 0 {
-                                scene.texture.map(|(texture, _)| texture.raw())
-                            } else {
-                                None
-                            }
-                        })
-                        .is_some_and(|texture| reflected_texture_matches(&binding, texture, true)),
-                    MTLBindingType::Sampler => {
-                        bindings.samplers.get(slot).is_some_and(Option::is_some)
-                            || has_sampled_slot(slot)
+            if binding.r#type() == MTLBindingType::Buffer && slot < 8 {
+                binding.name().to_string() == format!("output_{slot}")
+                    && binding.access() == MTLBindingAccess::ReadWrite
+                    && !bindings.pixel_uavs[slot].is_empty()
+            } else {
+                binding.access() == MTLBindingAccess::ReadOnly
+                    && match binding.r#type() {
+                        MTLBindingType::Texture => bindings
+                            .textures
+                            .get(slot)
+                            .and_then(|texture| *texture)
+                            .or_else(|| {
+                                scene
+                                    .sampled_textures
+                                    .iter()
+                                    .find(|resource| usize::from(resource.slot) == slot)
+                                    .map(|resource| resource.texture)
+                            })
+                            .or_else(|| {
+                                if slot == 0 {
+                                    scene.texture.map(|(texture, _)| texture.raw())
+                                } else {
+                                    None
+                                }
+                            })
+                            .is_some_and(|texture| {
+                                reflected_texture_matches(&binding, texture, true)
+                            }),
+                        MTLBindingType::Sampler => {
+                            bindings.samplers.get(slot).is_some_and(Option::is_some)
+                                || has_sampled_slot(slot)
+                        }
+                        MTLBindingType::Buffer if (10..18).contains(&slot) => {
+                            !bindings.pixel_constants[slot - 10].is_empty()
+                        }
+                        MTLBindingType::Buffer if (19..27).contains(&slot) => {
+                            !bindings.pixel_buffers[slot - 19].is_empty()
+                        }
+                        _ => false,
                     }
-                    MTLBindingType::Buffer if (10..18).contains(&slot) => {
-                        !bindings.pixel_constants[slot - 10].is_empty()
-                    }
-                    MTLBindingType::Buffer if (19..27).contains(&slot) => {
-                        !bindings.pixel_buffers[slot - 19].is_empty()
-                    }
-                    _ => false,
-                }
+            }
         } else if let Some(supported) = system_bindings.validate_reserved(&binding) {
             supported
         } else if !binding.isUsed() {

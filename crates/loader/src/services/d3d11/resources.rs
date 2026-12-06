@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Original bounded resource profile based on the public Microsoft D3D11
 // descriptor, usage, map and resource-copy contracts.
-use super::{E_INVALIDARG, E_NOTIMPL, E_OUTOFMEMORY, E_POINTER};
+use super::{
+    E_INVALIDARG, E_NOTIMPL, E_OUTOFMEMORY, E_POINTER,
+    device::{typed_buffer_format, vertex_value},
+};
 use crate::memory::GuestMemory;
 use std::collections::BTreeMap;
 use xenora_dxbc::color_format::ColorFormat;
@@ -1114,6 +1117,57 @@ impl Resource {
         Ok(texture)
     }
 
+    /// Expand the selected typed Buffer SRV into four DWORDs per element.
+    /// SM5 ld preserves float32 bits and supplies zero/one missing channels
+    /// in the resource's numeric representation (D3D11.3 §22.4.6).
+    pub(super) fn typed_buffer_words(
+        &self,
+        bytes: &[u8],
+        view: ViewDesc,
+        return_types: u32,
+    ) -> Result<Vec<u32>, u64> {
+        let ResourceDesc::Buffer(desc) = self.desc else {
+            return Err(E_INVALIDARG);
+        };
+        let (width, expected_types) = typed_buffer_format(view.format).ok_or(E_NOTIMPL)?;
+        // Normalized formats deliver float32 values. Accept a uniform FLOAT
+        // declaration as well as the matching UNORM or SNORM declaration.
+        if desc.misc_flags & MISC_STRUCTURED != 0
+            || view.dimension != 1
+            || view.flags != 0
+            || view.num_elements == 0
+            || (return_types != expected_types
+                && !(return_types == 0x5555 && matches!(expected_types, 0x1111 | 0x2222)))
+        {
+            return Err(E_INVALIDARG);
+        }
+        let count = view.num_elements as usize;
+        let output_words = count
+            .checked_mul(4)
+            .filter(|&n| n <= 65_536)
+            .ok_or(E_INVALIDARG)?;
+        let width = width as usize;
+        let start = (view.first_element as usize)
+            .checked_mul(width)
+            .ok_or(E_INVALIDARG)?;
+        let end = count
+            .checked_mul(width)
+            .and_then(|len| start.checked_add(len))
+            .ok_or(E_INVALIDARG)?;
+        if end > desc.byte_width as usize {
+            return Err(E_INVALIDARG);
+        }
+        let selected = bytes.get(start..end).ok_or(E_INVALIDARG)?;
+        let mut words = Vec::new();
+        words
+            .try_reserve_exact(output_words)
+            .map_err(|_| E_OUTOFMEMORY)?;
+        for element in selected.chunks_exact(width) {
+            words.extend(vertex_value(element, view.format)?.map(f32::to_bits));
+        }
+        Ok(words)
+    }
+
     /// Preserve the typed bytes and view-relative mip levels for ordinary
     /// scalar and HDR 2D shader resources.
     pub(super) fn sampled_formatted(
@@ -1501,6 +1555,8 @@ impl ViewDesc {
                         return Err(E_INVALIDARG);
                     }
                     d.structure_byte_stride
+                } else if kind == ViewKind::Srv {
+                    typed_buffer_format(format).ok_or(E_NOTIMPL)?.0
                 } else {
                     if !matches!(format, 28 | 41 | 42 | 43) {
                         return Err(E_NOTIMPL);
@@ -1677,6 +1733,97 @@ mod tests {
             bind_flags: BIND_SRV,
             cpu_access_flags: 0,
             misc_flags: 0,
+        }
+    }
+
+    #[test]
+    fn typed_buffer_views_use_format_stride_and_fill_missing_channels() {
+        let mut memory = GuestMemory::new();
+        memory
+            .map_region(0x1000, 0x1000, MemoryPermissions::READ_WRITE)
+            .unwrap();
+        // Nonzero view first element is relative to the typed element width.
+        // FLOAT loads preserve denormal and NaN payload bits, while missing
+        // integer channels have zero and integer one rather than float one.
+        for (format, stride, return_types, data, expected) in [
+            (
+                16,
+                8,
+                0x5555,
+                [0x00000001u32.to_le_bytes(), 0x7fc01234u32.to_le_bytes()].concat(),
+                [1, 0x7fc01234, 0, 0x3f800000],
+            ),
+            (
+                17,
+                8,
+                0x4444,
+                [8u32.to_le_bytes(), u32::MAX.to_le_bytes()].concat(),
+                [8, u32::MAX, 0, 1],
+            ),
+            (
+                43,
+                4,
+                0x3333,
+                (-7i32).to_le_bytes().to_vec(),
+                [(-7i32) as u32, 0, 0, 1],
+            ),
+            (
+                28,
+                4,
+                0x1111,
+                vec![0, 255, 128, 64],
+                [0, 0x3f800000, 0x3f008081, 0x3e808081],
+            ),
+            (
+                31,
+                4,
+                0x2222,
+                vec![0x80, 0x7f, 0, 0x81],
+                [0xbf800000, 0x3f800000, 0, 0xbf800000],
+            ),
+            (
+                32,
+                4,
+                0x3333,
+                vec![0x80, 0x7f, 0xff, 1],
+                [0xffffff80, 127, u32::MAX, 1],
+            ),
+        ] {
+            let desc = ResourceDesc::Buffer(BufferDesc {
+                byte_width: stride * 3,
+                usage: 0,
+                bind_flags: BIND_SRV,
+                cpu_access_flags: 0,
+                misc_flags: 0,
+                structure_byte_stride: 0,
+            });
+            let mut resource = Resource::create(desc, 0, &memory).unwrap();
+            resource.bytes[stride as usize..2 * stride as usize].copy_from_slice(&data);
+            write_words(&mut memory, 0x1000, &[format, 1, 1, 1]).unwrap();
+            let view = ViewDesc::read(&resource, ViewKind::Srv, &memory, 0x1000).unwrap();
+            assert_eq!(
+                resource
+                    .typed_buffer_words(&resource.bytes, view, return_types)
+                    .unwrap(),
+                expected
+            );
+            if matches!(format, 28 | 31) {
+                assert_eq!(
+                    resource
+                        .typed_buffer_words(&resource.bytes, view, 0x5555)
+                        .unwrap(),
+                    expected
+                );
+            }
+            assert_eq!(
+                resource.typed_buffer_words(&resource.bytes, view, 0x9999),
+                Err(E_INVALIDARG)
+            );
+            write_words(&mut memory, 0x1000, &[format, 1, 2, 2]).unwrap();
+            assert_eq!(
+                ViewDesc::read(&resource, ViewKind::Srv, &memory, 0x1000),
+                Err(E_INVALIDARG)
+            );
         }
     }
 

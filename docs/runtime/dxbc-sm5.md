@@ -75,11 +75,15 @@ atomic_iadd and memory plus threadgroup synchronization.
 The original legacy compute API maps b0 and t0 to one immutable input aperture
 and u0 to one output aperture. The bound single-slot API separates these
 three resources. The multi-slot bound API maps b0–b7 to Metal buffers 0–7,
-t0–t7 to buffers 8–15 and u0–u7 to buffers 16–23. The raw and structured
+buffer t0–t7 to buffers 8–15 and u0–u7 to buffers 16–23. Sampled compute
+textures and samplers instead use independent native texture and sampler
+slots 0–7. The raw and structured
 buffer profiles admit aligned strides of 4–2048 bytes. Every structured UAV
-lane owns its record. Scalar stores and atomics and vector reads stay within
-that record. Untouched words are preserved and `bufinfo` reports whole-record
-counts. The legacy shared-aperture API retains its stride-four contract.
+lane owns its record. Stores with contiguous x through xyzw masks, scalar
+atomics and vector reads stay within that record. For bound raw compute UAVs,
+the widest store in each slot sets the contiguous word range owned by each
+lane. Untouched words are preserved and `bufinfo` reports whole-record counts
+for structured views and byte counts for raw views. The legacy shared-aperture API retains its stride-four contract.
 The order-preserving `_opc` UAV profile admits single-invocation allocation
 or consumption, staging the hidden count separately from the visible data
 and comparing its final value exactly with Metal.
@@ -106,13 +110,17 @@ conversion behavior; native precision-sensitive disagreements are refused. Alias
 In the expanded graphics profile, vertex and pixel constant buffers b0–b7
 are independent, as are the vertex and pixel textures t0–t7 and samplers s0–s7. The native
 vertex stage maps b0 to buffer 2 and b1–b7 to buffers 10–16; fragment
-constants occupy 10–17. Read-only raw and structured SRV buffers use validated, independent
+constants occupy 10–17. Read-only typed, raw and structured SRV buffers use validated, independent
 stage-local apertures. Vertex SRVs map to buffer indices 3–6 and 27–30;
 fragment SRVs map to indices 19–26. Missing bindings and out-of-aperture
 reads are explicit preflight failures, including helper reads required by
-computed derivatives. Dedicated system-value
+computed derivatives. Typed Buffer `ld` consumes canonical DWORD4 snapshots
+and `bufinfo` returns the view element count. Dedicated system-value
 metadata uses vertex buffer 9. A native vertex descriptor binds independent per-vertex or per-instance DWORD streams from preflighted snapshots. Registers that mix rates use the explicit indexed fetch path, with v2–v7 at buffer 17. Typed dimensional RGBA8 textures cover 1D,
-2D arrays, cube and 3D explicit LOD, including the vertex stage. Ordinary and comparison sampling can
+2D arrays, cube and 3D explicit LOD, including the vertex and compute stages.
+Both also admit explicit 2D gradients, level-zero depth comparison and
+texture dimension queries. Sampled compute and hidden counter UAVs cannot
+be combined in this profile. Ordinary and comparison sampling can
 coexist in one pixel shader. The additional bounded operators include
 sample_d, sample_b, implicit mip selection from admitted input and computed
 coordinate derivatives, gather4 at mip zero,
@@ -123,12 +131,17 @@ exact native readback checks. Point and linear sampling admit wrap, clamp,
 mirror, mirror-once and the three native border colors, with sampler bias
 and LOD clamps.
 
+Pixel raw and structured UAVs use fragment Metal buffer indices 0–7 and
+require color attachments at lower logical slots. The admitted side-effect
+profile excludes depth/stencil tests, discard and implicit quad operations.
+A draw-wide CPU ownership check forbids cross-fragment access to the same
+raw word or structured record. All staged UAVs return with the attachments.
+
 Local extended known-answer evidence is recorded in CLAIM-DXBC-SM5-EXTENDED-LOCAL.
 
 GPU source generation is bounded to 64 KiB. The execution profile has no
 general SM4 execution, arbitrary vertex signature packing, unordered append
-and concurrent counter operations, pixel-shader UAV writes, derivative
-execution in divergent control,
+and concurrent counter operations, derivative execution in divergent control,
 geometry/tessellation or commercial-game compatibility.
 The container decoder recognizes additional token forms for structural
 inspection without admitting them for execution.

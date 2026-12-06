@@ -57,6 +57,7 @@ fn format_support(format: u32) -> Result<u32, u64> {
     const TEXTURE2D: u32 = 0x20;
     const TEXTURE3D: u32 = 0x40;
     const TEXTURECUBE: u32 = 0x80;
+    const SHADER_LOAD: u32 = 0x100;
     const SHADER_SAMPLE: u32 = 0x200;
     const SHADER_SAMPLE_COMPARISON: u32 = 0x400;
     const MIP: u32 = 0x1000;
@@ -80,6 +81,14 @@ fn format_support(format: u32) -> Result<u32, u64> {
     };
     if super::device::vertex_format(format).is_some() {
         support |= IA_VERTEX_BUFFER;
+    }
+    if super::device::typed_buffer_format(format).is_some() {
+        support |= BUFFER;
+        // The load operation is currently admitted for typed buffer views.
+        // Do not advertise a general load capability for texture formats.
+        if support & ALL_TEXTURES == 0 {
+            support |= SHADER_LOAD;
+        }
     }
     if matches!(format, 42 | 57) {
         support |= IA_INDEX_BUFFER;
@@ -458,6 +467,8 @@ mod tests {
         assert_eq!(format_support(40).unwrap() & 0x0001_0000, 0x0001_0000);
         assert_eq!(format_support(41).unwrap() & 0x0000_4400, 0x0000_4400);
         assert_eq!(format_support(71).unwrap() & 0x0000_1200, 0x0000_1200);
+        assert_eq!(format_support(17).unwrap() & 0x101, 0x101); // R32G32_UINT typed buffer load.
+        assert_eq!(format_support(28).unwrap() & 0x100, 0); // Texture loads remain unsupported.
         assert_eq!(format_support(72).unwrap() & 0x200, 0); // Native float32 filtering is capability-dependent.
         assert_eq!(format_support(28).unwrap() & 0x0044_0000, 0); // no MSAA or resolve.
     }

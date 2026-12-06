@@ -44,8 +44,9 @@ pub use xenora_dxbc::dimensional_texture::{
 pub use xenora_dxbc::interp::{
     AddressMode, AlphaBlend, BlendState, BorderColor, Compare, CullMode, DepthFormat,
     DepthSampleTexture, Filter, FormattedColor, GraphicsBufferBindings, GraphicsSampler,
-    GraphicsSampling, GraphicsStageSampling, GraphicsTexture, MrtRasterResult, RasterInputs,
-    RasterResult, RasterState, RasterStatistics, StencilFace, StencilOp, StencilState, Texture,
+    GraphicsSampling, GraphicsStageSampling, GraphicsTexture, GraphicsUavBindings, MrtRasterResult,
+    RasterInputs, RasterResult, RasterState, RasterStatistics, StencilFace, StencilOp,
+    StencilState, Texture,
 };
 
 pub enum Execution<'a> {
@@ -80,6 +81,15 @@ pub enum Execution<'a> {
         group: [usize; 3],
         groups: [usize; 3],
     },
+    ComputeSampled {
+        source: &'a str,
+        constants: &'a [&'a [u32]; 8],
+        structured: &'a [&'a [u32]; 8],
+        initial_uavs: &'a [&'a [u32]; 8],
+        group: [usize; 3],
+        groups: [usize; 3],
+        sampling: &'a GraphicsStageSampling<'a>,
+    },
     DrawFormatted {
         source: &'a str,
         instance_count: usize,
@@ -109,6 +119,20 @@ pub enum Execution<'a> {
         buffers: &'a GraphicsBufferBindings<'a>,
         writes_depth: bool,
         depth_bias: Option<(f32, f32, f32)>,
+        system_ids: Option<&'a [[u32; 2]]>,
+    },
+    DrawWithUavs {
+        source: &'a str,
+        instance_count: usize,
+        inputs: &'a RasterInputs<'a>,
+        state: &'a RasterState,
+        additional_colors: &'a [&'a [u8]],
+        additional_blends: &'a [BlendState],
+        formatted: Option<&'a [FormattedColor<'a>]>,
+        sampling: &'a GraphicsSampling<'a>,
+        vertex_sampling: Option<&'a GraphicsStageSampling<'a>>,
+        buffers: &'a GraphicsBufferBindings<'a>,
+        uavs: &'a GraphicsUavBindings<'a>,
         system_ids: Option<&'a [[u32; 2]]>,
     },
     DrawMrt {
@@ -141,6 +165,7 @@ pub enum ExecutionResult {
     ComputeSlots([Vec<u32>; 8]),
     Draw(RasterResult),
     DrawMrt(MrtRasterResult),
+    DrawWithUavs(MrtRasterResult, [Vec<u32>; 8]),
 }
 
 /// Number of shader/input bindings cleared because their resources were

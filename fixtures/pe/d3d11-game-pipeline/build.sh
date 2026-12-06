@@ -61,6 +61,7 @@ blob() {
     blob mrt "$here/mrt.dxbc"
     blob post "$here/post.dxbc"
     blob depth "$here/depth.dxbc"
+    blob sample_compute "$here/sample-compute.dxbc"
     blob stage_vertex "$here/stage-vertex.dxbc"
     blob stage_pixel "$here/stage-pixel.dxbc"
     blob post_vertex "$root/fixtures/dxbc/vertex.dxbc"

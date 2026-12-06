@@ -5170,10 +5170,11 @@ synchronous queries are supported in the bounded profile.
 DXBC shaders are checksummed and validated for the admitted SM5 profile.
 Input layouts and adjacent shader signatures are checked at binding and
 execution. Up to 16 selected elements populate eight vertex registers. The bound compute path admits three-dimensional dispatch and
-eight constant, structured input and output slots. Raster includes
+eight constant, buffer/texture input, sampler and writable output slots.
+Explicit LOD/gradient and level-zero comparison sampling run in compute. Raster includes
 per-instance input gathering, native vertex-descriptor streams, eight varyings, up to four RGBA8, scalar or HDR attachments, depth/stencil,
 bounded depth bias, independent vertex and pixel texture, sampler and
-raw/structured buffer SRV bindings,
+typed/raw/structured buffer SRV bindings, bounded pixel-stage UAV access,
 explicit mip and depth comparison sampling with sampler LOD controls, and
 straight-line computed-value quad derivatives. Draw and
 Dispatch preflight concrete snapshots on the CPU, generate trusted MSL for

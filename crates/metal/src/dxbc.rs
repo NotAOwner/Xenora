@@ -184,6 +184,12 @@ pub struct GraphicsBufferInput<'a> {
     pub pixel: [&'a [u32]; 8],
 }
 
+/// Initial pixel-shader read/write buffer view apertures.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GraphicsUavInput<'a> {
+    pub pixel: [&'a [u32]; 8],
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct StencilState {
     pub front: TranslatedStencilFace,
@@ -506,7 +512,35 @@ pub fn render_pass_bound_extended_resources(
     )
 }
 
-type NativeGraphicsTexture = Retained<ProtocolObject<dyn MTLTexture>>;
+/// Execute a CPU-preflighted draw and read back its independently bound pixel UAVs.
+#[allow(clippy::too_many_arguments)]
+pub fn render_pass_bound_extended_uavs(
+    gpu: &NativeCompute,
+    source: &str,
+    inputs: RasterPassInputs<'_>,
+    state: RasterPassState,
+    options: RasterPassOptions<'_>,
+    vertex_sampling: Option<&GraphicsStageSamplingInput<'_>>,
+    buffers: &GraphicsBufferInput<'_>,
+    uavs: &GraphicsUavInput<'_>,
+) -> Result<(RasterPassOutput, [Vec<u32>; 8]), MetalError> {
+    render_pass_with_uavs(
+        gpu,
+        source,
+        inputs,
+        state,
+        options.shadow,
+        options.system_ids,
+        options.graphics_sampling,
+        options.formatted_colors,
+        vertex_sampling,
+        buffers,
+        uavs,
+        options.wireframe,
+    )
+}
+
+pub(crate) type NativeGraphicsTexture = Retained<ProtocolObject<dyn MTLTexture>>;
 
 fn upload_graphics_texture(
     gpu: &NativeCompute,
@@ -573,11 +607,14 @@ fn sampled_texture_bytes<'a>(
         .filter(|&total| total <= 128 * 1024 * 1024)
 }
 
-fn upload_stage_textures(
+pub(crate) fn upload_stage_textures(
     gpu: &NativeCompute,
     sampling: &GraphicsStageSamplingInput<'_>,
 ) -> Result<Vec<Option<NativeGraphicsTexture>>, MetalError> {
-    let invalid = |detail| MetalError::new("DXBC raster", detail);
+    let invalid = |detail| MetalError::new("DXBC sampled resources", detail);
+    if sampled_texture_bytes(sampling.textures.iter().flatten()).is_none() {
+        return Err(invalid("sampled resource snapshot budget exceeds 128 MiB"));
+    }
     if !gpu.device().supports32BitFloatFiltering()
                 && sampling.textures.iter().flatten().any(|texture| {
                     matches!(texture, GraphicsTextureInput::Formatted(texture) if matches!(texture.format, ColorFormat::R32Float | ColorFormat::Rgba32Float))
@@ -599,10 +636,25 @@ fn upload_stage_textures(
         .collect::<Result<Vec<_>, MetalError>>()
 }
 
-fn upload_stage_samplers(
+pub(crate) fn upload_stage_samplers(
     gpu: &NativeCompute,
     sampling: &GraphicsStageSamplingInput<'_>,
 ) -> Result<Vec<Option<MetalSampler>>, MetalError> {
+    if !gpu.device().supportsFamily(MTLGPUFamily::Apple7)
+        && sampling.samplers.iter().flatten().any(|sampler| {
+            [
+                sampler.desc.address_u,
+                sampler.desc.address_v,
+                sampler.address_w,
+            ]
+            .contains(&AddressMode::ClampToBorder)
+        })
+    {
+        return Err(MetalError::new(
+            "DXBC sampled resources",
+            "clamp-to-border requires Apple GPU family 7",
+        ));
+    }
     sampling
         .samplers
         .iter()
@@ -635,6 +687,38 @@ fn render_pass(
     buffers: &GraphicsBufferInput<'_>,
     wireframe: bool,
 ) -> Result<RasterPassOutput, MetalError> {
+    render_pass_with_uavs(
+        gpu,
+        source,
+        inputs,
+        state,
+        shadow,
+        system_ids,
+        graphics_sampling,
+        formatted_colors,
+        vertex_sampling,
+        buffers,
+        &GraphicsUavInput::default(),
+        wireframe,
+    )
+    .map(|(render, _)| render)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_pass_with_uavs(
+    gpu: &NativeCompute,
+    source: &str,
+    inputs: RasterPassInputs<'_>,
+    state: RasterPassState,
+    shadow: Option<(DepthSampleInput<'_>, DepthCompare)>,
+    system_ids: Option<&[[u32; 2]]>,
+    graphics_sampling: Option<&GraphicsSamplingInput<'_>>,
+    formatted_colors: Option<&[FormattedColorInput<'_>]>,
+    vertex_sampling: Option<&GraphicsStageSamplingInput<'_>>,
+    buffers: &GraphicsBufferInput<'_>,
+    uavs: &GraphicsUavInput<'_>,
+    wireframe: bool,
+) -> Result<(RasterPassOutput, [Vec<u32>; 8]), MetalError> {
     let invalid = |detail| MetalError::new("DXBC raster", detail);
     if buffers
         .vertex
@@ -644,7 +728,21 @@ fn render_pass(
     {
         return Err(invalid("invalid graphics buffer SRV aperture"));
     }
-    let uses_stage_bindings = graphics_sampling.is_some()
+    let uses_uavs = uavs.pixel.iter().any(|words| !words.is_empty());
+    if uavs.pixel.iter().any(|words| words.len() > 65536)
+        || uses_uavs
+            && (inputs.depth.is_some()
+                || state.stencil.is_some()
+                || state.writes_depth
+                || state.depth_compare.is_some()
+                || state.depth_write
+                || state.depth_bias.is_some()
+                || wireframe)
+    {
+        return Err(invalid("invalid graphics UAV aperture or raster state"));
+    }
+    let uses_stage_bindings = uses_uavs
+        || graphics_sampling.is_some()
         || vertex_sampling.is_some()
         || buffers
             .vertex
@@ -926,6 +1024,7 @@ fn render_pass(
             pixel_constants: resources.pixel_constants,
             vertex_buffers: buffers.vertex,
             pixel_buffers: buffers.pixel,
+            pixel_uavs: uavs.pixel,
         });
     let vertex_slot_zero = graphics_sampling
         .map(|resources| resources.vertex_constants[0])
@@ -967,7 +1066,7 @@ fn render_pass(
         fragment_constants: &[],
         depth: None,
     };
-    let (mut output, visible_fragments) = gpu.render_dxbc_pass_with_visibility(
+    let (mut output, visible_fragments, pixel_uavs) = gpu.render_dxbc_pass_with_visibility(
         &TranslatedIndexedPass {
             scene: &scene,
             colors: &colors,
@@ -1042,9 +1141,12 @@ fn render_pass(
     {
         return Err(invalid("malformed color readback"));
     }
-    Ok(RasterPassOutput {
-        colors: output.colors,
-        depth,
-        visible_fragments,
-    })
+    Ok((
+        RasterPassOutput {
+            colors: output.colors,
+            depth,
+            visible_fragments,
+        },
+        pixel_uavs,
+    ))
 }

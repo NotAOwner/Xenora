@@ -1521,7 +1521,7 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
         group: [usize; 3],
         groups: [usize; 3],
     ) -> Result<Vec<u32>, MetalError> {
-        self.run_dxbc_compute_apertures(source, &[constants, input], &[output], group, groups)
+        self.run_dxbc_compute_apertures(source, &[constants, input], &[output], group, groups, None)
             .map(|mut outputs| outputs.remove(0))
     }
 
@@ -1538,7 +1538,26 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
         groups: [usize; 3],
     ) -> Result<[Vec<u32>; 8], MetalError> {
         let inputs: Vec<_> = constants.into_iter().chain(structured).collect();
-        self.run_dxbc_compute_apertures(source, &inputs, &outputs, group, groups)?
+        self.run_dxbc_compute_apertures(source, &inputs, &outputs, group, groups, None)?
+            .try_into()
+            .map_err(|_| MetalError::new("DXBC compute", "unexpected output slot count"))
+    }
+
+    /// Execute a CPU-preflighted multi-slot DXBC compute translation with
+    /// independent native texture and sampler apertures at t0..t7 and s0..s7.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_dxbc_compute_slots_sampled(
+        &self,
+        source: &str,
+        constants: [&[u32]; 8],
+        structured: [&[u32]; 8],
+        outputs: [&[u32]; 8],
+        group: [usize; 3],
+        groups: [usize; 3],
+        sampling: &crate::dxbc::GraphicsStageSamplingInput<'_>,
+    ) -> Result<[Vec<u32>; 8], MetalError> {
+        let inputs: Vec<_> = constants.into_iter().chain(structured).collect();
+        self.run_dxbc_compute_apertures(source, &inputs, &outputs, group, groups, Some(sampling))?
             .try_into()
             .map_err(|_| MetalError::new("DXBC compute", "unexpected output slot count"))
     }
@@ -1550,6 +1569,7 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
         outputs: &[&[u32]],
         group: [usize; 3],
         groups: [usize; 3],
+        sampling: Option<&crate::dxbc::GraphicsStageSamplingInput<'_>>,
     ) -> Result<Vec<Vec<u32>>, MetalError> {
         const ENTRY: &str = "dxbc_compute";
         const MAX_WORDS: usize = 65536;
@@ -1575,10 +1595,30 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
         }
         validate_source(source, &[ENTRY])?;
         autoreleasepool(|_| {
-            let layout = (0..inputs.len() + outputs.len())
+            let mut layout = (0..inputs.len() + outputs.len())
                 .try_fold(BindingLayout::empty(), |layout, slot| {
                     layout.with_buffer(slot)
                 })?;
+            let textures = sampling
+                .map(|sampling| crate::dxbc::upload_stage_textures(self, sampling))
+                .transpose()?;
+            let samplers = sampling
+                .map(|sampling| crate::dxbc::upload_stage_samplers(self, sampling))
+                .transpose()?;
+            if let Some(textures) = &textures {
+                for (slot, texture) in textures.iter().enumerate() {
+                    if texture.is_some() {
+                        layout = layout.with_texture(slot)?;
+                    }
+                }
+            }
+            if let Some(samplers) = &samplers {
+                for (slot, sampler) in samplers.iter().enumerate() {
+                    if sampler.is_some() {
+                        layout = layout.with_sampler(slot)?;
+                    }
+                }
+            }
             let (pipeline, _, _) = self.prepare_compute_pipeline(source, ENTRY, layout)?;
             let limit = self.device.maxThreadsPerThreadgroup();
             if group[0] > limit.width
@@ -1616,6 +1656,25 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
             unsafe {
                 for (slot, buffer) in buffers.iter().enumerate() {
                     encoder.setBuffer_offset_atIndex(Some(buffer), 0, slot);
+                }
+            }
+            // SAFETY: Every uploaded sampled resource is owned by this
+            // device, has the generated slot, and remains alive until
+            // this synchronous dispatch completes.
+            unsafe {
+                if let Some(textures) = &textures {
+                    for (slot, texture) in textures.iter().enumerate() {
+                        if let Some(texture) = texture {
+                            encoder.setTexture_atIndex(Some(texture), slot);
+                        }
+                    }
+                }
+                if let Some(samplers) = &samplers {
+                    for (slot, sampler) in samplers.iter().enumerate() {
+                        if let Some(sampler) = sampler {
+                            encoder.setSamplerState_atIndex(Some(sampler.raw()), slot);
+                        }
+                    }
                 }
             }
             let geometry = |[width, height, depth]: [usize; 3]| MTLSize {

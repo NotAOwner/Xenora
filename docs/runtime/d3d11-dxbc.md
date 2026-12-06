@@ -105,7 +105,12 @@ outside this profile.
 ## Shader execution
 
 Compute admits complete three-dimensional threadgroups, up to 256 threads
-per group, with constant buffers b0–b7, raw or structured shader resource views t0–t7, and lane-owned raw or structured unordered access views u0–u7. Structured buffers admit DWORD-aligned strides of 4–2048 bytes; views must match the shader declaration and contain whole records. The interpreted shader checks memory, instruction and loop budgets
+per group, with constant buffers b0–b7, typed/raw/structured buffer or sampled
+texture shader resource views t0–t7, samplers s0–s7 and lane-owned raw or
+structured unordered access views u0–u7. Explicit LOD, explicit 2D gradients,
+level-zero comparison sampling and texture dimension queries use independent
+stage-local snapshots. Sampled compute with hidden counter UAVs remains
+outside the admitted profile. Structured buffers admit DWORD-aligned strides of 4–2048 bytes; views must match the shader declaration and contain whole records. The interpreted shader checks memory, instruction and loop budgets
 and group synchronization. Independent sparse raw and structured TGSM registers g0–g7, bounded
 returning and non-returning atomics and lane-local UAV atomics are admitted
 where the reference can prove deterministic ordering. The multi-slot
@@ -115,9 +120,13 @@ publication. The order-preserving `_opc` UAV declaration admits single-invocatio
 `imm_atomic_alloc` or `imm_atomic_consume` with unsigned wrap and the
 documented old/new result. GPU staging keeps the hidden counter outside
 the shader-addressable record range, compares its final value with the CPU,
-and publishes the count to the live view. Higher slots, writes outside each
-lane’s record, multidword stores, unordered append views and nondeterministic
-cross-lane UAV races remain outside the admitted profile.
+and publishes the count to the live view. Raw and structured stores admit x, xy, xyz and xyzw masks. A compute lane
+owns its structured record or a contiguous raw word range sized by the
+slot’s widest store. Accesses beyond those ranges, unordered append views
+and nondeterministic cross-lane UAV races remain outside the admitted profile.
+An out-of-aperture store refuses the entire preflight before any GPU or guest
+write. Public SM5 raw stores can instead preserve in-bounds portions of a
+partially out-of-bounds vector store.
 
 Raster accepts bounded triangle lists of up to 1023 gathered vertices and
 color/depth targets at most 2048 by 2048. Vertex and pixel constant buffers
@@ -147,11 +156,16 @@ coverage. Multisample targets and antialiased or quadrilateral wireframe
 lines are outside this profile.
 
 Vertex and pixel texture t0–t7 and sampler s0–s7 slots are independent.
-Both graphics stages also admit read-only raw and structured buffer views
-with independent t-slot apertures, checked record strides and bufinfo.
+Both graphics stages also admit read-only typed, raw and structured buffer
+views with independent t-slot apertures, checked record strides and bufinfo.
+Typed Buffer views accept uniform numeric return declarations and preserve
+32-bit float and integer payloads, expand the
+admitted RGBA8 normalized/integer formats, and fill missing channels with
+zero and the correctly typed alpha one. The view-relative range determines
+the canonical DWORD4 elements consumed by CPU and Metal `ld`.
 Absent declared resources and out-of-aperture shader reads are rejected
-in preflight. The public Direct3D runtime defines zero for many such reads. The
-vertex stage admits explicit-LOD sampling. UNORM BC1/2/3/4/5/7 and signed
+in preflight. The public Direct3D runtime defines zero for many such reads. The vertex and compute stages admit explicit-LOD and 2D gradient sampling,
+level-zero depth comparison and texture dimension queries. UNORM BC1/2/3/4/5/7 and signed
 BC4/5 and BC6H blocks are decoded using the existing Xenora codecs into
 logical RGBA8 or floating-point snapshots. BC1/2/3/7 sRGB 2D views decode to
 linear RGBA32 float snapshots before filtering, preserving linear alpha.
@@ -184,10 +198,17 @@ paths both start from existing attachments and preserve pixels outside
 coverage, scissor and successful depth/stencil tests. Library, pipeline,
 execution and differential errors are explicit failures.
 
+Pixel-shader raw and structured UAVs use OM slots following the bound
+color attachments. The bounded solid raster path admits shaders without
+depth/stencil tests, discard, explicit depth output or implicit derivatives.
+Preflight checks exclusive raw words or structured records across actual
+fragment invocations. The public Metal programming guide specifies suppressed helper-thread
+writes, and local native tests compare all UAV and attachment results with
+the reference before publication.
+
 Remaining boundaries include limited blend/filter/address cases, arbitrary border colors, divergent derivative quads, precision-sensitive cube
 sampling, 1D-array and cube-array shader sampling, typed compressed views
-beyond the admitted 2D profile, pixel-shader UAV execution, unordered append
-and concurrent counter operations,
+beyond the admitted 2D profile, unordered append and concurrent counter operations,
 geometry/tessellation stages, general wireframe, multisample resolve and
 depth-clamp mode. Guest vertex data is gathered and checked before native submission; mixed-rate registers use preassembled explicit fetches.
 
@@ -257,11 +278,15 @@ render targets, BC1 mip selection from affine derivatives plus sampler LOD bias,
 D24S8 stencil and independent write masks. The final pass samples both targets
 and presents one frame. It also exercises typed HDR storage and mip generation,
 constant-buffer ranges, command-list replay and ownership, predication, query
-lifetimes and incompatible calls. An isolated full-screen draw binds t6, t7
+lifetimes and incompatible calls. An isolated compute dispatch samples
+mip one from t6/s3 and writes four expected words (0, 0, 0x3f800000, 0)
+through one xyzw raw store. An isolated full-screen draw binds t5–t7
 and s3 independently in both graphics stages. It uses explicit vertex mip
-selection, nonzero raw and structured view ranges, and a BC1 sRGB texel.
-The guest checks all 16,384 pixels of this draw against the independently
-derived RGBA8 value (186, 121, 186, 255).
+selection, typed/raw/structured view ranges, and a BC1 sRGB texel.
+The guest checks all 16,384 pixels against independently derived RGBA8
+(186, 121, 186, 255). Pixel UAV slots u1 and u2 write one raw index
+and one two-word structured record per covered pixel. The guest checks all
+16,384 raw words, all 32,768 structured words and the surrounding guards.
 
 The guest checks its UAV words, attachment bytes, occlusion, event, pipeline
 statistics and synthetic-clock timestamps against analytic expectations. The
@@ -287,6 +312,8 @@ MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-loader -
 - [Public Microsoft Win32 metadata D3D11 header](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/um/d3d11.h) and [DXGI header](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/shared/dxgi.h)
 - [D3D11.3 functional specification](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm)
 - [D3D11 shader assembly structured UAV declaration](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dcl-uav-structured--sm5---asm-) and [structured store](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/store-structured--sm5---asm-)
+- [Typed Buffer load](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/ld--sm4---asm-), [buffer view element count](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/bufinfo---sm5---asm-), [SM5 raw store](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/store-raw--sm5---asm-) and [structured store](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/store-structured--sm5---asm-)
+- [Metal Programming Guide, helper threads](https://developer.apple.com/library/archive/documentation/Miscellaneous/Conceptual/MetalProgrammingGuide/WhatsNewiniOS10tvOS10andOSX1012/WhatsNewiniOS10tvOS10andOSX1012.html)
 - [SM5 counter declaration](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dcl-uav-structured--sm5---asm-), [allocation](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/imm-atomic-alloc--sm5---asm-) and [consumption](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/imm-atomic-consume--sm5---asm-)
 - [D3D11 depth bias](https://learn.microsoft.com/en-us/windows/win32/direct3d11/d3d10-graphics-programming-guide-output-merger-stage-depth-bias) and [Metal depth bias](https://developer.apple.com/documentation/metal/mtlrendercommandencoder/setdepthbias(_:slopescale:clamp:))
 - [D3D11 command list execution](https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11devicecontext-executecommandlist), [query types](https://learn.microsoft.com/en-us/windows/win32/api/d3d11/ne-d3d11-d3d11_query) and [predication](https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11devicecontext-setpredication)
