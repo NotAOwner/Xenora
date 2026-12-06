@@ -2666,9 +2666,8 @@ pub(super) fn is_dbcs_lead_byte_ex_typed() -> Result<u64, ExitReason> {
     Ok(0)
 }
 
-/// LocalFileTimeToFileTime is the bounded UTC identity: the machine models
-/// no timezone database, so local time is UTC exactly as documented for a
-/// machine in the UTC zone.
+/// LocalFileTimeToFileTime converts local time back through the session zone:
+/// the zone the guest selected with `SetTimeZoneInformation` (UTC until then).
 pub(super) fn local_filetime_to_filetime_typed(
     state: &ServicesState,
     memory: &mut GuestMemory,
@@ -2679,7 +2678,20 @@ pub(super) fn local_filetime_to_filetime_typed(
     let Some(value) = read_filetime(memory, input) else {
         return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
     };
-    if output != 0 && memory.write_u64(output, value).is_err() {
+    let Some(seconds) = super::nls::timezone::filetime_seconds(value) else {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
+    };
+    let zone = state.nls.lock().expect("NLS state").time_zone.clone();
+    let Some(utc_seconds) = zone.to_utc_seconds(seconds) else {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
+    };
+    // The bias is a whole number of minutes; adjust the 100-nanosecond ticks
+    // directly so the sub-second part survives the conversion.
+    let bias_ticks = i128::from(utc_seconds - seconds) * 10_000_000;
+    let Some(utc) = u64::try_from(i128::from(value) + bias_ticks).ok() else {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
+    };
+    if output != 0 && memory.write_u64(output, utc).is_err() {
         return state.fail(teb, ERROR_NOACCESS, 0);
     }
     Ok(1)

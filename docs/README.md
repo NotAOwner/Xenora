@@ -56,6 +56,7 @@ retired prototype's fixture and coverage record is in
 - [Static CPU-coverage triage](diagnostics/import-audit/cpu-coverage.md) — Reproduce the frozen PE-byte blocker summary, distinguish first-in-traversal from lowest RVA, and hand observed groups to the right owners.
 - [Runtime service registry](runtime/registry.md), [typed service coverage](runtime/services.md) and the [live inventory](runtime/inventory.md) — Import resolution, typed Win64 adapters, manual registrations, aliases and status metadata.
 - [Toolhelp32 snapshots and PSAPI process inspection](runtime/psapi-toolhelp32.md) — Frozen process, thread, module and heap snapshots, the PSAPI module, memory, working-set and device-driver queries, their `K32` mirrors and the exact x64 structure contracts.
+- [Timezones and National Language Support](runtime/nls-timezone.md) — The UTC-default session timezone engine, DST rules, date/time/number/currency formatting, eight locales, bounded collation and normalization, geolocation, code pages and `normaliz.dll`.
 - [DbgHelp PDB symbol and line resolution](runtime/dbghelp-pdb.md): MSF 7.0 databases authenticate guest symbols and source lines.
 - [Historical runtime recovery manifest](runtime/recovery-manifest.md) — File-by-file recovery status and remaining review boundaries.
 - [Guest DbgHelp diagnostics](runtime/dbghelp.md) — PE export symbols, AMD64 stack unwinding and bounded guest-only MDMP files.

@@ -947,6 +947,23 @@ test = "cargo test --locked -p xenora-loader --test runtime_psapi_toolhelp --tes
 uncertainty = "Local synthetic evidence only. Expected values come from the public tlhelp32.h and psapi.h contracts, not from a Windows runtime or Xbox observation. Memory counters, synthetic device paths, page size, empty driver and page-file lists and the bounded limits are Xenora policy. No Windows or Xbox comparison and no commercial-title compatibility is claimed; independent runtime rerun and maintainer acceptance remain pending."
 
 [[claim]]
+id = "CLAIM-GUEST-NLS-TIMEZONE"
+class = "A"
+claim = "An original freestanding PE32+ x86-64 guest exercised the session timezone state, a relative Pacific daylight rule returned by GetTimeZoneInformationForYear, daylight and standard SYSTEMTIME/FILETIME conversions, English/French/Japanese date, time and duration pictures, NUMBERFMTW and CURRENCYFMTW, locale strings and LOCALE_RETURN_NUMBER, geolocation, code-page and normalization information, comparison, search, case mapping, folding, Punycode, and early-stopping locale and date callbacks. The guest exited with status zero locally on the ARM64 dynamic binary translator at scheduler quanta 1 and 64 and on the x86-64 interpreter, alongside ten registry-level tests that also cover the invalid-parameter, invalid-flag and insufficient-buffer paths."
+sources = [
+    "crates/loader/tests/runtime_nls_timezone.rs",
+    "crates/loader/tests/guest_nls_timezone.rs",
+    "fixtures/pe/nls-timezone/entry.c",
+    "fixtures/pe/nls-timezone/build.sh",
+    "crates/loader/tests/runtime_datetime.rs",
+    "docs/runtime/nls-timezone.md",
+]
+retrieved = "2026-12-06"
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+test = "cargo test --locked -p xenora-loader --test runtime_nls_timezone --test guest_nls_timezone --test runtime_datetime --test guest_locale_iso --test runtime_sysinfo"
+uncertainty = "Local synthetic evidence only. Expected values come from the public timezoneapi.h, datetimeapi.h, winnls.h, stringapiset.h and winnormalize.h contracts, UAX #15 and RFC 3492, not from a Windows runtime or Xbox observation. The five-zone and eight-locale catalogues, the no-host-lookup policy, the input grammar, bounded normalization and the collation model are Xenora policy. No Windows or Xbox comparison, commercial-title compatibility or independent acceptance is claimed; The IDN converter rejects control characters and applies STD3 on request, but it has no Unicode assignment table, so `IDN_ALLOW_UNASSIGNED` has no effect. Independent runtime rerun and maintainer acceptance remain pending."
+[[claim]]
+
 id = "CLAIM-XAUDIO2-XMA2-RESTRUCTURING-M1"
 class = "A"
 claim = "Xenora's original XMA2 restructuring foundation parses 2,048-byte packets with their 32-bit bitstream headers, follows nonlinear multi-stream skip-chain interleaving, reassembles bit-exact length-prefixed frames across packet boundaries, and cross-validates every redundant header fact against the frame bitstream fail-closed before exposure."
