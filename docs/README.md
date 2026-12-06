@@ -97,6 +97,7 @@ retired prototype's fixture and coverage record is in
 - [GDeflate tiled streams](runtime/gdeflate.md) — Bounded clean-room tiled-stream decoding, validation limits, vector provenance and non-goals.
 - [Guest audio runtime](runtime/xaudio2.md) — XAudio2 voices and deferred commands, PCM and ADPCM decoding, audio routing, guest callback scheduling, the native CoreAudio sink and the WASAPI render, loopback, synthetic capture and stream clock boundary.
 - [cabinet.dll compression](runtime/cabinet-compress.md) — Compression API services, MSZIP/XPRESS/XPRESS_HUFF/LZMS bounds, FDI extraction and provenance.
+- [Guest DCE/RPC and NDR serialization](runtime/rpcrt4-ndr.md) — Process-local UUIDs, bindings, endpoint mapping, NDR20/NDR64 codecs, MES type and procedure pickling, guest invocation and context lifetimes.
 - [ole32 structured storage](runtime/ole32-cfb.md) — Clean-room MS-CFB compound files, process-local storage/stream COM objects, transactions and memory-backed lock bytes.
 - [DirectStorage-style host streaming](runtime/directstorage.md) — Bounded host queues, a guest `dstorage.dll` memory-destination COM adapter, status/fence/event markers, cancellation, memory reads, LZ4 frame decompression and a bounded native Metal batch path, with explicit ABI exclusions.
 - [Host save containers](runtime/save.md) — Bounded local provider/container/blob persistence with atomic multi-blob updates, quotas, corruption detection, session-scoped namespaces and explicit cloud and guest-ABI limits.

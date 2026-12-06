@@ -1242,9 +1242,16 @@ fn install(
     memory
         .exception_frames
         .retain(|&(t, key), _| t != teb || key >= rsp);
-    memory
+    let abandoned: Vec<_> = memory
         .callback_frames
-        .retain(|&(t, key), _| t != teb || key >= rsp);
+        .range((teb, 0)..(teb, rsp))
+        .map(|(&key, _)| key)
+        .collect();
+    for key in abandoned {
+        if let Some(callback) = memory.callback_frames.remove(&key) {
+            callback.abandon(memory);
+        }
+    }
     memory
         .scope_frames
         .retain(|&(t, key), _| t != teb || key >= rsp);

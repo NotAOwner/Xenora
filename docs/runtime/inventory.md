@@ -12,12 +12,12 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 4932 |
-| Typed registry services | 1770 |
+| Canonical services | 5005 |
+| Typed registry services | 1843 |
 | Manual code registrations | 3162 |
 | Canonical libraries | 109 |
 | Implemented | 546 |
-| Partial | 4302 |
+| Partial | 4375 |
 | Stub | 84 |
 | Data-import services | 24 |
 | Aliases of every kind | 1507 |
@@ -78,7 +78,7 @@ independent acceptance or compatibility claims.
 | <code>oleaut32.dll</code> | <code>other</code> | 45 | 45 | 0 | 0 | 30 | 15 | 0 | 0 |
 | <code>propsys.dll</code> | <code>other</code> | 16 | 16 | 0 | 0 | 0 | 16 | 0 | 0 |
 | <code>psapi.dll</code> | <code>windows-system</code> | 27 | 27 | 0 | 0 | 0 | 27 | 0 | 0 |
-| <code>rpcrt4.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 1 | 0 | 0 | 0 |
+| <code>rpcrt4.dll</code> | <code>other</code> | 74 | 74 | 0 | 0 | 1 | 73 | 0 | 0 |
 | <code>secur32.dll</code> | <code>other</code> | 13 | 13 | 0 | 0 | 0 | 13 | 0 | 0 |
 | <code>setupapi.dll</code> | <code>other</code> | 9 | 9 | 0 | 0 | 0 | 9 | 0 | 0 |
 | <code>shell32.dll</code> | <code>other</code> | 6 | 6 | 0 | 0 | 1 | 5 | 0 | 0 |

@@ -895,3 +895,13 @@ retrieved = "2026-12-05"
 architecture = "Apple M1 Max, macOS 27.2.1, native ARM64, Rust 1.100.0"
 test = "cargo test --locked -p xenora-xaudio2 --test xma"
 uncertainty = "Original implementation informed by the public reverse-engineered FFmpeg wmaprodec.c reading; no code copied. Evidence is synthetic spec-conformant streams from an independent test encoder plus hand-computed literal bytes on one local host only. No Xbox encoder output, WMA Pro audio decoding, compressed audio output, voice integration, Windows behavior, Xbox hardware behavior or commercial-title compatibility is claimed."
+
+[[claim]]
+id = "CLAIM-LOCAL-RPCRT4-NDR"
+class = "A"
+claim = "The dependency-free RPC crate passed 27 local tests including byte-exact independent Python NDR20 little/big-endian, NDR64, type-pickling and local DCE ES procedure-pickling vectors, truncated prefixes and 16,384 deterministic corrupted wire/metadata inputs. Six registry tests exercised UUIDs, tracked strings, binding/endpoint registration and server listening, context identities and RPC error statuses. An original freestanding PE32+ guest checked complex type and procedure pickles, full-pointer aliases within an object, correlation expressions, fixed/dynamic/incremental storage and callbacks, a 12,000-byte exact-demand incremental procedure array, local endpoint resolution, 6+ Win64 arguments, output allocation, context open/consume/close, direct RPC messages and real guest exception filters. The witness exited zero on the ARM64 dynamic binary translator and x86-64 interpreter at scheduler quanta 1 and 64."
+sources = ["crates/rpc/tests/ndr_wire.rs", "crates/rpc/tests/wire_oracle.py", "crates/loader/tests/runtime_rpcrt4_ndr.rs", "crates/loader/tests/guest_rpcrt4_ndr.rs", "fixtures/pe/rpcrt4-ndr/witness.c", "fixtures/pe/rpcrt4-ndr/pickling.h", "fixtures/pe/rpcrt4-ndr/procedure_pickling.h", "fixtures/pe/rpcrt4-ndr/invocation.h", "docs/runtime/rpcrt4-ndr.md"]
+retrieved = "2026-12-06"
+architecture = "Apple Silicon, native ARM64 macOS host with an original x86-64 PE32+ guest"
+test = "cargo test --locked -p xenora-rpc; cargo test --locked -p xenora-loader --test runtime_rpcrt4_ndr --test guest_rpcrt4_ndr; cargo test --locked -p xenora-loader --lib services::rpc::"
+uncertainty = "Local synthetic ABI and wire evidence only. Public specifications and PDB-derived numeric expression metadata supply expectations; the DCE ES procedure envelope is a local profile with an NDR64 extension. Windows MES wire equivalence, general MIDL format coverage, remote RPC, SSPI, ORPC/DCOM, Xbox hardware and game execution remain unverified or outside the implementation. Two independent static reviews prompted corrections. Independent runtime rerun and maintainer acceptance remain pending."

@@ -2640,11 +2640,13 @@ See [Guest WinRT system classes](runtime/winrt-system.md).
 ### Services that call guest code
 
 A service registered as a callback task can call guest functions before it
-returns. The dispatcher reserves 72 bytes of guest stack below the caller's
-return address. That space holds the callback's return address, its 32-byte
-home area and 16 bytes of scratch owned by the service, and it keeps RSP at 8
-modulo 16 on entry, as after a CALL. Each callback receives up to four
-integer register arguments and must preserve the Win64 nonvolatile
+returns. The dispatcher reserves a base 72 bytes of guest stack below the
+caller's return address. That space holds the callback's return address,
+its 32-byte home area and 16 bytes of service scratch. Tasks can request
+up to 32 additional integer argument slots, with the service scratch address
+preserved. Alignment remains RSP at 8 modulo 16 on entry, as after a CALL.
+The callback receives the four Win64 integer register arguments followed
+by any declared stack arguments. It must preserve the Win64 nonvolatile
 registers, or the guest stops with `ServiceAbiViolation`. The callback's RAX
 is passed to the task, which either calls guest code again or returns a value
 to the original caller with its RSP restored. Up to 32 callback frames may be
@@ -5236,3 +5238,15 @@ instead of returning a guessed value.
 See [Guest property store and PROPVARIANT helpers](runtime/propsys.md) for the
 interface table, the serialized layout, the conversion and comparison policy,
 the list of Xenora's own choices, the limits and the local evidence.
+
+## Guest DCE/RPC and NDR serialization
+
+The dependency-free `xenora-rpc` crate provides bounded UUID/string binding
+and NDR wire and type-metadata validation. The typed `rpcrt4.dll` guest
+services own process-local bindings, endpoints, type and procedure
+serialization handles, and context identities. Descriptor-driven local RPC calls use the existing
+guest callback and SEH mechanisms with independent client/server native
+layouts and neutral NDR streams. The RPC layer admits integer-register
+Win64 procedures and bounded additional stack arguments. See the
+[guest RPC contract](runtime/rpcrt4-ndr.md) for scope, public sources,
+procedure envelope provenance, format limits and evidence.
