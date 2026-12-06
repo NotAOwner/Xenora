@@ -68,6 +68,7 @@ mod file_mapping;
 mod files;
 mod gameinput_v0;
 pub mod gaming_runtime;
+pub mod gdi32;
 mod gdk_queue;
 mod graphics;
 mod graphics_frame;
@@ -683,6 +684,7 @@ pub struct ServicesState {
     pub(crate) dstorage: Mutex<dstorage::DStorage>,
     pub(crate) d2d1: Mutex<d2d1::D2D1>,
     pub(crate) d3d11: Mutex<d3d11::D3d11>,
+    pub(crate) gdi32: Mutex<gdi32::GdiState>,
     pub(crate) dwrite: Mutex<dwrite::DWrite>,
     pub(crate) dxgi: Mutex<dxgi::DxgiState>,
     pub(crate) wic: Mutex<wincodec::WicState>,
@@ -1053,6 +1055,7 @@ impl ServicesState {
             dstorage: Mutex::default(),
             d2d1: Mutex::default(),
             d3d11: Mutex::default(),
+            gdi32: Mutex::default(),
             dwrite: Mutex::default(),
             dxgi: Mutex::default(),
             wic: Mutex::default(),
@@ -3689,6 +3692,13 @@ pub(crate) mod handlers {
     };
     pub(crate) use super::d2d1::d2d1_create_factory_typed;
     pub(crate) use super::d3d11::{d3d11_create_device, d3d11_create_device_and_swapchain};
+    pub(crate) use super::gdi32::api::*;
+    pub(crate) use super::user32::paint::{
+        begin_paint, end_paint, get_dc, get_dc_ex, get_update_rect, get_update_rgn, get_window_dc,
+        invalidate_rect, invalidate_rgn, redraw_window, release_dc, update_window, validate_rect,
+        validate_rgn,
+    };
+
     pub(crate) use super::dwrite::dwrite_create_factory_typed;
 
     pub(crate) use super::wincodec::{wic_convert_bitmap_source, wic_create_imaging_factory};

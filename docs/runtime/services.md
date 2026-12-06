@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1459 |
+| Services with a declared ABI | 1562 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1444 |
-| Unique handler implementations | 1367 |
+| Generated adapters | 1547 |
+| Unique handler implementations | 1468 |
 | Implemented | 377 |
-| Partial | 1074 |
+| Partial | 1177 |
 | Stub | 8 |
-| Conformance-tested through guest dispatch | 1459 |
+| Conformance-tested through guest dispatch | 1562 |
 | API-set aliases (not services) | 1125 |
 | Independently accepted | 0 |
 
@@ -1462,19 +1462,122 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!GetCurrentDirectoryW` | `(capacity: u32, buffer: ptr) -> u32` | partial | zero on invalid output; required size including NUL when undersized; synthetic VFS only |
 | `kernel32.dll!SetCurrentDirectoryA` | `(path: ptr) -> bool32` | partial | false for inaccessible or invalid directory within the synthetic VFS |
 | `kernel32.dll!SetCurrentDirectoryW` | `(path: ptr) -> bool32` | partial | false for inaccessible or invalid directory within the synthetic VFS |
-| `cabinet.dll!CreateCompressor` | `(algorithm: u32, routines: ptr, output: ptr) -> bool32` | partial | false with ERROR_INVALID_PARAMETER for an unknown algorithm, non-null custom allocation routines or a null output pointer |
-| `cabinet.dll!SetCompressorInformation` | `(compressor: handle, class: u32, information: ptr, size: u64) -> bool32` | partial | false with ERROR_INVALID_HANDLE, ERROR_UNSUPPORTED_TYPE, ERROR_NOT_SUPPORTED or ERROR_INVALID_PARAMETER |
-| `cabinet.dll!QueryCompressorInformation` | `(compressor: handle, class: u32, information: ptr, size: u64) -> bool32` | partial | false with ERROR_INVALID_HANDLE, ERROR_UNSUPPORTED_TYPE, ERROR_NOT_SUPPORTED or ERROR_INSUFFICIENT_BUFFER |
-| `cabinet.dll!Compress` | `(compressor: handle, input: ptr, input_size: u64, output: ptr, output_size: u64, written: ptr) -> bool32` | partial | false with ERROR_INVALID_HANDLE, ERROR_INSUFFICIENT_BUFFER with the exact required size, or ERROR_BAD_COMPRESSION_BUFFER |
-| `cabinet.dll!ResetCompressor` | `(compressor: handle) -> bool32` | partial | false with ERROR_INVALID_HANDLE |
-| `cabinet.dll!CloseCompressor` | `(compressor: handle) -> bool32` | partial | false with ERROR_INVALID_HANDLE |
-| `cabinet.dll!CreateDecompressor` | `(algorithm: u32, routines: ptr, output: ptr) -> bool32` | partial | false with ERROR_INVALID_PARAMETER for an unknown algorithm, non-null custom allocation routines or a null output pointer |
-| `cabinet.dll!SetDecompressorInformation` | `(decompressor: handle, class: u32, information: ptr, size: u64) -> bool32` | partial | false with ERROR_INVALID_HANDLE, ERROR_UNSUPPORTED_TYPE, ERROR_NOT_SUPPORTED or ERROR_INVALID_PARAMETER |
-| `cabinet.dll!QueryDecompressorInformation` | `(decompressor: handle, class: u32, information: ptr, size: u64) -> bool32` | partial | false with ERROR_INVALID_HANDLE, ERROR_UNSUPPORTED_TYPE, ERROR_NOT_SUPPORTED or ERROR_INSUFFICIENT_BUFFER |
-| `cabinet.dll!Decompress` | `(decompressor: handle, input: ptr, input_size: u64, output: ptr, output_size: u64, written: ptr) -> bool32` | partial | false with ERROR_INVALID_HANDLE, ERROR_INSUFFICIENT_BUFFER with the advertised uncompressed size, or ERROR_BAD_COMPRESSION_BUFFER on malformed input |
-| `cabinet.dll!ResetDecompressor` | `(decompressor: handle) -> bool32` | partial | false with ERROR_INVALID_HANDLE |
-| `cabinet.dll!CloseDecompressor` | `(decompressor: handle) -> bool32` | partial | false with ERROR_INVALID_HANDLE |
-| `cabinet.dll!FDICreate` | `(alloc: ptr, free: ptr, open: ptr, read: ptr, write: ptr, close: ptr, seek: ptr, cpu_type: i32, erf: ptr) -> handle` | partial | null for an unsupported CPU selector; allocation callbacks are opaque and not invoked by the bounded reader |
-| `cabinet.dll!FDIIsCabinet` | `(fdi: handle, file: handle, output: ptr) -> bool32` | partial | false for a non-file or malformed cabinet; only synthetic kernel file handles are inspectable |
-| `cabinet.dll!FDIDestroy` | `(fdi: handle) -> bool32` | partial | false for an unknown or duplicate FDI handle |
-| `cabinet.dll!FDICopy` | `(fdi: handle, cabinet_name: ptr, cabinet_path: ptr, flags: i32, notify: ptr, decrypt: ptr, user: ptr) -> bool32` | partial | false with ERROR_INVALID_HANDLE, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED or ERROR_BAD_COMPRESSION_BUFFER; guest notify callbacks are not invoked in this bounded reader |
+| `gdi32.dll!GetStockObject` | `(index: i32) -> ptr` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!SelectObject` | `(hdc: ptr, object: ptr) -> ptr` | partial | 0 for an invalid handle, argument, pointer or unsupported profile, HGDI_ERROR (-1) for a valid region with an invalid DC |
+| `gdi32.dll!DeleteObject` | `(object: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!GetObjectType` | `(object: ptr) -> u32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!GetCurrentObject` | `(hdc: ptr, kind: u32) -> ptr` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!GetObjectW` | `(object: ptr, count: i32, output: ptr) -> i32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!GetObjectA` | `(object: ptr, count: i32, output: ptr) -> i32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!CreateCompatibleDC` | `(hdc: ptr) -> ptr` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!CreateDCW` | `(driver: ptr, device: ptr, port: ptr, devmode: ptr) -> ptr` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!CreateDCA` | `(driver: ptr, device: ptr, port: ptr, devmode: ptr) -> ptr` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!DeleteDC` | `(hdc: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!SaveDC` | `(hdc: ptr) -> i32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!RestoreDC` | `(hdc: ptr, saved: i32) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!GetDeviceCaps` | `(hdc: ptr, index: i32) -> i32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!SetBkMode` | `(hdc: ptr, mode: i32) -> i32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!SetBkColor` | `(hdc: ptr, color: u32) -> u32` | partial | 0xffffffff for an invalid handle, descriptor or unsupported profile |
+| `gdi32.dll!SetTextColor` | `(hdc: ptr, color: u32) -> u32` | partial | 0xffffffff for an invalid handle, descriptor or unsupported profile |
+| `gdi32.dll!SetDCBrushColor` | `(hdc: ptr, color: u32) -> u32` | partial | 0xffffffff for an invalid handle, descriptor or unsupported profile |
+| `gdi32.dll!SetDCPenColor` | `(hdc: ptr, color: u32) -> u32` | partial | 0xffffffff for an invalid handle, descriptor or unsupported profile |
+| `gdi32.dll!SetTextAlign` | `(hdc: ptr, align: u32) -> u32` | partial | 0xffffffff for an invalid handle, descriptor or unsupported profile |
+| `gdi32.dll!SetMapMode` | `(hdc: ptr, mode: i32) -> i32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!SetViewportOrgEx` | `(hdc: ptr, x: i32, y: i32, previous: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!SetWindowOrgEx` | `(hdc: ptr, x: i32, y: i32, previous: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!SetViewportExtEx` | `(hdc: ptr, x: i32, y: i32, previous: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!SetWindowExtEx` | `(hdc: ptr, x: i32, y: i32, previous: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!CreateRectRgn` | `(left: i32, top: i32, right: i32, bottom: i32) -> ptr` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!CreateRectRgnIndirect` | `(rect: ptr) -> ptr` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!CreateEllipticRgn` | `(left: i32, top: i32, right: i32, bottom: i32) -> ptr` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!CreateRoundRectRgn` | `(left: i32, top: i32, right: i32, bottom: i32, width: i32, height: i32) -> ptr` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!CreatePolygonRgn` | `(points: ptr, count: i32, fill: i32) -> ptr` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!CombineRgn` | `(dest: ptr, first: ptr, second: ptr, mode: i32) -> i32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!OffsetRgn` | `(region: ptr, x: i32, y: i32) -> i32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!EqualRgn` | `(first: ptr, second: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!PtInRegion` | `(region: ptr, x: i32, y: i32) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!RectInRegion` | `(region: ptr, rect: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!GetRgnBox` | `(region: ptr, rect: ptr) -> i32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!GetRegionData` | `(region: ptr, count: u32, data: ptr) -> u32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!SelectClipRgn` | `(hdc: ptr, region: ptr) -> i32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!ExtSelectClipRgn` | `(hdc: ptr, region: ptr, mode: i32) -> i32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!IntersectClipRect` | `(hdc: ptr, left: i32, top: i32, right: i32, bottom: i32) -> i32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!ExcludeClipRect` | `(hdc: ptr, left: i32, top: i32, right: i32, bottom: i32) -> i32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!GetClipBox` | `(hdc: ptr, rect: ptr) -> i32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!SetPolyFillMode` | `(hdc: ptr, mode: i32) -> i32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!BeginPath` | `(hdc: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!EndPath` | `(hdc: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!AbortPath` | `(hdc: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!CloseFigure` | `(hdc: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!MoveToEx` | `(hdc: ptr, x: i32, y: i32, previous: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!LineTo` | `(hdc: ptr, x: i32, y: i32) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!Polyline` | `(hdc: ptr, points: ptr, count: i32) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!PolylineTo` | `(hdc: ptr, points: ptr, count: u32) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!PolyBezier` | `(hdc: ptr, points: ptr, count: u32) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!PolyBezierTo` | `(hdc: ptr, points: ptr, count: u32) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!FillPath` | `(hdc: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!StrokePath` | `(hdc: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!StrokeAndFillPath` | `(hdc: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!PathToRegion` | `(hdc: ptr) -> ptr` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!CreateBitmap` | `(width: i32, height: i32, planes: u32, bits_per_pixel: u32, bits: ptr) -> ptr` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!CreateCompatibleBitmap` | `(hdc: ptr, width: i32, height: i32) -> ptr` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!CreateDIBSection` | `(hdc: ptr, info: ptr, usage: u32, bits_out: ptr, section: ptr, offset: u32) -> ptr` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!GetDIBits` | `(hdc: ptr, bitmap: ptr, start: u32, lines: u32, bits: ptr, info: ptr, usage: u32) -> i32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!SetDIBits` | `(hdc: ptr, bitmap: ptr, start: u32, lines: u32, bits: ptr, info: ptr, usage: u32) -> i32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!SetDIBitsToDevice` | `(hdc: ptr, x: i32, y: i32, width: u32, height: u32, source_x: i32, source_y: i32, start: u32, lines: u32, bits: ptr, info: ptr, usage: u32) -> i32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!StretchDIBits` | `(hdc: ptr, x: i32, y: i32, width: i32, height: i32, source_x: i32, source_y: i32, source_width: i32, source_height: i32, bits: ptr, info: ptr, usage: u32, rop: u32) -> i32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!BitBlt` | `(hdc: ptr, x: i32, y: i32, width: i32, height: i32, source: ptr, source_x: i32, source_y: i32, rop: u32) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!PatBlt` | `(hdc: ptr, x: i32, y: i32, width: i32, height: i32, rop: u32) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!StretchBlt` | `(hdc: ptr, x: i32, y: i32, width: i32, height: i32, source: ptr, source_x: i32, source_y: i32, source_width: i32, source_height: i32, rop: u32) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!TransparentBlt` | `(hdc: ptr, x: i32, y: i32, width: i32, height: i32, source: ptr, source_x: i32, source_y: i32, source_width: i32, source_height: i32, transparent: u32) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `msimg32.dll!TransparentBlt` | `(hdc: ptr, x: i32, y: i32, width: i32, height: i32, source: ptr, source_x: i32, source_y: i32, source_width: i32, source_height: i32, transparent: u32) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!AlphaBlend` | `(hdc: ptr, x: i32, y: i32, width: i32, height: i32, source: ptr, source_x: i32, source_y: i32, source_width: i32, source_height: i32, blend: u32) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `msimg32.dll!AlphaBlend` | `(hdc: ptr, x: i32, y: i32, width: i32, height: i32, source: ptr, source_x: i32, source_y: i32, source_width: i32, source_height: i32, blend: u32) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!SetStretchBltMode` | `(hdc: ptr, mode: i32) -> i32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!SetPixel` | `(hdc: ptr, x: i32, y: i32, color: u32) -> u32` | partial | 0xffffffff for an invalid handle, descriptor or unsupported profile |
+| `gdi32.dll!GetPixel` | `(hdc: ptr, x: i32, y: i32) -> u32` | partial | 0xffffffff for an invalid handle, descriptor or unsupported profile |
+| `gdi32.dll!Rectangle` | `(hdc: ptr, left: i32, top: i32, right: i32, bottom: i32) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!RoundRect` | `(hdc: ptr, left: i32, top: i32, right: i32, bottom: i32, width: i32, height: i32) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!Ellipse` | `(hdc: ptr, left: i32, top: i32, right: i32, bottom: i32) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!Polygon` | `(hdc: ptr, points: ptr, count: i32) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!PolyPolygon` | `(hdc: ptr, points: ptr, counts: ptr, polygons: i32) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!FillRgn` | `(hdc: ptr, region: ptr, brush: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!FrameRgn` | `(hdc: ptr, region: ptr, brush: ptr, width: i32, height: i32) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!InvertRgn` | `(hdc: ptr, region: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!CreateSolidBrush` | `(color: u32) -> ptr` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!CreateHatchBrush` | `(hatch: i32, color: u32) -> ptr` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!CreatePatternBrush` | `(bitmap: ptr) -> ptr` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!CreatePen` | `(style: i32, width: i32, color: u32) -> ptr` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!ExtCreatePen` | `(style: u32, width: u32, brush: ptr, count: u32, styles: ptr) -> ptr` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!CreateFontW` | `(height: i32, width: i32, escapement: i32, orientation: i32, weight: i32, italic: u32, underline: u32, strikeout: u32, charset: u32, output_precision: u32, clip_precision: u32, quality: u32, pitch_family: u32, face: ptr) -> ptr` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!CreateFontA` | `(height: i32, width: i32, escapement: i32, orientation: i32, weight: i32, italic: u32, underline: u32, strikeout: u32, charset: u32, output_precision: u32, clip_precision: u32, quality: u32, pitch_family: u32, face: ptr) -> ptr` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!CreateFontIndirectW` | `(font: ptr) -> ptr` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!CreateFontIndirectA` | `(font: ptr) -> ptr` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!TextOutW` | `(hdc: ptr, x: i32, y: i32, text: ptr, count: i32) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!TextOutA` | `(hdc: ptr, x: i32, y: i32, text: ptr, count: i32) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!ExtTextOutW` | `(hdc: ptr, x: i32, y: i32, options: u32, rect: ptr, text: ptr, count: u32, dx: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!ExtTextOutA` | `(hdc: ptr, x: i32, y: i32, options: u32, rect: ptr, text: ptr, count: u32, dx: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!GetTextMetricsW` | `(hdc: ptr, metrics: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!GetTextMetricsA` | `(hdc: ptr, metrics: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!GetTextExtentPoint32W` | `(hdc: ptr, text: ptr, count: i32, size: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!GetTextExtentPoint32A` | `(hdc: ptr, text: ptr, count: i32, size: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `gdi32.dll!GetGlyphOutlineW` | `(hdc: ptr, glyph: u32, format: u32, metrics: ptr, bytes: u32, buffer: ptr, matrix: ptr) -> u32` | partial | 0xffffffff for an invalid handle, descriptor or unsupported profile |
+| `user32.dll!FillRect` | `(hdc: ptr, rect: ptr, brush: ptr) -> i32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `user32.dll!FrameRect` | `(hdc: ptr, rect: ptr, brush: ptr) -> i32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `user32.dll!InvertRect` | `(hdc: ptr, rect: ptr) -> bool32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `user32.dll!DrawTextW` | `(hdc: ptr, text: ptr, count: i32, rect: ptr, format: u32) -> i32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `user32.dll!DrawTextA` | `(hdc: ptr, text: ptr, count: i32, rect: ptr, format: u32) -> i32` | partial | 0 for an invalid handle, argument, pointer or unsupported profile |
+| `user32.dll!InvalidateRect` | `(hwnd: ptr, rect: ptr, erase: bool32) -> bool32` | partial | 0 for invalid window, pointer, ownership or unsupported paint flags |
+| `user32.dll!InvalidateRgn` | `(hwnd: ptr, region: ptr, erase: bool32) -> bool32` | partial | 0 for invalid window, pointer, ownership or unsupported paint flags |
+| `user32.dll!ValidateRect` | `(hwnd: ptr, rect: ptr) -> bool32` | partial | 0 for invalid window, pointer, ownership or unsupported paint flags |
+| `user32.dll!ValidateRgn` | `(hwnd: ptr, region: ptr) -> bool32` | partial | 0 for invalid window, pointer, ownership or unsupported paint flags |
+| `user32.dll!GetUpdateRect` | `(hwnd: ptr, rect: ptr, erase: bool32) -> bool32` | partial | 0 for invalid window, pointer, ownership or unsupported paint flags |
+| `user32.dll!GetUpdateRgn` | `(hwnd: ptr, region: ptr, erase: bool32) -> i32` | partial | 0 for invalid window, pointer, ownership or unsupported paint flags |
+| `user32.dll!GetDC` | `(hwnd: ptr) -> ptr` | partial | 0 for invalid window, pointer, ownership or unsupported paint flags |
+| `user32.dll!GetDCEx` | `(hwnd: ptr, region: ptr, flags: u32) -> ptr` | partial | 0 for invalid window, pointer, ownership or unsupported paint flags |
+| `user32.dll!GetWindowDC` | `(hwnd: ptr) -> ptr` | partial | 0 for invalid window, pointer, ownership or unsupported paint flags |
+| `user32.dll!ReleaseDC` | `(hwnd: ptr, dc: ptr) -> i32` | partial | 0 for invalid window, pointer, ownership or unsupported paint flags |
+| `user32.dll!BeginPaint` | `(hwnd: ptr, paint: ptr) -> ptr` | partial | 0 for invalid window, pointer, ownership or unsupported paint flags |
+| `user32.dll!EndPaint` | `(hwnd: ptr, paint: ptr) -> bool32` | partial | 0 for invalid window, pointer, ownership or unsupported paint flags |
+| `user32.dll!UpdateWindow` | `(hwnd: ptr) -> bool32` | partial | 0 for invalid window, pointer, ownership or unsupported paint flags |
+| `user32.dll!RedrawWindow` | `(hwnd: ptr, rect: ptr, region: ptr, flags: u32) -> bool32` | partial | 0 for invalid window, pointer, ownership or unsupported paint flags |
