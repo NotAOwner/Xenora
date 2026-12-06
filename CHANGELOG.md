@@ -2765,3 +2765,15 @@ remains unsupported.
 
 - Removed the speculative seven-phase roadmap from the README.
 - `fclose` of a standard stream no longer stops the guest: it closes the underlying descriptor exactly as `_close` of it does, as the CRT does not reserve the standard streams on Windows (#1273). BusyBox awk closes its input when stdin reaches EOF before exit — every awk construct reading stdin to end-of-file died with the refusal sentinel, while output was still correct. The full measured matrix now passes: pipelines, file redirection, numeric processing, early exit and subsequent spawns. Local verification only.
+
+### Added — X3DAudio, IMA-ADPCM and XAPOFX (#2948)
+
+- `x3daudio1_7.dll` exports `X3DAudioInitialize` and `X3DAudioCalculate`:
+  spatial matrices, cones, distance curves, Doppler and LPF coefficients for
+  mono through 7.1 speaker masks, verified against an independent Python
+  oracle and a synthetic PE32+ witness on both CPU engines.
+- `xapofx1_5.dll` exports `CreateFX` for the equalizer, echo, mastering
+  limiter and reverb class identifiers, integrated in the voice effect
+  chains.
+- The XAudio2 format layer decodes IMA-ADPCM mono and stereo blocks with
+  strict validation and bounded corruption behaviour.

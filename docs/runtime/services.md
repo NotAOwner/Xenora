@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 1362 |
+| Services with a declared ABI | 1365 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 1347 |
-| Unique handler implementations | 1271 |
+| Generated adapters | 1350 |
+| Unique handler implementations | 1274 |
 | Implemented | 357 |
-| Partial | 997 |
+| Partial | 1000 |
 | Stub | 8 |
-| Conformance-tested through guest dispatch | 1362 |
+| Conformance-tested through guest dispatch | 1365 |
 | API-set aliases (not services) | 1125 |
 | Independently accepted | 0 |
 
@@ -1381,3 +1381,6 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `winmm.dll!midiOutGetNumDevs` | `() -> u32` | implemented | never: no MIDI output device class is modelled |
 | `winmm.dll!midiInGetNumDevs` | `() -> u32` | implemented | never: no MIDI input device class is modelled |
 | `winmm.dll!auxGetNumDevs` | `() -> u32` | implemented | never: no auxiliary audio device class is modelled |
+| `xapofx1_5.dll!CreateFX` | `(clsid: ptr, effect: ptr, init_data: ptr, init_data_byte_size: u32) -> i32` | partial | REGDB_E_CLASSNOTREG for an unknown class identifier, E_POINTER for a null class or out pointer, E_INVALIDARG for malformed initialization data; the out pointer is nulled first; creates FXEQ, FXEcho, FXMasteringLimiter and FXReverb plus the XAudio 2.7 class identifier aliases |
+| `x3daudio1_7.dll!X3DAudioInitialize` | `(speaker_channel_mask: u32, speed_of_sound: f32, instance: ptr) -> i32` | partial | E_INVALIDARG for an unsupported speaker mask or a non-positive speed of sound, E_POINTER for a null or unwritable out pointer; supports mono, stereo, quad, surround, 5.1 and 7.1 masks |
+| `x3daudio1_7.dll!X3DAudioCalculate` | `(instance: ptr, listener: ptr, emitter: ptr, flags: u32, dsp_settings: ptr) -> void` | partial | nothing: the public contract returns void; invalid input is refused silently and counted in diagnostics with no guest memory written; matrix coefficients, delay times, LPF coefficients, reverb level, Doppler factor and emitter angle of the documented flags are supported |

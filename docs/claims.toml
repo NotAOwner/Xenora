@@ -627,6 +627,16 @@ test = "MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 cargo test --locked -p xenora-
 uncertainty = "One synthetic guest, one synthetic font and one Apple GPU. The render target rasterizes on the CPU through xenora-render2d and flushes canonical RGBA8 frames into the swapchain back buffer; it is not a GPU tessellator. Single-script left-to-right layout only; no shaping, fallback, ClearType, CFF, arcs, radial or bitmap brushes, WIC or GDI interop. Variadic float promotion in the guest ABI requires exact bit-pattern arguments, which the witness pins. Independent static review covered claims and semantics, but independent runtime reruns and maintainer acceptance are pending. Windows and Xbox compatibility and commercial software remain unverified."
 
 [[claim]]
+id = "CLAIM-GUEST-X3DAUDIO-DSP"
+class = "A"
+claim = "One original PE32+ x86-64 guest initialized X3DAudio for a 5.1 speaker mask, computed spatial matrices, Doppler factors, cone attenuation and multi-segment distance curves through the public x3daudio1_7.dll exports with exact guest-side verification, attached FXEQ plus FXEcho to a submix voice and FXMasteringLimiter to a 5.1 mastering voice through xapofx1_5.dll!CreateFX with parameter round-trips, decoded a compressed IMA-ADPCM sine in a source voice, and rendered it through the offline audio contract. The harness compared the captured stereo render left-panned then right-panned with bounded amplitude, and a third test required bit-identical audio under the x86-64 interpreter and the ARM64 dynamic binary translator. The codec, spatial engine and effects are original clean-room Rust with independent Python oracle parity and deterministic corruption fuzzing."
+sources = ["crates/loader/tests/guest_x3daudio_dsp.rs", "fixtures/pe/x3daudio-spatial/entry.c", "crates/xaudio2/tests/x3daudio_oracle.py", "crates/xaudio2/src/x3daudio.rs", "crates/xaudio2/src/format.rs", "docs/runtime/x3daudio-dsp.md"]
+retrieved = "2026-12-06"
+architecture = "Apple M1 Max, macOS, ARM64 native host and x86-64 guest"
+test = "cargo test --locked -p xenora-loader --test guest_x3daudio_dsp"
+uncertainty = "One synthetic guest, one Apple GPU host, headless stereo capture only: the per-channel 5.1 distribution is verified exactly in the guest matrix coefficients rather than per-channel in the capture. Invalid-input refusal is silent because the public X3DAudioCalculate contract returns void. The echo initialization maximum delay is validated but the runtime parameter validation keeps the full documented range, a documented simplification. Independent maintainer acceptance is pending; Windows, Xbox hardware and commercial software remain unverified."
+
+[[claim]]
 id = "CLAIM-GUEST-DXGI-PRESENT"
 class = "A"
 claim = "One original PE32+ x86-64 guest rendered and explicitly presented six images through the public DXGI subset and Xenora graphics services. The interpreter and ARM64 DBT software reference and ARM64 DBT native Metal witness matched analytically derived logical RGBA8 pixels for five 128 by 96 frames and one 160 by 120 frame after a window resize and BGRA8 descriptor change. The native path uploaded, blitted into a MetalPresenter headless ring, waited for checked completion, and read back the native texture."

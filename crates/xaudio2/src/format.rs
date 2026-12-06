@@ -7,6 +7,7 @@ use crate::hresult::Error;
 
 const PCM_TAG: u16 = 1;
 const ADPCM_TAG: u16 = 2;
+const IMA_ADPCM_TAG: u16 = 0x11;
 const FLOAT_TAG: u16 = 3;
 const XMA_TAG: u16 = 0x165;
 const XMA2_TAG: u16 = 0x166;
@@ -39,6 +40,11 @@ pub enum SampleFormat {
     Float32,
     /// Microsoft ADPCM, using the seven standard predictor coefficients.
     MsAdpcm {
+        /// Decoded frames in each compressed block.
+        samples_per_block: u16,
+    },
+    /// IMA/DVI ADPCM, using the standard 89-step quantization table.
+    ImaAdpcm {
         /// Decoded frames in each compressed block.
         samples_per_block: u16,
     },
@@ -87,6 +93,7 @@ impl WaveFormat {
         }
         let extra = match tag {
             ADPCM_TAG => 32,
+            IMA_ADPCM_TAG => 2,
             XMA2_TAG => 34,
             EXTENSIBLE_TAG => 22,
             FLOAT_TAG => 0,
@@ -114,7 +121,7 @@ impl WaveFormat {
         }
         if !matches!(
             tag,
-            PCM_TAG | FLOAT_TAG | ADPCM_TAG | XMA2_TAG | EXTENSIBLE_TAG
+            PCM_TAG | FLOAT_TAG | ADPCM_TAG | IMA_ADPCM_TAG | XMA2_TAG | EXTENSIBLE_TAG
         ) {
             return Err(Error::NotImplemented("the wave format tag is not modelled"));
         }
@@ -157,6 +164,13 @@ impl WaveFormat {
             SampleFormat::MsAdpcm {
                 samples_per_block: read_u16(bytes, 18),
             }
+        } else if tag == IMA_ADPCM_TAG {
+            if bits != 4 {
+                return Err(Error::InvalidArg("IMA ADPCM must use four bits per sample"));
+            }
+            SampleFormat::ImaAdpcm {
+                samples_per_block: read_u16(bytes, 18),
+            }
         } else {
             if tag == PCM_TAG && (bits == 0 || !bits.is_multiple_of(8)) {
                 return Err(Error::InvalidArg(
@@ -193,7 +207,10 @@ impl WaveFormat {
             block_align,
         };
         wave.validate()?;
-        if matches!(format, SampleFormat::MsAdpcm { .. }) {
+        if matches!(
+            format,
+            SampleFormat::MsAdpcm { .. } | SampleFormat::ImaAdpcm { .. }
+        ) {
             let expected = sample_rate * u32::from(block_align) / wave.frames_per_block();
             if average_bytes != expected {
                 return Err(Error::InvalidArg(
@@ -230,6 +247,19 @@ impl WaveFormat {
                 }
                 7 * channels + nibbles / 2
             }
+            SampleFormat::ImaAdpcm { samples_per_block } => {
+                // Microsoft Multimedia Data Standards Update: each block holds
+                // a four-byte header per channel, then interleaved whole
+                // 32-bit words of eight nibbles per channel. The final word of
+                // a channel can carry unused padding nibbles.
+                if !(2..=8192).contains(&samples_per_block) {
+                    return Err(Error::InvalidArg(
+                        "IMA ADPCM block frame count must be between 2 and 8192",
+                    ));
+                }
+                let words = u32::from(samples_per_block - 1).div_ceil(8);
+                4 * channels + 4 * channels * words
+            }
         };
         if u32::from(self.block_align) != expected {
             return Err(Error::InvalidArg(
@@ -237,7 +267,9 @@ impl WaveFormat {
             ));
         }
         let supported = match self.format {
-            SampleFormat::MsAdpcm { .. } => matches!(self.channels, 1 | 2),
+            SampleFormat::MsAdpcm { .. } | SampleFormat::ImaAdpcm { .. } => {
+                matches!(self.channels, 1 | 2)
+            }
             _ => matches!(self.channels, 1 | 2 | 6),
         };
         if !supported {
@@ -251,7 +283,8 @@ impl WaveFormat {
     /// Decoded frames represented by one encoded block.
     pub const fn frames_per_block(&self) -> u32 {
         match self.format {
-            SampleFormat::MsAdpcm { samples_per_block } => samples_per_block as u32,
+            SampleFormat::MsAdpcm { samples_per_block }
+            | SampleFormat::ImaAdpcm { samples_per_block } => samples_per_block as u32,
             _ => 1,
         }
     }
@@ -262,10 +295,12 @@ impl WaveFormat {
         self.validate()?;
         let align = u32::from(self.block_align);
         let tail = audio_bytes % align;
-        if tail != 0
-            && (!matches!(self.format, SampleFormat::MsAdpcm { .. })
-                || tail < 7 * u32::from(self.channels))
-        {
+        let adpcm_header = match self.format {
+            SampleFormat::MsAdpcm { .. } => Some(7 * u32::from(self.channels)),
+            SampleFormat::ImaAdpcm { .. } => Some(4 * u32::from(self.channels)),
+            _ => None,
+        };
+        if tail != 0 && adpcm_header.is_none_or(|header| tail < header) {
             return Err(Error::InvalidArg("the final audio block is incomplete"));
         }
         audio_bytes
@@ -283,6 +318,7 @@ impl WaveFormat {
         let max_size = usize::from(self.block_align);
         let min_size = match self.format {
             SampleFormat::MsAdpcm { .. } => 7 * usize::from(self.channels),
+            SampleFormat::ImaAdpcm { .. } => 4 * usize::from(self.channels),
             _ => max_size,
         };
         if !(min_size..=max_size).contains(&bytes.len()) {
@@ -292,6 +328,11 @@ impl WaveFormat {
         }
         match self.format {
             SampleFormat::MsAdpcm { samples_per_block } => decode_adpcm(
+                bytes,
+                usize::from(self.channels),
+                usize::from(samples_per_block),
+            ),
+            SampleFormat::ImaAdpcm { samples_per_block } => decode_ima_adpcm(
                 bytes,
                 usize::from(self.channels),
                 usize::from(samples_per_block),
@@ -337,7 +378,7 @@ impl WaveFormat {
                     }
                 })
                 .collect(),
-            SampleFormat::MsAdpcm { .. } => Err(Error::InvalidArg(
+            SampleFormat::MsAdpcm { .. } | SampleFormat::ImaAdpcm { .. } => Err(Error::InvalidArg(
                 "linear audio decoding requires PCM or IEEE float",
             )),
         }
@@ -498,6 +539,99 @@ fn decode_adpcm(bytes: &[u8], channels: usize, frames: usize) -> Result<Vec<f32>
         output.push(state[index % channels].decode(nibble));
     }
     output.resize(frames * channels, 0.0);
+    Ok(output)
+}
+
+// IMA/DVI ADPCM quantization steps, 89 entries. Microsoft Multimedia Data
+// Standards Update, April 15, 1994; IMA/DVI APIDIO446 reference algorithm.
+const IMA_STEPS: [i32; 89] = [
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66,
+    73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449,
+    494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272,
+    2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493,
+    10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
+];
+
+/// Step index adjustments of the IMA/DVI nibble values.
+const IMA_INDEX: [i32; 16] = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
+
+#[derive(Clone, Copy)]
+struct ImaChannel {
+    predictor: i32,
+    index: i32,
+}
+
+impl ImaChannel {
+    fn decode(&mut self, nibble: u8) -> i32 {
+        let step = IMA_STEPS[self.index as usize];
+        let magnitude = usize::from(nibble & 7);
+        // diff = step/8 + step/4 * bit0 + step/2 * bit1 + step * bit2.
+        let mut diff = step / 8;
+        if magnitude & 1 != 0 {
+            diff += step / 4;
+        }
+        if magnitude & 2 != 0 {
+            diff += step / 2;
+        }
+        if magnitude & 4 != 0 {
+            diff += step;
+        }
+        if nibble & 8 != 0 {
+            self.predictor -= diff;
+        } else {
+            self.predictor += diff;
+        }
+        self.predictor = self.predictor.clamp(-32_768, 32_767);
+        self.index = (self.index + IMA_INDEX[usize::from(nibble)]).clamp(0, 88);
+        self.predictor
+    }
+}
+
+/// Decode one IMA/DVI ADPCM block. The block holds a four-byte header per
+/// channel (initial predictor, initial step index, one reserved byte), then
+/// whole 32-bit words interleaved across channels, eight nibbles per word,
+/// the low nibble first. A short terminal block is padded with silence.
+fn decode_ima_adpcm(bytes: &[u8], channels: usize, frames: usize) -> Result<Vec<f32>, Error> {
+    let mut state = [ImaChannel {
+        predictor: 0,
+        index: 0,
+    }; 2];
+    let mut per_channel: Vec<Vec<i32>> = Vec::with_capacity(channels);
+    for (channel, state) in state[..channels].iter_mut().enumerate() {
+        state.predictor = i32::from(read_i16(bytes, channel * 4));
+        let index = bytes[channel * 4 + 2];
+        if index > 88 {
+            return Err(Error::InvalidArg(
+                "the IMA ADPCM initial step index is out of range",
+            ));
+        }
+        state.index = i32::from(index);
+        per_channel.push(vec![state.predictor]);
+    }
+    // Data words proceed in rounds: every channel contributes one four-byte
+    // word per round in channel order, eight nibbles per word, low nibble
+    // first. Padding nibbles past the frame count of the block are ignored.
+    let mut position = 4 * channels;
+    while position + 4 * channels <= bytes.len() && per_channel[0].len() < frames {
+        for channel in 0..channels {
+            for word in 0..4 {
+                let byte = bytes[position + channel * 4 + word];
+                for nibble in [byte & 0xf, byte >> 4] {
+                    if per_channel[channel].len() < frames {
+                        let sample = state[channel].decode(nibble);
+                        per_channel[channel].push(sample);
+                    }
+                }
+            }
+        }
+        position += 4 * channels;
+    }
+    let mut output = Vec::with_capacity(frames * channels);
+    for frame in 0..frames {
+        for samples in &per_channel {
+            output.push(samples.get(frame).copied().unwrap_or(0) as f32 / 32_768.0);
+        }
+    }
     Ok(output)
 }
 
