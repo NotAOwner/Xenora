@@ -780,6 +780,10 @@ impl ServicesState {
             .lock()
             .expect("pthread state")
             .retire_once_owner(thread.teb);
+        self.security_tokens
+            .lock()
+            .expect("guest tokens")
+            .retire_thread(id);
         self.retire_thread_last_error(thread.teb);
         self.com().retire_thread(thread.teb);
         self.wasapi

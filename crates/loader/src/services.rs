@@ -410,6 +410,7 @@ struct ObjectState {
     /// Pending launches and open handles own the process objects.
     child_processes: BTreeMap<u32, Weak<ChildProcess>>,
     files: BTreeMap<String, Arc<Mutex<SparsePageStorage>>>,
+    object_security: advapi::object_security::ObjectSecurity,
     /// Per-file times as Windows FILETIMEs: creation, access, write. An
     /// entry appears when the file does and moves with it; a file without
     /// one reports the fixed Unix epoch, the answer of a drive that does
@@ -726,6 +727,7 @@ pub struct ServicesState {
     /// Process-local winpthreads key values and default mutex ownership.
     pub(crate) pthreads: Mutex<static_cxx::Pthreads>,
     guest_registry: Mutex<registry::GuestRegistry>,
+    security_tokens: Mutex<advapi::token_state::TokenState>,
     /// Lazy guest cells for the four codecvt locale identifiers.
     codecvt_ids: Mutex<[Option<u64>; 4]>,
     /// Lazy guest lock slots shared by the MSVC lock services.
@@ -1101,6 +1103,7 @@ impl ServicesState {
             crt_streams: Mutex::default(),
             pthreads: Mutex::default(),
             guest_registry: Mutex::default(),
+            security_tokens: Mutex::default(),
             codecvt_ids: Mutex::new([None; 4]),
             msvc_lockit_slots: Mutex::new(None),
             msvc_locale_shared: msvc_locale::shared_state(),
@@ -1438,6 +1441,7 @@ impl ServicesState {
                 crt_streams::StandardStreams::default()
             }),
             guest_registry: Mutex::default(),
+            security_tokens: Mutex::default(),
             // The image travels too: a spawn child is itself able to spawn,
             // as any Windows process is. Without it a shell re-executed as a
             // child could not run another command of its own multi-call
@@ -2023,6 +2027,24 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
         if inherit != 0 || options & !DUPLICATE_SAME_ACCESS != 0 || source == CURRENT_PROCESS {
             return s.fail(cpu.gs_base, ERROR_NOT_SUPPORTED, 0);
         }
+        if let Some(result) = s
+            .security_tokens
+            .lock()
+            .expect("guest tokens")
+            .duplicate_handle(
+                s.process_id,
+                source,
+                desired,
+                options & DUPLICATE_SAME_ACCESS != 0,
+                mem,
+                output,
+            )
+        {
+            return match result {
+                Ok(()) => Ok(1),
+                Err(error) => s.fail(cpu.gs_base, error, 0),
+            };
+        }
         let worker = s.current_worker(cpu.gs_base);
         let mut thread = s.objects.lock().expect("guest object state");
         let (granted, mut object) = if let (CURRENT_THREAD, Some(state)) = (source, worker) {
@@ -2503,6 +2525,19 @@ pub(crate) mod handlers {
         bcrypt_derive_key, bcrypt_destroy_secret, bcrypt_export_key, bcrypt_finalize_key_pair,
         bcrypt_generate_key_pair, bcrypt_import_key_pair, bcrypt_secret_agreement,
         bcrypt_sign_hash, bcrypt_verify_signature,
+    };
+    pub(crate) use super::advapi::lookup::{
+        lookup_account_name_a, lookup_account_name_w, lookup_account_sid_a, lookup_account_sid_w,
+        lookup_privilege_name_a, lookup_privilege_name_w, lookup_privilege_value_a,
+        lookup_privilege_value_w, map_generic_mask,
+    };
+    pub(crate) use super::advapi::security::handlers::*;
+    pub(crate) use super::advapi::token_state::{
+        access_check, adjust_token_groups, adjust_token_privileges, check_token_membership,
+        create_restricted_token, duplicate_token, duplicate_token_ex, get_token_information,
+        impersonate_logged_on_user, impersonate_self, is_token_restricted, open_process_token,
+        open_thread_token, privilege_check, revert_to_self, set_thread_token,
+        set_token_information,
     };
     pub(crate) use super::cabinet::{
         close_compressor, close_decompressor, compress, create_compressor, create_decompressor,
@@ -3758,24 +3793,22 @@ pub(crate) mod handlers {
         )
     }
 
-    /// SaferComputeTokenFromLevel answers the machine's one token.
+    /// Compute a handle for the bounded guest token identity.
     pub fn safer_compute_token_from_level(
         context: &mut ServiceContext<'_>,
         level: u64,
         token: u64,
         output: u64,
-        _flags: u64,
-        _reserved: u64,
+        flags: u64,
+        reserved: u64,
     ) -> Outcome<u64> {
-        let teb = context.teb;
-        super::advapi::safer_compute_token_from_level_typed(
-            context.state,
-            context.memory,
-            teb,
-            level,
-            token,
-            output,
-        )
+        if !super::advapi::safer_level_is_live(context.state, level) {
+            return context.state.fail(context.teb, ERROR_INVALID_HANDLE, 0);
+        }
+        if flags != 0 || reserved != 0 {
+            return context.state.fail(context.teb, ERROR_INVALID_PARAMETER, 0);
+        }
+        super::advapi::token_state::safer_token(context, token, output)
     }
 
     /// SaferCloseLevel ends the handle's life.
@@ -8245,6 +8278,15 @@ pub(crate) mod handlers {
     }
 
     pub fn close_handle(context: &mut ServiceContext<'_>, handle: u64) -> Outcome<bool> {
+        if context
+            .state
+            .security_tokens
+            .lock()
+            .expect("guest tokens")
+            .close(handle)
+        {
+            return Ok(true);
+        }
         let mut objects = context.state.objects.lock().expect("guest object state");
         if !matches!(handle, CURRENT_PROCESS | CURRENT_THREAD)
             && objects
@@ -12890,30 +12932,151 @@ pub(crate) mod handlers {
         )
     }
 
-    #[allow(clippy::too_many_arguments)] // Catalog adapter preserves the guest ABI.
+    #[allow(clippy::too_many_arguments)]
     pub fn get_security_info(
         context: &mut ServiceContext<'_>,
         handle: u64,
-        _object_type: u64,
+        object_type: u64,
         requested: u64,
-        owner_out: u64,
-        group_out: u64,
-        dacl_out: u64,
-        sacl_out: u64,
-        descriptor_out: u64,
+        owner: u64,
+        group: u64,
+        dacl: u64,
+        sacl: u64,
+        descriptor: u64,
     ) -> Outcome<u64> {
-        let teb = context.teb;
-        super::advapi::get_security_info_typed(
-            context.state,
-            context.memory,
-            teb,
+        super::advapi::object_security::get_security_info(
+            context,
             handle,
+            object_type,
             requested,
-            owner_out,
-            group_out,
-            dacl_out,
-            sacl_out,
-            descriptor_out,
+            owner,
+            group,
+            dacl,
+            sacl,
+            descriptor,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn get_named_security_info_a(
+        context: &mut ServiceContext<'_>,
+        name: u64,
+        object_type: u64,
+        requested: u64,
+        owner: u64,
+        group: u64,
+        dacl: u64,
+        sacl: u64,
+        descriptor: u64,
+    ) -> Outcome<u64> {
+        super::advapi::object_security::get_named(
+            context,
+            name,
+            object_type,
+            requested,
+            owner,
+            group,
+            dacl,
+            sacl,
+            descriptor,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn get_named_security_info_w(
+        context: &mut ServiceContext<'_>,
+        name: u64,
+        object_type: u64,
+        requested: u64,
+        owner: u64,
+        group: u64,
+        dacl: u64,
+        sacl: u64,
+        descriptor: u64,
+    ) -> Outcome<u64> {
+        super::advapi::object_security::get_named(
+            context,
+            name,
+            object_type,
+            requested,
+            owner,
+            group,
+            dacl,
+            sacl,
+            descriptor,
+            true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_security_info(
+        context: &mut ServiceContext<'_>,
+        handle: u64,
+        object_type: u64,
+        requested: u64,
+        owner: u64,
+        group: u64,
+        dacl: u64,
+        sacl: u64,
+    ) -> Outcome<u64> {
+        super::advapi::object_security::set_security_info(
+            context,
+            handle,
+            object_type,
+            requested,
+            owner,
+            group,
+            dacl,
+            sacl,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_named_security_info_a(
+        context: &mut ServiceContext<'_>,
+        name: u64,
+        object_type: u64,
+        requested: u64,
+        owner: u64,
+        group: u64,
+        dacl: u64,
+        sacl: u64,
+    ) -> Outcome<u64> {
+        super::advapi::object_security::set_named(
+            context,
+            name,
+            object_type,
+            requested,
+            owner,
+            group,
+            dacl,
+            sacl,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_named_security_info_w(
+        context: &mut ServiceContext<'_>,
+        name: u64,
+        object_type: u64,
+        requested: u64,
+        owner: u64,
+        group: u64,
+        dacl: u64,
+        sacl: u64,
+    ) -> Outcome<u64> {
+        super::advapi::object_security::set_named(
+            context,
+            name,
+            object_type,
+            requested,
+            owner,
+            group,
+            dacl,
+            sacl,
+            true,
         )
     }
 
@@ -13913,107 +14076,6 @@ pub(crate) mod handlers {
         let teb = context.teb;
         let _ = handle;
         super::process::is_wow64_process_typed(context.state, context.memory, teb, output)
-    }
-
-    pub fn duplicate_token(
-        context: &mut ServiceContext<'_>,
-        token: u64,
-        _access: u64,
-        output: u64,
-    ) -> Outcome<u64> {
-        let teb = context.teb;
-        super::advapi::duplicate_token_typed(context.state, context.memory, teb, token, output)
-    }
-
-    pub fn open_process_token(
-        context: &mut ServiceContext<'_>,
-        process: u64,
-        _access: u64,
-        output: u64,
-    ) -> Outcome<u64> {
-        let teb = context.teb;
-        super::advapi::open_process_token_typed(context.state, context.memory, teb, process, output)
-    }
-
-    pub fn check_token_membership(
-        context: &mut ServiceContext<'_>,
-        token: u64,
-        sid: u64,
-        output: u64,
-    ) -> Outcome<u64> {
-        let teb = context.teb;
-        super::advapi::check_token_membership_typed(
-            context.state,
-            context.memory,
-            teb,
-            token,
-            sid,
-            output,
-        )
-    }
-
-    pub fn set_token_information(
-        context: &mut ServiceContext<'_>,
-        token: u64,
-        _class: u64,
-        _info: u64,
-        _length: u64,
-    ) -> Outcome<u64> {
-        let teb = context.teb;
-        super::advapi::set_token_information_typed(context.state, teb, token)
-    }
-
-    #[allow(clippy::too_many_arguments)] // Catalog adapter preserves the guest ABI.
-    pub fn access_check(
-        context: &mut ServiceContext<'_>,
-        descriptor: u64,
-        token: u64,
-        desired: u64,
-        mapping: u64,
-        privilege_set: u64,
-        privilege_length: u64,
-        granted_out: u64,
-        status_out: u64,
-    ) -> Outcome<u64> {
-        let teb = context.teb;
-        super::advapi::access_check_typed(
-            context.state,
-            context.memory,
-            teb,
-            descriptor,
-            token,
-            desired,
-            mapping,
-            privilege_set,
-            privilege_length,
-            granted_out,
-            status_out,
-        )
-    }
-
-    pub fn get_token_information(
-        context: &mut ServiceContext<'_>,
-        token: u64,
-        class: u64,
-        output: u64,
-        length: u64,
-        return_length: u64,
-    ) -> Outcome<u64> {
-        let teb = context.teb;
-        super::advapi::get_token_information_typed(
-            context.state,
-            context.memory,
-            teb,
-            token,
-            class,
-            output,
-            length,
-            return_length,
-        )
-    }
-
-    pub fn equal_sid(context: &mut ServiceContext<'_>, left: u64, right: u64) -> Outcome<u64> {
-        super::advapi::equal_sid_typed(context.memory, left, right)
     }
 
     #[allow(clippy::too_many_arguments)] // Catalog adapter preserves the guest ABI.

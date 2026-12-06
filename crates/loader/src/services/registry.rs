@@ -570,6 +570,7 @@ impl MachineHive {
 
 pub(crate) struct GuestRegistry {
     user_keys: KeyTree,
+    security_descriptors: BTreeMap<String, xenora_security::SecurityDescriptor>,
     machine: Option<MachineHive>,
     handles: BTreeMap<u64, OpenKey>,
     next_handle: u32,
@@ -585,6 +586,7 @@ impl Default for GuestRegistry {
 impl GuestRegistry {
     fn new() -> Self {
         Self {
+            security_descriptors: BTreeMap::new(),
             user_keys: BTreeMap::from([(String::new(), BTreeMap::new())]),
             machine: None,
             handles: BTreeMap::new(),
@@ -605,6 +607,63 @@ impl GuestRegistry {
         }
         let key = self.handles.get(&handle).ok_or(ERROR_INVALID_HANDLE)?;
         Ok((key.hive, key.path.clone(), key.access))
+    }
+
+    pub(crate) fn object_security(
+        &mut self,
+        handle: Option<u64>,
+        name: Option<&str>,
+        profile: &GuestSystemProfile,
+        operation: impl FnOnce(
+            &mut xenora_security::SecurityDescriptor,
+        ) -> xenora_security::SecurityDescriptor,
+        writing: bool,
+    ) -> Result<xenora_security::SecurityDescriptor, u32> {
+        use super::advapi::object_security::default_descriptor;
+        let status = |error| match error {
+            RegistryError::Status(value) => value,
+            RegistryError::Memory(_) => ERROR_INVALID_PARAMETER,
+        };
+        let (hive, path) = if let Some(handle) = handle {
+            let (hive, path, _) = self.key(handle).map_err(status)?;
+            (hive, path)
+        } else if let Some(name) = name {
+            let (root, path) = name.split_once('\\').unwrap_or((name, ""));
+            let hive = match root.to_ascii_uppercase().as_str() {
+                "CURRENT_USER" | "HKEY_CURRENT_USER" | "HKCU" => Hive::CurrentUser,
+                "MACHINE" | "HKEY_LOCAL_MACHINE" | "HKLM" => Hive::LocalMachine,
+                _ => return Err(ERROR_INVALID_PARAMETER),
+            };
+            (hive, relative_path("", path).map_err(status)?)
+        } else {
+            return Err(ERROR_INVALID_PARAMETER);
+        };
+        if writing && hive != Hive::CurrentUser {
+            return Err(ERROR_ACCESS_DENIED);
+        }
+        if !self
+            .keys_for(hive, profile)
+            .map_err(status)?
+            .contains_key(&path)
+        {
+            return Err(ERROR_FILE_NOT_FOUND);
+        }
+        if hive == Hive::CurrentUser && writing {
+            return Ok(operation(
+                self.security_descriptors
+                    .entry(path)
+                    .or_insert_with(default_descriptor),
+            ));
+        }
+        let mut descriptor = if hive == Hive::CurrentUser {
+            self.security_descriptors
+                .get(&path)
+                .cloned()
+                .unwrap_or_else(default_descriptor)
+        } else {
+            default_descriptor()
+        };
+        Ok(operation(&mut descriptor))
     }
 
     fn available_handle(&self) -> RegistryResult<u64> {
@@ -692,12 +751,14 @@ impl GuestRegistry {
             values.clear();
         }
         for key in doomed {
+            self.security_descriptors.remove(&key);
             if let Some(values) = self.user_keys.remove(&key) {
                 removed += values.len();
             }
         }
         if include_self {
             self.user_keys.remove(path);
+            self.security_descriptors.remove(path);
         }
         removed
     }
@@ -1395,6 +1456,7 @@ impl GuestRegistry {
             // The documented contract requires a key without subkeys.
             return Err(ERROR_ACCESS_DENIED.into());
         }
+        self.security_descriptors.remove(&path);
         let values = self.user_keys.remove(&path).expect("checked key");
         self.value_count = self.value_count.saturating_sub(values.len());
         Ok(())

@@ -57,6 +57,7 @@ reproducible tests, not by estimated game compatibility percentages.
 | guest-hid-setupapi-dinput8 | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-hid-oracle-and-dual-engine-witness-passed | not-applicable | A | Synthetic GameInput snapshots, boot keyboard runtime profile and standalone NKRO descriptor, bounded HID and DirectInput contracts, process-owned handles and immediate overlapped completion, service-driven force feedback on mirrored vibration-capable slots. No physical device discovery or Windows comparison, Xbox hardware or game execution. Independent runtime and maintainer acceptance pending. |
 | guest-propsys-property-store | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-registry-and-witness-passed | not-applicable | A | 4096 properties and 16 MiB of payload per store; VT_ARRAY, VT_BYREF, interface-valued types, VT_VARIANT vectors, VT_BLOB to IStream, empty-vector conversion to SAFEARRAY, non-default PropVariantChangeType flags, GUID and blob comparison, locale collation, PSGetNameFromPropertyKey, the property schema and PSCreatePropertyStoreFromPropertySetStorage stop the guest or are absent. The serialized buffer layout, DISP_E_* codes for refused conversions, rounding and text forms are Xenora policy without a Windows oracle. All evidence is local synthetic guest execution; independent acceptance is pending. |
 | guest-psapi-toolhelp32 | arm64 macOS, synthetic PE32+ x86-64 guest | implemented | local-registry-and-dual-engine-witness-passed | not-applicable | A | One guest process plus synthetic children, x64 structures only, 1024 captured threads, 256 modules and 256 heaps, a 4096-page working-set walk, and empty device-driver and page-file lists. Memory counters are derived from GuestMemory rather than host resident memory, page faults are zero, and the synthetic device paths and page size are Xenora policy. All evidence is local synthetic guest execution on Apple Silicon at scheduler quanta 1 and 64 and on the x86-64 interpreter; no Windows or Xbox comparison, commercial-title compatibility or game execution is claimed, and independent maintainer acceptance is pending. |
+| guest-security-sddl | arm64 macOS, synthetic Win64 guest ABI | partial | local-core-and-guest-witness-passed | not-applicable | A | One synthetic machine with descriptor metadata for regular VFS files, registry keys and supported waitable objects. HKLM remains immutable. Full open-time ACL enforcement, host ACLs and accounts, complete typed access evaluation and inheritance, LUA_TOKEN, TokenAccessInformation, conditional and resource ACEs, and network authentication remain unsupported. The guest has local SID context only. Maintainer acceptance remains pending. |
 <!-- status:features:end -->
 
 ## Public DXIL Shader Model 6 profile
@@ -576,6 +577,19 @@ comparison details and the serialized layout are Xenora policy and are listed in
 the guest. All evidence is local synthetic guest execution on Apple Silicon:
 there is no Windows comparison, no Xbox execution and no commercial-title
 compatibility, and independent acceptance is pending.
+
+## Guest security descriptors, SDDL and tokens
+
+The dependency-free security crate represents public binary security data
+types and SDDL, including context-dependent SID aliases, explicit creator
+SID inheritance and bounded object-type access evaluation. The 25 local
+crate tests passed, including 34 independent Python-derived wire fixtures
+and 32,768 deterministic malformed-input and truncation checks. Guest
+Advapi32 exposes live token handles, thread impersonation, explicit access
+checks and descriptor metadata on supported synthetic objects. The independent
+integration rerun passed 21 tests, including the PE witness on both CPU
+engines. Maintainer acceptance remains pending. See the [security runtime contract](runtime/security-sddl.md) for
+the bounded scope and research tasks.
 
 ## Remaining work
 

@@ -12,12 +12,12 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 4932 |
-| Typed registry services | 1770 |
+| Canonical services | 5004 |
+| Typed registry services | 1842 |
 | Manual code registrations | 3162 |
 | Canonical libraries | 109 |
-| Implemented | 546 |
-| Partial | 4302 |
+| Implemented | 545 |
+| Partial | 4375 |
 | Stub | 84 |
 | Data-import services | 24 |
 | Aliases of every kind | 1507 |
@@ -32,7 +32,7 @@ independent acceptance or compatibility claims.
 | Library | Family | Total | Typed | Manual | Data | Implemented | Partial | Stub | Implicit status |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | <code>acphal.dll</code> | <code>other</code> | 9 | 0 | 9 | 0 | 0 | 9 | 0 | 0 |
-| <code>advapi32.dll</code> | <code>windows-system</code> | 55 | 55 | 0 | 0 | 3 | 52 | 0 | 0 |
+| <code>advapi32.dll</code> | <code>windows-system</code> | 127 | 127 | 0 | 0 | 2 | 125 | 0 | 0 |
 | <code>amd_fidelityfx_loader_xbox.dll</code> | <code>other</code> | 4 | 0 | 4 | 0 | 0 | 4 | 0 | 0 |
 | <code>api-ms-win-core-psm-appnotify-l1-1-0.dll</code> | <code>windows-system</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>api-ms-win-core-psm-appnotify-l1-1-1.dll</code> | <code>windows-system</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |

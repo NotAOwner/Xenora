@@ -895,3 +895,48 @@ retrieved = "2026-12-05"
 architecture = "Apple M1 Max, macOS 27.2.1, native ARM64, Rust 1.100.0"
 test = "cargo test --locked -p xenora-xaudio2 --test xma"
 uncertainty = "Original implementation informed by the public reverse-engineered FFmpeg wmaprodec.c reading; no code copied. Evidence is synthetic spec-conformant streams from an independent test encoder plus hand-computed literal bytes on one local host only. No Xbox encoder output, WMA Pro audio decoding, compressed audio output, voice integration, Windows behavior, Xbox hardware behavior or commercial-title compatibility is claimed."
+
+[[claim]]
+id = "CLAIM-GUEST-SECURITY-DTYP-LOCAL"
+class = "A"
+claim = "The native ARM64 safe Rust security crate passed 25 local tests covering bounded SID, ACL and security descriptor codecs, contextual SDDL, explicit creator inheritance, local token decisions and explicit-mask object-type evaluation. The separately authored Python oracle provides 34 fixed wire vectors, and the corresponding Rust tests exercised 16,384 malformed inputs and 16,384 truncations across the binary and text parser families."
+sources = [
+    "crates/security/tests/dtyp.rs",
+    "crates/security/tests/token.rs",
+    "crates/security/tests/sddl_context.rs",
+    "crates/security/tests/inheritance.rs",
+    "crates/security/tests/access_type.rs",
+    "crates/security/tests/dtyp_sddl_oracle.py",
+    "crates/security/tests/dtyp_sddl_oracle.tsv",
+    "crates/security/tests/oracle.rs",
+    "docs/runtime/security-sddl.md",
+    "https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-dtyp/",
+    "https://learn.microsoft.com/en-us/windows/win32/secauthz/sid-strings",
+    "https://learn.microsoft.com/en-us/windows/win32/secauthz/ace-inheritance-rules",
+]
+retrieved = "2026-12-06"
+architecture = "arm64 macOS, synthetic security crate"
+test = "cargo test --locked -p xenora-security"
+uncertainty = "Local authored data and spec-derived expectations only. Canonical encoding, context formatting choices and access bounds are Xenora policy. Full Windows semantic equivalence, Xbox execution, commercial game compatibility and maintainer acceptance remain unverified."
+
+[[claim]]
+id = "CLAIM-GUEST-SECURITY-WIN64-SYNTHETIC"
+class = "A"
+claim = "The eight loader integration targets passed all 21 tests in a local independent rerun. The authored freestanding PE32+ witness checked SDDL and descriptor conversion, LocalFree ownership, token queries and adjustment, restricted impersonation, DACL and mandatory-integrity decisions, synthetic file and registry security metadata, HKLM immutability, and failure paths. The witness exited successfully on the native ARM64 dynamic binary translator at scheduler quanta 1 and 64 and on the x86-64 interpreter."
+sources = [
+    "fixtures/pe/advapi-security-sddl/entry.c",
+    "fixtures/pe/advapi-security-sddl/build.sh",
+    "crates/loader/tests/guest_advapi_security_sddl.rs",
+    "crates/loader/tests/runtime_advapi_security.rs",
+    "crates/loader/tests/advapi_safer_levels.rs",
+    "crates/loader/tests/advapi_security_info.rs",
+    "crates/loader/tests/advapi_token_family.rs",
+    "crates/loader/tests/guest_token_user_layout.rs",
+    "crates/loader/tests/runtime_registry.rs",
+    "crates/loader/tests/guest_registry.rs",
+    "docs/runtime/security-sddl.md",
+]
+retrieved = "2026-12-06"
+architecture = "arm64 macOS, synthetic PE32+ x86-64 guest"
+test = "cargo test --locked -p xenora-loader --test guest_advapi_security_sddl --test runtime_advapi_security --test advapi_safer_levels --test advapi_security_info --test advapi_token_family --test guest_token_user_layout --test runtime_registry --test guest_registry"
+uncertainty = "Synthetic guest execution only. Expected layouts and access results were derived from public contracts. Object security is metadata on the supported guest objects, general access enforcement is outside the model, and no native Windows, Xbox or commercial-title comparison was made. Maintainer acceptance remains pending."

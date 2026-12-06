@@ -4125,6 +4125,21 @@ dynamic binary translator at scheduler quanta 1 and 64 and on the x86-64
 interpreter. These are local synthetic checks; nothing here was compared with
 Windows or Xbox, and independent acceptance is pending.
 
+### Guest security descriptors and tokens
+
+The partial Advapi32 security surface uses the dependency-free
+`xenora-security` crate for binary security identifiers (SIDs), access
+control lists (ACLs), security descriptors, Security Descriptor Definition
+Language (SDDL) and local token state. The loader exposes checked guest
+memory adapters for security descriptor construction and conversion,
+closable token handles, thread impersonation and explicit access checks.
+Supported security descriptors are associated with regular synthetic VFS
+files, guest registry keys and supported waitable objects. The machine
+registry hive remains immutable. The descriptor metadata does not enforce
+general open operations, and the model has no connection to host accounts
+or ACLs. See the [security runtime contract](runtime/security-sddl.md) for
+supported forms, refusals and the evidence boundary.
+
 ### Memory mappings
 
 `CreateFileMappingA/W` and `OpenFileMappingA/W` support session-local named
