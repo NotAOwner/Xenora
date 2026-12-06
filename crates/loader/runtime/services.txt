@@ -1649,7 +1649,7 @@ service kernel32.dll CompareStringA(lcid: u32, flags: u32, left: ptr, left_count
     handler compare_string_a
     status partial
     alias api-ms-win-core-string-l1-1-0.dll
-    fails sets ERROR_INVALID_PARAMETER for another locale or unsupported flags
+    fails sets ERROR_INVALID_PARAMETER for an unknown locale and ERROR_INVALID_FLAGS for unsupported flags
     ref winnls.h CompareStringA
     test the_string_comparison_services_answer_in_byte_order
 
@@ -1657,7 +1657,7 @@ service kernel32.dll CompareStringW(lcid: u32, flags: u32, left: ptr, left_count
     handler compare_string_w
     status partial
     alias api-ms-win-core-string-l1-1-0.dll
-    fails sets ERROR_INVALID_PARAMETER for another locale or unsupported flags
+    fails sets ERROR_INVALID_PARAMETER for an unknown locale and ERROR_INVALID_FLAGS for unsupported flags
     ref winnls.h CompareStringW
     test the_string_comparison_services_answer_in_byte_order
 
@@ -1665,7 +1665,7 @@ service kernel32.dll GetStringTypeW(kind: u32, source: ptr, count: i32, output: 
     handler get_string_type_w
     status partial
     alias api-ms-win-core-string-l1-1-0.dll
-    fails sets ERROR_INVALID_PARAMETER for CT_CTYPE2 and CT_CTYPE3
+    fails sets ERROR_INVALID_PARAMETER for a null output, and ERROR_INVALID_FLAGS for an unknown type, more than one type bit, or the CT_CTYPE2 bidirectional table
     ref winnls.h GetStringTypeW
     test the_string_comparison_services_answer_in_byte_order
 
@@ -1673,7 +1673,7 @@ service kernel32.dll LCMapStringW(lcid: u32, flags: u32, source: ptr, count: i32
     handler lcmap_string_w
     status partial
     alias api-ms-win-core-localization-l1-2-0.dll
-    fails sets ERROR_INVALID_PARAMETER for unsupported flags or another locale, ERROR_INSUFFICIENT_BUFFER for a small output
+    fails sets ERROR_INVALID_PARAMETER for an unknown locale, ERROR_INVALID_FLAGS for unsupported flags, ERROR_INSUFFICIENT_BUFFER for a small output
     ref winnls.h LCMapStringW
     test the_string_comparison_services_answer_in_byte_order
 
@@ -2817,7 +2817,7 @@ service kernel32.dll GetDateFormatEx(locale: ptr, flags: u32, time: ptr, picture
     handler get_date_format_ex
     status partial
     alias api-ms-win-core-datetime-l1-1-1.dll
-    fails 0 with ERROR_INVALID_FLAGS for unknown or contradictory flags, 0 with ERROR_INVALID_PARAMETER for a non-null reserved calendar, an unsupported locale, an unmodelled era, alternate-calendar, right-to-left, year-month or month-day request, an out-of-range date or a negative capacity, 0 with ERROR_INSUFFICIENT_BUFFER for a small or null buffer; stops the guest for memory that faults
+    fails 0 with ERROR_INVALID_FLAGS for unknown or contradictory flags, for a picture combined with any flag, or for multiple date selectors, 0 with ERROR_INVALID_PARAMETER for a non-null reserved calendar, an unsupported locale, alternate-calendar or right-to-left request, an out-of-range date or a negative capacity, 0 with ERROR_INSUFFICIENT_BUFFER for a small or null buffer; stops the guest for memory that faults
     ref datetimeapi.h GetDateFormatEx
     test runtime_datetime::date_uses_the_numeric_short_picture_and_reports_its_size
     test runtime_datetime::explicit_pictures_are_formatted_with_quotes_and_escapes
@@ -2829,7 +2829,7 @@ service kernel32.dll GetTimeFormatEx(locale: ptr, flags: u32, time: ptr, picture
     handler get_time_format_ex
     status partial
     alias api-ms-win-core-datetime-l1-1-1.dll
-    fails 0 with ERROR_INVALID_FLAGS for unknown flags, 0 with ERROR_INVALID_PARAMETER for an unsupported locale, an invalid time or a negative capacity, 0 with ERROR_INSUFFICIENT_BUFFER for a small or null buffer; stops the guest for memory that faults
+    fails 0 with ERROR_INVALID_FLAGS for unknown flags or a picture combined with any flag, 0 with ERROR_INVALID_PARAMETER for an unsupported locale, an invalid time or a negative capacity, 0 with ERROR_INSUFFICIENT_BUFFER for a small or null buffer; stops the guest for memory that faults
     ref datetimeapi.h GetTimeFormatEx
     test runtime_datetime::time_honours_seconds_marker_and_24_hour_flags
     test runtime_datetime::time_minutes_and_null_time_follow_the_documented_rules
@@ -15076,6 +15076,525 @@ service crypt32.dll CryptDecryptMessage(para: ptr, data: ptr, len: u32, out: ptr
     ref wincrypt.h CryptDecryptMessage
     test guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four
 
+
+# The timezone and NLS surface documented in timezoneapi.h, datetimeapi.h,
+# winnls.h, stringapiset.h and winnormalize.h. The catalogue is representative:
+# five public timezones, eight locales and seven geolocations, as
+# docs/runtime/nls-timezone.md bounds it. tests/runtime_nls_timezone.rs and
+# tests/guest_nls_timezone.rs are the witnesses.
+
+service kernel32.dll GetTimeZoneInformation(time: ptr) -> u32
+    handler get_time_zone_information
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails 0 with ERROR_INVALID_PARAMETER for a null output; stops the guest for memory that faults
+    ref timezoneapi.h GetTimeZoneInformation
+    test runtime_nls_timezone::timezone_transitions_and_session_zone
+
+service kernel32.dll SetTimeZoneInformation(info: ptr) -> bool32
+    handler set_time_zone_information
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER for a null, malformed or out-of-range structure; stops the guest for memory that faults
+    ref timezoneapi.h SetTimeZoneInformation
+    test runtime_nls_timezone::timezone_transitions_and_session_zone
+
+service kernel32.dll GetDynamicTimeZoneInformation(time: ptr) -> u32
+    handler get_dynamic_time_zone_information
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails 0 with ERROR_INVALID_PARAMETER for a null output; stops the guest for memory that faults
+    ref timezoneapi.h GetDynamicTimeZoneInformation
+    test runtime_nls_timezone::timezone_transitions_and_session_zone
+
+service kernel32.dll SetDynamicTimeZoneInformation(info: ptr) -> bool32
+    handler set_dynamic_time_zone_information
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER for a null, malformed or out-of-range structure; stops the guest for memory that faults
+    ref timezoneapi.h SetDynamicTimeZoneInformation
+    test runtime_nls_timezone::timezone_transitions_and_session_zone
+
+service kernel32.dll GetTimeZoneInformationForYear(year: u32, info: ptr, output: ptr) -> bool32
+    handler get_time_zone_information_for_year
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER for a year outside 1601..=9999, a null output, or a dynamic structure naming an unknown zone; an empty zone key or a null information pointer selects the session zone; stops the guest for memory that faults
+    ref timezoneapi.h GetTimeZoneInformationForYear
+    test runtime_nls_timezone::timezone_transitions_and_session_zone
+
+service kernel32.dll EnumDynamicTimeZoneInformation(index: u32, info: ptr) -> u32
+    handler enum_dynamic_time_zone_information
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails ERROR_NO_MORE_ITEMS past the fifth entry and ERROR_INVALID_PARAMETER for a null output; stops the guest for memory that faults
+    ref timezoneapi.h EnumDynamicTimeZoneInformation
+    test runtime_nls_timezone::timezone_transitions_and_session_zone
+
+service kernel32.dll GetDynamicTimeZoneInformationEffectiveYears(info: ptr, first: ptr, last: ptr) -> u32
+    handler get_dynamic_time_zone_information_effective_years
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails ERROR_INVALID_PARAMETER for a null pointer or malformed structure; stops the guest for memory that faults
+    ref timezoneapi.h GetDynamicTimeZoneInformationEffectiveYears
+    test runtime_nls_timezone::timezone_transitions_and_session_zone
+
+service kernel32.dll SystemTimeToTzSpecificLocalTime(info: ptr, universal: ptr, local: ptr) -> bool32
+    handler system_time_to_tz_specific_local_time
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER for a null or out-of-range time or structure; stops the guest for memory that faults
+    ref timezoneapi.h SystemTimeToTzSpecificLocalTime
+    test runtime_nls_timezone::timezone_transitions_and_session_zone
+
+service kernel32.dll TzSpecificLocalTimeToSystemTime(info: ptr, local: ptr, universal: ptr) -> bool32
+    handler tz_specific_local_time_to_system_time
+    status partial
+    alias api-ms-win-core-timezone-l1-1-0.dll
+    fails FALSE with ERROR_INVALID_PARAMETER for a null time, an out-of-range structure, or a local time in the spring-forward gap; stops the guest for memory that faults
+    ref timezoneapi.h TzSpecificLocalTimeToSystemTime
+    test runtime_nls_timezone::timezone_transitions_and_session_zone
+
+service kernel32.dll GetDateFormatA(locale: u32, flags: u32, time: ptr, picture: ptr, buffer: ptr, capacity: i32) -> i32
+    handler get_date_format_a
+    status partial
+    fails 0 with ERROR_INVALID_FLAGS or ERROR_INVALID_PARAMETER for an unknown locale, flag combination, date or picture, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref datetimeapi.h GetDateFormatA
+    test runtime_nls_timezone::date_time_and_duration_pictures_in_every_form
+
+service kernel32.dll GetDateFormatW(locale: u32, flags: u32, time: ptr, picture: ptr, buffer: ptr, capacity: i32) -> i32
+    handler get_date_format_w
+    status partial
+    fails 0 with ERROR_INVALID_FLAGS or ERROR_INVALID_PARAMETER for an unknown locale, flag combination, date or picture, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref datetimeapi.h GetDateFormatW
+    test runtime_nls_timezone::date_time_and_duration_pictures_in_every_form
+
+service kernel32.dll GetTimeFormatA(locale: u32, flags: u32, time: ptr, picture: ptr, buffer: ptr, capacity: i32) -> i32
+    handler get_time_format_a
+    status partial
+    fails 0 with ERROR_INVALID_FLAGS or ERROR_INVALID_PARAMETER for an unknown locale, flag combination, time or picture, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref datetimeapi.h GetTimeFormatA
+    test runtime_nls_timezone::date_time_and_duration_pictures_in_every_form
+
+service kernel32.dll GetTimeFormatW(locale: u32, flags: u32, time: ptr, picture: ptr, buffer: ptr, capacity: i32) -> i32
+    handler get_time_format_w
+    status partial
+    fails 0 with ERROR_INVALID_FLAGS or ERROR_INVALID_PARAMETER for an unknown locale, flag combination, time or picture, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref datetimeapi.h GetTimeFormatW
+    test runtime_nls_timezone::date_time_and_duration_pictures_in_every_form
+
+service kernel32.dll GetDurationFormatEx(locale: ptr, flags: u32, duration: ptr, ticks: u64, picture: ptr, buffer: ptr, capacity: i32) -> i32
+    handler get_duration_format_ex
+    status partial
+    fails 0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a picture, ERROR_INVALID_PARAMETER for an unknown locale or date, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref datetimeapi.h GetDurationFormatEx
+    test runtime_nls_timezone::date_time_and_duration_pictures_in_every_form
+
+service kernel32.dll GetNumberFormatA(locale: u32, flags: u32, value: ptr, format: ptr, buffer: ptr, capacity: i32) -> i32
+    handler get_number_format_a
+    status partial
+    fails 0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a custom format, ERROR_INVALID_PARAMETER for an unknown locale, value or incomplete structure, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h GetNumberFormatA
+    test runtime_nls_timezone::number_currency_and_locale_information
+
+service kernel32.dll GetNumberFormatW(locale: u32, flags: u32, value: ptr, format: ptr, buffer: ptr, capacity: i32) -> i32
+    handler get_number_format_w
+    status partial
+    fails 0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a custom format, ERROR_INVALID_PARAMETER for an unknown locale, value or incomplete structure, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h GetNumberFormatW
+    test runtime_nls_timezone::number_currency_and_locale_information
+
+service kernel32.dll GetNumberFormatEx(locale: ptr, flags: u32, value: ptr, format: ptr, buffer: ptr, capacity: i32) -> i32
+    handler get_number_format_ex
+    status partial
+    fails 0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a custom format, ERROR_INVALID_PARAMETER for an unknown locale, value or incomplete structure, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h GetNumberFormatEx
+    test runtime_nls_timezone::number_currency_and_locale_information
+
+service kernel32.dll GetCurrencyFormatA(locale: u32, flags: u32, value: ptr, format: ptr, buffer: ptr, capacity: i32) -> i32
+    handler get_currency_format_a
+    status partial
+    fails 0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a custom format, ERROR_INVALID_PARAMETER for an unknown locale, value or incomplete structure, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h GetCurrencyFormatA
+    test runtime_nls_timezone::number_currency_and_locale_information
+
+service kernel32.dll GetCurrencyFormatW(locale: u32, flags: u32, value: ptr, format: ptr, buffer: ptr, capacity: i32) -> i32
+    handler get_currency_format_w
+    status partial
+    fails 0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a custom format, ERROR_INVALID_PARAMETER for an unknown locale, value or incomplete structure, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h GetCurrencyFormatW
+    test runtime_nls_timezone::number_currency_and_locale_information
+
+service kernel32.dll GetCurrencyFormatEx(locale: ptr, flags: u32, value: ptr, format: ptr, buffer: ptr, capacity: i32) -> i32
+    handler get_currency_format_ex
+    status partial
+    fails 0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a custom format, ERROR_INVALID_PARAMETER for an unknown locale, value or incomplete structure, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h GetCurrencyFormatEx
+    test runtime_nls_timezone::number_currency_and_locale_information
+
+service kernel32.dll GetCalendarInfoA(locale: u32, calendar: u32, kind: u32, data: ptr, capacity: i32, value: ptr) -> i32
+    handler get_calendar_info_a
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for an unknown locale, calendar or type, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h GetCalendarInfoA
+    test runtime_nls_timezone::number_currency_and_locale_information
+
+service kernel32.dll GetCalendarInfoW(locale: u32, calendar: u32, kind: u32, data: ptr, capacity: i32, value: ptr) -> i32
+    handler get_calendar_info_w
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for an unknown locale, calendar or type, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h GetCalendarInfoW
+    test runtime_nls_timezone::number_currency_and_locale_information
+
+service kernel32.dll GetCalendarInfoEx(locale: ptr, calendar: u32, reserved: ptr, kind: u32, data: ptr, capacity: i32, value: ptr) -> i32
+    handler get_calendar_info_ex
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for a non-null reserved argument, an unknown locale, calendar or type, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h GetCalendarInfoEx
+    test runtime_nls_timezone::number_currency_and_locale_information
+
+service kernel32.dll GetSystemDefaultLocaleName(buffer: ptr, count: i32) -> i32
+    handler get_system_default_locale_name
+    status partial
+    fails 0 with ERROR_INSUFFICIENT_BUFFER for a small or null buffer, and ERROR_INVALID_PARAMETER for a negative count; stops the guest for memory that faults
+    ref winnls.h GetSystemDefaultLocaleName
+    test runtime_nls_timezone::locale_identity_and_information
+
+service kernel32.dll GetSystemDefaultLangID() -> u32
+    handler get_system_default_langid
+    status partial
+    fails never
+    ref winnls.h GetSystemDefaultLangID
+    test runtime_nls_timezone::locale_identity_and_information
+
+service kernel32.dll GetUserDefaultUILanguage() -> u32
+    handler get_user_default_ui_language
+    status partial
+    fails never
+    ref winnls.h GetUserDefaultUILanguage
+    test runtime_nls_timezone::locale_identity_and_information
+
+service kernel32.dll GetSystemDefaultUILanguage() -> u32
+    handler get_system_default_ui_language
+    status partial
+    fails never
+    ref winnls.h GetSystemDefaultUILanguage
+    test runtime_nls_timezone::locale_identity_and_information
+
+service kernel32.dll IsValidLocale(locale: u32, flags: u32) -> bool32
+    handler is_valid_locale
+    status partial
+    fails FALSE with ERROR_INVALID_FLAGS for zero or unknown flags
+    ref winnls.h IsValidLocale
+    test runtime_nls_timezone::locale_identity_and_information
+
+service kernel32.dll IsValidLocaleName(name: ptr) -> bool32
+    handler is_valid_locale_name
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for a null name; stops the guest for memory that faults
+    ref winnls.h IsValidLocaleName
+    test runtime_nls_timezone::locale_identity_and_information
+
+service kernel32.dll LCIDToLocaleName(locale: u32, buffer: ptr, count: i32, flags: u32) -> i32
+    handler lcid_to_locale_name
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for an unknown locale or flag, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h LCIDToLocaleName
+    test runtime_nls_timezone::locale_identity_and_information
+
+service kernel32.dll ResolveLocaleName(name: ptr, buffer: ptr, count: i32) -> i32
+    handler resolve_locale_name
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for a null or unknown name, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h ResolveLocaleName
+    test runtime_nls_timezone::locale_identity_and_information
+
+service kernel32.dll CompareStringEx(locale: ptr, flags: u32, left: ptr, left_count: i32, right: ptr, right_count: i32, version: ptr, reserved: ptr, lparam: ptr) -> i32
+    handler compare_string_ex
+    status partial
+    fails 0 with ERROR_INVALID_FLAGS for unknown flags and ERROR_INVALID_PARAMETER for an unknown locale or non-null reserved argument; stops the guest for memory that faults
+    ref stringapiset.h CompareStringEx
+    test runtime_nls_timezone::compare_search_and_mapping
+
+service kernel32.dll CompareStringOrdinal(left: ptr, left_count: i32, right: ptr, right_count: i32, ignore_case: bool32) -> i32
+    handler compare_string_ordinal
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for a count below -1; stops the guest for memory that faults
+    ref stringapiset.h CompareStringOrdinal
+    test runtime_nls_timezone::compare_search_and_mapping
+
+service kernel32.dll FindNLSString(locale: u32, flags: u32, source: ptr, source_count: i32, value: ptr, value_count: i32, found: ptr) -> i32
+    handler find_nls_string
+    status partial
+    fails -1 with ERROR_INVALID_PARAMETER for an unknown locale, and ERROR_INVALID_FLAGS for unknown flags; a null result pointer is accepted; stops the guest for memory that faults
+    ref winnls.h FindNLSString
+    test runtime_nls_timezone::compare_search_and_mapping
+
+service kernel32.dll FindNLSStringEx(locale: ptr, flags: u32, source: ptr, source_count: i32, value: ptr, value_count: i32, found: ptr, sort_handle: ptr, lparam: ptr) -> i32
+    handler find_nls_string_ex
+    status partial
+    fails -1 with ERROR_INVALID_PARAMETER for an unknown locale or a non-null sort handle, and ERROR_INVALID_FLAGS for unknown flags; a null result pointer is accepted; stops the guest for memory that faults
+    ref winnls.h FindNLSStringEx
+    test runtime_nls_timezone::compare_search_and_mapping
+
+service kernel32.dll LCMapStringA(locale: u32, flags: u32, source: ptr, source_count: i32, destination: ptr, destination_count: i32) -> i32
+    handler lcmap_string_a
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for an unknown locale or count, ERROR_INVALID_FLAGS for unsupported flags, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h LCMapStringA
+    test runtime_nls_timezone::compare_search_and_mapping
+
+service kernel32.dll LCMapStringEx(locale: ptr, flags: u32, source: ptr, source_count: i32, destination: ptr, destination_count: i32, version: ptr, reserved: ptr, lparam: ptr) -> i32
+    handler lcmap_string_ex
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for an unknown locale, non-null version or reserved argument, ERROR_INVALID_FLAGS for unsupported flags, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h LCMapStringEx
+    test runtime_nls_timezone::compare_search_and_mapping
+
+service kernel32.dll GetStringTypeA(locale: u32, kind: u32, source: ptr, count: i32, output: ptr) -> bool32
+    handler get_string_type_a
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale, null output or count below -1, and ERROR_INVALID_FLAGS for an unknown kind or the CT_CTYPE2 bidirectional table; stops the guest for memory that faults
+    ref winnls.h GetStringTypeA
+    test runtime_nls_timezone::compare_search_and_mapping
+
+service kernel32.dll GetStringTypeExA(locale: u32, kind: u32, source: ptr, count: i32, output: ptr) -> bool32
+    handler get_string_type_ex_a
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale, null output or count below -1, and ERROR_INVALID_FLAGS for an unknown kind or the CT_CTYPE2 bidirectional table; stops the guest for memory that faults
+    ref winnls.h GetStringTypeExA
+    test runtime_nls_timezone::compare_search_and_mapping
+
+service kernel32.dll GetStringTypeExW(locale: u32, kind: u32, source: ptr, count: i32, output: ptr) -> bool32
+    handler get_string_type_ex_w
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale, null output or count below -1, and ERROR_INVALID_FLAGS for an unknown kind or the CT_CTYPE2 bidirectional table; stops the guest for memory that faults
+    ref winnls.h GetStringTypeExW
+    test runtime_nls_timezone::compare_search_and_mapping
+
+service kernel32.dll FoldStringA(flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32
+    handler fold_string_a
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for a bad count, ERROR_INVALID_FLAGS for unsupported flags, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h FoldStringA
+    test runtime_nls_timezone::compare_search_and_mapping
+
+service kernel32.dll FoldStringW(flags: u32, source: ptr, count: i32, destination: ptr, destination_count: i32) -> i32
+    handler fold_string_w
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for a bad count, ERROR_INVALID_FLAGS for unsupported flags, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h FoldStringW
+    test runtime_nls_timezone::compare_search_and_mapping
+
+service kernel32.dll GetGeoInfoA(geoid: u32, kind: u32, data: ptr, count: i32, language: u32) -> i32
+    handler get_geo_info_a
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for an unknown geolocation or type, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h GetGeoInfoA
+    test runtime_nls_timezone::geo_and_codepage_information
+
+service kernel32.dll GetGeoInfoW(geoid: u32, kind: u32, data: ptr, count: i32, language: u32) -> i32
+    handler get_geo_info_w
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for an unknown geolocation or type, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h GetGeoInfoW
+    test runtime_nls_timezone::geo_and_codepage_information
+
+service kernel32.dll GetGeoInfoEx(location: ptr, kind: u32, data: ptr, count: i32) -> i32
+    handler get_geo_info_ex
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for a null, unknown or unsupported location or type, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnls.h GetGeoInfoEx
+    test runtime_nls_timezone::geo_and_codepage_information
+
+service kernel32.dll GetUserGeoID(geo_class: u32) -> u32
+    handler get_user_geo_id
+    status partial
+    fails never; an unknown class answers zero
+    ref winnls.h GetUserGeoID
+    test runtime_nls_timezone::geo_and_codepage_information
+
+service kernel32.dll SetUserGeoID(geoid: u32) -> bool32
+    handler set_user_geo_id
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unmodelled location
+    ref winnls.h SetUserGeoID
+    test runtime_nls_timezone::geo_and_codepage_information
+
+service kernel32.dll GetCPInfoExA(codepage: u32, flags: u32, info: ptr) -> bool32
+    handler get_cp_info_ex_a
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown page, non-zero flags or a null output; stops the guest for memory that faults
+    ref winnls.h GetCPInfoExA
+    test runtime_nls_timezone::geo_and_codepage_information
+
+service kernel32.dll GetCPInfoExW(codepage: u32, flags: u32, info: ptr) -> bool32
+    handler get_cp_info_ex_w
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown page, non-zero flags or a null output; stops the guest for memory that faults
+    ref winnls.h GetCPInfoExW
+    test runtime_nls_timezone::geo_and_codepage_information
+
+callback kernel32.dll EnumSystemLocalesA(callback: ptr, flags: u32) -> bool32
+    handler enum_system_locales_a
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for a null callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumSystemLocalesA
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumSystemLocalesW(callback: ptr, flags: u32) -> bool32
+    handler enum_system_locales_w
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for a null callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumSystemLocalesW
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumSystemLocalesEx(callback: ptr, flags: u32, lparam: ptr, reserved: ptr) -> bool32
+    handler enum_system_locales_ex
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for a null callback or non-null reserved argument and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumSystemLocalesEx
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumDateFormatsA(callback: ptr, locale: u32, flags: u32) -> bool32
+    handler enum_date_formats_a
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumDateFormatsA
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumDateFormatsW(callback: ptr, locale: u32, flags: u32) -> bool32
+    handler enum_date_formats_w
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumDateFormatsW
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumDateFormatsExA(callback: ptr, locale: u32, flags: u32) -> bool32
+    handler enum_date_formats_ex_a
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumDateFormatsExA
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumDateFormatsExW(callback: ptr, locale: u32, flags: u32) -> bool32
+    handler enum_date_formats_ex_w
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumDateFormatsExW
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumDateFormatsExEx(callback: ptr, locale: ptr, flags: u32, lparam: ptr) -> bool32
+    handler enum_date_formats_ex_ex
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumDateFormatsExEx
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumTimeFormatsA(callback: ptr, locale: u32, flags: u32) -> bool32
+    handler enum_time_formats_a
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumTimeFormatsA
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumTimeFormatsW(callback: ptr, locale: u32, flags: u32) -> bool32
+    handler enum_time_formats_w
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumTimeFormatsW
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumTimeFormatsEx(callback: ptr, locale: ptr, flags: u32, lparam: ptr) -> bool32
+    handler enum_time_formats_ex
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumTimeFormatsEx
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumCalendarInfoA(callback: ptr, locale: u32, calendar: u32, kind: u32) -> bool32
+    handler enum_calendar_info_a
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale, calendar or callback; stops the guest for memory that faults
+    ref winnls.h EnumCalendarInfoA
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumCalendarInfoW(callback: ptr, locale: u32, calendar: u32, kind: u32) -> bool32
+    handler enum_calendar_info_w
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale, calendar or callback; stops the guest for memory that faults
+    ref winnls.h EnumCalendarInfoW
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumCalendarInfoExA(callback: ptr, locale: u32, calendar: u32, kind: u32) -> bool32
+    handler enum_calendar_info_ex_a
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale, calendar or callback; stops the guest for memory that faults
+    ref winnls.h EnumCalendarInfoExA
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumCalendarInfoExW(callback: ptr, locale: u32, calendar: u32, kind: u32) -> bool32
+    handler enum_calendar_info_ex_w
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown locale, calendar or callback; stops the guest for memory that faults
+    ref winnls.h EnumCalendarInfoExW
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumCalendarInfoExEx(callback: ptr, locale: ptr, calendar: u32, reserved: ptr, kind: u32, lparam: ptr) -> bool32
+    handler enum_calendar_info_ex_ex
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for a non-null reserved argument, an unknown locale, calendar or callback; stops the guest for memory that faults
+    ref winnls.h EnumCalendarInfoExEx
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumSystemGeoID(geo_class: u32, parent: u32, callback: ptr) -> bool32
+    handler enum_system_geo_id
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown class or callback; an unknown parent matches no entry; stops the guest for memory that faults
+    ref winnls.h EnumSystemGeoID
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumSystemCodePagesA(callback: ptr, flags: u32) -> bool32
+    handler enum_system_code_pages_a
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for a null callback or zero/unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumSystemCodePagesA
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+callback kernel32.dll EnumSystemCodePagesW(callback: ptr, flags: u32) -> bool32
+    handler enum_system_code_pages_w
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for a null callback or zero/unknown flags; stops the guest for memory that faults
+    ref winnls.h EnumSystemCodePagesW
+    test runtime_nls_timezone::enumeration_callbacks_stop_on_false
+
+service normaliz.dll NormalizeString(form: i32, source: ptr, source_length: i32, destination: ptr, destination_length: i32) -> i32
+    handler normalize_string
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for an unknown form or negative length, a negative required size with ERROR_INSUFFICIENT_BUFFER, and ERROR_NO_UNICODE_TRANSLATION for an unpaired surrogate; stops the guest for memory that faults
+    ref winnormalize.h NormalizeString
+    test runtime_nls_timezone::normalization_and_idn
+
+service normaliz.dll IsNormalizedString(form: i32, source: ptr, length: i32) -> bool32
+    handler is_normalized_string
+    status partial
+    fails FALSE with ERROR_INVALID_PARAMETER for an unknown form or a null source, and ERROR_NO_UNICODE_TRANSLATION for an unpaired surrogate; stops the guest for memory that faults
+    ref winnormalize.h IsNormalizedString
+    test runtime_nls_timezone::normalization_and_idn
+
+service normaliz.dll IdnToAscii(flags: u32, source: ptr, length: i32, destination: ptr, destination_length: i32) -> i32
+    handler idn_to_ascii
+    status partial
+    fails 0 with ERROR_INVALID_NAME for malformed input, control characters or an STD3 violation, ERROR_INVALID_FLAGS for IDN_EMAIL_ADDRESS, IDN_RAW_PUNYCODE or unknown bits, ERROR_INVALID_PARAMETER for a bad length, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnormalize.h IdnToAscii
+    test runtime_nls_timezone::normalization_and_idn
+
+service normaliz.dll IdnToUnicode(flags: u32, source: ptr, length: i32, destination: ptr, destination_length: i32) -> i32
+    handler idn_to_unicode
+    status partial
+    fails 0 with ERROR_INVALID_NAME for malformed input, control characters or an STD3 violation, ERROR_INVALID_FLAGS for IDN_EMAIL_ADDRESS, IDN_RAW_PUNYCODE or unknown bits, ERROR_INVALID_PARAMETER for a bad length, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults
+    ref winnormalize.h IdnToUnicode
+    test runtime_nls_timezone::normalization_and_idn
 # Process-local DCE/RPC and NDR serialization.
 
 service rpcrt4.dll RpcBindingCopy(handle: ptr, output: ptr) -> u32

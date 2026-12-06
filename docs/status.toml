@@ -7185,6 +7185,19 @@ limitations = "One guest process plus synthetic children, x64 structures only, 1
 test = "cargo test --locked -p xenora-loader --test runtime_psapi_toolhelp --test guest_psapi_toolhelp --test runtime_snapshot"
 
 [[feature]]
+id = "guest-nls-timezone"
+implementation = "implemented"
+correctness = "local-dbt-and-interpreter-witness-passed"
+hardware_verification = "not-applicable"
+claims = ["CLAIM-GUEST-NLS-TIMEZONE"]
+architecture = "arm64 macOS, original PE32+ x86-64 guest"
+semantics = "Session-local timezone state and five representative zones with relative and absolute DST rules, FILETIME and SYSTEMTIME conversions, date/time/duration and number/currency pictures, the invariant culture and seven named locales, locale/calendar/geolocation/code-page information, comparison, search, case mapping, folding, Unicode normalization and IDN conversion"
+metal_mapping = "Not applicable; guest CPU runtime services"
+limitations = "Representative five-zone and eight-locale catalogues, not the Windows NLS database or the IANA timezone database. No host regional setting, host timezone or host Unicode API is read. User overrides, alternate calendars, right-to-left layout, latitude/longitude geolocation fields, full linguistic collation and Windows sort-key bytes are not modelled, and normalization and case mapping cover a bounded repertoire. All evidence is local synthetic guest execution on Apple Silicon; no Windows or Xbox comparison, commercial-title compatibility or independent acceptance is claimed."
+test = "cargo test --locked -p xenora-loader --test runtime_nls_timezone --test guest_nls_timezone --test runtime_datetime --test guest_locale_iso --test runtime_sysinfo"
+
+[[feature]]
+
 id = "guest-rpcrt4-ndr"
 implementation = "partial"
 correctness = "local-dbt-and-interpreter-witness-passed"

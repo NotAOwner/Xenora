@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 1894] = [
+pub static SERVICES: [ServiceMetadata; 1966] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -2054,7 +2054,7 @@ pub static SERVICES: [ServiceMetadata; 1894] = [
         result: "i32",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-string-l1-1-0.dll"],
-        failure: "sets ERROR_INVALID_PARAMETER for another locale or unsupported flags",
+        failure: "sets ERROR_INVALID_PARAMETER for an unknown locale and ERROR_INVALID_FLAGS for unsupported flags",
         reference: "winnls.h CompareStringA",
         tests: &["the_string_comparison_services_answer_in_byte_order"],
     },
@@ -2065,7 +2065,7 @@ pub static SERVICES: [ServiceMetadata; 1894] = [
         result: "i32",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-string-l1-1-0.dll"],
-        failure: "sets ERROR_INVALID_PARAMETER for another locale or unsupported flags",
+        failure: "sets ERROR_INVALID_PARAMETER for an unknown locale and ERROR_INVALID_FLAGS for unsupported flags",
         reference: "winnls.h CompareStringW",
         tests: &["the_string_comparison_services_answer_in_byte_order"],
     },
@@ -2076,7 +2076,7 @@ pub static SERVICES: [ServiceMetadata; 1894] = [
         result: "bool32",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-string-l1-1-0.dll"],
-        failure: "sets ERROR_INVALID_PARAMETER for CT_CTYPE2 and CT_CTYPE3",
+        failure: "sets ERROR_INVALID_PARAMETER for a null output, and ERROR_INVALID_FLAGS for an unknown type, more than one type bit, or the CT_CTYPE2 bidirectional table",
         reference: "winnls.h GetStringTypeW",
         tests: &["the_string_comparison_services_answer_in_byte_order"],
     },
@@ -2087,7 +2087,7 @@ pub static SERVICES: [ServiceMetadata; 1894] = [
         result: "i32",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-localization-l1-2-0.dll"],
-        failure: "sets ERROR_INVALID_PARAMETER for unsupported flags or another locale, ERROR_INSUFFICIENT_BUFFER for a small output",
+        failure: "sets ERROR_INVALID_PARAMETER for an unknown locale, ERROR_INVALID_FLAGS for unsupported flags, ERROR_INSUFFICIENT_BUFFER for a small output",
         reference: "winnls.h LCMapStringW",
         tests: &["the_string_comparison_services_answer_in_byte_order"],
     },
@@ -3507,7 +3507,7 @@ pub static SERVICES: [ServiceMetadata; 1894] = [
         result: "u32",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-datetime-l1-1-1.dll"],
-        failure: "0 with ERROR_INVALID_FLAGS for unknown or contradictory flags, 0 with ERROR_INVALID_PARAMETER for a non-null reserved calendar, an unsupported locale, an unmodelled era, alternate-calendar, right-to-left, year-month or month-day request, an out-of-range date or a negative capacity, 0 with ERROR_INSUFFICIENT_BUFFER for a small or null buffer; stops the guest for memory that faults",
+        failure: "0 with ERROR_INVALID_FLAGS for unknown or contradictory flags, for a picture combined with any flag, or for multiple date selectors, 0 with ERROR_INVALID_PARAMETER for a non-null reserved calendar, an unsupported locale, alternate-calendar or right-to-left request, an out-of-range date or a negative capacity, 0 with ERROR_INSUFFICIENT_BUFFER for a small or null buffer; stops the guest for memory that faults",
         reference: "datetimeapi.h GetDateFormatEx",
         tests: &["runtime_datetime::date_uses_the_numeric_short_picture_and_reports_its_size", "runtime_datetime::explicit_pictures_are_formatted_with_quotes_and_escapes", "runtime_datetime::weekday_and_month_names_are_computed_from_the_date", "runtime_datetime::date_flags_calendars_and_capacities_are_refused_explicitly", "runtime_datetime::null_date_uses_the_injected_guest_clock"],
     },
@@ -3518,7 +3518,7 @@ pub static SERVICES: [ServiceMetadata; 1894] = [
         result: "u32",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-datetime-l1-1-1.dll"],
-        failure: "0 with ERROR_INVALID_FLAGS for unknown flags, 0 with ERROR_INVALID_PARAMETER for an unsupported locale, an invalid time or a negative capacity, 0 with ERROR_INSUFFICIENT_BUFFER for a small or null buffer; stops the guest for memory that faults",
+        failure: "0 with ERROR_INVALID_FLAGS for unknown flags or a picture combined with any flag, 0 with ERROR_INVALID_PARAMETER for an unsupported locale, an invalid time or a negative capacity, 0 with ERROR_INSUFFICIENT_BUFFER for a small or null buffer; stops the guest for memory that faults",
         reference: "datetimeapi.h GetTimeFormatEx",
         tests: &["runtime_datetime::time_honours_seconds_marker_and_24_hour_flags", "runtime_datetime::time_minutes_and_null_time_follow_the_documented_rules"],
     },
@@ -20088,6 +20088,798 @@ pub static SERVICES: [ServiceMetadata; 1894] = [
         failure: "FALSE for malformed data, incorrect content padding, unavailable private key, unsupported algorithms or short output",
         reference: "wincrypt.h CryptDecryptMessage",
         tests: &["guest_cng_ncrypt_pfx::guest_cng_ncrypt_pfx_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetTimeZoneInformation",
+        parameters: &[Parameter { name: "time", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-timezone-l1-1-0.dll"],
+        failure: "0 with ERROR_INVALID_PARAMETER for a null output; stops the guest for memory that faults",
+        reference: "timezoneapi.h GetTimeZoneInformation",
+        tests: &["runtime_nls_timezone::timezone_transitions_and_session_zone"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "SetTimeZoneInformation",
+        parameters: &[Parameter { name: "info", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-timezone-l1-1-0.dll"],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null, malformed or out-of-range structure; stops the guest for memory that faults",
+        reference: "timezoneapi.h SetTimeZoneInformation",
+        tests: &["runtime_nls_timezone::timezone_transitions_and_session_zone"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetDynamicTimeZoneInformation",
+        parameters: &[Parameter { name: "time", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-timezone-l1-1-0.dll"],
+        failure: "0 with ERROR_INVALID_PARAMETER for a null output; stops the guest for memory that faults",
+        reference: "timezoneapi.h GetDynamicTimeZoneInformation",
+        tests: &["runtime_nls_timezone::timezone_transitions_and_session_zone"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "SetDynamicTimeZoneInformation",
+        parameters: &[Parameter { name: "info", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-timezone-l1-1-0.dll"],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null, malformed or out-of-range structure; stops the guest for memory that faults",
+        reference: "timezoneapi.h SetDynamicTimeZoneInformation",
+        tests: &["runtime_nls_timezone::timezone_transitions_and_session_zone"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetTimeZoneInformationForYear",
+        parameters: &[Parameter { name: "year", kind: "u32" }, Parameter { name: "info", kind: "ptr" }, Parameter { name: "output", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-timezone-l1-1-0.dll"],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a year outside 1601..=9999, a null output, or a dynamic structure naming an unknown zone; an empty zone key or a null information pointer selects the session zone; stops the guest for memory that faults",
+        reference: "timezoneapi.h GetTimeZoneInformationForYear",
+        tests: &["runtime_nls_timezone::timezone_transitions_and_session_zone"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumDynamicTimeZoneInformation",
+        parameters: &[Parameter { name: "index", kind: "u32" }, Parameter { name: "info", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-timezone-l1-1-0.dll"],
+        failure: "ERROR_NO_MORE_ITEMS past the fifth entry and ERROR_INVALID_PARAMETER for a null output; stops the guest for memory that faults",
+        reference: "timezoneapi.h EnumDynamicTimeZoneInformation",
+        tests: &["runtime_nls_timezone::timezone_transitions_and_session_zone"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetDynamicTimeZoneInformationEffectiveYears",
+        parameters: &[Parameter { name: "info", kind: "ptr" }, Parameter { name: "first", kind: "ptr" }, Parameter { name: "last", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-timezone-l1-1-0.dll"],
+        failure: "ERROR_INVALID_PARAMETER for a null pointer or malformed structure; stops the guest for memory that faults",
+        reference: "timezoneapi.h GetDynamicTimeZoneInformationEffectiveYears",
+        tests: &["runtime_nls_timezone::timezone_transitions_and_session_zone"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "SystemTimeToTzSpecificLocalTime",
+        parameters: &[Parameter { name: "info", kind: "ptr" }, Parameter { name: "universal", kind: "ptr" }, Parameter { name: "local", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-timezone-l1-1-0.dll"],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null or out-of-range time or structure; stops the guest for memory that faults",
+        reference: "timezoneapi.h SystemTimeToTzSpecificLocalTime",
+        tests: &["runtime_nls_timezone::timezone_transitions_and_session_zone"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "TzSpecificLocalTimeToSystemTime",
+        parameters: &[Parameter { name: "info", kind: "ptr" }, Parameter { name: "local", kind: "ptr" }, Parameter { name: "universal", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-timezone-l1-1-0.dll"],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null time, an out-of-range structure, or a local time in the spring-forward gap; stops the guest for memory that faults",
+        reference: "timezoneapi.h TzSpecificLocalTimeToSystemTime",
+        tests: &["runtime_nls_timezone::timezone_transitions_and_session_zone"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetDateFormatA",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "time", kind: "ptr" }, Parameter { name: "picture", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_FLAGS or ERROR_INVALID_PARAMETER for an unknown locale, flag combination, date or picture, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "datetimeapi.h GetDateFormatA",
+        tests: &["runtime_nls_timezone::date_time_and_duration_pictures_in_every_form"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetDateFormatW",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "time", kind: "ptr" }, Parameter { name: "picture", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_FLAGS or ERROR_INVALID_PARAMETER for an unknown locale, flag combination, date or picture, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "datetimeapi.h GetDateFormatW",
+        tests: &["runtime_nls_timezone::date_time_and_duration_pictures_in_every_form"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetTimeFormatA",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "time", kind: "ptr" }, Parameter { name: "picture", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_FLAGS or ERROR_INVALID_PARAMETER for an unknown locale, flag combination, time or picture, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "datetimeapi.h GetTimeFormatA",
+        tests: &["runtime_nls_timezone::date_time_and_duration_pictures_in_every_form"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetTimeFormatW",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "time", kind: "ptr" }, Parameter { name: "picture", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_FLAGS or ERROR_INVALID_PARAMETER for an unknown locale, flag combination, time or picture, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "datetimeapi.h GetTimeFormatW",
+        tests: &["runtime_nls_timezone::date_time_and_duration_pictures_in_every_form"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetDurationFormatEx",
+        parameters: &[Parameter { name: "locale", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "duration", kind: "ptr" }, Parameter { name: "ticks", kind: "u64" }, Parameter { name: "picture", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a picture, ERROR_INVALID_PARAMETER for an unknown locale or date, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "datetimeapi.h GetDurationFormatEx",
+        tests: &["runtime_nls_timezone::date_time_and_duration_pictures_in_every_form"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetNumberFormatA",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "value", kind: "ptr" }, Parameter { name: "format", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a custom format, ERROR_INVALID_PARAMETER for an unknown locale, value or incomplete structure, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h GetNumberFormatA",
+        tests: &["runtime_nls_timezone::number_currency_and_locale_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetNumberFormatW",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "value", kind: "ptr" }, Parameter { name: "format", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a custom format, ERROR_INVALID_PARAMETER for an unknown locale, value or incomplete structure, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h GetNumberFormatW",
+        tests: &["runtime_nls_timezone::number_currency_and_locale_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetNumberFormatEx",
+        parameters: &[Parameter { name: "locale", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "value", kind: "ptr" }, Parameter { name: "format", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a custom format, ERROR_INVALID_PARAMETER for an unknown locale, value or incomplete structure, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h GetNumberFormatEx",
+        tests: &["runtime_nls_timezone::number_currency_and_locale_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetCurrencyFormatA",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "value", kind: "ptr" }, Parameter { name: "format", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a custom format, ERROR_INVALID_PARAMETER for an unknown locale, value or incomplete structure, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h GetCurrencyFormatA",
+        tests: &["runtime_nls_timezone::number_currency_and_locale_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetCurrencyFormatW",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "value", kind: "ptr" }, Parameter { name: "format", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a custom format, ERROR_INVALID_PARAMETER for an unknown locale, value or incomplete structure, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h GetCurrencyFormatW",
+        tests: &["runtime_nls_timezone::number_currency_and_locale_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetCurrencyFormatEx",
+        parameters: &[Parameter { name: "locale", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "value", kind: "ptr" }, Parameter { name: "format", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_FLAGS for a flag other than LOCALE_NOUSEROVERRIDE, or for LOCALE_NOUSEROVERRIDE with a custom format, ERROR_INVALID_PARAMETER for an unknown locale, value or incomplete structure, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h GetCurrencyFormatEx",
+        tests: &["runtime_nls_timezone::number_currency_and_locale_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetCalendarInfoA",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "calendar", kind: "u32" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }, Parameter { name: "value", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for an unknown locale, calendar or type, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h GetCalendarInfoA",
+        tests: &["runtime_nls_timezone::number_currency_and_locale_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetCalendarInfoW",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "calendar", kind: "u32" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }, Parameter { name: "value", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for an unknown locale, calendar or type, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h GetCalendarInfoW",
+        tests: &["runtime_nls_timezone::number_currency_and_locale_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetCalendarInfoEx",
+        parameters: &[Parameter { name: "locale", kind: "ptr" }, Parameter { name: "calendar", kind: "u32" }, Parameter { name: "reserved", kind: "ptr" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "capacity", kind: "i32" }, Parameter { name: "value", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for a non-null reserved argument, an unknown locale, calendar or type, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h GetCalendarInfoEx",
+        tests: &["runtime_nls_timezone::number_currency_and_locale_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetSystemDefaultLocaleName",
+        parameters: &[Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "count", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INSUFFICIENT_BUFFER for a small or null buffer, and ERROR_INVALID_PARAMETER for a negative count; stops the guest for memory that faults",
+        reference: "winnls.h GetSystemDefaultLocaleName",
+        tests: &["runtime_nls_timezone::locale_identity_and_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetSystemDefaultLangID",
+        parameters: &[],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "never",
+        reference: "winnls.h GetSystemDefaultLangID",
+        tests: &["runtime_nls_timezone::locale_identity_and_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetUserDefaultUILanguage",
+        parameters: &[],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "never",
+        reference: "winnls.h GetUserDefaultUILanguage",
+        tests: &["runtime_nls_timezone::locale_identity_and_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetSystemDefaultUILanguage",
+        parameters: &[],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "never",
+        reference: "winnls.h GetSystemDefaultUILanguage",
+        tests: &["runtime_nls_timezone::locale_identity_and_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "IsValidLocale",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_FLAGS for zero or unknown flags",
+        reference: "winnls.h IsValidLocale",
+        tests: &["runtime_nls_timezone::locale_identity_and_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "IsValidLocaleName",
+        parameters: &[Parameter { name: "name", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null name; stops the guest for memory that faults",
+        reference: "winnls.h IsValidLocaleName",
+        tests: &["runtime_nls_timezone::locale_identity_and_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "LCIDToLocaleName",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "count", kind: "i32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for an unknown locale or flag, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h LCIDToLocaleName",
+        tests: &["runtime_nls_timezone::locale_identity_and_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "ResolveLocaleName",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "count", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for a null or unknown name, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h ResolveLocaleName",
+        tests: &["runtime_nls_timezone::locale_identity_and_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CompareStringEx",
+        parameters: &[Parameter { name: "locale", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "left", kind: "ptr" }, Parameter { name: "left_count", kind: "i32" }, Parameter { name: "right", kind: "ptr" }, Parameter { name: "right_count", kind: "i32" }, Parameter { name: "version", kind: "ptr" }, Parameter { name: "reserved", kind: "ptr" }, Parameter { name: "lparam", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_FLAGS for unknown flags and ERROR_INVALID_PARAMETER for an unknown locale or non-null reserved argument; stops the guest for memory that faults",
+        reference: "stringapiset.h CompareStringEx",
+        tests: &["runtime_nls_timezone::compare_search_and_mapping"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CompareStringOrdinal",
+        parameters: &[Parameter { name: "left", kind: "ptr" }, Parameter { name: "left_count", kind: "i32" }, Parameter { name: "right", kind: "ptr" }, Parameter { name: "right_count", kind: "i32" }, Parameter { name: "ignore_case", kind: "bool32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for a count below -1; stops the guest for memory that faults",
+        reference: "stringapiset.h CompareStringOrdinal",
+        tests: &["runtime_nls_timezone::compare_search_and_mapping"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "FindNLSString",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "source_count", kind: "i32" }, Parameter { name: "value", kind: "ptr" }, Parameter { name: "value_count", kind: "i32" }, Parameter { name: "found", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "-1 with ERROR_INVALID_PARAMETER for an unknown locale, and ERROR_INVALID_FLAGS for unknown flags; a null result pointer is accepted; stops the guest for memory that faults",
+        reference: "winnls.h FindNLSString",
+        tests: &["runtime_nls_timezone::compare_search_and_mapping"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "FindNLSStringEx",
+        parameters: &[Parameter { name: "locale", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "source_count", kind: "i32" }, Parameter { name: "value", kind: "ptr" }, Parameter { name: "value_count", kind: "i32" }, Parameter { name: "found", kind: "ptr" }, Parameter { name: "sort_handle", kind: "ptr" }, Parameter { name: "lparam", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "-1 with ERROR_INVALID_PARAMETER for an unknown locale or a non-null sort handle, and ERROR_INVALID_FLAGS for unknown flags; a null result pointer is accepted; stops the guest for memory that faults",
+        reference: "winnls.h FindNLSStringEx",
+        tests: &["runtime_nls_timezone::compare_search_and_mapping"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "LCMapStringA",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "source_count", kind: "i32" }, Parameter { name: "destination", kind: "ptr" }, Parameter { name: "destination_count", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for an unknown locale or count, ERROR_INVALID_FLAGS for unsupported flags, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h LCMapStringA",
+        tests: &["runtime_nls_timezone::compare_search_and_mapping"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "LCMapStringEx",
+        parameters: &[Parameter { name: "locale", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "source_count", kind: "i32" }, Parameter { name: "destination", kind: "ptr" }, Parameter { name: "destination_count", kind: "i32" }, Parameter { name: "version", kind: "ptr" }, Parameter { name: "reserved", kind: "ptr" }, Parameter { name: "lparam", kind: "ptr" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for an unknown locale, non-null version or reserved argument, ERROR_INVALID_FLAGS for unsupported flags, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h LCMapStringEx",
+        tests: &["runtime_nls_timezone::compare_search_and_mapping"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetStringTypeA",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "count", kind: "i32" }, Parameter { name: "output", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale, null output or count below -1, and ERROR_INVALID_FLAGS for an unknown kind or the CT_CTYPE2 bidirectional table; stops the guest for memory that faults",
+        reference: "winnls.h GetStringTypeA",
+        tests: &["runtime_nls_timezone::compare_search_and_mapping"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetStringTypeExA",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "count", kind: "i32" }, Parameter { name: "output", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale, null output or count below -1, and ERROR_INVALID_FLAGS for an unknown kind or the CT_CTYPE2 bidirectional table; stops the guest for memory that faults",
+        reference: "winnls.h GetStringTypeExA",
+        tests: &["runtime_nls_timezone::compare_search_and_mapping"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetStringTypeExW",
+        parameters: &[Parameter { name: "locale", kind: "u32" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "count", kind: "i32" }, Parameter { name: "output", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale, null output or count below -1, and ERROR_INVALID_FLAGS for an unknown kind or the CT_CTYPE2 bidirectional table; stops the guest for memory that faults",
+        reference: "winnls.h GetStringTypeExW",
+        tests: &["runtime_nls_timezone::compare_search_and_mapping"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "FoldStringA",
+        parameters: &[Parameter { name: "flags", kind: "u32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "count", kind: "i32" }, Parameter { name: "destination", kind: "ptr" }, Parameter { name: "destination_count", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for a bad count, ERROR_INVALID_FLAGS for unsupported flags, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h FoldStringA",
+        tests: &["runtime_nls_timezone::compare_search_and_mapping"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "FoldStringW",
+        parameters: &[Parameter { name: "flags", kind: "u32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "count", kind: "i32" }, Parameter { name: "destination", kind: "ptr" }, Parameter { name: "destination_count", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for a bad count, ERROR_INVALID_FLAGS for unsupported flags, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h FoldStringW",
+        tests: &["runtime_nls_timezone::compare_search_and_mapping"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetGeoInfoA",
+        parameters: &[Parameter { name: "geoid", kind: "u32" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "count", kind: "i32" }, Parameter { name: "language", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for an unknown geolocation or type, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h GetGeoInfoA",
+        tests: &["runtime_nls_timezone::geo_and_codepage_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetGeoInfoW",
+        parameters: &[Parameter { name: "geoid", kind: "u32" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "count", kind: "i32" }, Parameter { name: "language", kind: "u32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for an unknown geolocation or type, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h GetGeoInfoW",
+        tests: &["runtime_nls_timezone::geo_and_codepage_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetGeoInfoEx",
+        parameters: &[Parameter { name: "location", kind: "ptr" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "count", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for a null, unknown or unsupported location or type, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnls.h GetGeoInfoEx",
+        tests: &["runtime_nls_timezone::geo_and_codepage_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetUserGeoID",
+        parameters: &[Parameter { name: "geo_class", kind: "u32" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "never; an unknown class answers zero",
+        reference: "winnls.h GetUserGeoID",
+        tests: &["runtime_nls_timezone::geo_and_codepage_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "SetUserGeoID",
+        parameters: &[Parameter { name: "geoid", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unmodelled location",
+        reference: "winnls.h SetUserGeoID",
+        tests: &["runtime_nls_timezone::geo_and_codepage_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetCPInfoExA",
+        parameters: &[Parameter { name: "codepage", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "info", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown page, non-zero flags or a null output; stops the guest for memory that faults",
+        reference: "winnls.h GetCPInfoExA",
+        tests: &["runtime_nls_timezone::geo_and_codepage_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetCPInfoExW",
+        parameters: &[Parameter { name: "codepage", kind: "u32" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "info", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown page, non-zero flags or a null output; stops the guest for memory that faults",
+        reference: "winnls.h GetCPInfoExW",
+        tests: &["runtime_nls_timezone::geo_and_codepage_information"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumSystemLocalesA",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumSystemLocalesA",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumSystemLocalesW",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumSystemLocalesW",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumSystemLocalesEx",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "lparam", kind: "ptr" }, Parameter { name: "reserved", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null callback or non-null reserved argument and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumSystemLocalesEx",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumDateFormatsA",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumDateFormatsA",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumDateFormatsW",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumDateFormatsW",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumDateFormatsExA",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumDateFormatsExA",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumDateFormatsExW",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumDateFormatsExW",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumDateFormatsExEx",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "lparam", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumDateFormatsExEx",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumTimeFormatsA",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumTimeFormatsA",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumTimeFormatsW",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "u32" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumTimeFormatsW",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumTimeFormatsEx",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }, Parameter { name: "lparam", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale or callback and ERROR_INVALID_FLAGS for unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumTimeFormatsEx",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumCalendarInfoA",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "u32" }, Parameter { name: "calendar", kind: "u32" }, Parameter { name: "kind", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale, calendar or callback; stops the guest for memory that faults",
+        reference: "winnls.h EnumCalendarInfoA",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumCalendarInfoW",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "u32" }, Parameter { name: "calendar", kind: "u32" }, Parameter { name: "kind", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale, calendar or callback; stops the guest for memory that faults",
+        reference: "winnls.h EnumCalendarInfoW",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumCalendarInfoExA",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "u32" }, Parameter { name: "calendar", kind: "u32" }, Parameter { name: "kind", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale, calendar or callback; stops the guest for memory that faults",
+        reference: "winnls.h EnumCalendarInfoExA",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumCalendarInfoExW",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "u32" }, Parameter { name: "calendar", kind: "u32" }, Parameter { name: "kind", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown locale, calendar or callback; stops the guest for memory that faults",
+        reference: "winnls.h EnumCalendarInfoExW",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumCalendarInfoExEx",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "locale", kind: "ptr" }, Parameter { name: "calendar", kind: "u32" }, Parameter { name: "reserved", kind: "ptr" }, Parameter { name: "kind", kind: "u32" }, Parameter { name: "lparam", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a non-null reserved argument, an unknown locale, calendar or callback; stops the guest for memory that faults",
+        reference: "winnls.h EnumCalendarInfoExEx",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumSystemGeoID",
+        parameters: &[Parameter { name: "geo_class", kind: "u32" }, Parameter { name: "parent", kind: "u32" }, Parameter { name: "callback", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown class or callback; an unknown parent matches no entry; stops the guest for memory that faults",
+        reference: "winnls.h EnumSystemGeoID",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumSystemCodePagesA",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null callback or zero/unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumSystemCodePagesA",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnumSystemCodePagesW",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for a null callback or zero/unknown flags; stops the guest for memory that faults",
+        reference: "winnls.h EnumSystemCodePagesW",
+        tests: &["runtime_nls_timezone::enumeration_callbacks_stop_on_false"],
+    },
+    ServiceMetadata {
+        library: "normaliz.dll",
+        symbol: "NormalizeString",
+        parameters: &[Parameter { name: "form", kind: "i32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "source_length", kind: "i32" }, Parameter { name: "destination", kind: "ptr" }, Parameter { name: "destination_length", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_PARAMETER for an unknown form or negative length, a negative required size with ERROR_INSUFFICIENT_BUFFER, and ERROR_NO_UNICODE_TRANSLATION for an unpaired surrogate; stops the guest for memory that faults",
+        reference: "winnormalize.h NormalizeString",
+        tests: &["runtime_nls_timezone::normalization_and_idn"],
+    },
+    ServiceMetadata {
+        library: "normaliz.dll",
+        symbol: "IsNormalizedString",
+        parameters: &[Parameter { name: "form", kind: "i32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "length", kind: "i32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "FALSE with ERROR_INVALID_PARAMETER for an unknown form or a null source, and ERROR_NO_UNICODE_TRANSLATION for an unpaired surrogate; stops the guest for memory that faults",
+        reference: "winnormalize.h IsNormalizedString",
+        tests: &["runtime_nls_timezone::normalization_and_idn"],
+    },
+    ServiceMetadata {
+        library: "normaliz.dll",
+        symbol: "IdnToAscii",
+        parameters: &[Parameter { name: "flags", kind: "u32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "length", kind: "i32" }, Parameter { name: "destination", kind: "ptr" }, Parameter { name: "destination_length", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_NAME for malformed input, control characters or an STD3 violation, ERROR_INVALID_FLAGS for IDN_EMAIL_ADDRESS, IDN_RAW_PUNYCODE or unknown bits, ERROR_INVALID_PARAMETER for a bad length, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnormalize.h IdnToAscii",
+        tests: &["runtime_nls_timezone::normalization_and_idn"],
+    },
+    ServiceMetadata {
+        library: "normaliz.dll",
+        symbol: "IdnToUnicode",
+        parameters: &[Parameter { name: "flags", kind: "u32" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "length", kind: "i32" }, Parameter { name: "destination", kind: "ptr" }, Parameter { name: "destination_length", kind: "i32" }],
+        result: "i32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "0 with ERROR_INVALID_NAME for malformed input, control characters or an STD3 violation, ERROR_INVALID_FLAGS for IDN_EMAIL_ADDRESS, IDN_RAW_PUNYCODE or unknown bits, ERROR_INVALID_PARAMETER for a bad length, and ERROR_INSUFFICIENT_BUFFER for a small buffer; stops the guest for memory that faults",
+        reference: "winnormalize.h IdnToUnicode",
+        tests: &["runtime_nls_timezone::normalization_and_idn"],
     },
     ServiceMetadata {
         library: "rpcrt4.dll",
@@ -38190,6 +38982,742 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a5 = call.u64(5)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: bool = handlers::crypt_decrypt_message(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetTimeZoneInformation", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_time_zone_information(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SetTimeZoneInformation", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::set_time_zone_information(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetDynamicTimeZoneInformation", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_dynamic_time_zone_information(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SetDynamicTimeZoneInformation", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::set_dynamic_time_zone_information(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetTimeZoneInformationForYear", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::get_time_zone_information_for_year(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "EnumDynamicTimeZoneInformation", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::enum_dynamic_time_zone_information(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetDynamicTimeZoneInformationEffectiveYears", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_dynamic_time_zone_information_effective_years(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SystemTimeToTzSpecificLocalTime", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::system_time_to_tz_specific_local_time(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "TzSpecificLocalTimeToSystemTime", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::tz_specific_local_time_to_system_time(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetDateFormatA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_date_format_a(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetDateFormatW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_date_format_w(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetTimeFormatA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_time_format_a(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetTimeFormatW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_time_format_w(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetDurationFormatEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.i32(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_duration_format_ex(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetNumberFormatA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_number_format_a(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetNumberFormatW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_number_format_w(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetNumberFormatEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_number_format_ex(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetCurrencyFormatA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_currency_format_a(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetCurrencyFormatW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_currency_format_w(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetCurrencyFormatEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_currency_format_ex(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetCalendarInfoA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.i32(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_calendar_info_a(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetCalendarInfoW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.i32(4)?;
+        let a5 = call.u64(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_calendar_info_w(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetCalendarInfoEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_calendar_info_ex(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetSystemDefaultLocaleName", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_system_default_locale_name(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetSystemDefaultLangID", ServiceStatus::Partial, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_system_default_langid(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetUserDefaultUILanguage", ServiceStatus::Partial, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_user_default_ui_language(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetSystemDefaultUILanguage", ServiceStatus::Partial, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_system_default_ui_language(&mut context)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "IsValidLocale", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::is_valid_locale(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "IsValidLocaleName", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::is_valid_locale_name(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "LCIDToLocaleName", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::lcid_to_locale_name(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "ResolveLocaleName", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::resolve_locale_name(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CompareStringEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::compare_string_ex(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CompareStringOrdinal", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.bool32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::compare_string_ordinal(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "FindNLSString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::find_nls_string(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "FindNLSStringEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::find_nls_string_ex(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "LCMapStringA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::lcmap_string_a(&mut context, a0, a1, a2, a3, a4, a5)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "LCMapStringEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.u64(4)?;
+        let a5 = call.i32(5)?;
+        let a6 = call.u64(6)?;
+        let a7 = call.u64(7)?;
+        let a8 = call.u64(8)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::lcmap_string_ex(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetStringTypeA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::get_string_type_a(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetStringTypeExA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::get_string_type_ex_a(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetStringTypeExW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::get_string_type_ex_w(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "FoldStringA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.i32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::fold_string_a(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "FoldStringW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.i32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::fold_string_w(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetGeoInfoA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.u32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_geo_info_a(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetGeoInfoW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let a4 = call.u32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_geo_info_w(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetGeoInfoEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.i32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::get_geo_info_ex(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetUserGeoID", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::get_user_geo_id(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SetUserGeoID", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::set_user_geo_id(&mut context, a0)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetCPInfoExA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::get_cp_info_ex_a(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetCPInfoExW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::get_cp_info_ex_w(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumSystemLocalesA", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_system_locales_a(&s, memory, teb, scratch, a0, a1)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumSystemLocalesW", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_system_locales_w(&s, memory, teb, scratch, a0, a1)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumSystemLocalesEx", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::enum_system_locales_ex(&s, memory, teb, scratch, a0, a1, a2, a3)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumDateFormatsA", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_date_formats_a(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumDateFormatsW", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_date_formats_w(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumDateFormatsExA", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_date_formats_ex_a(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumDateFormatsExW", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_date_formats_ex_w(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumDateFormatsExEx", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::enum_date_formats_ex_ex(&s, memory, teb, scratch, a0, a1, a2, a3)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumTimeFormatsA", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_time_formats_a(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumTimeFormatsW", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_time_formats_w(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumTimeFormatsEx", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::enum_time_formats_ex(&s, memory, teb, scratch, a0, a1, a2, a3)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumCalendarInfoA", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_calendar_info_a(&s, memory, teb, scratch, a0, a1, a2, a3)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumCalendarInfoW", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_calendar_info_w(&s, memory, teb, scratch, a0, a1, a2, a3)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumCalendarInfoExA", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_calendar_info_ex_a(&s, memory, teb, scratch, a0, a1, a2, a3)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumCalendarInfoExW", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_calendar_info_ex_w(&s, memory, teb, scratch, a0, a1, a2, a3)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumCalendarInfoExEx", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a5 = args.get(5, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::enum_calendar_info_ex_ex(&s, memory, teb, scratch, a0, a1, a2, a3, a4, a5)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumSystemGeoID", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::enum_system_geo_id(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumSystemCodePagesA", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_system_code_pages_a(&s, memory, teb, scratch, a0, a1)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "EnumSystemCodePagesW", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::enum_system_code_pages_w(&s, memory, teb, scratch, a0, a1)
+    });
+    let s = state.clone();
+    registry.register_with_status("normaliz.dll", "NormalizeString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.i32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.i32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::normalize_string(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("normaliz.dll", "IsNormalizedString", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.i32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::is_normalized_string(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("normaliz.dll", "IdnToAscii", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.i32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::idn_to_ascii(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("normaliz.dll", "IdnToUnicode", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u32(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.i32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.i32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: i32 = handlers::idn_to_unicode(&mut context, a0, a1, a2, a3, a4)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();

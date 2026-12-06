@@ -5296,6 +5296,41 @@ See [Guest property store and PROPVARIANT helpers](runtime/propsys.md) for the
 interface table, the serialized layout, the conversion and comparison policy,
 the list of Xenora's own choices, the limits and the local evidence.
 
+## Session timezone and National Language Support
+
+The loader's `services::nls` module owns one session timezone and one
+deterministic NLS catalogue; no host timezone database, regional setting or
+Unicode API participates. The session starts in UTC, so every local-time
+service keeps its pre-existing UTC answer until `SetTimeZoneInformation` or
+`SetDynamicTimeZoneInformation` installs a zone. `GetTimeZoneInformationForYear`
+validates the year and returns the catalogue's recurring rule unchanged: a
+relative rule has `wYear == 0` and `wDay` as the 1..=5 occurrence, while an
+absolute rule carries its concrete year. `TIME_ZONE_INFORMATION` and
+`DYNAMIC_TIME_ZONE_INFORMATION` keep their exact x64 layouts, and the
+SYSTEMTIME/FILETIME bridges preserve the 100-nanosecond remainder because a
+bias is a whole number of minutes; a spring-forward gap is refused and an
+ambiguous fall-back hour chooses standard time.
+
+Date, time, duration, number and currency formatting is exposed through the
+generated adapters in `runtime_table.rs`. A caller picture selects its own
+fields; `dwFlags` must be zero in that case, while a null picture may carry
+`LOCALE_NOUSEROVERRIDE` and the documented selectors. Number input is not
+locale-dependent: an optional leading `-`, ASCII digits and at most one `.`;
+grouping separators, spaces, currency symbols and a leading `+` are refused.
+A custom `NUMBERFMTW`/`NUMBERFMTA` or `CURRENCYFMTW`/`CURRENCYFMTA` must supply
+its separators, and the grouping value is a decimal sequence of group sizes
+whose terminating zero stops grouping; without it the final size repeats.
+
+The invariant culture plus `en-US`, `en-GB`, `fr-FR`, `de-DE`, `es-ES`,
+`ja-JP` and `zh-CN` supply locale, calendar, geolocation and code-page
+information. Comparison, search, case mapping, folding, normalization and IDN
+are bounded: the comparison model has documented modifiers but no collation
+elements or tailorings, the normalization tables cover the catalogue's
+repertoire and Hangul, and Punycode follows RFC 3492 label by label. Enumeration
+callbacks run through the cooperative callback scheduler and stop on a zero
+return. See [the runtime document](runtime/nls-timezone.md) for the exact
+structures, flags and limits.
+
 ## Guest DCE/RPC and NDR serialization
 
 The dependency-free `xenora-rpc` crate provides bounded UUID/string binding
