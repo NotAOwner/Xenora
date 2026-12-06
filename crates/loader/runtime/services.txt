@@ -11448,6 +11448,30 @@ service winmm.dll auxGetNumDevs() -> u32
     ref mmeapi.h auxGetNumDevs
     test winmm::wave_counts_report_no_devices
 
+service xapofx1_5.dll CreateFX(clsid: ptr, effect: ptr, init_data: ptr, init_data_byte_size: u32) -> i32
+    handler xapofx_create_fx
+    status partial
+    fails REGDB_E_CLASSNOTREG for an unknown class identifier, E_POINTER for a null class or out pointer, E_INVALIDARG for malformed initialization data; the out pointer is nulled first; creates FXEQ, FXEcho, FXMasteringLimiter and FXReverb plus the XAudio 2.7 class identifier aliases
+    ref xapofx.h CreateFX; Microsoft Learn, CreateFX function
+    test guest_x3daudio_dsp::guest_x3daudio_dsp_interpreter
+    test guest_x3daudio_dsp::guest_x3daudio_dsp_arm64_dbt
+
+service x3daudio1_7.dll X3DAudioInitialize(speaker_channel_mask: u32, speed_of_sound: f32, instance: ptr) -> i32
+    handler x3daudio_initialize
+    status partial
+    fails E_INVALIDARG for an unsupported speaker mask or a non-positive speed of sound, E_POINTER for a null or unwritable out pointer; supports mono, stereo, quad, surround, 5.1 and 7.1 masks
+    ref x3daudio.h X3DAudioInitialize; Microsoft Learn, X3DAudioInitialize function
+    test guest_x3daudio_dsp::guest_x3daudio_dsp_interpreter
+    test guest_x3daudio_dsp::guest_x3daudio_dsp_arm64_dbt
+
+service x3daudio1_7.dll X3DAudioCalculate(instance: ptr, listener: ptr, emitter: ptr, flags: u32, dsp_settings: ptr) -> void
+    handler x3daudio_calculate
+    status partial
+    fails nothing: the public contract returns void; invalid input is refused silently and counted in diagnostics with no guest memory written; matrix coefficients, delay times, LPF coefficients, reverb level, Doppler factor and emitter angle of the documented flags are supported
+    ref x3daudio.h X3DAudioCalculate; Microsoft Learn, X3DAudioCalculate function
+    test guest_x3daudio_dsp::guest_x3daudio_dsp_interpreter
+    test guest_x3daudio_dsp::guest_x3daudio_dsp_arm64_dbt
+
 # Synthetic native Win64 process environment, runtime, and loader ABI.
 service ntdll.dll NtQueryInformationProcess(process: handle, class: u32, output: ptr, length: u32, returned: ptr) -> u32
     handler nt_query_information_process
