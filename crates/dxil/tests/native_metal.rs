@@ -321,6 +321,7 @@ fn native_mesh_pipeline_matches_cpu_exact_witness() {
             payload_bytes: mesh.mesh.as_ref().unwrap().payload_bytes as usize,
             extent: EXTENT,
             clear: CLEAR,
+            indirect: false,
         })
         .unwrap_or_else(|error| {
             panic!(
@@ -361,6 +362,7 @@ fn native_mesh_pipeline_binary_archive_roundtrip() {
                 payload_bytes: mesh.mesh.as_ref().unwrap().payload_bytes as usize,
                 extent: EXTENT,
                 clear: CLEAR,
+                indirect: false,
             })
             .unwrap_or_else(|error| {
                 panic!(
@@ -397,4 +399,45 @@ fn native_mesh_pipeline_binary_archive_roundtrip() {
     assert!(stats.archive_lookups >= 1);
     assert!(stats.recorded_functions >= 1);
     let _ = std::fs::remove_file(&archive_path);
+}
+
+#[test]
+fn native_mesh_pipeline_indirect_command_capability_or_cpu() {
+    let amplification = module(AMPLIFICATION);
+    let mesh = module(MESH);
+    let pixel = module(MESH_PIXEL);
+    let device = NativeCompute::new().expect("native Metal device");
+    let mut bindings = Bindings::default();
+    let meshlets =
+        run_mesh_pipeline(&amplification, &mesh, &mut bindings, [1, 1, 1], WAVE_SIZE).unwrap();
+    let cpu = render_meshlets(&mesh, &pixel, &mut bindings, &meshlets, EXTENT, CLEAR).unwrap();
+    let source = xenora_dxil::msl::compile_mesh_pipeline(&amplification, &mesh, &pixel).unwrap();
+    let result = device.render_mesh_rgba8(xenora_metal::MeshDraw {
+        source: &source,
+        entries: ["dxil_object", "dxil_mesh", "dxil_mesh_fragment"],
+        object_threadgroups: [1, 1, 1],
+        object_threads: amplification.threads,
+        mesh_threads: mesh.threads,
+        payload_bytes: mesh.mesh.as_ref().unwrap().payload_bytes as usize,
+        extent: EXTENT,
+        clear: CLEAR,
+        indirect: true,
+    });
+    if device.supports_mesh_indirect_commands() {
+        assert_eq!(
+            result.unwrap_or_else(|error| panic!("{error}\n{source}")),
+            cpu
+        );
+    } else {
+        let error = result.expect_err("pre-Apple9 indirect mesh must be refused");
+        assert_eq!(
+            error.operation,
+            xenora_metal::MetalError::MESH_INDIRECT_UNAVAILABLE
+        );
+        assert!(error.is_capability_unavailable());
+        eprintln!(
+            "indirect mesh unsupported on {}; capability refusal verified",
+            device.device_name()
+        );
+    }
 }

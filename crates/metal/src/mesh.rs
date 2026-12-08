@@ -4,11 +4,13 @@
 use std::ptr::NonNull;
 
 use objc2::rc::autoreleasepool;
+use objc2_foundation::NSRange;
 use objc2_metal::{
-    MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLDevice, MTLLoadAction,
-    MTLMeshRenderPipelineDescriptor, MTLPixelFormat, MTLRegion, MTLRenderCommandEncoder,
-    MTLRenderPassDescriptor, MTLSize, MTLStorageMode, MTLStoreAction, MTLTexture,
-    MTLTextureDescriptor, MTLTextureUsage, MTLViewport,
+    MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLDevice, MTLGPUFamily,
+    MTLIndirectCommandBuffer, MTLIndirectCommandBufferDescriptor, MTLIndirectCommandType,
+    MTLIndirectRenderCommand, MTLLoadAction, MTLMeshRenderPipelineDescriptor, MTLPixelFormat,
+    MTLRegion, MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLResourceOptions, MTLSize,
+    MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage, MTLViewport,
 };
 
 use super::render::verify_render_validation;
@@ -65,11 +67,13 @@ fn mesh_pipeline_key(
     object_thread_count: u32,
     mesh_thread_count: u32,
     payload_bytes: usize,
+    indirect: bool,
 ) -> PipelineKey {
     let empty = BindingLayout::empty();
     let auxiliary = u64::from(object_thread_count)
         | u64::from(mesh_thread_count) << 8
-        | ((payload_bytes / 4) as u64) << 16;
+        | ((payload_bytes / 4) as u64) << 16
+        | u64::from(indirect) << 32;
     PipelineKey::mesh(
         (ShaderIdentity::new(source, entries[0]), empty),
         (ShaderIdentity::new(source, entries[1]), empty),
@@ -97,9 +101,23 @@ pub struct MeshDraw<'a> {
     pub payload_bytes: usize,
     pub extent: [usize; 2],
     pub clear: [u8; 4],
+    /// Execute the mesh draw through a one-command `MTLIndirectCommandBuffer`.
+    pub indirect: bool,
+}
+
+fn indirect_command_buffer(
+    buffer: &objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn MTLIndirectCommandBuffer>>,
+) -> &objc2::runtime::ProtocolObject<dyn MTLIndirectCommandBuffer> {
+    buffer
 }
 
 impl NativeCompute {
+    /// Whether this device supports mesh draws inside indirect command buffers.
+    #[must_use]
+    pub fn supports_mesh_indirect_commands(&self) -> bool {
+        self.device.supportsFamily(MTLGPUFamily::Apple9)
+    }
+
     /// Render one bounded object+mesh+fragment pipeline into an RGBA8 target.
     ///
     /// `entries` are object, mesh and fragment entry points. The grid passed
@@ -116,6 +134,7 @@ impl NativeCompute {
             payload_bytes,
             extent: [width, height],
             clear,
+            indirect,
         } = draw;
         let pixels = width
             .checked_mul(height)
@@ -128,6 +147,12 @@ impl NativeCompute {
             ));
         }
         validate_source(source, &entries)?;
+        if indirect && !self.supports_mesh_indirect_commands() {
+            return Err(MetalError::new(
+                MetalError::MESH_INDIRECT_UNAVAILABLE,
+                "mesh draws in indirect command buffers require Apple GPU family 9",
+            ));
+        }
         checked_grid(object_threadgroups)?;
         let object_thread_count = checked_threads("object threadgroup bounds", object_threads)?;
         let mesh_thread_count = checked_threads("mesh threadgroup bounds", mesh_threads)?;
@@ -137,6 +162,7 @@ impl NativeCompute {
             object_thread_count,
             mesh_thread_count,
             payload_bytes,
+            indirect,
         );
 
         autoreleasepool(|_| {
@@ -154,6 +180,7 @@ impl NativeCompute {
                 descriptor.setMeshFunction(Some(&mesh));
                 descriptor.setFragmentFunction(Some(&fragment));
                 descriptor.setRasterSampleCount(1);
+                descriptor.setSupportIndirectCommandBuffers(indirect);
             }
             descriptor.setMaxTotalThreadsPerObjectThreadgroup(object_thread_count as usize);
             descriptor.setMaxTotalThreadsPerMeshThreadgroup(mesh_thread_count as usize);
@@ -229,6 +256,47 @@ impl NativeCompute {
             });
             attachment.setStoreAction(MTLStoreAction::Store);
 
+            let indirect_buffer = indirect
+                .then(|| {
+                    let descriptor = MTLIndirectCommandBufferDescriptor::new();
+                    descriptor.setCommandTypes(MTLIndirectCommandType::DrawMeshThreadgroups);
+                    descriptor.setInheritPipelineState(false);
+                    descriptor.setMaxVertexBufferBindCount(0);
+                    descriptor.setMaxFragmentBufferBindCount(0);
+                    // SAFETY: This witness binds no object or mesh stage buffers.
+                    unsafe {
+                        descriptor.setMaxObjectBufferBindCount(0);
+                        descriptor.setMaxMeshBufferBindCount(0);
+                    }
+                    // SAFETY: One command is a valid bounded maximum for the
+                    // newly created descriptor; allocation failure is checked.
+                    let buffer = unsafe {
+                        self.device
+                            .newIndirectCommandBufferWithDescriptor_maxCommandCount_options(
+                                &descriptor,
+                                1,
+                                MTLResourceOptions::empty(),
+                            )
+                    }
+                    .ok_or_else(|| {
+                        MetalError::new(
+                            "newIndirectCommandBufferWithDescriptor",
+                            "mesh indirect command buffer allocation failed",
+                        )
+                    })?;
+                    // SAFETY: zero is inside the one-command allocation.
+                    let indirect_command = unsafe { buffer.indirectRenderCommandAtIndex(0) };
+                    indirect_command.setRenderPipelineState(&pipeline);
+                    indirect_command
+                        .drawMeshThreadgroups_threadsPerObjectThreadgroup_threadsPerMeshThreadgroup(
+                            dimensions(object_threadgroups),
+                            dimensions(object_threads),
+                            dimensions(mesh_threads),
+                        );
+                    Ok::<_, MetalError>(buffer)
+                })
+                .transpose()?;
+
             let command = self
                 .queue
                 .commandBuffer()
@@ -250,11 +318,22 @@ impl NativeCompute {
                 znear: 0.0,
                 zfar: 1.0,
             });
-            encoder.drawMeshThreadgroups_threadsPerObjectThreadgroup_threadsPerMeshThreadgroup(
-                dimensions(object_threadgroups),
-                dimensions(object_threads),
-                dimensions(mesh_threads),
-            );
+            if let Some(indirect_buffer) = &indirect_buffer {
+                // SAFETY: The buffer contains one live mesh command and remains
+                // retained by this scope until command completion below.
+                unsafe {
+                    encoder.executeCommandsInBuffer_withRange(
+                        indirect_command_buffer(indirect_buffer),
+                        NSRange::new(0, 1),
+                    );
+                }
+            } else {
+                encoder.drawMeshThreadgroups_threadsPerObjectThreadgroup_threadsPerMeshThreadgroup(
+                    dimensions(object_threadgroups),
+                    dimensions(object_threads),
+                    dimensions(mesh_threads),
+                );
+            }
             encoder.endEncoding();
             complete_command(&command)?;
 

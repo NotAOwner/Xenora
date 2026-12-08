@@ -337,13 +337,17 @@ impl MetalError {
     /// `MTLResidencySet` support.
     pub const RESIDENCY_UNAVAILABLE: &'static str = "residencySetUnsupported";
 
+    /// Operation name when the Apple GPU family lacks mesh draws inside
+    /// indirect command buffers (Apple family 9 or later is required).
+    pub const MESH_INDIRECT_UNAVAILABLE: &'static str = "meshIndirectCommandBuffers";
+
     /// Whether the device lacks a required capability, as opposed to a failure
     /// in Xenora's validation or Metal execution.
     #[must_use]
     pub fn is_capability_unavailable(&self) -> bool {
         matches!(
             self.operation,
-            Self::BC_UNAVAILABLE | Self::RESIDENCY_UNAVAILABLE
+            Self::BC_UNAVAILABLE | Self::RESIDENCY_UNAVAILABLE | Self::MESH_INDIRECT_UNAVAILABLE
         )
     }
 
