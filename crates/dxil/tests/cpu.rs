@@ -278,3 +278,18 @@ fn sm66_dot_atomics_and_wave_ops_match_independent_oracle() {
     assert_eq!(bindings.uav[0][1026], WAVE_SIZE);
     assert_eq!(bindings.uav[0][1027], 0);
 }
+
+#[test]
+fn mesh_pair_lowers_to_metal3_source() {
+    let object = module(AMPLIFICATION);
+    let mesh = module(MESH);
+    let source = xenora_dxil::msl::compile_mesh_pair(&object, &mesh).unwrap();
+    assert!(source.contains("#include <metal_mesh>"));
+    assert!(source.contains("[[object, max_total_threads_per_threadgroup(1)]]"));
+    assert!(source.contains("[[mesh, max_total_threads_per_threadgroup(1)]]"));
+    assert!(source.contains("object_data DxPayload &payload [[payload]]"));
+    assert!(source.contains("metal::mesh<DxMeshVertex, DxMeshPrimitive"));
+    assert!(source.contains("[[primitive_culled]]"));
+    assert!(source.contains("mgp.set_threadgroups_per_grid(object_launch)"));
+    assert!(source.contains("mesh_out.set_primitive_count(mesh_num_primitives)"));
+}

@@ -3,7 +3,10 @@
 //! uses bounded CBV, SRV and UAV views and a transactional fault word.
 use std::fmt::Write;
 
-use crate::dxil::{Constant, Instruction, Module, Op, Resource, Stage, Type, ValueKind};
+use crate::dxil::{
+    Constant, Instruction, MeshOutputTopology, Module, Op, Resource, Signature, Stage, Type,
+    ValueKind,
+};
 use crate::{Error, validate};
 
 const MAX_SOURCE: usize = 64 * 1024;
@@ -102,12 +105,120 @@ fn word_to_bits(ty: &Type, expression: &str) -> Result<String, Error> {
     }
 }
 
+fn signature_scalar(sig: &Signature) -> Result<&'static str, Error> {
+    match sig.component_type {
+        4 => Ok("int"),
+        5 => Ok("uint"),
+        9 => Ok("float"),
+        _ => Err(unsupported("mesh signature component type")),
+    }
+}
+
+fn signature_type(sig: &Signature) -> Result<String, Error> {
+    if sig.rows != 1 || !(1..=4).contains(&sig.columns) {
+        return Err(unsupported("mesh signature shape"));
+    }
+    if sig.semantic_kind == 27 {
+        if sig.columns != 1 {
+            return Err(unsupported("cull primitive signature shape"));
+        }
+        return Ok("bool".to_owned());
+    }
+    let scalar = signature_scalar(sig)?;
+    Ok(if sig.columns == 1 {
+        scalar.to_owned()
+    } else {
+        format!("{scalar}{}", sig.columns)
+    })
+}
+
+fn mesh_field_attribute(sig: &Signature, primitive: bool) -> &'static str {
+    match (primitive, sig.semantic_kind) {
+        (false, 3) => " [[position]]",
+        (false, 16) => " [[render_target_array_index]]",
+        (false, 17) => " [[viewport_array_index]]",
+        (true, 10) => " [[primitive_id]]",
+        (true, 27) => " [[primitive_culled]]",
+        _ if primitive || sig.interpolation == 1 || sig.component_type != 9 => " [[flat]]",
+        _ => "",
+    }
+}
+
+fn mesh_structs(module: &Module) -> Result<String, Error> {
+    let mut out = String::new();
+    out.push_str(
+        "struct DxMeshVertex {
+",
+    );
+    for sig in &module.outputs {
+        emit(
+            &mut out,
+            format_args!(
+                "  {} v{}{};
+",
+                signature_type(sig)?,
+                sig.id,
+                mesh_field_attribute(sig, false)
+            ),
+        );
+    }
+    out.push_str(
+        "};
+struct DxMeshPrimitive {
+",
+    );
+    for sig in &module.primitive_outputs {
+        emit(
+            &mut out,
+            format_args!(
+                "  {} p{}{};
+",
+                signature_type(sig)?,
+                sig.id,
+                mesh_field_attribute(sig, true)
+            ),
+        );
+    }
+    out.push_str(
+        "};
+",
+    );
+    Ok(out)
+}
+
 struct Lower<'a> {
     module: &'a Module,
     prefix: &'static str,
     globals: Vec<(usize, u32, u32)>,
     shared_words: u32,
     image_store: bool,
+    payload_words: Option<u32>,
+    mesh_stage: bool,
+}
+
+fn layout_words(module: &Module, ty: usize, depth: usize) -> Result<u32, Error> {
+    if depth > 32 {
+        return Err(Error::Limit("threadgroup type nesting"));
+    }
+    match module
+        .types
+        .get(ty)
+        .ok_or(Error::InvalidDxil("threadgroup type"))?
+    {
+        Type::Int(32) | Type::Float => Ok(1),
+        Type::Int(64) | Type::Double => Ok(2),
+        Type::Vector { element, count } => Ok(layout_words(module, *element, depth + 1)?
+            .checked_mul(*count)
+            .ok_or(Error::Limit("threadgroup vector words"))?),
+        Type::Array { element, count } => Ok(layout_words(module, *element, depth + 1)?
+            .checked_mul(*count)
+            .ok_or(Error::Limit("threadgroup array words"))?),
+        Type::Struct(fields) => fields.iter().try_fold(0u32, |sum, field| {
+            sum.checked_add(layout_words(module, *field, depth + 1)?)
+                .ok_or(Error::Limit("threadgroup struct words"))
+        }),
+        _ => Err(unsupported("threadgroup global layout")),
+    }
 }
 
 impl<'a> Lower<'a> {
@@ -123,14 +234,7 @@ impl<'a> Lower<'a> {
                 address_space: 3,
             } = module.value_type(id)?
             {
-                let words = match module.types.get(*pointee) {
-                    Some(Type::Array { element, count })
-                        if module.types.get(*element) == Some(&Type::Int(32)) =>
-                    {
-                        *count
-                    }
-                    _ => return Err(unsupported("threadgroup global layout")),
-                };
+                let words = layout_words(module, *pointee, 0)?;
                 globals.push((id, shared_words, words));
                 shared_words = shared_words
                     .checked_add(words)
@@ -146,6 +250,8 @@ impl<'a> Lower<'a> {
             globals,
             shared_words,
             image_store: false,
+            payload_words: None,
+            mesh_stage: false,
         })
     }
 
@@ -157,6 +263,75 @@ impl<'a> Lower<'a> {
             .ok_or(Error::InvalidDxil("MSL value reference"))?
             .ty;
         type_name(self.module, ty, self.prefix)
+    }
+
+    fn with_payload(
+        module: &'a Module,
+        prefix: &'static str,
+        words: u32,
+        mesh_stage: bool,
+    ) -> Result<Self, Error> {
+        let mut lower = Self::new(module, prefix)?;
+        lower.payload_words = Some(words);
+        lower.mesh_stage = mesh_stage;
+        Ok(lower)
+    }
+
+    fn memory_len(&self) -> u32 {
+        self.payload_words.unwrap_or(self.shared_words)
+    }
+
+    fn memory_base(&self, index: &str) -> String {
+        if self.payload_words.is_some() {
+            format!("payload.words[{index}]")
+        } else {
+            format!("shared_words[{index}]")
+        }
+    }
+
+    fn gep_offset(&self, pointer: usize, indices: &[usize]) -> Result<String, Error> {
+        if indices.is_empty() || self.immediate(indices[0])? != 0 {
+            return Err(unsupported("threadgroup GEP shape"));
+        }
+        let base = self.value(pointer)?;
+        let mut current = match self.module.value_type(pointer)? {
+            Type::Pointer { pointee, .. } => *pointee,
+            _ => return Err(unsupported("GEP pointer type")),
+        };
+        let mut offset = "0u".to_owned();
+        for &index in &indices[1..] {
+            match self
+                .module
+                .types
+                .get(current)
+                .ok_or(Error::InvalidDxil("GEP type"))?
+            {
+                Type::Array { element, .. } => {
+                    let words = layout_words(self.module, *element, 0)?;
+                    offset = format!("({offset} + {} * {words}u)", self.value(index)?);
+                    current = *element;
+                }
+                Type::Struct(fields) => {
+                    let field = self.immediate(index)? as usize;
+                    let mut prefix = 0u32;
+                    for field_ty in fields.iter().take(field) {
+                        prefix = prefix
+                            .checked_add(layout_words(self.module, *field_ty, 0)?)
+                            .ok_or(Error::Limit("GEP struct words"))?;
+                    }
+                    current = *fields
+                        .get(field)
+                        .ok_or(Error::InvalidDxil("GEP struct field"))?;
+                    offset = format!("({offset} + {prefix}u)");
+                }
+                _ => return Err(unsupported("threadgroup GEP layout")),
+            }
+        }
+        Ok(if offset == "0u" {
+            base
+        } else {
+            format!("({base} + {offset})")
+        })
     }
 
     fn value(&self, id: usize) -> Result<String, Error> {
@@ -858,7 +1033,11 @@ impl<'a> Lower<'a> {
                 if self.immediate(args[0])? != 9 {
                     return Err(unsupported("threadgroup barrier flags"));
                 }
-                out.push_str("      threadgroup_barrier(mem_flags::mem_threadgroup);\n");
+                if self.payload_words.is_some() && !self.mesh_stage {
+                    out.push_str("      threadgroup_barrier(mem_flags::mem_object_data);\n");
+                } else {
+                    out.push_str("      threadgroup_barrier(mem_flags::mem_threadgroup);\n");
+                }
                 return Ok(());
             }
             82 => {
@@ -929,6 +1108,132 @@ impl<'a> Lower<'a> {
                     _ => return Err(unsupported("wave bit reduction")),
                 };
                 format!("{name}({})", a[0])
+            }
+            168 => {
+                if !self.mesh_stage {
+                    return Err(unsupported("object amplification intrinsic"));
+                }
+                emit(
+                    out,
+                    format_args!(
+                        "      mesh_num_vertices = {}; mesh_num_primitives = {};
+",
+                        a[0], a[1]
+                    ),
+                );
+                return Ok(());
+            }
+            169 => {
+                let mesh = self
+                    .module
+                    .mesh
+                    .as_ref()
+                    .ok_or(Error::InvalidDxil("mesh state"))?;
+                if mesh.topology != MeshOutputTopology::Triangle {
+                    return Err(unsupported("line mesh topology in MSL"));
+                }
+                emit(
+                    out,
+                    format_args!(
+                        "      if (!({0} < mesh_num_vertices && {1} < mesh_num_vertices && {2} < mesh_num_vertices)) valid = false;
+      else {{ mesh_out.set_index({3} * 3u + 0u, {0}); mesh_out.set_index({3} * 3u + 1u, {1}); mesh_out.set_index({3} * 3u + 2u, {2}); }}
+",
+                        a[1], a[2], a[3], a[0]
+                    ),
+                );
+                return Ok(());
+            }
+            170 => {
+                if self.payload_words.is_none() {
+                    return Err(unsupported("mesh payload outside mesh pipeline"));
+                }
+                "0u".to_owned()
+            }
+            171 => {
+                if !self.mesh_stage {
+                    return Err(unsupported("vertex output outside mesh"));
+                }
+                let sig = self.immediate(args[0])?;
+                let col = self.immediate(args[2])?;
+                if !self.module.outputs.iter().any(|output| output.id == sig) {
+                    return Err(Error::InvalidDxil("mesh vertex signature"));
+                }
+                let signature = self
+                    .module
+                    .outputs
+                    .iter()
+                    .find(|output| output.id == sig)
+                    .ok_or(Error::InvalidDxil("mesh vertex signature"))?;
+                let access = if signature.columns == 1 {
+                    format!("mesh_vertices[{0}].v{sig}", a[4])
+                } else {
+                    let component = ["x", "y", "z", "w"][col as usize];
+                    format!("mesh_vertices[{0}].v{sig}.{component}", a[4])
+                };
+                emit(
+                    out,
+                    format_args!(
+                        "      if ({0} >= DxMeshMaxVertices) valid = false; else {{ {access} = {1}; mesh_vertex_written[{0}] = 1u; }}
+",
+                        a[4], a[3]
+                    ),
+                );
+                return Ok(());
+            }
+            172 => {
+                if !self.mesh_stage {
+                    return Err(unsupported("primitive output outside mesh"));
+                }
+                let sig = self.immediate(args[0])?;
+                let col = self.immediate(args[2])?;
+                if !self
+                    .module
+                    .primitive_outputs
+                    .iter()
+                    .any(|output| output.id == sig)
+                {
+                    return Err(Error::InvalidDxil("mesh primitive signature"));
+                }
+                let signature = self
+                    .module
+                    .primitive_outputs
+                    .iter()
+                    .find(|output| output.id == sig)
+                    .ok_or(Error::InvalidDxil("mesh primitive signature"))?;
+                let access = if signature.columns == 1 {
+                    format!("mesh_primitives[{0}].p{sig}", a[4])
+                } else {
+                    let component = ["x", "y", "z", "w"][col as usize];
+                    format!("mesh_primitives[{0}].p{sig}.{component}", a[4])
+                };
+                let value = if signature.semantic_kind == 27 {
+                    format!("({} != 0u)", a[3])
+                } else {
+                    a[3].clone()
+                };
+                emit(
+                    out,
+                    format_args!(
+                        "      if ({0} >= DxMeshMaxPrimitives) valid = false; else {{ {access} = {value}; mesh_primitive_written[{0}] = 1u; }}
+",
+                        a[4]
+                    ),
+                );
+                return Ok(());
+            }
+            173 => {
+                if self.mesh_stage {
+                    return Err(unsupported("mesh cannot dispatch mesh"));
+                }
+                emit(
+                    out,
+                    format_args!(
+                        "      object_launch = uint3({}, {}, {}); object_launch_valid = true;
+",
+                        a[0], a[1], a[2]
+                    ),
+                );
+                return Ok(());
             }
             _ => return Err(unsupported("DXIL intrinsic in MSL")),
         };
@@ -1018,49 +1323,59 @@ impl<'a> Lower<'a> {
             Op::Call { opcode, args } => self.call(out, instruction.result, *opcode, args)?,
             Op::Gep { pointer, indices } => {
                 let id = result()?;
-                let (_, base, count) = self
-                    .globals
-                    .iter()
-                    .find(|(global, _, _)| global == pointer)
-                    .ok_or(unsupported("GEP must identify threadgroup array"))?;
-                if indices.len() != 2 || self.immediate(indices[0])? != 0 {
-                    return Err(unsupported("threadgroup GEP shape"));
-                }
-                let index = self.value(indices[1])?;
-                emit(
-                    out,
-                    format_args!(
-                        "      if ({index} >= {count}u) {{ valid = false; v{id} = {base}u; }} else {{ v{id} = {base}u + {index}; }}\n"
-                    ),
-                );
+                let index = self.gep_offset(*pointer, indices)?;
+                emit(out, format_args!("      v{id} = {index};\n"));
             }
             Op::Load { pointer } => {
                 let id = result()?;
                 let index = self.value(*pointer)?;
-                if self.shared_words == 0 {
+                let words = self.memory_len();
+                if words == 0 {
                     return Err(unsupported("non-threadgroup load"));
                 }
-                emit(
-                    out,
-                    format_args!(
-                        "      if ({index} < {}u) v{id} = atomic_load_explicit(&shared_words[{index}], memory_order_relaxed); else valid = false;\n",
-                        self.shared_words
-                    ),
-                );
+                if self.payload_words.is_some() {
+                    let access = self.memory_base(&index);
+                    emit(
+                        out,
+                        format_args!(
+                            "      if ({index} < {words}u) v{id} = {access}; else valid = false;\n"
+                        ),
+                    );
+                } else {
+                    emit(
+                        out,
+                        format_args!(
+                            "      if ({index} < {words}u) v{id} = atomic_load_explicit(&shared_words[{index}], memory_order_relaxed); else valid = false;\n"
+                        ),
+                    );
+                }
             }
             Op::Store { pointer, value } => {
                 let index = self.value(*pointer)?;
                 let word = self.value(*value)?;
-                if self.shared_words == 0 {
+                let words = self.memory_len();
+                if words == 0 {
                     return Err(unsupported("non-threadgroup store"));
                 }
-                emit(
-                    out,
-                    format_args!(
-                        "      if ({index} < {}u) atomic_store_explicit(&shared_words[{index}], {word}, memory_order_relaxed); else valid = false;\n",
-                        self.shared_words
-                    ),
-                );
+                if self.payload_words.is_some() {
+                    if self.mesh_stage {
+                        return Err(unsupported("mesh payload is read-only"));
+                    }
+                    let access = self.memory_base(&index);
+                    emit(
+                        out,
+                        format_args!(
+                            "      if ({index} < {words}u) {access} = {word}; else valid = false;\n"
+                        ),
+                    );
+                } else {
+                    emit(
+                        out,
+                        format_args!(
+                            "      if ({index} < {words}u) atomic_store_explicit(&shared_words[{index}], {word}, memory_order_relaxed); else valid = false;\n"
+                        ),
+                    );
+                }
             }
             Op::Branch(target) => self.edge(out, block, *target)?,
             Op::CondBranch { condition, yes, no } => {
@@ -1233,6 +1548,142 @@ pub fn compile_raster(vertex: &Module, pixel: &Module) -> Result<String, Error> 
     source.push_str(") {\n  float4 color{}; uint color_written = 0u; bool discarded = false;\n");
     ps.body(&mut source)?;
     source.push_str("  if (!valid || discarded || color_written != 15u || !all(isfinite(color))) discard_fragment();\n  return color;\n}\n");
+    if source.len() > MAX_SOURCE {
+        return Err(Error::Limit("generated MSL size"));
+    }
+    Ok(source)
+}
+
+/// Lower the bounded synthetic object/mesh profile to Metal 3 mesh shaders.
+///
+/// This is deliberately narrower than the DXIL validator: payload words must be
+/// 32-bit words, the amplification stage may use exactly one groupshared object
+/// covering the whole payload, and triangle topology is required. Those limits
+/// are part of the native ABI, not silent semantic substitutions.
+pub fn compile_mesh_pair(amplification: &Module, mesh: &Module) -> Result<String, Error> {
+    validate::validate(amplification)?;
+    validate::validate(mesh)?;
+    if amplification.stage != Stage::Amplification || mesh.stage != Stage::Mesh {
+        return Err(Error::InvalidDxil("object mesh stage pair"));
+    }
+    let object_state = amplification
+        .amplification
+        .as_ref()
+        .ok_or(Error::InvalidDxil("object payload state"))?;
+    let mesh_state = mesh.mesh.as_ref().ok_or(Error::InvalidDxil("mesh state"))?;
+    if object_state.payload_bytes != mesh_state.payload_bytes
+        || object_state.payload_bytes == 0
+        || object_state.payload_bytes % 4 != 0
+    {
+        return Err(unsupported("object payload word layout"));
+    }
+    if mesh_state.topology != MeshOutputTopology::Triangle {
+        return Err(unsupported("line mesh topology in MSL"));
+    }
+    let payload_words = object_state.payload_bytes / 4;
+    let object = Lower::with_payload(amplification, "DxObject", payload_words, false)?;
+    let mesh_lower = Lower::with_payload(mesh, "DxMesh", payload_words, true)?;
+    if object.globals.len() != 1 || object.shared_words != payload_words {
+        return Err(unsupported("object payload must be one groupshared object"));
+    }
+    if !mesh_lower.globals.is_empty() {
+        return Err(unsupported("independent mesh threadgroup memory"));
+    }
+    let object_threads = amplification.threads;
+    let mesh_threads = mesh.threads;
+    if object_threads.iter().product::<u32>() == 0 || mesh_threads.iter().product::<u32>() == 0 {
+        return Err(Error::InvalidDxil("mesh group dimensions"));
+    }
+
+    let mut source = HEADER.to_owned();
+    source.push_str(
+        "#include <metal_mesh>
+",
+    );
+    if uses_fma(amplification) || uses_fma(mesh) {
+        source.push_str(FMA_HEADER);
+    }
+    object.structures(&mut source)?;
+    mesh_lower.structures(&mut source)?;
+    emit(
+        &mut source,
+        format_args!(
+            "struct DxPayload {{ uint words[{payload_words}]; }};
+#define DxMeshMaxVertices {}u
+#define DxMeshMaxPrimitives {}u
+",
+            mesh_state.max_vertices, mesh_state.max_primitives
+        ),
+    );
+    source.push_str(&mesh_structs(mesh)?);
+    source.push_str(
+        "using DxMeshOutput = metal::mesh<DxMeshVertex, DxMeshPrimitive, DxMeshMaxVertices, DxMeshMaxPrimitives, metal::topology::triangle>;
+",
+    );
+
+    emit(
+        &mut source,
+        format_args!(
+            "[[object, max_total_threads_per_threadgroup({})]]
+void dxil_object(object_data DxPayload &payload [[payload]], mesh_grid_properties mgp,
+  uint3 tid [[thread_position_in_grid]], uint3 gid [[threadgroup_position_in_grid]],
+  uint3 lid [[thread_position_in_threadgroup]], uint3 group_size [[threads_per_threadgroup]],
+  uint lane [[thread_index_in_simdgroup]], uint simd_width [[threads_per_simdgroup]]) {{
+",
+            object_threads.iter().product::<u32>()
+        ),
+    );
+    source.push_str(
+        "  uint3 object_launch{}; bool object_launch_valid = false;
+",
+    );
+    object.body(&mut source)?;
+    source.push_str("  if (valid && object_launch_valid && lid.x == 0u) mgp.set_threadgroups_per_grid(object_launch);
+}
+");
+
+    emit(
+        &mut source,
+        format_args!(
+            "[[mesh, max_total_threads_per_threadgroup({})]]
+void dxil_mesh(DxMeshOutput mesh_out, const object_data DxPayload &payload [[payload]],
+  uint3 tid [[thread_position_in_grid]], uint3 gid [[threadgroup_position_in_grid]],
+  uint3 lid [[thread_position_in_threadgroup]], uint3 group_size [[threads_per_threadgroup]],
+  uint lane [[thread_index_in_simdgroup]], uint simd_width [[threads_per_simdgroup]]) {{
+",
+            mesh_threads.iter().product::<u32>()
+        ),
+    );
+    emit(
+        &mut source,
+        format_args!(
+            "  DxMeshVertex mesh_vertices[{}]; DxMeshPrimitive mesh_primitives[{}];
+  uint mesh_vertex_written[{}]; uint mesh_primitive_written[{}];
+  uint mesh_num_vertices = 0u; uint mesh_num_primitives = 0u;
+  for (uint xi = 0u; xi < {}u; ++xi) {{ mesh_vertices[xi] = DxMeshVertex{{}}; mesh_vertex_written[xi] = 0u; }}
+  for (uint pi = 0u; pi < {}u; ++pi) {{ mesh_primitives[pi] = DxMeshPrimitive{{}}; mesh_primitive_written[pi] = 0u; }}
+",
+            mesh_state.max_vertices,
+            mesh_state.max_primitives,
+            mesh_state.max_vertices,
+            mesh_state.max_primitives,
+            mesh_state.max_vertices,
+            mesh_state.max_primitives
+        ),
+    );
+    mesh_lower.body(&mut source)?;
+    emit(
+        &mut source,
+        format_args!(
+            "  if (!valid) return;
+  for (uint xi = 0u; xi < {}u; ++xi) if (mesh_vertex_written[xi] != 0u) mesh_out.set_vertex(xi, mesh_vertices[xi]);
+  for (uint pi = 0u; pi < {}u; ++pi) if (mesh_primitive_written[pi] != 0u) mesh_out.set_primitive(pi, mesh_primitives[pi]);
+  if (lid.x == 0u) mesh_out.set_primitive_count(mesh_num_primitives);
+}}
+",
+            mesh_state.max_vertices, mesh_state.max_primitives
+        ),
+    );
     if source.len() > MAX_SOURCE {
         return Err(Error::Limit("generated MSL size"));
     }
