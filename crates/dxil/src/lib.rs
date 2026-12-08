@@ -79,9 +79,11 @@ pub fn parse_dxbc(bytes: &[u8]) -> Result<Module, Error> {
         0 => Stage::Pixel,
         1 => Stage::Vertex,
         5 => Stage::Compute,
+        13 => Stage::Mesh,
+        14 => Stage::Amplification,
         _ => return Err(Error::Unsupported("shader stage")),
     };
-    if header.shader_major != 6 || header.shader_minor > 3 {
+    if header.shader_major != 6 || header.shader_minor > 6 {
         return Err(Error::Unsupported("shader model"));
     }
     let module = dxil::decode_ir(&blocks)?;

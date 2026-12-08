@@ -1004,6 +1004,9 @@ impl<'a> Lower<'a> {
                 );
             }
             Op::Phi(_) => {}
+            Op::ExtractElement { .. } => {
+                return Err(unsupported("vector element extraction in MSL profile"));
+            }
             Op::Extract { aggregate, indices } => {
                 let id = result()?;
                 let mut expression = self.value(*aggregate)?;

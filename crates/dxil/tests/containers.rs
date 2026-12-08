@@ -23,6 +23,11 @@ fn original_dxbc_programs_decode_with_stage_metadata() {
         (SCALAR_CAST, 5, Stage::Compute, 1),
         (FMA, 5, Stage::Compute, 0),
         (SCALAR_OPS, 5, Stage::Compute, 0),
+        (AMPLIFICATION, 14, Stage::Amplification, 5),
+        (MESH, 13, Stage::Mesh, 5),
+        (MESH_PIXEL, 0, Stage::Pixel, 5),
+        (BINDLESS_PIXEL, 0, Stage::Pixel, 6),
+        (SM66_OPS, 5, Stage::Compute, 6),
     ] {
         let (header, blocks) = inspect_part(fixture, *b"DXIL").unwrap();
         assert_eq!(header.shader_kind, kind);
@@ -82,6 +87,11 @@ fn all_container_prefixes_and_bitcode_truncations_are_bounded() {
         SCALAR_CAST,
         FMA,
         SCALAR_OPS,
+        AMPLIFICATION,
+        MESH,
+        MESH_PIXEL,
+        BINDLESS_PIXEL,
+        SM66_OPS,
     ] {
         for size in 0..fixture.len() {
             assert!(parse_dxbc(&fixture[..size]).is_err());
@@ -107,6 +117,11 @@ fn every_single_bit_mutation_in_original_bitcodes_is_bounded() {
         SCALAR_CAST,
         FMA,
         SCALAR_OPS,
+        AMPLIFICATION,
+        MESH,
+        MESH_PIXEL,
+        BINDLESS_PIXEL,
+        SM66_OPS,
     ] {
         let (_, bitcode) = program_bitcode(&fixture[44..]).unwrap();
         let mut mutated = bitcode.to_vec();
@@ -122,6 +137,38 @@ fn every_single_bit_mutation_in_original_bitcodes_is_bounded() {
                 mutated[offset] ^= 1 << bit;
             }
         }
+    }
+}
+
+#[test]
+fn named_mesh_and_amplification_negative_vectors_are_refused() {
+    for (name, fixture) in [
+        (
+            "max vertices above 256",
+            &include_bytes!("../../../fixtures/dxil/bad-mesh-max-vertices.dxil")[..],
+        ),
+        (
+            "invalid mesh output topology",
+            &include_bytes!("../../../fixtures/dxil/bad-mesh-topology.dxil")[..],
+        ),
+        (
+            "missing SetMeshOutputCounts",
+            &include_bytes!("../../../fixtures/dxil/bad-mesh-missing-counts.dxil")[..],
+        ),
+        (
+            "duplicate SetMeshOutputCounts",
+            &include_bytes!("../../../fixtures/dxil/bad-mesh-duplicate-counts.dxil")[..],
+        ),
+        (
+            "output not dominated by SetMeshOutputCounts",
+            &include_bytes!("../../../fixtures/dxil/bad-mesh-early-output.dxil")[..],
+        ),
+        (
+            "amplification missing DispatchMesh",
+            &include_bytes!("../../../fixtures/dxil/bad-as-no-dispatch.dxil")[..],
+        ),
+    ] {
+        assert!(parse_dxbc(fixture).is_err(), "{name} was accepted");
     }
 }
 
@@ -273,6 +320,11 @@ fn seeded_multi_bit_corruption_and_truncation_are_bounded() {
         SCALAR_CAST,
         FMA,
         SCALAR_OPS,
+        AMPLIFICATION,
+        MESH,
+        MESH_PIXEL,
+        BINDLESS_PIXEL,
+        SM66_OPS,
     ];
     for trial in 0..1024 {
         let fixture = fixtures[next() % fixtures.len()];

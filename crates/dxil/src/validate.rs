@@ -4,7 +4,10 @@
 
 use crate::{
     Error,
-    dxil::{Constant, Instruction, Module, Op, Resource, Signature, Stage, Type, ValueKind},
+    dxil::{
+        Constant, Instruction, MeshOutputTopology, Module, Op, Resource, Signature, Stage, Type,
+        ValueKind,
+    },
 };
 use std::collections::BTreeSet;
 
@@ -77,17 +80,42 @@ pub(crate) fn validate_name(opcode: u32, name: &str) -> Result<(), Error> {
         118 => &["dx.op.waveReadLaneFirst.i32"],
         119 => &["dx.op.waveActiveOp.i32"],
         120 => &["dx.op.waveActiveBit.i32"],
+        78 => &["dx.op.atomicBinOp.i32", "dx.op.atomicBinOp.i64"],
+        163 => &["dx.op.dot4AddI8Packed.i32"],
+        164 => &["dx.op.dot4AddU8Packed.i32"],
+        165 => &["dx.op.waveMatch.i32"],
+        166 => &["dx.op.waveMultiPrefixOp.i32"],
+        168 => &["dx.op.setMeshOutputCounts"],
+        169 => &["dx.op.emitIndices"],
+        170 => &["dx.op.getMeshPayload"],
+        171 => &["dx.op.storeVertexOutput.f32", "dx.op.storeVertexOutput.i32"],
+        172 => &[
+            "dx.op.storePrimitiveOutput.f32",
+            "dx.op.storePrimitiveOutput.i32",
+        ],
+        173 => &["dx.op.dispatchMesh"],
+        216 => &["dx.op.annotateHandle"],
+        218 => &["dx.op.createHandleFromHeap"],
         _ => return Err(unsupported("DXIL intrinsic opcode")),
     };
-    require(names.contains(&name), "DXIL opcode/function name mismatch")
+    if matches!(opcode, 170 | 173) {
+        require(
+            name.starts_with(names[0])
+                && name.len() > names[0].len()
+                && name.as_bytes()[names[0].len()] == b'.',
+            "DXIL opcode/function name mismatch",
+        )
+    } else {
+        require(names.contains(&name), "DXIL opcode/function name mismatch")
+    }
 }
 
 fn scalar(ty: &Type) -> bool {
-    matches!(ty, Type::Int(1 | 8 | 32) | Type::Float | Type::Double)
+    matches!(ty, Type::Int(1 | 8 | 32 | 64) | Type::Float | Type::Double)
 }
 
 fn integer(ty: &Type) -> bool {
-    matches!(ty, Type::Int(1 | 8 | 32))
+    matches!(ty, Type::Int(1 | 8 | 32 | 64))
 }
 
 fn pointer_to_i32(module: &Module, ty: &Type) -> bool {
@@ -101,18 +129,176 @@ fn handle(module: &Module, ty: &Type) -> bool {
             if module.types.get(*pointee)==Some(&Type::Int(8))))
 }
 
-fn array_size(module: &Module, ty: &Type) -> Option<u32> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HeapProps {
+    class: u32,
+    shape: u32,
+    stride: Option<u32>,
+    component_type: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HandleResolution {
+    Static { resource_index: usize },
+    UnannotatedHeap { sampler: bool },
+    Heap { sampler: bool, props: HeapProps },
+}
+
+fn aggregate_words(module: &Module, id: usize) -> Result<Vec<u32>, Error> {
+    let ValueKind::Constant(Constant::Aggregate(fields)) = &module.values[id].kind else {
+        return Err(invalid("resource properties constant"));
+    };
+    fields
+        .iter()
+        .map(|&field| {
+            typed(module, field, &Type::Int(32))?;
+            u32::try_from(module.constant_bits(field)?)
+                .map_err(|_| invalid("resource property word"))
+        })
+        .collect()
+}
+
+fn heap_props(module: &Module, id: usize) -> Result<HeapProps, Error> {
+    let words = aggregate_words(module, id)?;
+    require(words.len() == 2, "resource properties word count")?;
+    let [raw0, raw1] = [words[0], words[1]];
+    let kind = raw0 & 0xff;
+    let is_uav = raw0 & (1 << 12) != 0;
+    let component_type = raw1 & 0xff;
+    let props = match kind {
+        // Texture2D: class SRV/UAV, shape 2, component type in the low byte.
+        2 if !is_uav => HeapProps {
+            class: 0,
+            shape: 2,
+            stride: None,
+            component_type: Some(component_type),
+        },
+        2 => HeapProps {
+            class: 1,
+            shape: 2,
+            stride: None,
+            component_type: Some(component_type),
+        },
+        // RawBuffer and StructuredBuffer.
+        11 | 12 => HeapProps {
+            class: u32::from(is_uav),
+            shape: kind,
+            stride: (kind == 12).then_some(raw1),
+            component_type: None,
+        },
+        // CBuffer and Sampler.
+        13 if !is_uav => HeapProps {
+            class: 2,
+            shape: raw1,
+            stride: None,
+            component_type: None,
+        },
+        14 if !is_uav => HeapProps {
+            class: 3,
+            shape: 0,
+            stride: None,
+            component_type: None,
+        },
+        _ => return Err(unsupported("annotated heap resource kind")),
+    };
+    if props.shape == 12 {
+        require(
+            props
+                .stride
+                .is_some_and(|n| n > 0 && n <= 2048 && n.is_multiple_of(4)),
+            "annotated structured stride",
+        )?;
+    }
+    if props.shape == 2 {
+        require(
+            props.component_type == Some(9),
+            "annotated texture component type",
+        )?;
+    }
+    if props.class == 2 {
+        require(
+            props.shape > 0 && props.shape <= 65536 && props.shape.is_multiple_of(16),
+            "annotated cbuffer size",
+        )?;
+    }
+    Ok(props)
+}
+
+fn type_words(module: &Module, ty: usize, depth: usize) -> Result<usize, Error> {
+    if depth > 32 {
+        return Err(Error::Limit("payload type depth"));
+    }
+    match module.types.get(ty).ok_or(invalid("payload type"))? {
+        Type::Int(32) | Type::Float => Ok(1),
+        Type::Array { element, count } => {
+            let element = type_words(module, *element, depth + 1)?;
+            element
+                .checked_mul(*count as usize)
+                .ok_or(Error::Limit("payload type size"))
+        }
+        Type::Struct(fields) => fields.iter().try_fold(0usize, |total, &field| {
+            total
+                .checked_add(type_words(module, field, depth + 1)?)
+                .ok_or(Error::Limit("payload type size"))
+        }),
+        _ => Err(unsupported("payload type profile")),
+    }
+}
+
+fn payload_pointer(module: &Module, ty: &Type) -> Result<usize, Error> {
     let Type::Pointer {
         pointee,
         address_space: 3,
     } = ty
     else {
-        return None;
+        return Err(unsupported("payload pointer type"));
     };
-    let Type::Array { element, count } = module.types.get(*pointee)? else {
-        return None;
+    if !matches!(module.types.get(*pointee), Some(Type::Struct(_))) {
+        return Err(unsupported("payload structure type"));
+    }
+    let bytes = type_words(module, *pointee, 0)?
+        .checked_mul(4)
+        .ok_or(Error::Limit("payload size"))?;
+    if bytes == 0 || bytes > 16 * 1024 {
+        return Err(Error::Limit("payload bytes"));
+    }
+    Ok(bytes)
+}
+
+fn mesh_count(module: &Module, opcode: u32) -> usize {
+    module
+        .blocks
+        .iter()
+        .flat_map(|block| &block.instructions)
+        .filter(|instruction| matches!(instruction.op, Op::Call { opcode: op, .. } if op == opcode))
+        .count()
+}
+
+fn intrinsic_position(module: &Module, opcode: u32) -> Option<(usize, usize)> {
+    for (block, body) in module.blocks.iter().enumerate() {
+        for (position, instruction) in body.instructions.iter().enumerate() {
+            if matches!(instruction.op, Op::Call { opcode: op, .. } if op == opcode) {
+                return Some((block, position));
+            }
+        }
+    }
+    None
+}
+
+fn shared_word_pointer(module: &Module, ty: &Type) -> bool {
+    matches!(ty, Type::Pointer{pointee,address_space:3}
+        if matches!(module.types.get(*pointee), Some(Type::Int(32) | Type::Float)))
+}
+
+fn shared_object(module: &Module, ty: &Type) -> bool {
+    let Type::Pointer {
+        pointee,
+        address_space: 3,
+    } = ty
+    else {
+        return false;
     };
-    (module.types.get(*element) == Some(&Type::Int(32))).then_some(*count)
+    type_words(module, *pointee, 0).is_ok_and(|words| words > 0 && words <= 8192)
 }
 
 fn result<'a>(module: &'a Module, inst: &Instruction) -> Result<&'a Type, Error> {
@@ -235,37 +421,99 @@ impl Analysis<'_> {
         Ok(())
     }
 
-    fn resource_handle(&self, id: usize) -> Result<&Resource, Error> {
+    fn handle_resolution(&self, id: usize) -> Result<HandleResolution, Error> {
         require(
             handle(self.module, self.module.value_type(id)?),
             "handle type",
         )?;
         let definition = self.definitions[id].ok_or(invalid("resource handle definition"))?;
-        let Op::Call { opcode: 57, args } =
+        let Op::Call { opcode, args } =
             &self.module.blocks[definition.block].instructions[definition.instruction].op
         else {
             return Err(unsupported("computed resource handle"));
         };
-        require(args.len() == 4, "createHandle arity")?;
-        let class = literal(self.module, args[0], &Type::Int(8))?;
-        let range_id = literal(self.module, args[1], &Type::Int(32))?;
-        self.module
-            .resources
-            .iter()
-            .find(|r| u64::from(r.class) == class && u64::from(r.id) == range_id)
-            .ok_or(invalid("unknown resource handle"))
+        match *opcode {
+            57 => {
+                require(args.len() == 4, "createHandle arity")?;
+                let class = literal(self.module, args[0], &Type::Int(8))?;
+                let range_id = literal(self.module, args[1], &Type::Int(32))?;
+                let resource_index = self
+                    .module
+                    .resources
+                    .iter()
+                    .position(|r| u64::from(r.class) == class && u64::from(r.id) == range_id)
+                    .ok_or(invalid("unknown resource handle"))?;
+                Ok(HandleResolution::Static { resource_index })
+            }
+            216 => {
+                require(args.len() == 2, "annotateHandle arity")?;
+                let inner = self.handle_resolution(args[0])?;
+                let HandleResolution::UnannotatedHeap { sampler } = inner else {
+                    return Err(unsupported("annotateHandle input"));
+                };
+                let props = heap_props(self.module, args[1])?;
+                require((props.class == 3) == sampler, "annotateHandle heap class")?;
+                Ok(HandleResolution::Heap { sampler, props })
+            }
+            218 => {
+                require(args.len() == 3, "createHandleFromHeap arity")?;
+                let sampler = literal(self.module, args[1], &Type::Int(1))? != 0;
+                Ok(HandleResolution::UnannotatedHeap { sampler })
+            }
+            _ => Err(unsupported("unannotated heap resource handle")),
+        }
     }
 
+    fn resource_handle_info(
+        &self,
+        id: usize,
+    ) -> Result<(u32, u32, Option<u32>, Option<u32>), Error> {
+        match self.handle_resolution(id)? {
+            HandleResolution::Static { resource_index } => {
+                let r = &self.module.resources[resource_index];
+                Ok((r.class, r.shape, r.stride, r.component_type))
+            }
+            HandleResolution::Heap { props, .. } => {
+                Ok((props.class, props.shape, props.stride, props.component_type))
+            }
+            HandleResolution::UnannotatedHeap { .. } => {
+                Err(unsupported("unannotated heap resource handle"))
+            }
+        }
+    }
+
+    fn resource_handle(&self, id: usize) -> Result<&Resource, Error> {
+        match self.handle_resolution(id)? {
+            HandleResolution::Static { resource_index } => {
+                Ok(&self.module.resources[resource_index])
+            }
+            HandleResolution::Heap { .. } | HandleResolution::UnannotatedHeap { .. } => {
+                Err(unsupported("heap descriptor in legacy resource profile"))
+            }
+        }
+    }
+
+    #[cfg(test)]
     fn buffer_offset(
         &self,
         resource: &Resource,
         id: usize,
         access_bytes: u32,
     ) -> Result<(), Error> {
-        if resource.shape == 11 {
+        self.buffer_offset_shape(id, access_bytes, resource.shape, resource.stride)
+    }
+
+    fn buffer_offset_shape(
+        &self,
+        id: usize,
+        access_bytes: u32,
+        shape: u32,
+        stride: Option<u32>,
+    ) -> Result<(), Error> {
+        if shape == 11 {
             return unused(self.module, id, &Type::Int(32));
         }
-        let stride = resource.stride.ok_or(invalid("structured buffer stride"))?;
+        let stride = stride.ok_or(invalid("structured buffer stride"))?;
         typed(self.module, id, &Type::Int(32))?;
         ordinary(self.module, id)?;
         require(access_bytes <= stride, "structured access width")?;
@@ -385,25 +633,25 @@ impl Analysis<'_> {
             }
             59 => {
                 require(args.len() == 2, "cbufferLoadLegacy arity")?;
-                let resource = self.resource_handle(args[0])?;
-                require(resource.class == 2, "constant buffer resource")?;
+                let (class, shape, _, _) = self.resource_handle_info(args[0])?;
+                require(class == 2, "constant buffer resource")?;
                 let row = literal(m, args[1], &i32t)?;
                 require(
-                    row < u64::from(resource.shape / 16),
+                    row < u64::from(shape / 16),
                     "constant buffer register offset",
                 )?;
                 function_result_fields(m, inst, 4, None)
             }
             60 | 62 => {
                 require(args.len() == 10, "texture sample arity")?;
-                let texture = self.resource_handle(args[0])?;
-                let sampler = self.resource_handle(args[1])?;
+                let texture = self.resource_handle_info(args[0])?;
+                let sampler = self.resource_handle_info(args[1])?;
                 supported(
                     m.stage == Stage::Pixel
-                        && texture.class == 0
-                        && texture.shape == 2
-                        && sampler.class == 3
-                        && sampler.shape == 0,
+                        && texture.0 == 0
+                        && texture.1 == 2
+                        && sampler.0 == 3
+                        && sampler.1 == 0,
                     "texture sampling binding",
                 )?;
                 for &arg in &args[2..4] {
@@ -429,9 +677,9 @@ impl Analysis<'_> {
             }
             66 => {
                 require(args.len() == 8, "textureLoad arity")?;
-                let texture = self.resource_handle(args[0])?;
+                let texture = self.resource_handle_info(args[0])?;
                 supported(
-                    m.stage == Stage::Pixel && texture.class == 0 && texture.shape == 2,
+                    m.stage == Stage::Pixel && texture.0 == 0 && texture.1 == 2,
                     "texture load binding",
                 )?;
                 require(literal(m, args[1], &i32t)? == 0, "texture mip level")?;
@@ -448,9 +696,9 @@ impl Analysis<'_> {
             }
             67 => {
                 require(args.len() == 9, "textureStore arity")?;
-                let texture = self.resource_handle(args[0])?;
+                let texture = self.resource_handle_info(args[0])?;
                 supported(
-                    m.stage == Stage::Compute && texture.class == 1 && texture.shape == 2,
+                    m.stage == Stage::Compute && texture.0 == 1 && texture.1 == 2,
                     "texture store binding",
                 )?;
                 for &arg in &args[1..3] {
@@ -481,16 +729,16 @@ impl Analysis<'_> {
                 } else {
                     4
                 };
-                let resource = self.resource_handle(args[0])?;
+                let (class, shape, stride, _) = self.resource_handle_info(args[0])?;
                 supported(
-                    m.stage == Stage::Compute
-                        && resource.class <= 1
-                        && matches!(resource.shape, 11 | 12),
+                    matches!(m.stage, Stage::Compute | Stage::Amplification | Stage::Mesh)
+                        && class <= 1
+                        && matches!(shape, 11 | 12),
                     "buffer load binding",
                 )?;
                 typed(m, args[1], &i32t)?;
                 ordinary(m, args[1])?;
-                self.buffer_offset(resource, args[2], 4 * components)?;
+                self.buffer_offset_shape(args[2], 4 * components, shape, stride)?;
                 function_result_fields(m, inst, 5, Some(Type::Int(32)))
             }
             69 | 140 => {
@@ -502,11 +750,11 @@ impl Analysis<'_> {
                     supported(m.shader_model.1 >= 2, "rawBufferStore shader model")?;
                     supported(literal(m, args[8], &i32t)? == 4, "rawBufferStore alignment")?;
                 }
-                let resource = self.resource_handle(args[0])?;
+                let (class, shape, stride, _) = self.resource_handle_info(args[0])?;
                 supported(
-                    m.stage == Stage::Compute
-                        && resource.class == 1
-                        && matches!(resource.shape, 11 | 12),
+                    matches!(m.stage, Stage::Compute | Stage::Amplification | Stage::Mesh)
+                        && class == 1
+                        && matches!(shape, 11 | 12),
                     "buffer store binding",
                 )?;
                 typed(m, args[1], &i32t)?;
@@ -516,7 +764,7 @@ impl Analysis<'_> {
                     matches!(mask, 1 | 3 | 7 | 15),
                     "buffer store contiguous mask",
                 )?;
-                self.buffer_offset(resource, args[2], 4 * mask.count_ones())?;
+                self.buffer_offset_shape(args[2], 4 * mask.count_ones(), shape, stride)?;
                 for (component, &arg) in args[3..7].iter().enumerate() {
                     if mask & (1 << component) != 0 {
                         typed(m, arg, &i32t)?;
@@ -530,7 +778,8 @@ impl Analysis<'_> {
             80 => {
                 require(args.len() == 1, "barrier arity")?;
                 supported(
-                    m.stage == Stage::Compute && block == 0,
+                    matches!(m.stage, Stage::Compute | Stage::Amplification | Stage::Mesh)
+                        && block == 0,
                     "barrier outside uniform entry block",
                 )?;
                 supported(
@@ -548,8 +797,8 @@ impl Analysis<'_> {
             }
             93..=96 => {
                 supported(
-                    m.stage == Stage::Compute,
-                    "thread identity outside compute shader",
+                    matches!(m.stage, Stage::Compute | Stage::Amplification | Stage::Mesh),
+                    "thread identity outside threadgroup shader",
                 )?;
                 require(
                     args.len() == usize::from(opcode != 96),
@@ -562,10 +811,11 @@ impl Analysis<'_> {
             }
             110..=114 | 117..=120 => {
                 supported(
-                    m.stage == Stage::Compute && block == 0,
+                    matches!(m.stage, Stage::Compute | Stage::Amplification | Stage::Mesh)
+                        && block == 0,
                     "wave operation outside uniform entry block",
                 )?;
-                let total: u32 = m.threads.iter().product();
+                let total: u64 = m.threads.iter().map(|&n| u64::from(n)).product();
                 supported(total.is_multiple_of(32), "partial wave threadgroup")?;
                 match opcode {
                     110..=112 => {
@@ -611,6 +861,205 @@ impl Analysis<'_> {
                     }
                     _ => unreachable!(),
                 }
+            }
+            78 => {
+                require(args.len() == 6, "atomicBinOp arity")?;
+                let (class, shape, stride, _) = self.resource_handle_info(args[0])?;
+                supported(
+                    matches!(m.stage, Stage::Compute | Stage::Amplification | Stage::Mesh)
+                        && class == 1
+                        && matches!(shape, 11 | 12),
+                    "atomic buffer binding",
+                )?;
+                require(literal(m, args[1], &i32t)? <= 8, "atomic operation")?;
+                let result_ty = result(m, inst)?;
+                supported(
+                    matches!(result_ty, Type::Int(32 | 64)),
+                    "atomic integer width",
+                )?;
+                if *result_ty == Type::Int(64) {
+                    supported(m.shader_model.1 >= 6, "64-bit atomic shader model")?;
+                    require(m.shader_flags & (1 << 20) != 0, "missing Int64 shader flag")?;
+                }
+                for &arg in &args[2..5] {
+                    typed(m, arg, &i32t)?;
+                }
+                ordinary(m, args[2])?;
+                // The bounded profile uses byte offsets for raw buffers and
+                // (element index, byte offset) for structured buffers. offset2 is undef.
+                if shape == 11 {
+                    unused(m, args[3], &i32t)?;
+                } else {
+                    ordinary(m, args[3])?;
+                    if let Some(stride) = stride {
+                        let width = if *result_ty == Type::Int(64) { 8 } else { 4 };
+                        require(width <= stride, "atomic structured access width")?;
+                    }
+                }
+                unused(m, args[4], &i32t)?;
+                typed(m, args[5], result_ty)?;
+                ordinary(m, args[5])?;
+                Ok(())
+            }
+            163 | 164 => {
+                supported(m.shader_model.1 >= 6, "dot4Add shader model")?;
+                require(args.len() == 3, "dot4Add arity")?;
+                for &arg in args {
+                    typed(m, arg, &i32t)?;
+                    ordinary(m, arg)?;
+                }
+                result_type(m, inst, &i32t)
+            }
+            165 => {
+                supported(m.shader_model.1 >= 5, "waveMatch shader model")?;
+                supported(block == 0, "waveMatch outside uniform entry block")?;
+                require(args.len() == 1, "waveMatch arity")?;
+                typed(m, args[0], &i32t)?;
+                ordinary(m, args[0])?;
+                match result(m, inst)? {
+                    Type::Vector { element, count: 4 } if m.types[*element] == i32t => Ok(()),
+                    _ => Err(invalid("waveMatch result type")),
+                }
+            }
+            166 => {
+                supported(m.shader_model.1 >= 5, "waveMultiPrefixOp shader model")?;
+                supported(block == 0, "waveMultiPrefixOp outside uniform entry block")?;
+                require(args.len() == 7, "waveMultiPrefixOp arity")?;
+                for &arg in &args[..5] {
+                    typed(m, arg, &i32t)?;
+                    ordinary(m, arg)?;
+                }
+                require(
+                    literal(m, args[5], &i8t)? <= 4,
+                    "wave multi-prefix operation",
+                )?;
+                require(
+                    literal(m, args[6], &i8t)? <= 1,
+                    "wave multi-prefix signedness",
+                )?;
+                result_type(m, inst, &i32t)
+            }
+            168 => {
+                supported(
+                    m.stage == Stage::Mesh,
+                    "setMeshOutputCounts outside mesh shader",
+                )?;
+                require(args.len() == 2, "setMeshOutputCounts arity")?;
+                for &arg in args {
+                    typed(m, arg, &i32t)?;
+                    ordinary(m, arg)?;
+                }
+                no_result(inst)
+            }
+            169 => {
+                supported(m.stage == Stage::Mesh, "emitIndices outside mesh shader")?;
+                require(args.len() == 4, "emitIndices arity")?;
+                for &arg in args {
+                    typed(m, arg, &i32t)?;
+                    ordinary(m, arg)?;
+                }
+                if m.mesh
+                    .as_ref()
+                    .is_some_and(|state| state.topology == MeshOutputTopology::Line)
+                {
+                    require(
+                        literal(m, args[3], &i32t)? == 0,
+                        "line primitive third index",
+                    )?;
+                }
+                no_result(inst)
+            }
+            170 => {
+                supported(m.stage == Stage::Mesh, "getMeshPayload outside mesh shader")?;
+                require(args.is_empty(), "getMeshPayload arity")?;
+                let bytes = payload_pointer(m, result(m, inst)?)?;
+                require(
+                    m.mesh
+                        .as_ref()
+                        .is_some_and(|state| bytes <= state.payload_bytes as usize),
+                    "mesh payload type exceeds metadata size",
+                )?;
+                Ok(())
+            }
+            171 | 172 => {
+                supported(
+                    m.stage == Stage::Mesh,
+                    "mesh output store outside mesh shader",
+                )?;
+                require(args.len() == 5, "mesh output store arity")?;
+                let signatures = if opcode == 171 {
+                    &m.outputs
+                } else {
+                    &m.primitive_outputs
+                };
+                let id = literal(m, args[0], &i32t)?;
+                let sig = signatures
+                    .iter()
+                    .find(|s| u64::from(s.id) == id)
+                    .ok_or(invalid("mesh output signature element"))?;
+                let row = literal(m, args[1], &i32t)?;
+                let col = literal(m, args[2], &i8t)?;
+                require(
+                    row < u64::from(sig.rows) && col < u64::from(sig.columns),
+                    "mesh output signature coordinates",
+                )?;
+                let expected = if sig.component_type == 9 {
+                    &float
+                } else {
+                    &i32t
+                };
+                typed(m, args[3], expected)?;
+                ordinary(m, args[3])?;
+                typed(m, args[4], &i32t)?;
+                ordinary(m, args[4])?;
+                no_result(inst)
+            }
+            173 => {
+                supported(
+                    m.stage == Stage::Amplification,
+                    "dispatchMesh outside amplification shader",
+                )?;
+                supported(block == 0, "dispatchMesh outside uniform entry block")?;
+                require(args.len() == 4, "dispatchMesh arity")?;
+                for &arg in &args[..3] {
+                    typed(m, arg, &i32t)?;
+                    ordinary(m, arg)?;
+                }
+                let bytes = payload_pointer(m, m.value_type(args[3])?)?;
+                require(
+                    m.amplification
+                        .as_ref()
+                        .is_some_and(|state| bytes <= state.payload_bytes as usize),
+                    "amplification payload type exceeds metadata size",
+                )?;
+                no_result(inst)
+            }
+            216 => {
+                require(args.len() == 2, "annotateHandle arity")?;
+                require(handle(m, result(m, inst)?), "annotateHandle result type")?;
+                self.handle_resolution(inst.result.ok_or(invalid("annotateHandle result"))?)?;
+                Ok(())
+            }
+            218 => {
+                supported(m.shader_model.1 >= 6, "descriptor heap shader model")?;
+                require(args.len() == 3, "createHandleFromHeap arity")?;
+                require(
+                    handle(m, result(m, inst)?),
+                    "createHandleFromHeap result type",
+                )?;
+                typed(m, args[0], &i32t)?;
+                ordinary(m, args[0])?;
+                let sampler = literal(m, args[1], &boolt)?;
+                let nonuniform = literal(m, args[2], &boolt)?;
+                require(
+                    sampler <= 1 && nonuniform <= 1,
+                    "descriptor heap boolean operand",
+                )?;
+                require(
+                    m.shader_flags & (1 << if sampler == 1 { 31 } else { 30 }) != 0,
+                    "missing descriptor heap shader flag",
+                )?;
+                Ok(())
             }
             _ => Err(unsupported("DXIL intrinsic opcode")),
         }
@@ -708,6 +1157,16 @@ impl Analysis<'_> {
                     "missing PHI predecessor",
                 )
             }
+            Op::ExtractElement { vector, index } => {
+                operand(*vector)?;
+                operand(*index)?;
+                typed(m, *index, &Type::Int(32))?;
+                ordinary(m, *index)?;
+                let Type::Vector { element, .. } = ty(*vector)? else {
+                    return Err(invalid("extractelement vector type"));
+                };
+                result_type(m, inst, &m.types[*element])
+            }
             Op::Extract { aggregate, indices } => {
                 operand(*aggregate)?;
                 supported(indices.len() == 1, "nested extractvalue")?;
@@ -752,44 +1211,58 @@ impl Analysis<'_> {
             }
             Op::Gep { pointer, indices } => {
                 operand(*pointer)?;
+                let base_definition = self.definitions[*pointer];
+                let base_is_payload = base_definition.is_some_and(|definition| {
+                    matches!(
+                        m.blocks[definition.block].instructions[definition.instruction].op,
+                        Op::Call { opcode: 170, .. }
+                    )
+                });
                 supported(
-                    m.stage == Stage::Compute
-                        && array_size(m, ty(*pointer)?).is_some()
-                        && m.values[*pointer].kind == ValueKind::Global,
+                    matches!(m.stage, Stage::Compute | Stage::Amplification | Stage::Mesh)
+                        && (m.values[*pointer].kind == ValueKind::Global || base_is_payload),
                     "GEP non-TGSM pointer",
                 )?;
-                require(indices.len() == 2, "TGSM GEP arity")?;
+                require(!indices.is_empty() && indices.len() <= 4, "TGSM GEP arity")?;
                 require(
                     literal(m, indices[0], &Type::Int(32))? == 0,
-                    "TGSM array base",
+                    "TGSM object base",
                 )?;
-                operand(indices[1])?;
-                typed(m, indices[1], &Type::Int(32))?;
+                for &index in &indices[1..] {
+                    typed(m, index, &Type::Int(32))?;
+                    ordinary(m, index)?;
+                }
                 require(
-                    pointer_to_i32(m, result(m, inst)?),
+                    shared_word_pointer(m, result(m, inst)?),
                     "GEP result pointer type",
                 )
             }
             Op::Load { pointer } => {
                 operand(*pointer)?;
                 supported(
-                    m.stage == Stage::Compute
-                        && pointer_to_i32(m, ty(*pointer)?)
+                    matches!(m.stage, Stage::Compute | Stage::Amplification | Stage::Mesh)
+                        && shared_word_pointer(m, ty(*pointer)?)
                         && self.definitions[*pointer].is_some(),
                     "non-TGSM load",
                 )?;
-                result_type(m, inst, &Type::Int(32))
+                let Type::Pointer { pointee, .. } = ty(*pointer)? else {
+                    return Err(invalid("load pointer type"));
+                };
+                result_type(m, inst, &m.types[*pointee])
             }
             Op::Store { pointer, value } => {
                 operand(*pointer)?;
                 operand(*value)?;
                 supported(
-                    m.stage == Stage::Compute
+                    matches!(m.stage, Stage::Compute | Stage::Amplification | Stage::Mesh)
                         && pointer_to_i32(m, ty(*pointer)?)
                         && self.definitions[*pointer].is_some(),
                     "non-TGSM store",
                 )?;
-                typed(m, *value, &Type::Int(32))?;
+                let Type::Pointer { pointee, .. } = ty(*pointer)? else {
+                    return Err(invalid("store pointer type"));
+                };
+                typed(m, *value, &m.types[*pointee])?;
                 no_result(inst)
             }
             Op::CondBranch { condition, .. } => {
@@ -884,18 +1357,26 @@ fn signatures(signatures: &[Signature]) -> Result<(), Error> {
             3
         } else if sig.name.eq_ignore_ascii_case("SV_Target") {
             16
+        } else if sig.name.eq_ignore_ascii_case("SV_RenderTargetArrayIndex") {
+            4
+        } else if sig.name.eq_ignore_ascii_case("SV_ViewportArrayIndex") {
+            5
+        } else if sig.name.eq_ignore_ascii_case("SV_PrimitiveID") {
+            10
+        } else if sig.name.eq_ignore_ascii_case("SV_CullPrimitive") {
+            27
         } else {
             0
         };
         require(sig.semantic_kind == kind, "signature semantic kind")?;
         supported(
-            matches!(sig.interpolation, 0 | 2 | 4) && (sig.interpolation != 4 || kind == 3),
+            matches!(sig.interpolation, 0 | 1 | 2 | 4) && (sig.interpolation != 4 || kind == 3),
             "signature interpolation profile",
         )?;
         supported(
             sig.rows == 1
                 && (1..=4).contains(&sig.columns)
-                && sig.component_type == 9
+                && matches!(sig.component_type, 4 | 5 | 9)
                 && sig.semantic_index == 0
                 && sig.start_column == 0,
             "signature shape",
@@ -906,7 +1387,7 @@ fn signatures(signatures: &[Signature]) -> Result<(), Error> {
 
 fn validate_layout(module: &Module) -> Result<(), Error> {
     supported(
-        module.shader_model.0 == 6 && module.shader_model.1 <= 3,
+        module.shader_model.0 == 6 && module.shader_model.1 <= 6,
         "shader model",
     )?;
     require(!module.entry.is_empty(), "entry name")?;
@@ -918,27 +1399,75 @@ fn validate_layout(module: &Module) -> Result<(), Error> {
         module.shader_flags & !crate::dxil::SUPPORTED_SHADER_FLAGS == 0,
         "shader flags",
     )?;
-    if module.stage == Stage::Compute {
+    if matches!(
+        module.stage,
+        Stage::Compute | Stage::Amplification | Stage::Mesh
+    ) {
         let [x, y, z] = module.threads;
+        let product = u128::from(x) * u128::from(y) * u128::from(z);
+        let limit: u128 = if module.stage == Stage::Compute {
+            1024
+        } else {
+            128
+        };
         supported(
-            x > 0
-                && x <= 1024
-                && y > 0
-                && y <= 1024
-                && z > 0
-                && z <= 64
-                && u64::from(x) * u64::from(y) * u64::from(z) <= 1024,
-            "compute group dimensions",
-        )?;
-        require(
-            module.inputs.is_empty() && module.outputs.is_empty(),
-            "compute signatures",
+            x > 0 && x <= 1024 && y > 0 && y <= 1024 && z > 0 && z <= 64 && product <= limit,
+            "threadgroup dimensions",
         )?;
     } else {
         require(module.threads == [1, 1, 1], "graphics compute dimensions")?;
     }
+    match module.stage {
+        Stage::Compute => require(
+            module.inputs.is_empty()
+                && module.outputs.is_empty()
+                && module.primitive_outputs.is_empty(),
+            "compute signatures",
+        )?,
+        Stage::Amplification => require(
+            module.inputs.is_empty()
+                && module.outputs.is_empty()
+                && module.primitive_outputs.is_empty(),
+            "amplification signatures",
+        )?,
+        Stage::Mesh => require(module.inputs.is_empty(), "mesh input signature")?,
+        _ => require(
+            module.primitive_outputs.is_empty(),
+            "primitive signature outside mesh",
+        )?,
+    }
+    if let Some(mesh) = &module.mesh {
+        require(
+            module.stage == Stage::Mesh,
+            "mesh state outside mesh shader",
+        )?;
+        supported(
+            (1..=256).contains(&mesh.max_vertices)
+                && (1..=256).contains(&mesh.max_primitives)
+                && mesh.payload_bytes <= 16 * 1024,
+            "mesh output or payload limits",
+        )?;
+    } else {
+        require(module.stage != Stage::Mesh, "missing mesh state")?;
+    }
+    if let Some(amplification) = &module.amplification {
+        require(
+            module.stage == Stage::Amplification,
+            "amplification state outside amplification shader",
+        )?;
+        supported(
+            amplification.payload_bytes <= 16 * 1024,
+            "amplification payload bytes",
+        )?;
+    } else {
+        require(
+            module.stage != Stage::Amplification,
+            "missing amplification state",
+        )?;
+    }
     signatures(&module.inputs)?;
     signatures(&module.outputs)?;
+    signatures(&module.primitive_outputs)?;
     let names = |s: &[Signature], expected: &[&str]| {
         s.len() == expected.len()
             && s.iter()
@@ -957,6 +1486,11 @@ fn validate_layout(module: &Module) -> Result<(), Error> {
             "pixel signature binding profile",
         )?,
         Stage::Compute => {}
+        Stage::Amplification => {}
+        Stage::Mesh => supported(
+            module.outputs.iter().any(|sig| sig.semantic_kind == 3),
+            "mesh position output",
+        )?,
     }
     supported(module.resources.len() <= 9, "resource count")?;
     let mut ids = BTreeSet::new();
@@ -969,8 +1503,10 @@ fn validate_layout(module: &Module) -> Result<(), Error> {
         supported(r.space == 0 && r.count == 1, "resource binding profile")?;
         supported(
             match (module.stage, r.class, r.shape) {
-                (Stage::Compute, 0 | 1, 11) => r.binding < 4 && r.stride.is_none(),
-                (Stage::Compute, 0 | 1, 12) => {
+                (Stage::Compute | Stage::Amplification | Stage::Mesh, 0 | 1, 11) => {
+                    r.binding < 4 && r.stride.is_none()
+                }
+                (Stage::Compute | Stage::Amplification | Stage::Mesh, 0 | 1, 12) => {
                     r.binding < 4
                         && r.stride
                             .is_some_and(|n| n > 0 && n <= 2048 && n.is_multiple_of(4))
@@ -983,7 +1519,7 @@ fn validate_layout(module: &Module) -> Result<(), Error> {
                 }
                 (Stage::Pixel, 0, 2) => r.binding == 0 && r.component_type == Some(9),
                 (Stage::Pixel, 3, 0) => r.binding == 0,
-                (Stage::Compute, 2, bytes) => {
+                (Stage::Compute | Stage::Amplification | Stage::Mesh, 2, bytes) => {
                     r.binding == 0 && bytes > 0 && bytes <= 65536 && bytes.is_multiple_of(16)
                 }
                 (Stage::Vertex, 2, bytes) => {
@@ -1108,8 +1644,10 @@ fn validate_types(module: &Module) -> Result<(), Error> {
             ValueKind::Global => {
                 globals += 1;
                 supported(
-                    module.stage == Stage::Compute
-                        && array_size(module, ty).is_some_and(|n| n > 0 && n <= 8192),
+                    matches!(
+                        module.stage,
+                        Stage::Compute | Stage::Amplification | Stage::Mesh
+                    ) && shared_object(module, ty),
                     "TGSM global profile",
                 )?;
             }
@@ -1149,9 +1687,28 @@ fn validate_types(module: &Module) -> Result<(), Error> {
                     "scalar constant width",
                 )?;
             }
-            ValueKind::Constant(
-                Constant::Aggregate(_) | Constant::Data(_) | Constant::Cast { .. },
-            ) => {
+            ValueKind::Constant(Constant::Aggregate(fields)) => {
+                // Resource annotation metadata is the only aggregate constant
+                // admitted to the execution profile: exactly two i32 words.
+                let Type::Struct(types) = ty else {
+                    return Err(unsupported("aggregate constant execution"));
+                };
+                require(
+                    types.len() == 2
+                        && types
+                            .iter()
+                            .all(|&field| module.types[field] == Type::Int(32))
+                        && fields.len() == 2
+                        && fields.iter().all(|&field| {
+                            matches!(
+                                module.values[field].kind,
+                                ValueKind::Constant(Constant::Bits(_))
+                            )
+                        }),
+                    "resource properties constant",
+                )?;
+            }
+            ValueKind::Constant(Constant::Data(_) | Constant::Cast { .. }) => {
                 return Err(unsupported("aggregate constant execution"));
             }
             ValueKind::Constant(Constant::Undef | Constant::Null) | ValueKind::Instruction => {}
@@ -1300,6 +1857,56 @@ pub fn validate(module: &Module) -> Result<(), Error> {
             analysis.instruction(block, position, inst)?;
         }
     }
+
+    // Cross-instruction mesh/amplification rules from the public validator:
+    // the count/payload/launch intrinsics are single-call operations, output
+    // writes are dominated by SetMeshOutputCounts, and DispatchMesh exists in
+    // every amplification shader. Xenora's bounded profile further requires
+    // the launch/count collective operations in the uniform entry block.
+    if module.stage == Stage::Mesh {
+        require(
+            mesh_count(module, 168) == 1,
+            "setMeshOutputCounts call count",
+        )?;
+        require(mesh_count(module, 170) <= 1, "getMeshPayload call count")?;
+        let counts =
+            intrinsic_position(module, 168).ok_or(invalid("missing setMeshOutputCounts"))?;
+        for (block, body) in module.blocks.iter().enumerate() {
+            for (position, inst) in body.instructions.iter().enumerate() {
+                if matches!(
+                    inst.op,
+                    Op::Call {
+                        opcode: 169 | 171 | 172,
+                        ..
+                    }
+                ) {
+                    require(
+                        counts.0 == block && counts.1 < position
+                            || counts.0 != block && analysis.dominators[block][counts.0],
+                        "mesh output write is not dominated by setMeshOutputCounts",
+                    )?;
+                }
+            }
+        }
+    } else {
+        require(
+            mesh_count(module, 168)
+                + mesh_count(module, 169)
+                + mesh_count(module, 170)
+                + mesh_count(module, 171)
+                + mesh_count(module, 172)
+                == 0,
+            "mesh intrinsic outside mesh shader",
+        )?;
+    }
+    if module.stage == Stage::Amplification {
+        require(mesh_count(module, 173) == 1, "dispatchMesh call count")?;
+    } else {
+        require(
+            mesh_count(module, 173) == 0,
+            "dispatchMesh outside amplification shader",
+        )?;
+    }
     Ok(())
 }
 
@@ -1394,6 +2001,9 @@ mod tests {
             resources: vec![],
             inputs: vec![],
             outputs: vec![],
+            primitive_outputs: vec![],
+            mesh: None,
+            amplification: None,
         }
     }
 

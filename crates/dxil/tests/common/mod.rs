@@ -19,6 +19,11 @@ pub const WAVE_OPS: &[u8] = include_bytes!("../../../../fixtures/dxil/wave-ops.d
 pub const SCALAR_OPS: &[u8] = include_bytes!("../../../../fixtures/dxil/scalar-ops.dxil");
 pub const FMA: &[u8] = include_bytes!("../../../../fixtures/dxil/fma.dxil");
 pub const SCALAR_CAST: &[u8] = include_bytes!("../../../../fixtures/dxil/scalar-cast.dxil");
+pub const AMPLIFICATION: &[u8] = include_bytes!("../../../../fixtures/dxil/amplification.dxil");
+pub const MESH: &[u8] = include_bytes!("../../../../fixtures/dxil/mesh.dxil");
+pub const MESH_PIXEL: &[u8] = include_bytes!("../../../../fixtures/dxil/mesh-pixel.dxil");
+pub const BINDLESS_PIXEL: &[u8] = include_bytes!("../../../../fixtures/dxil/bindless-pixel.dxil");
+pub const SM66_OPS: &[u8] = include_bytes!("../../../../fixtures/dxil/sm66-ops.dxil");
 
 pub const GROUPS: [u32; 3] = [2, 1, 1];
 pub const WAVE_SIZE: u32 = 32;

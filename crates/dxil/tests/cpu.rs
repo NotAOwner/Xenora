@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod common;
 use common::*;
-use xenora_dxil::interp::{dispatch, render_triangle};
+use xenora_dxil::interp::{
+    Bindings, HeapResource, SamplerDescriptor, Texture2D, dispatch, render_meshlets,
+    render_triangle, run_mesh_pipeline,
+};
 use xenora_dxil::parse_dxbc;
 
 #[test]
@@ -115,4 +118,163 @@ fn sm60_scalar_ops_match_independent_known_answers() {
     let mut bindings = scalar_ops_bindings();
     dispatch(&compute, &mut bindings, [1, 1, 1], WAVE_SIZE).unwrap();
     assert_eq!(bindings.uav[0], expected_scalar_ops_words());
+}
+
+#[test]
+fn mesh_and_amplification_modules_decode_and_validate() {
+    let amplification = module(AMPLIFICATION);
+    let mesh = module(MESH);
+    assert_eq!(amplification.stage, xenora_dxil::dxil::Stage::Amplification);
+    assert_eq!(mesh.stage, xenora_dxil::dxil::Stage::Mesh);
+    assert_eq!(mesh.mesh.as_ref().unwrap().max_vertices, 3);
+    assert_eq!(mesh.primitive_outputs.len(), 2);
+}
+
+#[test]
+fn amplification_mesh_payload_and_outputs_execute_on_cpu() {
+    let amplification = module(AMPLIFICATION);
+    let mesh = module(MESH);
+    let mut bindings = Bindings::default();
+    let meshlets =
+        run_mesh_pipeline(&amplification, &mesh, &mut bindings, [1, 1, 1], WAVE_SIZE).unwrap();
+    assert_eq!(meshlets.len(), 2);
+    for meshlet in &meshlets {
+        assert_eq!(meshlet.vertices.len(), 3);
+        assert_eq!(meshlet.indices, [[0, 1, 2]]);
+        assert_eq!(meshlet.primitives[0][0][0], 1);
+        assert_eq!(meshlet.culled, [false]);
+    }
+}
+
+#[test]
+fn amplification_mesh_pixel_pipeline_rasterizes_exact_cpu_witness() {
+    let amplification = module(AMPLIFICATION);
+    let mesh = module(MESH);
+    let pixel = module(MESH_PIXEL);
+    let mut bindings = Bindings::default();
+    let meshlets =
+        run_mesh_pipeline(&amplification, &mesh, &mut bindings, [1, 1, 1], WAVE_SIZE).unwrap();
+    let image = render_meshlets(&mesh, &pixel, &mut bindings, &meshlets, EXTENT, CLEAR).unwrap();
+    assert_eq!(image.len(), EXTENT[0] * EXTENT[1] * 4);
+    // Independent raster oracle for the canonical isosceles triangle. The two
+    // meshlets are identical, so depth ties leave the same color either way.
+    let screen = [(1.0f64, 7.0f64), (4.0, 1.0), (7.0, 7.0)];
+    let shade = [0.25f64, 0.5, 0.75];
+    let area = (screen[1].0 - screen[0].0) * (screen[2].1 - screen[0].1)
+        - (screen[1].1 - screen[0].1) * (screen[2].0 - screen[0].0);
+    let mut covered = 0usize;
+    for y in 0..EXTENT[1] {
+        for x in 0..EXTENT[0] {
+            let p = [x as f64 + 0.5, y as f64 + 0.5];
+            let e0 = (screen[2].0 - screen[1].0) * (p[1] - screen[1].1)
+                - (screen[2].1 - screen[1].1) * (p[0] - screen[1].0);
+            let e1 = (screen[0].0 - screen[2].0) * (p[1] - screen[2].1)
+                - (screen[0].1 - screen[2].1) * (p[0] - screen[2].0);
+            let e2 = (screen[1].0 - screen[0].0) * (p[1] - screen[0].1)
+                - (screen[1].1 - screen[0].1) * (p[0] - screen[0].0);
+            let inside = [e0, e1, e2].iter().all(|e| *e >= 0.0);
+            let offset = (y * EXTENT[0] + x) * 4;
+            if inside {
+                covered += 1;
+                let value = (e0 / area).mul_add(
+                    shade[0],
+                    (e1 / area).mul_add(shade[1], e2 / area * shade[2]),
+                );
+                let byte = (value.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8;
+                assert_eq!(
+                    &image[offset..offset + 4],
+                    &[byte, byte, byte, 255],
+                    "pixel {x},{y}"
+                );
+            } else {
+                assert_eq!(&image[offset..offset + 4], &CLEAR, "clear pixel {x},{y}");
+            }
+        }
+    }
+    assert!(covered > 0);
+}
+
+#[test]
+fn sm66_bindless_texture_and_sampler_heaps_execute_with_dynamic_index() {
+    let pixel = module(BINDLESS_PIXEL);
+    let solid = |rgba: [u8; 4]| Texture2D {
+        width: 1,
+        height: 1,
+        rgba8: rgba.to_vec(),
+    };
+    let mut bindings = Bindings {
+        resource_heap: vec![
+            HeapResource::Texture(solid([255, 0, 0, 255])),
+            HeapResource::Texture(solid([0, 0, 255, 255])),
+        ],
+        sampler_heap: vec![SamplerDescriptor],
+        ..Default::default()
+    };
+    // One full-screen triangle input position is unused by this pass-through
+    // witness; run each pixel input directly through the public pixel entry.
+    for x in 0..8u32 {
+        let inputs = [[x as f32 + 0.5, 0.5, 0.0, 1.0], [0.0; 4]];
+        let output = xenora_dxil::interp::run_pixel(&pixel, &mut bindings, &inputs)
+            .unwrap()
+            .unwrap();
+        let expected = if x < 4 {
+            [1.0, 0.0, 0.0, 1.0]
+        } else {
+            [0.0, 0.0, 1.0, 1.0]
+        };
+        for component in 0..4 {
+            assert_eq!(
+                output[0][component], expected[component],
+                "x{x} c{component}"
+            );
+        }
+    }
+}
+
+#[test]
+fn sm66_dot_atomics_and_wave_ops_match_independent_oracle() {
+    let compute = module(SM66_OPS);
+    let packed_a = 0x80ff_017fu32;
+    let packed_b = 0x7fff_8001u32;
+    let input: Vec<u32> = (0..WAVE_SIZE)
+        .flat_map(|lane| [lane, packed_a, packed_b, 100 + lane])
+        .collect();
+    let mut bindings = Bindings {
+        srv: vec![input],
+        uav: vec![vec![0; 1030]],
+        ..Default::default()
+    };
+    dispatch(&compute, &mut bindings, [1, 1, 1], WAVE_SIZE).unwrap();
+    let dot = |signed_bytes: bool, lane: u32| {
+        let mut sum = (100 + lane) as i32;
+        for byte in 0..4 {
+            let mut a = ((packed_a >> (8 * byte)) & 0xff) as i32;
+            let mut b = ((packed_b >> (8 * byte)) & 0xff) as i32;
+            if signed_bytes {
+                a = (a as i8) as i32;
+                b = (b as i8) as i32;
+            }
+            sum = sum.wrapping_add(a.wrapping_mul(b));
+        }
+        sum as u32
+    };
+    for lane in 0..WAVE_SIZE {
+        let at = lane as usize * 8;
+        let words = &bindings.uav[0][at..at + 8];
+        assert_eq!(words[0], dot(true, lane), "signed dot lane {lane}");
+        assert_eq!(words[1], dot(false, lane), "unsigned dot lane {lane}");
+        assert_eq!(words[2], 1 << lane, "waveMatch lane {lane}");
+        assert_eq!(
+            words[3],
+            lane * lane.saturating_sub(1) / 2,
+            "prefix lane {lane}"
+        );
+        assert_eq!(words[4], lane, "atomic32 old lane {lane}");
+        assert_eq!(words[5], lane, "atomic64 old lane {lane}");
+        assert_eq!(words[6], 0);
+        assert_eq!(words[7], lane);
+    }
+    assert_eq!(bindings.uav[0][1024], WAVE_SIZE);
+    assert_eq!(bindings.uav[0][1026], WAVE_SIZE);
+    assert_eq!(bindings.uav[0][1027], 0);
 }

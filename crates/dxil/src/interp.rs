@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Deterministic scalar and threadgroup execution for the supported DXIL profile.
 use crate::Error;
-use crate::dxil::{Constant, Module, Op, Resource, Stage, Type, ValueKind};
+use crate::dxil::{Constant, Module, Op, Stage, Type, ValueKind};
 use std::collections::BTreeMap;
 
 const MAX_STEPS: usize = 1_048_576;
@@ -15,10 +15,26 @@ pub struct Bindings {
     pub cbv: Vec<Vec<u32>>,
     pub srv: Vec<Vec<u32>>,
     pub uav: Vec<Vec<u32>>,
+    /// SM 6.6 resource descriptor heap entries. Entries are indexed with
+    /// CreateHandleFromHeap and typed by AnnotateHandle.
+    pub resource_heap: Vec<HeapResource>,
+    /// SM 6.6 sampler descriptor heap entries. The bounded sampler profile is
+    /// normalized coordinates, nearest filtering and clamp addressing.
+    pub sampler_heap: Vec<SamplerDescriptor>,
     /// A single, tightly packed RGBA8Unorm 2D image. The selected
     /// sampler profile is normalized coordinates, nearest and clamp.
     pub texture: Option<Texture2D>,
 }
+
+#[derive(Clone, Debug)]
+pub enum HeapResource {
+    Buffer { data: Vec<u32>, writable: bool },
+    Texture(Texture2D),
+    CBuffer(Vec<u32>),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SamplerDescriptor;
 #[derive(Clone, Debug)]
 pub struct Texture2D {
     pub width: u32,
@@ -98,12 +114,22 @@ impl WriteTracker {
         Ok(())
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RuntimeHandle {
+    class: u32,
+    binding: usize,
+    heap: bool,
+    shape: u32,
+    stride: Option<u32>,
+    component_type: Option<u32>,
+}
+
 #[derive(Clone, Debug)]
 enum RuntimeValue {
     Undef,
     Scalar(u64),
     Aggregate(Vec<RuntimeValue>),
-    Handle { class: u32, binding: usize },
+    Handle(RuntimeHandle),
     Pointer { global: usize, word: usize },
 }
 impl RuntimeValue {
@@ -132,9 +158,9 @@ impl RuntimeValue {
             _ => Err(fault("expected shared pointer")),
         }
     }
-    fn handle(&self) -> Result<(u32, usize), Error> {
+    fn handle(&self) -> Result<RuntimeHandle, Error> {
         match self {
-            Self::Handle { class, binding } => Ok((*class, *binding)),
+            Self::Handle(handle) => Ok(*handle),
             _ => Err(fault("expected resource handle")),
         }
     }
@@ -414,6 +440,43 @@ impl Lane {
         Ok(())
     }
 }
+#[derive(Clone, Debug, Default)]
+struct MeshGroupState {
+    counts: Option<(u32, u32)>,
+    vertices: BTreeMap<(u32, u32, u32, u32), u32>,
+    primitives: BTreeMap<(u32, u32, u32, u32), u32>,
+    indices: BTreeMap<u32, [u32; 3]>,
+    dispatch: Option<(u32, u32, u32, Vec<u32>)>,
+}
+
+impl MeshGroupState {
+    fn counts(&self) -> Result<(u32, u32), Error> {
+        self.counts
+            .ok_or(fault("mesh output counts not initialized"))
+    }
+    fn set_counts(&mut self, vertices: u32, primitives: u32) -> Result<(), Error> {
+        let counts = (vertices, primitives);
+        if self.counts.is_some_and(|old| old != counts) {
+            return Err(fault("nonuniform mesh output counts"));
+        }
+        self.counts = Some(counts);
+        Ok(())
+    }
+    fn check_mesh_index(&self, module: &Module, vertex: bool, index: u32) -> Result<(), Error> {
+        let mesh = module.mesh.as_ref().ok_or(fault("mesh state missing"))?;
+        let (vertices, primitives) = self.counts()?;
+        let (count, maximum) = if vertex {
+            (vertices, mesh.max_vertices)
+        } else {
+            (primitives, mesh.max_primitives)
+        };
+        if index >= count || count > maximum {
+            return Err(fault("mesh output index or count"));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy)]
 struct SharedWord {
     value: Option<u32>,
@@ -458,8 +521,26 @@ impl SharedWord {
     }
 }
 type Shared = Vec<Option<Vec<SharedWord>>>;
-fn shared_memory(module: &Module) -> Result<Shared, Error> {
-    let mut memory = vec![None; module.values.len()];
+fn type_words(module: &Module, ty: usize, depth: usize) -> Result<usize, Error> {
+    if depth > 32 {
+        return Err(Error::Limit("groupshared type depth"));
+    }
+    match module.types.get(ty).ok_or(fault("groupshared type"))? {
+        Type::Int(32) | Type::Float => Ok(1),
+        Type::Array { element, count } => type_words(module, *element, depth + 1)?
+            .checked_mul(*count as usize)
+            .ok_or(Error::Limit("groupshared type size")),
+        Type::Struct(fields) => fields.iter().try_fold(0usize, |total, &field| {
+            total
+                .checked_add(type_words(module, field, depth + 1)?)
+                .ok_or(Error::Limit("groupshared type size"))
+        }),
+        _ => Err(Error::Unsupported("groupshared type")),
+    }
+}
+
+fn shared_memory(module: &Module, payload: Option<&[u32]>) -> Result<Shared, Error> {
+    let mut memory = vec![None; module.values.len() + 1];
     let mut total = 0usize;
     for (id, value) in module.values.iter().enumerate() {
         if value.kind != ValueKind::Global {
@@ -470,13 +551,7 @@ fn shared_memory(module: &Module) -> Result<Shared, Error> {
             address_space: 3,
         } = module.types[value.ty]
         {
-            let count = match module.types[pointee] {
-                Type::Array { element, count } if module.types[element] == Type::Int(32) => {
-                    count as usize
-                }
-                Type::Int(32) => 1,
-                _ => return Err(Error::Unsupported("groupshared type")),
-            };
+            let count = type_words(module, pointee, 0)?;
             total = total
                 .checked_add(count)
                 .ok_or(Error::Limit("shared memory"))?;
@@ -485,6 +560,25 @@ fn shared_memory(module: &Module) -> Result<Shared, Error> {
             }
             memory[id] = Some(vec![SharedWord::new(); count]);
         }
+    }
+    if let Some(words) = payload {
+        total = total
+            .checked_add(words.len())
+            .ok_or(Error::Limit("shared memory"))?;
+        if total > 8192 || words.len() > 4096 {
+            return Err(Error::Limit("shared memory"));
+        }
+        memory[module.values.len()] = Some(
+            words
+                .iter()
+                .map(|&value| SharedWord {
+                    value: Some(value),
+                    owner: None,
+                    reader: None,
+                    multiple_readers: false,
+                })
+                .collect(),
+        );
     }
     Ok(memory)
 }
@@ -500,28 +594,148 @@ fn shared_word<'a>(
         .ok_or(fault("groupshared access out of bounds"))
 }
 
+fn field_offset(
+    module: &Module,
+    lane: &Lane,
+    mut object_type: usize,
+    indices: &[usize],
+) -> Result<usize, Error> {
+    if indices.is_empty() || lane.value(indices[0])?.word()? != 0 {
+        return Err(fault("groupshared outer GEP index"));
+    }
+    let mut offset = 0usize;
+    for &index_id in &indices[1..] {
+        let index = lane.value(index_id)?.word()? as usize;
+        let (stride, next, extra) = match module.types.get(object_type).ok_or(fault("GEP type"))? {
+            Type::Struct(fields) => {
+                let field = *fields.get(index).ok_or(fault("structure GEP field"))?;
+                let mut prefix = 0usize;
+                for &prior in &fields[..index] {
+                    prefix = prefix
+                        .checked_add(type_words(module, prior, 0)?)
+                        .ok_or(fault("groupshared offset overflow"))?;
+                }
+                (0usize, field, prefix)
+            }
+            Type::Array { element, count } => {
+                if index >= *count as usize {
+                    return Err(fault("array GEP index"));
+                }
+                (type_words(module, *element, 0)?, *element, 0)
+            }
+            Type::Int(32) | Type::Float => (1usize, object_type, 0),
+            _ => return Err(Error::Unsupported("GEP aggregate shape")),
+        };
+        offset = offset
+            .checked_add(
+                index
+                    .checked_mul(stride)
+                    .and_then(|n| n.checked_add(extra))
+                    .ok_or(fault("groupshared offset overflow"))?,
+            )
+            .ok_or(fault("groupshared offset overflow"))?;
+        object_type = next;
+    }
+    Ok(offset)
+}
+
 fn resource_words<'a>(bindings: &'a Bindings, handle: &RuntimeValue) -> Result<&'a [u32], Error> {
-    let (class, binding) = handle.handle()?;
-    let list = match class {
+    let handle = handle.handle()?;
+    if handle.heap {
+        return match bindings.resource_heap.get(handle.binding) {
+            Some(HeapResource::Buffer { data, .. } | HeapResource::CBuffer(data)) => Ok(data),
+            _ => Err(fault("missing heap buffer descriptor")),
+        };
+    }
+    let list = match handle.class {
         0 => &bindings.srv,
         1 => &bindings.uav,
         2 => &bindings.cbv,
         _ => return Err(fault("resource handle class")),
     };
-    list.get(binding)
+    list.get(handle.binding)
         .map(Vec::as_slice)
         .ok_or(fault("missing resource binding"))
 }
-fn resource_for<'a>(module: &'a Module, handle: &RuntimeValue) -> Result<&'a Resource, Error> {
-    let (class, binding) = handle.handle()?;
+
+fn resource_words_mut(
+    bindings: &mut Bindings,
+    handle: RuntimeHandle,
+) -> Result<&mut Vec<u32>, Error> {
+    if handle.heap {
+        return match bindings.resource_heap.get_mut(handle.binding) {
+            Some(HeapResource::Buffer {
+                data,
+                writable: true,
+            }) => Ok(data),
+            _ => Err(fault("missing writable heap buffer descriptor")),
+        };
+    }
+    if handle.class != 1 {
+        return Err(fault("resource handle class"));
+    }
+    bindings
+        .uav
+        .get_mut(handle.binding)
+        .ok_or(fault("missing writable buffer"))
+}
+
+fn texture_for(bindings: &Bindings, handle: RuntimeHandle) -> Result<&Texture2D, Error> {
+    if handle.heap {
+        match bindings.resource_heap.get(handle.binding) {
+            Some(HeapResource::Texture(texture)) => Ok(texture),
+            _ => Err(fault("missing heap texture descriptor")),
+        }
+    } else {
+        bindings
+            .texture
+            .as_ref()
+            .ok_or(fault("missing texture binding"))
+    }
+}
+
+fn texture_for_mut(
+    bindings: &mut Bindings,
+    handle: RuntimeHandle,
+) -> Result<&mut Texture2D, Error> {
+    if handle.heap {
+        match bindings.resource_heap.get_mut(handle.binding) {
+            Some(HeapResource::Texture(texture)) => Ok(texture),
+            _ => Err(fault("missing writable heap texture descriptor")),
+        }
+    } else {
+        bindings
+            .texture
+            .as_mut()
+            .ok_or(fault("missing texture store binding"))
+    }
+}
+
+fn resource_for(module: &Module, handle: &RuntimeValue) -> Result<RuntimeHandle, Error> {
+    let handle = handle.handle()?;
+    if handle.heap {
+        if handle.shape == u32::MAX {
+            return Err(fault("unannotated heap resource handle"));
+        }
+        return Ok(handle);
+    }
     module
         .resources
         .iter()
-        .find(|r| r.class == class && r.binding as usize == binding)
+        .find(|r| r.class == handle.class && r.binding as usize == handle.binding)
+        .map(|resource| RuntimeHandle {
+            class: resource.class,
+            binding: resource.binding as usize,
+            heap: false,
+            shape: resource.shape,
+            stride: resource.stride,
+            component_type: resource.component_type,
+        })
         .ok_or(fault("resource metadata binding"))
 }
+
 fn buffer_offset(
-    resource: &Resource,
+    resource: RuntimeHandle,
     index: u32,
     element_offset: &RuntimeValue,
     component_mask: u32,
@@ -544,6 +758,7 @@ fn buffer_offset(
     }
     usize::try_from(byte / 4).map_err(|_| fault("buffer coordinate overflow"))
 }
+
 fn texture_components(bytes: [u8; 4]) -> RuntimeValue {
     let mut values = bytes
         .into_iter()
@@ -606,12 +821,44 @@ fn unary(opcode: u32, a: f32) -> Result<f32, Error> {
     })
 }
 
+fn annotated_properties(
+    value: &RuntimeValue,
+    sampler_heap: bool,
+) -> Result<(u32, u32, Option<u32>, Option<u32>), Error> {
+    let RuntimeValue::Aggregate(fields) = value else {
+        return Err(fault("resource properties constant"));
+    };
+    if fields.len() != 2 {
+        return Err(fault("resource properties word count"));
+    }
+    let raw0 = fields[0].word()?;
+    let raw1 = fields[1].word()?;
+    let kind = raw0 & 0xff;
+    let is_uav = raw0 & (1 << 12) != 0;
+    let component = raw1 & 0xff;
+    let props = match kind {
+        2 => (u32::from(is_uav), 2, None, Some(component)),
+        11 => (u32::from(is_uav), 11, None, None),
+        12 => (u32::from(is_uav), 12, Some(raw1), None),
+        13 if !is_uav => (2, raw1, None, None),
+        14 if !is_uav => (3, 0, None, None),
+        _ => return Err(Error::Unsupported("annotated heap resource kind")),
+    };
+    if (props.0 == 3) != sampler_heap {
+        return Err(fault("annotateHandle heap class"));
+    }
+    Ok(props)
+}
+
 // Collective calls are handled by the group scheduler, rather than from a
 // single lane. All other calls execute against the current lane's values.
+#[allow(clippy::too_many_arguments)]
 fn call(
     module: &Module,
     lane: &mut Lane,
     bindings: &mut Bindings,
+    memory: &Shared,
+    mesh: &mut MeshGroupState,
     opcode: u32,
     args: &[usize],
     result: Option<usize>,
@@ -713,13 +960,114 @@ fn call(
             if index >= resource.count {
                 return Err(fault("resource range index"));
             }
-            Some(RuntimeValue::Handle {
+            Some(RuntimeValue::Handle(RuntimeHandle {
                 class,
                 binding: (resource.binding + index) as usize,
-            })
+                heap: false,
+                shape: resource.shape,
+                stride: resource.stride,
+                component_type: resource.component_type,
+            }))
+        }
+        78 => {
+            let handle_value = value(0)?;
+            let resource = resource_for(module, handle_value)?;
+            if resource.class != 1 || !matches!(resource.shape, 11 | 12) {
+                return Err(fault("atomic buffer handle"));
+            }
+            let operation = w(1)?;
+            if operation > 8 {
+                return Err(fault("atomic operation"));
+            }
+            let width = match module.value_type(args[5])? {
+                Type::Int(32) => 32,
+                Type::Int(64) => 64,
+                _ => return Err(fault("atomic integer width")),
+            };
+            let component_mask = if width == 64 { 3 } else { 1 };
+            let start = buffer_offset(resource, w(2)?, value(3)?, component_mask)?;
+            let words = (width / 32) as usize;
+            let new_value = value(5)?.scalar()?;
+            let buffer = resource_words_mut(bindings, resource)?;
+            let mut old = 0u64;
+            for i in 0..words {
+                old |= u64::from(
+                    *buffer
+                        .get(start + i)
+                        .ok_or(fault("atomic read out of bounds"))?,
+                ) << (32 * i);
+            }
+            let result = match operation {
+                0 => old.wrapping_add(new_value),
+                1 => old & new_value,
+                2 => old | new_value,
+                3 => old ^ new_value,
+                4 => (old as i64).min(new_value as i64) as u64,
+                5 => (old as i64).max(new_value as i64) as u64,
+                6 => old.min(new_value),
+                7 => old.max(new_value),
+                8 => new_value,
+                _ => unreachable!(),
+            };
+            for i in 0..words {
+                let at = start + i;
+                let target = buffer
+                    .get_mut(at)
+                    .ok_or(fault("atomic write out of bounds"))?;
+                *target = (result >> (32 * i)) as u32;
+            }
+            Some(RuntimeValue::Scalar(old & mask(width)))
+        }
+        163 | 164 => {
+            let signed_bytes = opcode == 163;
+            let mut sum = w(2)? as i32;
+            for byte in 0..4 {
+                let a = ((w(0)? >> (8 * byte)) & 0xff) as i32;
+                let b = ((w(1)? >> (8 * byte)) & 0xff) as i32;
+                let (a, b) = if signed_bytes {
+                    ((a as i8) as i32, (b as i8) as i32)
+                } else {
+                    (a, b)
+                };
+                sum = sum.wrapping_add(a.wrapping_mul(b));
+            }
+            Some(word(sum as u32))
+        }
+        216 => {
+            let mut handle = value(0)?.handle()?;
+            if !handle.heap {
+                return Err(fault("annotateHandle input"));
+            }
+            let (class, shape, stride, component_type) =
+                annotated_properties(value(1)?, handle.class == 3)?;
+            handle.class = class;
+            handle.shape = shape;
+            handle.stride = stride;
+            handle.component_type = component_type;
+            Some(RuntimeValue::Handle(handle))
+        }
+        218 => {
+            let sampler = value(1)?.word()? != 0;
+            let binding = w(0)? as usize;
+            let available = if sampler {
+                binding < bindings.sampler_heap.len()
+            } else {
+                binding < bindings.resource_heap.len()
+            };
+            if !available {
+                return Err(fault("descriptor heap index"));
+            }
+            Some(RuntimeValue::Handle(RuntimeHandle {
+                class: if sampler { 3 } else { 0 },
+                binding,
+                heap: true,
+                shape: u32::MAX,
+                stride: None,
+                component_type: None,
+            }))
         }
         59 => {
-            if value(0)?.handle()?.0 != 2 {
+            if value(0)?.handle()?.class != 2 {
                 return Err(fault("cbuffer handle class"));
             }
             let row = w(1)?;
@@ -738,13 +1086,17 @@ fn call(
         }
         60 | 62 => {
             let resource = resource_for(module, value(0)?)?;
-            if resource.class != 0 || resource.shape != 2 || value(1)?.handle()? != (3, 0) {
+            let sampler = value(1)?.handle()?;
+            let sampler_ok = sampler.class == 3
+                && if sampler.heap {
+                    sampler.binding < bindings.sampler_heap.len()
+                } else {
+                    sampler.binding == 0
+                };
+            if resource.class != 0 || resource.shape != 2 || !sampler_ok {
                 return Err(fault("sample resource handle"));
             }
-            let texture = bindings
-                .texture
-                .as_ref()
-                .ok_or(fault("missing sampled texture"))?;
+            let texture = texture_for(bindings, resource)?;
             texture.validate()?;
             Some(texture_components(texture.sample(f(2)?, f(3)?)?))
         }
@@ -753,10 +1105,7 @@ fn call(
             if resource.class != 0 || resource.shape != 2 {
                 return Err(fault("texture load handle"));
             }
-            let texture = bindings
-                .texture
-                .as_ref()
-                .ok_or(fault("missing texture load binding"))?;
+            let texture = texture_for(bindings, resource)?;
             texture.validate()?;
             let x = i64::from(w(2)? as i32);
             let y = i64::from(w(3)? as i32);
@@ -767,10 +1116,7 @@ fn call(
             if resource.class != 1 || resource.shape != 2 {
                 return Err(fault("texture store handle"));
             }
-            let texture = bindings
-                .texture
-                .as_mut()
-                .ok_or(fault("missing texture store binding"))?;
+            let texture = texture_for_mut(bindings, resource)?;
             texture.validate()?;
             let x = i64::from(w(1)? as i32);
             let y = i64::from(w(2)? as i32);
@@ -800,7 +1146,7 @@ fn call(
             for (i, field) in fields[..4].iter_mut().enumerate() {
                 if mask & (1 << i) != 0 {
                     if resource.class == 1 {
-                        writes.access(1, resource.binding as usize, start + i, lane, false)?;
+                        writes.access(1, resource.binding, start + i, lane, false)?;
                     }
                     *field = word(
                         *words
@@ -817,13 +1163,10 @@ fn call(
             if resource.class != 1 {
                 return Err(fault("buffer store handle class"));
             }
-            let binding = resource.binding as usize;
+            let binding = resource.binding;
             let mask = w(7)?;
             let start = buffer_offset(resource, w(1)?, value(2)?, mask)?;
-            let words = bindings
-                .uav
-                .get_mut(binding)
-                .ok_or(fault("missing writable buffer"))?;
+            let words = resource_words_mut(bindings, resource)?;
             for i in 0..4 {
                 if mask & (1 << i) != 0 {
                     let at = start + i;
@@ -834,6 +1177,73 @@ fn call(
                     *target = w(3 + i)?;
                 }
             }
+            None
+        }
+        168 => {
+            mesh.set_counts(w(0)?, w(1)?)?;
+            None
+        }
+        169 => {
+            let primitive = w(0)?;
+            mesh.check_mesh_index(module, false, primitive)?;
+            let indices = [w(1)?, w(2)?, w(3)?];
+            let (vertices, _) = mesh.counts()?;
+            if indices.iter().any(|&index| index >= vertices) {
+                return Err(fault("mesh vertex index out of range"));
+            }
+            if mesh.indices.insert(primitive, indices).is_some() {
+                return Err(fault("duplicate mesh primitive indices"));
+            }
+            None
+        }
+        170 => Some(RuntimeValue::Pointer {
+            global: module.values.len(),
+            word: 0,
+        }),
+        171 | 172 => {
+            let vertex_output = opcode == 171;
+            let signature = w(0)?;
+            let row = w(1)?;
+            let column = w(2)?;
+            let data = value(3)?.word()?;
+            let index = w(4)?;
+            mesh.check_mesh_index(module, vertex_output, index)?;
+            let key = (signature, row, column, index);
+            let table = if vertex_output {
+                &mut mesh.vertices
+            } else {
+                &mut mesh.primitives
+            };
+            if table.insert(key, data).is_some() {
+                return Err(fault("duplicate mesh output component"));
+            }
+            None
+        }
+        173 => {
+            let dimensions = (w(0)?, w(1)?, w(2)?);
+            let amplification = module
+                .amplification
+                .as_ref()
+                .ok_or(fault("amplification state missing"))?;
+            let bytes = amplification.payload_bytes as usize;
+            let count = bytes.div_ceil(4);
+            let (global, start) = value(3)?.pointer()?;
+            let end = start
+                .checked_add(count)
+                .ok_or(fault("payload read overflow"))?;
+            let payload = memory
+                .get(global)
+                .and_then(Option::as_ref)
+                .and_then(|words| words.get(start..end))
+                .ok_or(fault("payload read out of bounds"))?
+                .iter()
+                .map(|word| word.value.ok_or(fault("uninitialized payload word")))
+                .collect::<Result<Vec<_>, _>>()?;
+            let launch = (dimensions.0, dimensions.1, dimensions.2, payload);
+            if mesh.dispatch.as_ref().is_some_and(|old| *old != launch) {
+                return Err(fault("nonuniform dispatchMesh"));
+            }
+            mesh.dispatch = Some(launch);
             None
         }
         82 => {
@@ -882,6 +1292,7 @@ fn step(
     lane: &mut Lane,
     bindings: &mut Bindings,
     memory: &mut Shared,
+    mesh: &mut MeshGroupState,
     wave_size: usize,
     writes: &mut WriteTracker,
 ) -> Result<(), Error> {
@@ -918,6 +1329,18 @@ fn step(
             })?
             .clone(),
         ),
+        Op::ExtractElement { vector, index } => {
+            let RuntimeValue::Aggregate(fields) = lane.value(*vector)? else {
+                return Err(fault("extractelement source"));
+            };
+            let index = lane.value(*index)?.word()? as usize;
+            Some(
+                fields
+                    .get(index)
+                    .ok_or(fault("extractelement index"))?
+                    .clone(),
+            )
+        }
         Op::Extract { aggregate, indices } => {
             let mut value = lane.value(*aggregate)?;
             for &index in indices {
@@ -935,22 +1358,9 @@ fn step(
             let Type::Pointer { pointee, .. } = ty(*pointer)? else {
                 return Err(fault("GEP pointer type"));
             };
-            match (&module.types[*pointee], indices.as_slice()) {
-                (Type::Array { .. }, [outer, index]) => {
-                    if lane.value(*outer)?.word()? != 0 {
-                        return Err(fault("groupshared outer GEP index"));
-                    }
-                    offset = offset
-                        .checked_add(lane.value(*index)?.word()? as usize)
-                        .ok_or(fault("groupshared offset overflow"))?;
-                }
-                (Type::Int(32), [index]) => {
-                    offset = offset
-                        .checked_add(lane.value(*index)?.word()? as usize)
-                        .ok_or(fault("groupshared offset overflow"))?;
-                }
-                _ => return Err(fault("groupshared GEP profile")),
-            }
+            offset = offset
+                .checked_add(field_offset(module, lane, *pointee, indices)?)
+                .ok_or(fault("groupshared offset overflow"))?;
             Some(RuntimeValue::Pointer {
                 global,
                 word: offset,
@@ -960,8 +1370,11 @@ fn step(
             shared_word(memory, lane.value(*pointer)?)?.read(lane.index)?,
         )),
         Op::Store { pointer, value } => {
-            shared_word(memory, lane.value(*pointer)?)?
-                .write(lane.index, lane.value(*value)?.word()?)?;
+            let pointer = lane.value(*pointer)?;
+            if pointer.pointer()?.0 == module.values.len() {
+                return Err(fault("mesh payload is read-only"));
+            }
+            shared_word(memory, pointer)?.write(lane.index, lane.value(*value)?.word()?)?;
             None
         }
         Op::Call { opcode, args } => match opcode {
@@ -972,6 +1385,8 @@ fn step(
                 module,
                 lane,
                 bindings,
+                memory,
+                mesh,
                 *opcode,
                 args,
                 instruction.result,
@@ -1028,7 +1443,7 @@ fn collective(module: &Module, lane: &Lane) -> Option<u32> {
     }
     match module.blocks[lane.block].instructions[lane.ip].op {
         Op::Call {
-            opcode: opcode @ (80 | 113 | 114 | 117 | 118 | 119 | 120),
+            opcode: opcode @ (80 | 113 | 114 | 117 | 118 | 119 | 120 | 165 | 166),
             ..
         } => Some(opcode),
         _ => None,
@@ -1131,6 +1546,63 @@ fn wave_call(module: &Module, lanes: &mut [Lane]) -> Result<(), Error> {
             }
             outputs.resize(lanes.len(), aggregate);
         }
+        165 => {
+            for lane in lanes.iter() {
+                let value = argument(lane, args, 0)?.word()?;
+                let mut mask = 0u32;
+                for (index, other) in lanes.iter().enumerate() {
+                    if argument(other, args, 0)?.word()? == value {
+                        mask |= 1 << index;
+                    }
+                }
+                outputs.push(RuntimeValue::Aggregate(vec![
+                    word(mask),
+                    word(0),
+                    word(0),
+                    word(0),
+                ]));
+            }
+        }
+        166 => {
+            let mut masks = Vec::with_capacity(lanes.len());
+            for lane in lanes.iter() {
+                masks.push(argument(lane, args, 1)?.word()?);
+            }
+            for (lane_index, lane) in lanes.iter().enumerate() {
+                let group = masks[lane_index];
+                if group & (1 << lane_index) == 0 {
+                    return Err(fault("wave multi-prefix mask membership"));
+                }
+                for (other, &mask) in masks.iter().enumerate() {
+                    if group & (1 << other) != 0 && mask != group {
+                        return Err(fault("intersecting wave multi-prefix groups"));
+                    }
+                }
+                let operation = argument(lane, args, 5)?.word()?;
+                let mut aggregate = match operation {
+                    0 => 0,
+                    1 => u32::MAX,
+                    2 | 3 => 0,
+                    4 => 1,
+                    _ => return Err(fault("wave multi-prefix operation")),
+                };
+                for prior in 0..lane_index {
+                    if masks[prior] != group {
+                        continue;
+                    }
+                    let value = argument(&lanes[prior], args, 0)?.word()?;
+                    aggregate = match operation {
+                        0 => aggregate.wrapping_add(value),
+                        1 => aggregate & value,
+                        2 => aggregate | value,
+                        3 => aggregate ^ value,
+                        4 => aggregate.wrapping_mul(value),
+                        _ => unreachable!(),
+                    };
+                }
+                outputs.push(word(aggregate));
+            }
+        }
         _ => return Err(fault("unimplemented collective")),
     }
     let result = instruction.result.ok_or(fault("collective result"))?;
@@ -1141,11 +1613,13 @@ fn wave_call(module: &Module, lanes: &mut [Lane]) -> Result<(), Error> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn execute_group(
     module: &Module,
     lanes: &mut [Lane],
     bindings: &mut Bindings,
     memory: &mut Shared,
+    mesh: &mut MeshGroupState,
     wave_size: usize,
     budget: &mut usize,
     writes: &mut WriteTracker,
@@ -1159,7 +1633,7 @@ fn execute_group(
             *budget = budget
                 .checked_sub(1)
                 .ok_or(Error::Limit("execution steps"))?;
-            step(module, lane, bindings, memory, wave_size, writes)?;
+            step(module, lane, bindings, memory, mesh, wave_size, writes)?;
             progress = true;
         }
         if same_pc(lanes) && collective(module, &lanes[0]) == Some(80) {
@@ -1233,15 +1707,17 @@ pub fn dispatch(
     for z in 0..groups[2] {
         for y in 0..groups[1] {
             for x in 0..groups[0] {
-                let mut memory = shared_memory(module)?;
+                let mut memory = shared_memory(module, None)?;
                 let mut lanes = (0..count)
                     .map(|i| Lane::new(module, &initial, i, [x, y, z], &[]))
                     .collect::<Vec<_>>();
+                let mut mesh = MeshGroupState::default();
                 execute_group(
                     module,
                     &mut lanes,
                     &mut staging,
                     &mut memory,
+                    &mut mesh,
                     wave_size,
                     &mut budget,
                     &mut writes,
@@ -1251,6 +1727,308 @@ pub fn dispatch(
     }
     *bindings = staging;
     Ok(())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MeshDispatch {
+    pub groups: [u32; 3],
+    pub payload: Vec<u32>,
+    pub source_group: [u32; 3],
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Meshlet {
+    pub vertices: Vec<Vec<[u32; 4]>>,
+    pub primitives: Vec<Vec<[u32; 4]>>,
+    pub indices: Vec<[u32; 3]>,
+    pub culled: Vec<bool>,
+    pub group: [u32; 3],
+}
+
+fn threadgroup_wave_count(module: &Module, wave_size: u32) -> Result<(usize, usize), Error> {
+    let count = checked_product(module.threads)?;
+    let wave_size = wave_size as usize;
+    let uses_waves = module.blocks.iter().flat_map(|b| &b.instructions).any(|i| {
+        matches!(
+            i.op,
+            Op::Call {
+                opcode: 110..=120 | 165 | 166,
+                ..
+            }
+        )
+    });
+    if wave_size != 32 || (uses_waves && !count.is_multiple_of(wave_size)) {
+        return Err(Error::Unsupported("wave width or partial wave"));
+    }
+    Ok((count, wave_size))
+}
+
+fn execute_threadgroup(
+    module: &Module,
+    bindings: &mut Bindings,
+    group: [u32; 3],
+    payload: Option<&[u32]>,
+    wave_size: u32,
+    budget: &mut usize,
+    writes: &mut WriteTracker,
+) -> Result<MeshGroupState, Error> {
+    let (count, wave_size) = threadgroup_wave_count(module, wave_size)?;
+    if count
+        .checked_mul(module.values.len())
+        .is_none_or(|n| n > MAX_LANE_VALUES)
+    {
+        return Err(Error::Limit("dispatch state"));
+    }
+    let initial = initial_values(module)?;
+    let mut memory = shared_memory(module, payload)?;
+    let mut lanes = (0..count)
+        .map(|i| Lane::new(module, &initial, i, group, &[]))
+        .collect::<Vec<_>>();
+    let mut mesh = MeshGroupState::default();
+    execute_group(
+        module,
+        &mut lanes,
+        bindings,
+        &mut memory,
+        &mut mesh,
+        wave_size,
+        budget,
+        writes,
+    )?;
+    Ok(mesh)
+}
+
+/// Execute the amplification stage for an initial threadgroup grid and return
+/// every mesh launch in deterministic group order.
+pub fn run_amplification(
+    module: &Module,
+    bindings: &mut Bindings,
+    groups: [u32; 3],
+    wave_size: u32,
+) -> Result<Vec<MeshDispatch>, Error> {
+    crate::validate::validate(module)?;
+    if module.stage != Stage::Amplification {
+        return Err(fault("amplification shader required"));
+    }
+    if checked_product(groups)? == 0 || checked_product(groups)? > MAX_GROUPS {
+        return Err(Error::Limit("amplification grid"));
+    }
+    if let Some(texture) = &bindings.texture {
+        texture.validate()?;
+    }
+    let mut staging = bindings.clone();
+    let mut budget = MAX_STEPS;
+    let mut writes = WriteTracker::default();
+    let mut launches = Vec::new();
+    for z in 0..groups[2] {
+        for y in 0..groups[1] {
+            for x in 0..groups[0] {
+                let source = [x, y, z];
+                let state = execute_threadgroup(
+                    module,
+                    &mut staging,
+                    source,
+                    None,
+                    wave_size,
+                    &mut budget,
+                    &mut writes,
+                )?;
+                let (gx, gy, gz, payload) = state.dispatch.ok_or(fault("missing dispatchMesh"))?;
+                if checked_product([gx, gy, gz])? == 0
+                    || checked_product([gx, gy, gz])? > MAX_GROUPS
+                {
+                    return Err(Error::Limit("mesh grid"));
+                }
+                launches.push(MeshDispatch {
+                    groups: [gx, gy, gz],
+                    payload,
+                    source_group: source,
+                });
+            }
+        }
+    }
+    *bindings = staging;
+    Ok(launches)
+}
+
+fn materialize_meshlet(
+    module: &Module,
+    state: MeshGroupState,
+    group: [u32; 3],
+) -> Result<Meshlet, Error> {
+    let (vertex_count, primitive_count) = state.counts()?;
+    let mesh = module.mesh.as_ref().ok_or(fault("mesh state missing"))?;
+    if vertex_count > mesh.max_vertices || primitive_count > mesh.max_primitives {
+        return Err(fault("mesh output count limit"));
+    }
+    let mut vertices = Vec::new();
+    for vertex in 0..vertex_count {
+        let mut rows = Vec::new();
+        for signature in &module.outputs {
+            let mut components = [0u32; 4];
+            for column in 0..signature.columns {
+                components[column as usize] = *state
+                    .vertices
+                    .get(&(signature.id, 0, column, vertex))
+                    .ok_or(fault("unwritten mesh vertex output"))?;
+            }
+            rows.push(components);
+        }
+        vertices.push(rows);
+    }
+    let mut primitives = Vec::new();
+    let mut culled = Vec::new();
+    for primitive in 0..primitive_count {
+        let mut rows = Vec::new();
+        let mut cull = false;
+        for signature in &module.primitive_outputs {
+            let mut components = [0u32; 4];
+            for column in 0..signature.columns {
+                components[column as usize] = *state
+                    .primitives
+                    .get(&(signature.id, 0, column, primitive))
+                    .ok_or(fault("unwritten mesh primitive output"))?;
+            }
+            if signature.semantic_kind == 27 {
+                cull = components.iter().any(|&word| word != 0);
+            }
+            rows.push(components);
+        }
+        primitives.push(rows);
+        culled.push(cull);
+    }
+    let mut indices = Vec::new();
+    for primitive in 0..primitive_count {
+        indices.push(
+            *state
+                .indices
+                .get(&primitive)
+                .ok_or(fault("unwritten mesh primitive indices"))?,
+        );
+    }
+    Ok(Meshlet {
+        vertices,
+        primitives,
+        indices,
+        culled,
+        group,
+    })
+}
+
+/// Execute one mesh-shader threadgroup with an immutable payload copy.
+pub fn run_mesh_group(
+    module: &Module,
+    bindings: &mut Bindings,
+    group: [u32; 3],
+    payload: &[u32],
+    wave_size: u32,
+) -> Result<Meshlet, Error> {
+    crate::validate::validate(module)?;
+    if module.stage != Stage::Mesh {
+        return Err(fault("mesh shader required"));
+    }
+    let expected = module
+        .mesh
+        .as_ref()
+        .ok_or(fault("mesh state missing"))?
+        .payload_bytes as usize;
+    if payload.len() != expected.div_ceil(4) {
+        return Err(fault("mesh payload byte count"));
+    }
+    if let Some(texture) = &bindings.texture {
+        texture.validate()?;
+    }
+    let mut budget = MAX_STEPS;
+    let mut writes = WriteTracker::default();
+    let state = execute_threadgroup(
+        module,
+        bindings,
+        group,
+        Some(payload),
+        wave_size,
+        &mut budget,
+        &mut writes,
+    )?;
+    materialize_meshlet(module, state, group)
+}
+
+/// Execute amplification groups followed by every launched mesh grid. The
+/// payload type byte counts in the two modules must agree exactly.
+pub fn run_mesh_pipeline(
+    amplification: &Module,
+    mesh: &Module,
+    bindings: &mut Bindings,
+    groups: [u32; 3],
+    wave_size: u32,
+) -> Result<Vec<Meshlet>, Error> {
+    crate::validate::validate(amplification)?;
+    crate::validate::validate(mesh)?;
+    if amplification.stage != Stage::Amplification || mesh.stage != Stage::Mesh {
+        return Err(fault("mesh pipeline stages"));
+    }
+    let amplification_payload = amplification
+        .amplification
+        .as_ref()
+        .ok_or(fault("amplification state missing"))?
+        .payload_bytes;
+    let mesh_payload = mesh
+        .mesh
+        .as_ref()
+        .ok_or(fault("mesh state missing"))?
+        .payload_bytes;
+    if amplification_payload != mesh_payload {
+        return Err(fault("mesh payload type mismatch"));
+    }
+    if let Some(texture) = &bindings.texture {
+        texture.validate()?;
+    }
+    let mut staging = bindings.clone();
+    let mut budget = MAX_STEPS;
+    let mut writes = WriteTracker::default();
+    let mut meshlets = Vec::new();
+    if checked_product(groups)? == 0 || checked_product(groups)? > MAX_GROUPS {
+        return Err(Error::Limit("amplification grid"));
+    }
+    for z in 0..groups[2] {
+        for y in 0..groups[1] {
+            for x in 0..groups[0] {
+                let state = execute_threadgroup(
+                    amplification,
+                    &mut staging,
+                    [x, y, z],
+                    None,
+                    wave_size,
+                    &mut budget,
+                    &mut writes,
+                )?;
+                let (gx, gy, gz, payload) = state.dispatch.ok_or(fault("missing dispatchMesh"))?;
+                if checked_product([gx, gy, gz])? == 0
+                    || checked_product([gx, gy, gz])? > MAX_GROUPS
+                {
+                    return Err(Error::Limit("mesh grid"));
+                }
+                for mz in 0..gz {
+                    for my in 0..gy {
+                        for mx in 0..gx {
+                            let mesh_group = [mx, my, mz];
+                            let state = execute_threadgroup(
+                                mesh,
+                                &mut staging,
+                                mesh_group,
+                                Some(&payload),
+                                wave_size,
+                                &mut budget,
+                                &mut writes,
+                            )?;
+                            meshlets.push(materialize_meshlet(mesh, state, mesh_group)?);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    *bindings = staging;
+    Ok(meshlets)
 }
 
 fn run_stage(
@@ -1264,13 +2042,15 @@ fn run_stage(
     }
     let initial = initial_values(module)?;
     let mut lane = Lane::new(module, &initial, 0, [0, 0, 0], inputs);
-    let mut memory = shared_memory(module)?;
+    let mut memory = shared_memory(module, None)?;
     let mut writes = WriteTracker::default();
+    let mut mesh = MeshGroupState::default();
     execute_group(
         module,
         std::slice::from_mut(&mut lane),
         bindings,
         &mut memory,
+        &mut mesh,
         1,
         budget,
         &mut writes,
@@ -1320,6 +2100,128 @@ fn unorm8(value: f32) -> Result<u8, Error> {
     require_finite(std::slice::from_ref(&value))?;
     Ok((value.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8)
 }
+#[derive(Clone)]
+struct RasterTriangle {
+    clip: [[f32; 4]; 3],
+    vertex_outputs: [Vec<[f32; 4]>; 3],
+    primitive_outputs: Vec<[u32; 4]>,
+}
+
+#[derive(Clone, Copy)]
+enum RasterSource {
+    Vertex(usize),
+    Primitive(usize),
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rasterize_prepared(
+    pixel: &Module,
+    staging: &mut Bindings,
+    triangles: &[RasterTriangle],
+    sources: &[Option<RasterSource>],
+    output_id: usize,
+    size: [usize; 2],
+    clear: [u8; 4],
+    budget: &mut usize,
+) -> Result<Vec<u8>, Error> {
+    let [width, height] = size;
+    let pixels = width
+        .checked_mul(height)
+        .ok_or(Error::Limit("raster size"))?;
+    if pixels == 0 || pixels > MAX_PIXELS {
+        return Err(Error::Limit("raster size"));
+    }
+    let mut image = clear.repeat(pixels);
+    let mut depth_buffer = vec![f32::INFINITY; pixels];
+    for triangle in triangles {
+        let clip = triangle.clip;
+        for p in clip {
+            if p.iter().any(|v| !v.is_finite()) || p[3] <= 0.0 || p[2] < 0.0 || p[2] > p[3] {
+                return Err(Error::Unsupported("raster clipping profile"));
+            }
+        }
+        let screen = clip.map(|p| {
+            [
+                (p[0] as f64 / p[3] as f64 + 1.0) * width as f64 / 2.0,
+                (1.0 - p[1] as f64 / p[3] as f64) * height as f64 / 2.0,
+            ]
+        });
+        let area = edge(screen[0], screen[1], screen[2]);
+        if area == 0.0 {
+            continue;
+        }
+        let mut inputs = vec![[0.0; 4]; pixel.inputs.len()];
+        for y in 0..height {
+            for x in 0..width {
+                let p = [x as f64 + 0.5, y as f64 + 0.5];
+                let edges = [
+                    edge(screen[1], screen[2], p),
+                    edge(screen[2], screen[0], p),
+                    edge(screen[0], screen[1], p),
+                ];
+                let inside = edges.iter().enumerate().all(|(i, &e)| {
+                    if e * area > 0.0 {
+                        return true;
+                    }
+                    if e != 0.0 {
+                        return false;
+                    }
+                    let mut a = screen[(i + 1) % 3];
+                    let mut b = screen[(i + 2) % 3];
+                    if area < 0.0 {
+                        std::mem::swap(&mut a, &mut b);
+                    }
+                    // Top-left fill rule in a viewport with Y increasing down.
+                    b[1] < a[1] || (b[1] == a[1] && b[0] > a[0])
+                });
+                if !inside {
+                    continue;
+                }
+                let bary = edges.map(|e| e / area);
+                let mut denominator = 0.0;
+                for i in 0..3 {
+                    denominator += bary[i] / clip[i][3] as f64;
+                }
+                let mut depth = 0.0;
+                for i in 0..3 {
+                    depth += bary[i] * clip[i][2] as f64 / clip[i][3] as f64;
+                }
+                let depth = (depth / denominator) as f32;
+                for (input, source) in inputs.iter_mut().zip(sources) {
+                    *input = match source {
+                        Some(RasterSource::Vertex(source)) => std::array::from_fn(|c| {
+                            let mut v = 0.0;
+                            for i in 0..3 {
+                                v += bary[i] * triangle.vertex_outputs[i][*source][c] as f64
+                                    / clip[i][3] as f64;
+                            }
+                            (v / denominator) as f32
+                        }),
+                        Some(RasterSource::Primitive(source)) => std::array::from_fn(|c| {
+                            f32::from_bits(triangle.primitive_outputs[*source][c])
+                        }),
+                        None => [p[0] as f32, p[1] as f32, depth, denominator as f32],
+                    };
+                }
+                let pixel_index = y * width + x;
+                if depth >= depth_buffer[pixel_index] {
+                    continue;
+                }
+                if let Some(color) = run_stage(pixel, staging, &inputs, budget)? {
+                    let offset = pixel_index * 4;
+                    let mut rgba = [0u8; 4];
+                    for component in 0..4 {
+                        rgba[component] = unorm8(color[output_id][component])?;
+                    }
+                    image[offset..offset + 4].copy_from_slice(&rgba);
+                    depth_buffer[pixel_index] = depth;
+                }
+            }
+        }
+    }
+    Ok(image)
+}
+
 /// Render the supported single triangle profile. Clip-space w must be
 /// positive and depth lie in [0,w]. Perspective-correct interpolation is
 /// applied at pixel centers using Metal/D3D's upper-left viewport convention.
@@ -1338,13 +2240,6 @@ pub fn render_triangle(
     }
     if vertex.inputs.len() != 1 || pixel.outputs.len() != 1 {
         return Err(Error::Unsupported("raster signature profile"));
-    }
-    let [width, height] = size;
-    let pixels = width
-        .checked_mul(height)
-        .ok_or(Error::Limit("raster size"))?;
-    if pixels == 0 || pixels > MAX_PIXELS {
-        return Err(Error::Limit("raster size"));
     }
     let pos_id = vertex
         .outputs
@@ -1372,7 +2267,7 @@ pub fn render_triangle(
                         && s.rows == signature.rows
                 })
                 .ok_or(fault("raster signature mismatch"))?;
-            sources.push(Some(source.id as usize));
+            sources.push(Some(RasterSource::Vertex(source.id as usize)));
         }
     }
     let mut staging = bindings.clone();
@@ -1389,84 +2284,136 @@ pub fn render_triangle(
             .ok_or(fault("vertex discarded"))?,
         );
     }
-    let clip = [
-        vertices[0][pos_id],
-        vertices[1][pos_id],
-        vertices[2][pos_id],
-    ];
-    for p in clip {
-        if p.iter().any(|v| !v.is_finite()) || p[3] <= 0.0 || p[2] < 0.0 || p[2] > p[3] {
-            return Err(Error::Unsupported("raster clipping profile"));
+    let triangle = RasterTriangle {
+        clip: [
+            vertices[0][pos_id],
+            vertices[1][pos_id],
+            vertices[2][pos_id],
+        ],
+        vertex_outputs: [
+            vertices[0].clone(),
+            vertices[1].clone(),
+            vertices[2].clone(),
+        ],
+        primitive_outputs: Vec::new(),
+    };
+    let image = rasterize_prepared(
+        pixel,
+        &mut staging,
+        &[triangle],
+        &sources,
+        output_id,
+        size,
+        clear,
+        &mut budget,
+    )?;
+    *bindings = staging;
+    Ok(image)
+}
+
+/// Rasterize all non-culled triangle primitives produced by mesh shader
+/// threadgroups. Vertex attributes are perspective-correct; matching mesh
+/// primitive attributes are flat. Depth uses the conventional less-than test.
+pub fn render_meshlets(
+    mesh: &Module,
+    pixel: &Module,
+    bindings: &mut Bindings,
+    meshlets: &[Meshlet],
+    size: [usize; 2],
+    clear: [u8; 4],
+) -> Result<Vec<u8>, Error> {
+    crate::validate::validate(mesh)?;
+    crate::validate::validate(pixel)?;
+    if mesh.stage != Stage::Mesh || pixel.stage != Stage::Pixel {
+        return Err(fault("mesh raster shader stages"));
+    }
+    if pixel.outputs.len() != 1 {
+        return Err(Error::Unsupported("raster signature profile"));
+    }
+    if mesh
+        .mesh
+        .as_ref()
+        .is_some_and(|state| state.topology != crate::dxil::MeshOutputTopology::Triangle)
+    {
+        return Err(Error::Unsupported("mesh raster topology"));
+    }
+    let pos_id = mesh
+        .outputs
+        .iter()
+        .find(|s| s.name.eq_ignore_ascii_case("SV_Position"))
+        .ok_or(fault("missing mesh position"))?
+        .id as usize;
+    let output_id = pixel
+        .outputs
+        .iter()
+        .find(|s| s.name.eq_ignore_ascii_case("SV_Target"))
+        .ok_or(fault("missing pixel target"))?
+        .id as usize;
+    let mut sources = Vec::new();
+    for signature in &pixel.inputs {
+        if signature.name.eq_ignore_ascii_case("SV_Position") {
+            sources.push(None);
+            continue;
+        }
+        if let Some(source) = mesh.outputs.iter().find(|s| {
+            s.name.eq_ignore_ascii_case(&signature.name)
+                && s.columns == signature.columns
+                && s.rows == signature.rows
+        }) {
+            sources.push(Some(RasterSource::Vertex(source.id as usize)));
+        } else if let Some(source) = mesh.primitive_outputs.iter().find(|s| {
+            s.name.eq_ignore_ascii_case(&signature.name)
+                && s.columns == signature.columns
+                && s.rows == signature.rows
+        }) {
+            sources.push(Some(RasterSource::Primitive(source.id as usize)));
+        } else {
+            return Err(fault("raster signature mismatch"));
         }
     }
-    let screen = clip.map(|p| {
-        [
-            (p[0] as f64 / p[3] as f64 + 1.0) * width as f64 / 2.0,
-            (1.0 - p[1] as f64 / p[3] as f64) * height as f64 / 2.0,
-        ]
-    });
-    let area = edge(screen[0], screen[1], screen[2]);
-    let mut image = clear.repeat(pixels);
-    if area == 0.0 {
-        return Ok(image);
-    }
-    let mut inputs = vec![[0.0; 4]; pixel.inputs.len()];
-    for y in 0..height {
-        for x in 0..width {
-            let p = [x as f64 + 0.5, y as f64 + 0.5];
-            let edges = [
-                edge(screen[1], screen[2], p),
-                edge(screen[2], screen[0], p),
-                edge(screen[0], screen[1], p),
-            ];
-            let inside = edges.iter().enumerate().all(|(i, &e)| {
-                if e * area > 0.0 {
-                    return true;
-                }
-                if e != 0.0 {
-                    return false;
-                }
-                let mut a = screen[(i + 1) % 3];
-                let mut b = screen[(i + 2) % 3];
-                if area < 0.0 {
-                    std::mem::swap(&mut a, &mut b);
-                }
-                // Top-left fill rule in a viewport with Y increasing down.
-                b[1] < a[1] || (b[1] == a[1] && b[0] > a[0])
-            });
-            if !inside {
+    let mut triangles = Vec::new();
+    for meshlet in meshlets {
+        for (primitive, indices) in meshlet.indices.iter().enumerate() {
+            if meshlet.culled.get(primitive).copied().unwrap_or(false) {
                 continue;
             }
-            let bary = edges.map(|e| e / area);
-            let mut denominator = 0.0;
-            for i in 0..3 {
-                denominator += bary[i] / clip[i][3] as f64;
+            let mut vertices = [Vec::new(), Vec::new(), Vec::new()];
+            let mut clip = [[0.0; 4]; 3];
+            for corner in 0..3 {
+                let vertex = indices[corner] as usize;
+                let row = meshlet
+                    .vertices
+                    .get(vertex)
+                    .ok_or(fault("mesh vertex index"))?;
+                vertices[corner] = row
+                    .iter()
+                    .map(|components| components.map(f32::from_bits))
+                    .collect();
+                clip[corner] = vertices[corner][pos_id];
             }
-            for (input, source) in inputs.iter_mut().zip(&sources) {
-                *input = if let Some(source) = source {
-                    std::array::from_fn(|c| {
-                        let mut v = 0.0;
-                        for i in 0..3 {
-                            v += bary[i] * vertices[i][*source][c] as f64 / clip[i][3] as f64;
-                        }
-                        (v / denominator) as f32
-                    })
-                } else {
-                    let mut depth = 0.0;
-                    for i in 0..3 {
-                        depth += bary[i] * clip[i][2] as f64 / clip[i][3] as f64;
-                    }
-                    [p[0] as f32, p[1] as f32, depth as f32, denominator as f32]
-                };
-            }
-            if let Some(color) = run_stage(pixel, &mut staging, &inputs, &mut budget)? {
-                let offset = (y * width + x) * 4;
-                for component in 0..4 {
-                    image[offset + component] = unorm8(color[output_id][component])?;
-                }
-            }
+            triangles.push(RasterTriangle {
+                clip,
+                vertex_outputs: vertices,
+                primitive_outputs: meshlet
+                    .primitives
+                    .get(primitive)
+                    .cloned()
+                    .unwrap_or_default(),
+            });
         }
     }
+    let mut staging = bindings.clone();
+    let mut budget = MAX_STEPS;
+    let image = rasterize_prepared(
+        pixel,
+        &mut staging,
+        &triangles,
+        &sources,
+        output_id,
+        size,
+        clear,
+        &mut budget,
+    )?;
     *bindings = staging;
     Ok(image)
 }
