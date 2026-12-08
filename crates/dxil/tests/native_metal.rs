@@ -3,7 +3,9 @@
 
 mod common;
 use common::*;
-use xenora_dxil::interp::{dispatch, render_triangle};
+use xenora_dxil::interp::{
+    Bindings, dispatch, render_meshlets, render_triangle, run_mesh_pipeline,
+};
 use xenora_dxil::msl::{compile, compile_image_store, compile_raster};
 use xenora_metal::{
     MetalSampler, NativeCompute,
@@ -296,4 +298,36 @@ fn native_sm60_scalar_ops_match_cpu_and_independent_known_answers() {
         .unwrap_or_else(|error| panic!("{error}\n{source}"));
     assert_eq!(gpu[0], bindings.uav[0]);
     assert_eq!(gpu[0], expected);
+}
+
+#[test]
+fn native_mesh_pipeline_matches_cpu_exact_witness() {
+    let amplification = module(AMPLIFICATION);
+    let mesh = module(MESH);
+    let pixel = module(MESH_PIXEL);
+    let device = NativeCompute::new().expect("native Metal device");
+    let mut bindings = Bindings::default();
+    let meshlets =
+        run_mesh_pipeline(&amplification, &mesh, &mut bindings, [1, 1, 1], WAVE_SIZE).unwrap();
+    let cpu = render_meshlets(&mesh, &pixel, &mut bindings, &meshlets, EXTENT, CLEAR).unwrap();
+    let source = xenora_dxil::msl::compile_mesh_pipeline(&amplification, &mesh, &pixel).unwrap();
+    let gpu = device
+        .render_mesh_rgba8(xenora_metal::MeshDraw {
+            source: &source,
+            entries: ["dxil_object", "dxil_mesh", "dxil_mesh_fragment"],
+            object_threadgroups: [1, 1, 1],
+            object_threads: amplification.threads,
+            mesh_threads: mesh.threads,
+            payload_bytes: mesh.mesh.as_ref().unwrap().payload_bytes as usize,
+            extent: EXTENT,
+            clear: CLEAR,
+        })
+        .unwrap_or_else(|error| {
+            panic!(
+                "{error}
+{source}"
+            )
+        });
+    assert_eq!(gpu, cpu);
+    eprintln!("DXIL mesh pipeline: {}", device.device_name());
 }

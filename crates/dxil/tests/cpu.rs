@@ -292,4 +292,10 @@ fn mesh_pair_lowers_to_metal3_source() {
     assert!(source.contains("[[primitive_culled]]"));
     assert!(source.contains("mgp.set_threadgroups_per_grid(object_launch)"));
     assert!(source.contains("mesh_out.set_primitive_count(mesh_num_primitives)"));
+    let pixel = module(MESH_PIXEL);
+    let pipeline = xenora_dxil::msl::compile_mesh_pipeline(&object, &mesh, &pixel).unwrap();
+    assert!(
+        pipeline.contains("fragment float4 dxil_mesh_fragment(DxMeshVertex input [[stage_in]])")
+    );
+    assert!(pipeline.contains("input.v1[3]"));
 }

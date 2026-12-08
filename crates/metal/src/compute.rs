@@ -32,6 +32,9 @@ use xenora_texture::{
 
 #[path = "graphics_pass.rs"]
 mod graphics_pass;
+#[path = "mesh.rs"]
+mod mesh;
+pub use mesh::MeshDraw;
 #[path = "render.rs"]
 mod render;
 pub(crate) use render::DxbcStageBindings;

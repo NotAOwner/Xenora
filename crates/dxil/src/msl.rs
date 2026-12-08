@@ -194,6 +194,7 @@ struct Lower<'a> {
     image_store: bool,
     payload_words: Option<u32>,
     mesh_stage: bool,
+    mesh_input: bool,
 }
 
 fn layout_words(module: &Module, ty: usize, depth: usize) -> Result<u32, Error> {
@@ -252,6 +253,7 @@ impl<'a> Lower<'a> {
             image_store: false,
             payload_words: None,
             mesh_stage: false,
+            mesh_input: false,
         })
     }
 
@@ -274,6 +276,12 @@ impl<'a> Lower<'a> {
         let mut lower = Self::new(module, prefix)?;
         lower.payload_words = Some(words);
         lower.mesh_stage = mesh_stage;
+        Ok(lower)
+    }
+
+    fn with_mesh_input(module: &'a Module, prefix: &'static str) -> Result<Self, Error> {
+        let mut lower = Self::new(module, prefix)?;
+        lower.mesh_input = true;
         Ok(lower)
     }
 
@@ -889,6 +897,23 @@ impl<'a> Lower<'a> {
         self.assign_aggregate(out, result, &words, true)
     }
 
+    fn assign_scalar_intrinsic(
+        &self,
+        out: &mut String,
+        result: Option<usize>,
+        expression: String,
+    ) -> Result<(), Error> {
+        let result = result.ok_or(Error::InvalidDxil("intrinsic must return a value"))?;
+        emit(
+            out,
+            format_args!(
+                "      v{result} = {expression};
+"
+            ),
+        );
+        Ok(())
+    }
+
     fn call(
         &self,
         out: &mut String,
@@ -913,6 +938,15 @@ impl<'a> Lower<'a> {
                 let input = match (self.module.stage, sig) {
                     (Stage::Vertex, 0) => "positions[id]",
                     (Stage::Vertex, 1) => "auxiliary[id]",
+                    (Stage::Pixel, sig) if self.mesh_input => {
+                        if !self.module.inputs.iter().any(|input| input.id == sig) {
+                            return Err(Error::InvalidDxil("mesh pixel input signature"));
+                        }
+                        let input = format!("input.v{sig}");
+                        let expression = format!("{input}[{col}]");
+                        // This arm intentionally bypasses the legacy string table below.
+                        return self.assign_scalar_intrinsic(out, result, expression);
+                    }
                     (Stage::Pixel, 0) => "input.position",
                     (Stage::Pixel, 1) => "input.varying",
                     _ => return Err(unsupported("raster input binding")),
@@ -1684,6 +1718,53 @@ void dxil_mesh(DxMeshOutput mesh_out, const object_data DxPayload &payload [[pay
             mesh_state.max_vertices, mesh_state.max_primitives
         ),
     );
+    if source.len() > MAX_SOURCE {
+        return Err(Error::Limit("generated MSL size"));
+    }
+    Ok(source)
+}
+
+/// Lower the bounded object/mesh/fragment witness pipeline. The fragment
+/// input is the mesh vertex output structure, preserving field order and
+/// interpolation attributes exactly as generated for the mesh stage.
+pub fn compile_mesh_pipeline(
+    amplification: &Module,
+    mesh: &Module,
+    pixel: &Module,
+) -> Result<String, Error> {
+    validate::validate(pixel)?;
+    if pixel.stage != Stage::Pixel {
+        return Err(Error::InvalidDxil("mesh fragment stage"));
+    }
+    for input in &pixel.inputs {
+        let output = mesh
+            .outputs
+            .iter()
+            .find(|output| output.id == input.id)
+            .ok_or(Error::InvalidDxil("mesh fragment input signature"))?;
+        if input.rows != output.rows
+            || input.columns != output.columns
+            || input.component_type != output.component_type
+        {
+            return Err(Error::InvalidDxil("mesh fragment input layout"));
+        }
+    }
+    let mut source = compile_mesh_pair(amplification, mesh)?;
+    let pixel_lower = Lower::with_mesh_input(pixel, "DxMeshPs")?;
+    if pixel_lower.shared_words != 0 {
+        return Err(unsupported("mesh fragment threadgroup memory"));
+    }
+    pixel_lower.structures(&mut source)?;
+    source.push_str(
+        "fragment float4 dxil_mesh_fragment(DxMeshVertex input [[stage_in]]) {
+  float4 color{}; uint color_written = 0u; bool discarded = false;
+",
+    );
+    pixel_lower.body(&mut source)?;
+    source.push_str("  if (!valid || discarded || color_written != 15u || !all(isfinite(color))) discard_fragment();
+  return color;
+}
+");
     if source.len() > MAX_SOURCE {
         return Err(Error::Limit("generated MSL size"));
     }
