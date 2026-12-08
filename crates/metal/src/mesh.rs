@@ -11,6 +11,9 @@ use objc2_metal::{
     MTLTextureDescriptor, MTLTextureUsage, MTLViewport,
 };
 
+use super::render::verify_render_validation;
+use crate::cache_key::{AttachmentKey, BindingLayout, PipelineKey, ShaderIdentity, Specialization};
+
 use super::{
     MetalError, NativeCompute, compile_options, complete_command, find_function, validate_source,
 };
@@ -54,6 +57,33 @@ fn checked_grid(dimensions: [u32; 3]) -> Result<(), MetalError> {
         ));
     }
     Ok(())
+}
+
+fn mesh_pipeline_key(
+    source: &str,
+    entries: [&str; 3],
+    object_thread_count: u32,
+    mesh_thread_count: u32,
+    payload_bytes: usize,
+) -> PipelineKey {
+    let empty = BindingLayout::empty();
+    let auxiliary = u64::from(object_thread_count)
+        | u64::from(mesh_thread_count) << 8
+        | ((payload_bytes / 4) as u64) << 16;
+    PipelineKey::mesh(
+        (ShaderIdentity::new(source, entries[0]), empty),
+        (ShaderIdentity::new(source, entries[1]), empty),
+        (ShaderIdentity::new(source, entries[2]), empty),
+        Specialization::current(crate::archive::current_shader_validation()),
+        AttachmentKey {
+            color_formats: [1, 0, 0, 0],
+            color_count: 1,
+            depth_format: 0,
+            sample_count: 1,
+            blend: 0,
+        },
+        auxiliary,
+    )
 }
 
 /// Bounded object/mesh/fragment draw description for the witness ABI.
@@ -101,6 +131,13 @@ impl NativeCompute {
         checked_grid(object_threadgroups)?;
         let object_thread_count = checked_threads("object threadgroup bounds", object_threads)?;
         let mesh_thread_count = checked_threads("mesh threadgroup bounds", mesh_threads)?;
+        let key = mesh_pipeline_key(
+            source,
+            entries,
+            object_thread_count,
+            mesh_thread_count,
+            payload_bytes,
+        );
 
         autoreleasepool(|_| {
             let options = compile_options()?;
@@ -124,19 +161,38 @@ impl NativeCompute {
             // SAFETY: slot zero is in range for the fixed color attachment array.
             unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) }
                 .setPixelFormat(MESH_PIXEL_FORMAT);
-            let pipeline = self
-                .device
-                .newRenderPipelineStateWithMeshDescriptor_options_reflection_error(
-                    &descriptor,
-                    objc2_metal::MTLPipelineOption::None,
-                    None,
-                )
-                .map_err(|error| {
-                    MetalError::new(
-                        "newRenderPipelineStateWithMeshDescriptor",
-                        error.localizedDescription().to_string(),
-                    )
-                })?;
+            let pipeline = self.cached_render_pipeline(key, source, &entries, || {
+                let mut archive_guard = self
+                    .binary_archive
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let pipeline = if let Some(archive) = archive_guard.as_mut() {
+                    if archive.shader_validation() != crate::archive::current_shader_validation() {
+                        return Err(MetalError::new(
+                            "render_mesh_rgba8",
+                            "attached binary archive validation mode does not match MTL_SHADER_VALIDATION",
+                        ));
+                    }
+                    let pipeline = archive.compile_mesh_pipeline(&self.device, &descriptor)?;
+                    archive.add_mesh_pipeline(&descriptor)?;
+                    pipeline
+                } else {
+                    self.device
+                        .newRenderPipelineStateWithMeshDescriptor_options_reflection_error(
+                            &descriptor,
+                            objc2_metal::MTLPipelineOption::None,
+                            None,
+                        )
+                        .map_err(|error| {
+                            MetalError::new(
+                                "newRenderPipelineStateWithMeshDescriptor",
+                                error.localizedDescription().to_string(),
+                            )
+                        })?
+                };
+                verify_render_validation(&pipeline)?;
+                Ok(pipeline)
+            })?;
 
             // SAFETY: RGBA8Unorm is renderable on Apple family 7+, whose
             // presence is checked when NativeCompute opens the device.

@@ -89,7 +89,7 @@ struct CachedLibrary {
 struct CachedRenderPipeline {
     key: PipelineKey,
     source: Box<str>,
-    entries: [Box<str>; 2],
+    entries: Vec<Box<str>>,
     pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
 }
 
@@ -2878,7 +2878,7 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
         &self,
         key: PipelineKey,
         source: &str,
-        entries: [&str; 2],
+        entries: &[&str],
         build: F,
     ) -> Result<Retained<ProtocolObject<dyn MTLRenderPipelineState>>, MetalError>
     where
@@ -2899,7 +2899,9 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
         self.render_pipeline_misses.fetch_add(1, Ordering::Relaxed);
         let pipeline = build()?;
         // Bound owned key text to 1 MiB, as for compute pipelines.
-        if entries[0].len() + entries[1].len() <= MAX_SOURCE_BYTES.saturating_sub(source.len()) {
+        if entries.iter().map(|entry| entry.len()).sum::<usize>()
+            <= MAX_SOURCE_BYTES.saturating_sub(source.len())
+        {
             let mut cache = self
                 .render_pipelines
                 .lock()
@@ -2910,7 +2912,7 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
             cache.push_back(CachedRenderPipeline {
                 key,
                 source: source.into(),
-                entries: entries.map(Box::from),
+                entries: entries.iter().map(|entry| Box::from(*entry)).collect(),
                 pipeline: pipeline.clone(),
             });
         }
@@ -2921,7 +2923,7 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
         &self,
         key: &PipelineKey,
         source: &str,
-        entries: [&str; 2],
+        entries: &[&str],
     ) -> Option<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
         let mut cache = self
             .render_pipelines
@@ -2930,8 +2932,12 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
         let index = cache.iter().position(|cached| {
             cached.key == *key
                 && cached.source.as_ref() == source
-                && cached.entries[0].as_ref() == entries[0]
-                && cached.entries[1].as_ref() == entries[1]
+                && cached.entries.len() == entries.len()
+                && cached
+                    .entries
+                    .iter()
+                    .zip(entries)
+                    .all(|(cached, expected)| cached.as_ref() == *expected)
         })?;
         let cached = cache.remove(index).expect("position in the locked cache");
         let pipeline = cached.pipeline.clone();
@@ -3328,7 +3334,7 @@ fragment float4 f() { return float4(1.0); }
             ("a", ["v", "g"]),
             ("b", ["v", "f"]),
         ] {
-            gpu.cached_render_pipeline(key, source, entries, || {
+            gpu.cached_render_pipeline(key, source, &entries, || {
                 builds += 1;
                 Ok(pipeline.clone())
             })

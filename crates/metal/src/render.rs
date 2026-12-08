@@ -503,7 +503,7 @@ impl NativeCompute {
                 verify_render_validation(&pipeline)?;
                 Ok(pipeline)
             };
-            let pipeline = self.cached_render_pipeline(key, source, entries, build)?;
+            let pipeline = self.cached_render_pipeline(key, source, &entries, build)?;
             let lod_bias = system_bindings
                 .lod_bias
                 .then(|| self.new_buffer(&[0; 4]))
@@ -1230,7 +1230,7 @@ impl NativeCompute {
         depth_format: MTLPixelFormat,
     ) -> Result<Retained<ProtocolObject<dyn MTLRenderPipelineState>>, MetalError> {
         let key = fixture_pipeline_key(entry, textured, depth_format == DEPTH_FORMAT, 0)?;
-        self.cached_render_pipeline(key, DEPTH_SOURCE, ["depth_vertex", entry], || {
+        self.cached_render_pipeline(key, DEPTH_SOURCE, &["depth_vertex", entry], || {
             let descriptor = self.fixture_descriptor(entry)?;
             descriptor.setDepthAttachmentPixelFormat(depth_format);
             self.build_fixture_pipeline(&descriptor)
@@ -2325,7 +2325,7 @@ impl NativeCompute {
                 self.cached_render_pipeline(
                     translated_scene_key(scene)?,
                     scene.source,
-                    scene.entries,
+                    &scene.entries,
                     build,
                 )?
             } else {
@@ -3941,7 +3941,7 @@ impl NativeCompute {
         draw: &BlendDraw,
     ) -> Result<Retained<ProtocolObject<dyn MTLRenderPipelineState>>, MetalError> {
         let key = fixture_pipeline_key("depth_flat", false, false, blend_bits(draw))?;
-        self.cached_render_pipeline(key, DEPTH_SOURCE, ["depth_vertex", "depth_flat"], || {
+        self.cached_render_pipeline(key, DEPTH_SOURCE, &["depth_vertex", "depth_flat"], || {
             let descriptor = self.fixture_descriptor("depth_flat")?;
             // SAFETY: Slot zero is the only color attachment for this pipeline.
             let attachment = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };

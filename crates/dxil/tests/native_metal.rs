@@ -331,3 +331,70 @@ fn native_mesh_pipeline_matches_cpu_exact_witness() {
     assert_eq!(gpu, cpu);
     eprintln!("DXIL mesh pipeline: {}", device.device_name());
 }
+
+#[test]
+fn native_mesh_pipeline_binary_archive_roundtrip() {
+    let amplification = module(AMPLIFICATION);
+    let mesh = module(MESH);
+    let pixel = module(MESH_PIXEL);
+    let mut bindings = Bindings::default();
+    let meshlets =
+        run_mesh_pipeline(&amplification, &mesh, &mut bindings, [1, 1, 1], WAVE_SIZE).unwrap();
+    let cpu = render_meshlets(&mesh, &pixel, &mut bindings, &meshlets, EXTENT, CLEAR).unwrap();
+    let source = xenora_dxil::msl::compile_mesh_pipeline(&amplification, &mesh, &pixel).unwrap();
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let archive_path = std::env::temp_dir().join(format!(
+        "xenora-mesh-archive-{}-{unique}.mtlbin",
+        std::process::id()
+    ));
+    let draw = |device: &NativeCompute| {
+        device
+            .render_mesh_rgba8(xenora_metal::MeshDraw {
+                source: &source,
+                entries: ["dxil_object", "dxil_mesh", "dxil_mesh_fragment"],
+                object_threadgroups: [1, 1, 1],
+                object_threads: amplification.threads,
+                mesh_threads: mesh.threads,
+                payload_bytes: mesh.mesh.as_ref().unwrap().payload_bytes as usize,
+                extent: EXTENT,
+                clear: CLEAR,
+            })
+            .unwrap_or_else(|error| {
+                panic!(
+                    "{error}
+{source}"
+                )
+            })
+    };
+
+    let first = NativeCompute::new().expect("first native Metal device");
+    let archive = first
+        .create_binary_archive(Some(&archive_path))
+        .expect("create mesh archive");
+    first
+        .attach_binary_archive(archive)
+        .expect("attach new archive");
+    assert_eq!(draw(&first), cpu);
+    first
+        .save_binary_archive(&archive_path)
+        .expect("save mesh archive")
+        .expect("attached archive byte count");
+    drop(first);
+
+    let second = NativeCompute::new().expect("second native Metal device");
+    let reopened = second
+        .open_binary_archive(&archive_path)
+        .expect("open mesh archive");
+    second
+        .attach_binary_archive(reopened)
+        .expect("attach reopened archive");
+    assert_eq!(draw(&second), cpu);
+    let stats = second.binary_archive_stats().expect("mesh archive stats");
+    assert!(stats.opened_existing);
+    assert!(stats.archive_lookups >= 1);
+    assert!(stats.recorded_functions >= 1);
+    let _ = std::fs::remove_file(&archive_path);
+}
