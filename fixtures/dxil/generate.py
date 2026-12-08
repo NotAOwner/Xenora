@@ -716,7 +716,8 @@ def amplification_shader(negative=None):
     address0 = fn.inst(43, [1, payload, ("rel", "payload"), ("rel", z), ("rel", z)], "payload0")
     fn.inst(44, [("rel", address0), ("rel", first), 4, 0])
     address1 = fn.inst(43, [1, payload, ("rel", "payload"), ("rel", z), ("rel", one)], "payload1")
-    fn.inst(44, [("rel", address1), ("rel", z), 4, 0])
+    cull_flag = one if negative == "cull" else z
+    fn.inst(44, [("rel", address1), ("rel", cull_flag), 4, 0])
     fn.call("dx.op.barrier", 80, m.ci(9))
     if negative != "no-dispatch":
         fn.call("dx.op.dispatchMesh.struct.Payload", 173, m.ci(2), one, one, "payload")
@@ -1157,6 +1158,7 @@ def main():
         "fma.dxil": container(5, fma_compute()),
         "scalar-ops.dxil": container(5, scalar_ops_compute()),
         "amplification.dxil": container(14, amplification_shader(), minor=5),
+        "amplification-cull.dxil": container(14, amplification_shader("cull"), minor=5),
         "mesh.dxil": container(13, mesh_shader(), minor=5),
         "mesh-pixel.dxil": container(0, mesh_pixel(), minor=5),
         "bindless-pixel.dxil": container(0, bindless_pixel(), minor=6),

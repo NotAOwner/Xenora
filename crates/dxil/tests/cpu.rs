@@ -299,3 +299,21 @@ fn mesh_pair_lowers_to_metal3_source() {
     );
     assert!(pipeline.contains("input.v1[3]"));
 }
+
+#[test]
+fn mesh_cull_primitive_positive_witness_is_empty() {
+    let amplification = module(AMPLIFICATION_CULL);
+    let mesh = module(MESH);
+    let pixel = module(MESH_PIXEL);
+    let mut bindings = Bindings::default();
+    let meshlets =
+        run_mesh_pipeline(&amplification, &mesh, &mut bindings, [1, 1, 1], WAVE_SIZE).unwrap();
+    assert!(!meshlets.is_empty());
+    assert!(
+        meshlets
+            .iter()
+            .all(|meshlet| meshlet.culled.iter().all(|&culled| culled))
+    );
+    let image = render_meshlets(&mesh, &pixel, &mut bindings, &meshlets, EXTENT, CLEAR).unwrap();
+    assert!(image.as_chunks::<4>().0.iter().all(|pixel| *pixel == CLEAR));
+}

@@ -441,3 +441,36 @@ fn native_mesh_pipeline_indirect_command_capability_or_cpu() {
         );
     }
 }
+
+#[test]
+fn native_mesh_pipeline_culls_primitive_exact_witness() {
+    let amplification = module(AMPLIFICATION_CULL);
+    let mesh = module(MESH);
+    let pixel = module(MESH_PIXEL);
+    let device = NativeCompute::new().expect("native Metal device");
+    let mut bindings = Bindings::default();
+    let meshlets =
+        run_mesh_pipeline(&amplification, &mesh, &mut bindings, [1, 1, 1], WAVE_SIZE).unwrap();
+    let cpu = render_meshlets(&mesh, &pixel, &mut bindings, &meshlets, EXTENT, CLEAR).unwrap();
+    assert!(cpu.as_chunks::<4>().0.iter().all(|pixel| *pixel == CLEAR));
+    let source = xenora_dxil::msl::compile_mesh_pipeline(&amplification, &mesh, &pixel).unwrap();
+    let gpu = device
+        .render_mesh_rgba8(xenora_metal::MeshDraw {
+            source: &source,
+            entries: ["dxil_object", "dxil_mesh", "dxil_mesh_fragment"],
+            object_threadgroups: [1, 1, 1],
+            object_threads: amplification.threads,
+            mesh_threads: mesh.threads,
+            payload_bytes: mesh.mesh.as_ref().unwrap().payload_bytes as usize,
+            extent: EXTENT,
+            clear: CLEAR,
+            indirect: false,
+        })
+        .unwrap_or_else(|error| {
+            panic!(
+                "{error}
+{source}"
+            )
+        });
+    assert_eq!(gpu, cpu);
+}

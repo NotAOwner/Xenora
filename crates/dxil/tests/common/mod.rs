@@ -20,6 +20,8 @@ pub const SCALAR_OPS: &[u8] = include_bytes!("../../../../fixtures/dxil/scalar-o
 pub const FMA: &[u8] = include_bytes!("../../../../fixtures/dxil/fma.dxil");
 pub const SCALAR_CAST: &[u8] = include_bytes!("../../../../fixtures/dxil/scalar-cast.dxil");
 pub const AMPLIFICATION: &[u8] = include_bytes!("../../../../fixtures/dxil/amplification.dxil");
+pub const AMPLIFICATION_CULL: &[u8] =
+    include_bytes!("../../../../fixtures/dxil/amplification-cull.dxil");
 pub const MESH: &[u8] = include_bytes!("../../../../fixtures/dxil/mesh.dxil");
 pub const MESH_PIXEL: &[u8] = include_bytes!("../../../../fixtures/dxil/mesh-pixel.dxil");
 pub const BINDLESS_PIXEL: &[u8] = include_bytes!("../../../../fixtures/dxil/bindless-pixel.dxil");
