@@ -311,25 +311,26 @@ fn native_mesh_pipeline_matches_cpu_exact_witness() {
         run_mesh_pipeline(&amplification, &mesh, &mut bindings, [1, 1, 1], WAVE_SIZE).unwrap();
     let cpu = render_meshlets(&mesh, &pixel, &mut bindings, &meshlets, EXTENT, CLEAR).unwrap();
     let source = xenora_dxil::msl::compile_mesh_pipeline(&amplification, &mesh, &pixel).unwrap();
+    let draw = || xenora_metal::MeshDraw {
+        source: &source,
+        entries: ["dxil_object", "dxil_mesh", "dxil_mesh_fragment"],
+        object_threadgroups: [1, 1, 1],
+        object_threads: amplification.threads,
+        mesh_threads: mesh.threads,
+        payload_bytes: mesh.mesh.as_ref().unwrap().payload_bytes as usize,
+        extent: EXTENT,
+        clear: CLEAR,
+        indirect: false,
+    };
     let gpu = device
-        .render_mesh_rgba8(xenora_metal::MeshDraw {
-            source: &source,
-            entries: ["dxil_object", "dxil_mesh", "dxil_mesh_fragment"],
-            object_threadgroups: [1, 1, 1],
-            object_threads: amplification.threads,
-            mesh_threads: mesh.threads,
-            payload_bytes: mesh.mesh.as_ref().unwrap().payload_bytes as usize,
-            extent: EXTENT,
-            clear: CLEAR,
-            indirect: false,
-        })
-        .unwrap_or_else(|error| {
-            panic!(
-                "{error}
-{source}"
-            )
-        });
+        .render_mesh_rgba8(draw())
+        .unwrap_or_else(|error| panic!("{error}\n{source}"));
     assert_eq!(gpu, cpu);
+    let cached = device
+        .render_mesh_rgba8(draw())
+        .unwrap_or_else(|error| panic!("{error}\n{source}"));
+    assert_eq!(cached, cpu);
+    assert!(device.cache_stats().render_pipeline_hits >= 1);
     eprintln!("DXIL mesh pipeline: {}", device.device_name());
 }
 
