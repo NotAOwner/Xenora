@@ -746,6 +746,9 @@ pub(super) fn transfer(
             Err(error) => state.fail(teb, error, 0),
         };
     }
+    if super::async_io::take_sync_io_cancellation(state, teb) {
+        return state.fail(teb, super::async_io::ERROR_OPERATION_ABORTED, 0);
+    }
     if transferred_out == 0 || memory.check_write(transferred_out, 4).is_err() {
         return state.fail(teb, 998, 0);
     }
@@ -776,6 +779,7 @@ pub(super) fn transfer(
     };
     match result {
         Ok((count, more)) => {
+            super::async_io::clear_sync_io_wait(state, teb);
             memory
                 .write_u32(transferred_out, count as u32)
                 .map_err(ExitReason::MemoryFault)?;
@@ -786,9 +790,18 @@ pub(super) fn transfer(
                 Ok(1)
             }
         }
-        Err(ERROR_PIPE_BUSY) if state.hooks.is_attached() => Err(ExitReason::GuestBlocked),
-        Err(ERROR_PIPE_BUSY) => state.fail(teb, 50, 0),
-        Err(error) => state.fail(teb, error, 0),
+        Err(ERROR_PIPE_BUSY) if state.hooks.is_attached() => {
+            super::async_io::note_sync_io_wait(state, teb);
+            Err(ExitReason::GuestBlocked)
+        }
+        result => {
+            super::async_io::clear_sync_io_wait(state, teb);
+            match result {
+                Err(ERROR_PIPE_BUSY) => state.fail(teb, 50, 0),
+                Err(error) => state.fail(teb, error, 0),
+                Ok(_) => unreachable!("successful transfers returned above"),
+            }
+        }
     }
 }
 #[allow(clippy::too_many_arguments)]

@@ -63,11 +63,16 @@ struct CompletedIo {
     bytes: u32,
 }
 
+struct SyncIoWait {
+    cancelled: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct AsyncIoState {
     pending: BTreeMap<u64, PendingIo>,
     completed: BTreeMap<u64, CompletedIo>,
     result_waits: BTreeMap<(u64, u64), Option<u64>>,
+    sync_io: BTreeMap<u64, SyncIoWait>,
     next_sequence: u64,
 }
 
@@ -454,6 +459,49 @@ pub(super) fn cancel(
         );
     }
     count
+}
+
+/// Record that a thread is inside a synchronous file/pipe transfer which may
+/// block. Cancellation is keyed by the initiating thread exactly as
+/// CancelSynchronousIo specifies.
+pub(super) fn note_sync_io_wait(state: &ServicesState, teb: u64) {
+    state
+        .async_io()
+        .sync_io
+        .entry(teb)
+        .or_insert(SyncIoWait { cancelled: false });
+}
+
+pub(super) fn clear_sync_io_wait(state: &ServicesState, teb: u64) {
+    state.async_io().sync_io.remove(&teb);
+}
+
+/// Consume a cancellation already aimed at this thread's active synchronous
+/// transfer. A non-cancelled marker remains in place for the next retry.
+pub(super) fn take_sync_io_cancellation(state: &ServicesState, teb: u64) -> bool {
+    let cancelled = state
+        .async_io()
+        .sync_io
+        .get(&teb)
+        .is_some_and(|wait| wait.cancelled);
+    if cancelled {
+        state.async_io().sync_io.remove(&teb);
+    }
+    cancelled
+}
+
+/// Cancel the synchronous transfer a live target thread is currently inside.
+/// Unlike an overlapped operation there is no OVERLAPPED publication: the
+/// initiating service itself must report ERROR_OPERATION_ABORTED when retried.
+pub(super) fn cancel_sync_io(state: &ServicesState, teb: u64) -> bool {
+    let mut table = state.async_io();
+    let Some(wait) = table.sync_io.get_mut(&teb) else {
+        return false;
+    };
+    wait.cancelled = true;
+    drop(table);
+    state.hooks.signal();
+    true
 }
 
 /// `GetOverlappedResult` and its extended form. Timeout waits are retried by

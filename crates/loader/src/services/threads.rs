@@ -971,7 +971,16 @@ impl ServicesState {
         }
     }
 
-    /// ID of the guest thread whose TEB is `teb`.
+    /// TEB of the live guest thread whose ID is `id`.
+    pub(crate) fn teb_of_id(&self, id: u32) -> Option<u64> {
+        self.threads
+            .lock()
+            .expect("guest thread table")
+            .threads
+            .get(&id)
+            .map(|thread| thread.teb)
+    }
+
     pub(super) fn thread_id_of(&self, teb: u64) -> u32 {
         self.threads
             .lock()

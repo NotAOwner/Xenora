@@ -1847,6 +1847,27 @@ pub(super) fn read_write_file_typed(
         }
     };
     if let Some((pipe_state, is_write_end)) = pipe_end {
+        struct ClearSyncIo<'a> {
+            state: &'a ServicesState,
+            teb: u64,
+            clear: bool,
+        }
+        impl Drop for ClearSyncIo<'_> {
+            fn drop(&mut self) {
+                if self.clear {
+                    super::async_io::clear_sync_io_wait(self.state, self.teb);
+                }
+            }
+        }
+
+        if super::async_io::take_sync_io_cancellation(state, teb) {
+            return state.fail(teb, super::async_io::ERROR_OPERATION_ABORTED, 0);
+        }
+        let mut clear_sync_io = ClearSyncIo {
+            state,
+            teb,
+            clear: true,
+        };
         if overlapped != 0 {
             return state.fail(teb, ERROR_NOT_SUPPORTED, 0);
         }
@@ -1871,6 +1892,8 @@ pub(super) fn read_write_file_typed(
             }
             if pipe.buffer.len() + count > MAX_BYTES {
                 return if state.hooks.is_attached() {
+                    super::async_io::note_sync_io_wait(state, teb);
+                    clear_sync_io.clear = false;
                     Err(ExitReason::GuestBlocked)
                 } else {
                     state.fail(teb, ERROR_NOT_SUPPORTED, 0)
@@ -1893,6 +1916,8 @@ pub(super) fn read_write_file_typed(
                     return state.fail(teb, 232, 0);
                 }
                 return if state.hooks.is_attached() {
+                    super::async_io::note_sync_io_wait(state, teb);
+                    clear_sync_io.clear = false;
                     Err(ExitReason::GuestBlocked)
                 } else {
                     state.fail(teb, ERROR_NOT_SUPPORTED, 0)

@@ -11,6 +11,7 @@
 //! queue packets on the same bounded FIFO. Pending operations, cancellation
 //! and event signaling remain explicit boundaries.
 
+use super::events::Waitable;
 use super::{
     ERROR_INVALID_HANDLE, ERROR_INVALID_PARAMETER, ERROR_NOACCESS, ERROR_NOT_ENOUGH_MEMORY,
     ERROR_NOT_SUPPORTED, GuestObject, KERNEL32, ServicesState, files,
@@ -729,6 +730,38 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
         }
     });
 
+    let cancel_sync = Arc::clone(state);
+    registry.register(
+        KERNEL32,
+        "CancelSynchronousIo",
+        move |args, cpu, _memory| {
+            let target = match cancel_sync
+                .objects
+                .lock()
+                .expect("guest object state")
+                .handles
+                .get(&args.rcx)
+            {
+                Some(GuestObject::Waitable { state: object, .. }) => {
+                    let id = match *object.lock().expect("guest waitable") {
+                        Waitable::Thread { id, .. } => Some(id),
+                        _ => None,
+                    };
+                    id.and_then(|id| cancel_sync.teb_of_id(id))
+                }
+                _ => None,
+            };
+            let Some(target) = target else {
+                return cancel_sync.fail(cpu.gs_base, ERROR_INVALID_HANDLE, 0);
+            };
+            if super::async_io::cancel_sync_io(&cancel_sync, target) {
+                Ok(1)
+            } else {
+                cancel_sync.fail(cpu.gs_base, ERROR_NOT_FOUND, 0)
+            }
+        },
+    );
+
     for symbol in [
         "CreateIoCompletionPort",
         "PostQueuedCompletionStatus",
@@ -741,6 +774,7 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
     for symbol in [
         "CancelIo",
         "CancelIoEx",
+        "CancelSynchronousIo",
         "SetFileCompletionNotificationModes",
     ] {
         registry.set_status(KERNEL32, symbol, ServiceStatus::Partial);

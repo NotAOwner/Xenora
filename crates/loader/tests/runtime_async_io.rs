@@ -23,6 +23,7 @@ const IMPORTS: &[(&str, &str)] = &[
     (KERNEL32, "GetOverlappedResultEx"),
     (KERNEL32, "CancelIo"),
     (KERNEL32, "CancelIoEx"),
+    (KERNEL32, "CancelSynchronousIo"),
     (KERNEL32, "CreateIoCompletionPort"),
     (KERNEL32, "GetQueuedCompletionStatus"),
     (KERNEL32, "CreateEventW"),
@@ -536,6 +537,127 @@ fn thread_exit_cancels_pending_pipe_io_initiated_by_that_thread() {
     assert_eq!(guest.u32_at(count), 0);
     assert_eq!(guest.u64_at(overlapped), STATUS_CANCELLED);
     assert_eq!(guest.u64_at(overlapped + 8), 0);
+
+    assert_eq!(guest.call("CloseHandle", &[client]), 1);
+    assert_eq!(guest.call("CloseHandle", &[server]), 1);
+}
+
+#[test]
+fn cancel_synchronous_io_wakes_a_blocked_pipe_read_as_aborted() {
+    fn mov_rax(code: &mut Vec<u8>, value: u64) {
+        code.extend([0x48, 0xB8]);
+        code.extend(value.to_le_bytes());
+    }
+    fn mov_rcx(code: &mut Vec<u8>, value: u64) {
+        code.extend([0x48, 0xB9]);
+        code.extend(value.to_le_bytes());
+    }
+    fn mov_rdx(code: &mut Vec<u8>, value: u64) {
+        code.extend([0x48, 0xBA]);
+        code.extend(value.to_le_bytes());
+    }
+    fn mov_r8(code: &mut Vec<u8>, value: u64) {
+        code.extend([0x49, 0xB8]);
+        code.extend(value.to_le_bytes());
+    }
+    fn mov_r9(code: &mut Vec<u8>, value: u64) {
+        code.extend([0x49, 0xB9]);
+        code.extend(value.to_le_bytes());
+    }
+    fn import_slot_address(symbol: &str) -> u64 {
+        let index = IMPORTS
+            .iter()
+            .position(|(_, name)| *name == symbol)
+            .unwrap();
+        import_slot(IMPORTS, index)
+    }
+    fn call_import(code: &mut Vec<u8>, symbol: &str) {
+        mov_rax(code, import_slot_address(symbol));
+        code.extend([0xFF, 0x10]); // call [rax]
+    }
+    fn load_handle(code: &mut Vec<u8>, slot: u64) {
+        mov_rax(code, slot);
+        code.extend([0x48, 0x8B, 0x08]); // mov rcx, [rax]
+    }
+    fn store_rax(code: &mut Vec<u8>, address: u64) {
+        code.extend([0x48, 0x89, 0xC1]); // mov rcx, rax
+        mov_rax(code, address);
+        code.extend([0x48, 0x89, 0x08]); // mov [rax], rcx
+    }
+    fn zero_stack_qword(code: &mut Vec<u8>, offset: u8) {
+        code.extend([0x48, 0xC7, 0x44, 0x24, offset, 0, 0, 0, 0]);
+    }
+
+    let server_slot = SCRATCH + 0x398;
+    let thread_slot = SCRATCH + 0x3A0;
+    let cancel_result = SCRATCH + 0x3A8;
+    let read_result = SCRATCH + 0x3B0;
+    let read_error = SCRATCH + 0x3B8;
+    let count = SCRATCH + 0x180;
+    let mut guest = Guest::new(IMPORTS, &[]);
+    let name = wide(&mut guest, SCRATCH + 0x700, r"\\.\pipe\xenora-sync-cancel");
+    let server = guest.call(
+        "CreateNamedPipeW",
+        &[name, PIPE_ACCESS_DUPLEX, 0, 1, 32, 32, 0, 0],
+    );
+    assert_ne!(server, u64::MAX);
+    let client = guest.call("CreateFileW", &[name, 0xC000_0000, 0, 0, 3, 0, 0]);
+    assert_ne!(client, u64::MAX);
+    guest.memory.write_u64(server_slot, server).unwrap();
+
+    const EXEC: u64 = 0x9_0000;
+    const WORKER: u64 = EXEC + 0x200;
+    guest
+        .memory
+        .map_region(EXEC, 0x1000, MemoryPermissions::READ_WRITE_EXECUTE)
+        .unwrap();
+
+    // A synchronous pipe read with no data blocks inside ReadFile. Record the
+    // result and GetLastError once cancellation lets that service return.
+    let mut worker = vec![0x48, 0x83, 0xEC, 0x38]; // sub rsp, 0x38
+    load_handle(&mut worker, server_slot);
+    mov_rdx(&mut worker, BUFFER);
+    mov_r8(&mut worker, 8);
+    mov_r9(&mut worker, count);
+    zero_stack_qword(&mut worker, 0x20);
+    call_import(&mut worker, "ReadFile");
+    store_rax(&mut worker, read_result);
+    call_import(&mut worker, "GetLastError");
+    store_rax(&mut worker, read_error);
+    mov_rcx(&mut worker, 0);
+    call_import(&mut worker, "ExitThread");
+    worker.push(0xF4);
+    guest.memory.write_bytes(WORKER, &worker).unwrap();
+
+    // Let the worker reach ReadFile, cancel that synchronous operation and
+    // wait for the worker to finish recording the outcome.
+    let mut main = vec![0x48, 0x83, 0xEC, 0x38];
+    mov_rcx(&mut main, 0);
+    mov_rdx(&mut main, 0);
+    mov_r8(&mut main, WORKER);
+    mov_r9(&mut main, 0);
+    zero_stack_qword(&mut main, 0x20);
+    zero_stack_qword(&mut main, 0x28);
+    call_import(&mut main, "CreateThread");
+    store_rax(&mut main, thread_slot);
+    mov_rcx(&mut main, 10);
+    mov_rdx(&mut main, 0);
+    call_import(&mut main, "SleepEx");
+    load_handle(&mut main, thread_slot);
+    call_import(&mut main, "CancelSynchronousIo");
+    store_rax(&mut main, cancel_result);
+    load_handle(&mut main, thread_slot);
+    mov_rdx(&mut main, u64::from(u32::MAX));
+    call_import(&mut main, "WaitForSingleObject");
+    main.extend([0x48, 0x83, 0xC4, 0x38, 0xF4]);
+    guest.memory.write_bytes(EXEC, &main).unwrap();
+
+    let report = guest.scheduled_entry(EXEC, 1, 30_000);
+    assert_eq!(report.main.get(Register::Rax), 0);
+    assert_eq!(guest.u64_at(cancel_result), 1);
+    assert_eq!(guest.u64_at(read_result), 0);
+    assert_eq!(guest.u64_at(read_error), ERROR_OPERATION_ABORTED);
+    assert_eq!(guest.u32_at(count), 0);
 
     assert_eq!(guest.call("CloseHandle", &[client]), 1);
     assert_eq!(guest.call("CloseHandle", &[server]), 1);
