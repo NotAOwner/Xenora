@@ -244,3 +244,82 @@ fn aligned_vector_fault_survives_inline_hits() {
         );
     }
 }
+
+#[test]
+fn underaligned_scalar_accesses_fall_back_without_faulting() {
+    // or [rsi+0x7d], eax — a dword RMW at a misaligned address that crosses a
+    // 64-byte cache line. x86 imposes no alignment requirement, but the
+    // host's load-acquire/store-release pieces fault on cache-line-crossing
+    // misalignment, so these accesses must keep flowing through the checked
+    // helpers even when the page is hot — and must never fault in generated
+    // code. rsi = DATA (page-aligned), so rsi+0x7d crosses the line at +0x80.
+    const PROGRAM: &[u8] = &[0x09, 0x46, 0x7d]; // or [rsi+0x7d], eax
+    let (mut cpu_i, mut mem_i) = load(PROGRAM);
+    cpu_i.gpr[0] = 0xff;
+    let interpreted = Interpreter::new(cpu_i.clone(), &mut mem_i, 1).run();
+    let (mut cpu_d, mut mem_d) = load(PROGRAM);
+    cpu_d.gpr[0] = 0xff;
+    let mut engine = DbtEngine::new(64 * 1024).unwrap();
+    engine.set_profiling(true);
+    let mut last = None;
+    for round in 0..4 {
+        cpu_d.rip = ENTRY;
+        let result = engine.run(&mut cpu_d, &mut mem_d, 1);
+        assert_eq!(
+            result.exit_reason,
+            ExitReason::StepLimitExceeded,
+            "round {round}: under-aligned access must not fault in generated code"
+        );
+        last = Some(result);
+    }
+    assert_eq!(
+        last.unwrap().final_state.gpr[0],
+        interpreted.final_state.gpr[0],
+        "the result value must match the interpreter"
+    );
+    // OR is idempotent for a fixed operand, so the interpreter's single
+    // round and the DBT's four rounds leave the same bytes behind.
+    let mut expected = [0; 4];
+    mem_i.read_bytes(DATA + 0x7d, &mut expected).unwrap();
+    let mut actual = [0; 4];
+    mem_d.read_bytes(DATA + 0x7d, &mut actual).unwrap();
+    assert_eq!(actual, expected, "the RMW bytes must match the interpreter");
+    assert_eq!(actual, [0xff, 0, 0, 0], "the RMW must have stored at all");
+    let calls = engine.profile().guest_memory_helper_calls;
+    assert!(
+        calls >= 8,
+        "under-aligned accesses must use the checked helpers on every round: {calls}"
+    );
+}
+
+#[test]
+fn unaligned_vector_form_at_odd_address_falls_back_safely() {
+    // vmovdqu xmm0, [rsi+1] — an unaligned vector form at an address not
+    // aligned even to the 8-byte pieces the probe moves. x86 permits it; the
+    // probe must miss and the checked helper must serve the exact bytes on
+    // every round.
+    const PROGRAM: &[u8] = &[0xC5, 0xFA, 0x6F, 0x46, 0x01]; // vmovdqu xmm0, [rsi+1]
+    let (cpu_i, mut mem_i) = load(PROGRAM);
+    for index in 0..32u64 {
+        mem_i
+            .write_bytes(DATA + index, &[index as u8 ^ 0x5A])
+            .unwrap();
+    }
+    let interpreted = Interpreter::new(cpu_i, &mut mem_i, 1).run();
+    assert_eq!(interpreted.exit_reason, ExitReason::StepLimitExceeded);
+    let (mut cpu_d, mut mem_d) = load(PROGRAM);
+    for index in 0..32u64 {
+        mem_d
+            .write_bytes(DATA + index, &[index as u8 ^ 0x5A])
+            .unwrap();
+    }
+    let mut engine = DbtEngine::new(64 * 1024).unwrap();
+    for round in 0..4 {
+        cpu_d.rip = ENTRY;
+        let result = engine.run(&mut cpu_d, &mut mem_d, 1);
+        assert_eq!(
+            result.final_state.xmm[0], interpreted.final_state.xmm[0],
+            "round {round}: the unaligned vector load must be exact"
+        );
+    }
+}

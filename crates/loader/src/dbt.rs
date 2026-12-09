@@ -4165,8 +4165,11 @@ impl Emitter<'_> {
     /// tag twice around a dependency-ordered delta load, so a concurrent fill
     /// can never yield a matching tag with a torn delta, and entries are only
     /// ever installed for whole pages inside one stable allocation with the
-    /// access's permission, which makes a hit unable to fault or cross into
-    /// an unmapped byte. Data accesses are load-acquire/store-release, which
+    /// access's permission. A hit also requires the page-end boundary and the
+    /// natural alignment every acquire/release piece needs, so a hit can
+    /// neither fault nor cross into an unmapped byte; under-aligned
+    /// accesses — which x86 permits but host ldar/stlr can fault on when they
+    /// cross a cache line — miss into the checked helper. Data accesses are load-acquire/store-release, which
     /// preserves the guest-visible ordering the checked page-lock path
     /// provides; they cost no measurable time against it. X9-X12 are
     /// clobbered; X13-X17 stay untouched because the shift/rotate lowerings
@@ -4229,15 +4232,28 @@ impl Emitter<'_> {
             asm.cmp_imm_64(X10, 4096 - size as u16);
             misses.push((asm.current_offset(), Condition::Hi));
             asm.b_cond(Condition::Hi, 0);
-            if align_bits != 0 {
-                // Aligned vector forms fault on a misaligned address; the
-                // alignment inside the page is the absolute alignment because
-                // the page size is a multiple of every vector width.
-                asm.and_lowmask_64(X9, X10, align_bits);
-                asm.cmp_reg_64(X9, XZR);
-                misses.push((asm.current_offset(), Condition::Ne));
-                asm.b_cond(Condition::Ne, 0);
-            }
+            // LDAR/STLR fault on an under-aligned address (for accesses
+            // crossing a cache line even where the host otherwise tolerates
+            // misalignment), while x86 imposes no alignment requirement on
+            // scalar or explicitly unaligned vector accesses. The probe
+            // therefore hits only when every acquire/release piece is
+            // naturally aligned: scalars to their width, vectors to the
+            // 8-byte pieces they move in, and aligned vector forms to their
+            // architectural alignment so the checked helper raises the exact
+            // alignment fault instead. The alignment inside the page is the
+            // absolute alignment because the page size is a multiple of
+            // every width.
+            let required = if align_bits != 0 {
+                align_bits
+            } else if access == FastmemAccess::Scalar {
+                size.trailing_zeros() as u8
+            } else {
+                3
+            };
+            asm.and_lowmask_64(X9, X10, required);
+            asm.cmp_reg_64(X9, XZR);
+            misses.push((asm.current_offset(), Condition::Ne));
+            asm.b_cond(Condition::Ne, 0);
         }
         asm.add_reg_64(X10, X1, X12);
         match access {

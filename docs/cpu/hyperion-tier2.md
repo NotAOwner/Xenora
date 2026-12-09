@@ -43,9 +43,13 @@ experimental engine beside the interpreter, which is the semantic reference.
   around a dependency-ordered delta load; structural mutations clear the table
   under the existing quiescent structural boundary, and the parallel
   announcement protocol is re-entrant so backing storage cannot be freed while
-  inline accesses are in flight. Unsupported widths, crosses and unusual
-  memory still take the checked helpers, which remain the sole authority for
-  faults.
+  inline accesses are in flight. Hits additionally require the natural
+  alignment the host load-acquire/store-release pieces need — scalars to
+  their width, vector accesses to their 8-byte pieces — because x86 imposes
+  no alignment requirement but a cache-line-crossing misaligned piece faults
+  on the host; under-aligned accesses miss into the checked helpers.
+  Unsupported widths, crosses, under-aligned and unusual memory still take
+  the checked helpers, which remain the sole authority for faults.
 - **Persistent disk JIT cache**: `xenora run --jit-cache <directory>` attaches
   a bounded on-disk translation cache. Entries are keyed by SHA-256 over the
   guest image bytes, the translator revision and the host capability
