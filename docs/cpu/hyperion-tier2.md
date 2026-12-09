@@ -120,6 +120,13 @@ measurements, not a general speedup claim.
   probe's best case — the mixed `checked-memory` result above is the more
   representative figure.
 
+The four figures above predate the probe alignment hardening. Re-measured
+after it on the idle machine, the probe-isolating workloads reproduce within
+noise — 576.51 MIPS warm on `fastmem-throughput` and 301.04 MIPS warm on
+`vector-memory` — so the natural-alignment hit requirement costs nothing
+measurable on aligned accesses. The mixed `checked-memory` figure varies
+substantially across sessions on this host independent of the fix.
+
 ## Known limits
 
 - The persistent cache stores only portable blocks (no helper calls, no direct
