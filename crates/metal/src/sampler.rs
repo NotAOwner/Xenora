@@ -7,6 +7,8 @@
 
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::ProtocolObject;
+use objc2::sel;
+use objc2_foundation::NSObjectProtocol;
 use objc2_metal::{
     MTLDevice, MTLSamplerAddressMode, MTLSamplerBorderColor, MTLSamplerDescriptor,
     MTLSamplerMinMagFilter, MTLSamplerMipFilter, MTLSamplerState,
@@ -21,6 +23,7 @@ pub struct MetalSampler {
     sampler: Retained<ProtocolObject<dyn MTLSamplerState>>,
     desc: SamplerDesc,
     comparison: Option<crate::DepthCompare>,
+    argument_buffer_support: bool,
 }
 
 impl MetalSampler {
@@ -93,6 +96,11 @@ impl MetalSampler {
 
             // Normalized coordinates: normalized UV sampling in [0.0, 1.0].
             descriptor.setNormalizedCoordinates(true);
+            let argument_buffer_support =
+                descriptor.respondsToSelector(sel!(setSupportArgumentBuffers:));
+            if argument_buffer_support {
+                descriptor.setSupportArgumentBuffers(true);
+            }
 
             // Validated LOD bounds.
             descriptor.setLodMinClamp(desc.min_lod);
@@ -115,8 +123,15 @@ impl MetalSampler {
                 sampler,
                 desc,
                 comparison,
+                argument_buffer_support,
             })
         })
+    }
+
+    /// Whether this sampler was created for use inside Metal argument buffers.
+    #[inline]
+    pub fn supports_argument_buffers(&self) -> bool {
+        self.argument_buffer_support
     }
 
     /// Access the underlying native Metal sampler state protocol object.
