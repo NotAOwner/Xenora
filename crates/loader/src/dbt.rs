@@ -3673,7 +3673,14 @@ fn flags_live_after(insns: &[Insn]) -> Vec<u8> {
 /// not change NZCV. Intel SDM Vol. 1 Appendix B and Arm A64 condition codes
 /// define the individual and compound predicates below.
 fn native_branch_condition(previous: &Insn, live: u8, code: u8) -> Option<Condition> {
+    // Narrow (8/16-bit) forms compute their x86 flags into the guest flag
+    // bytes with width-exact fixups: the host NZCV left behind by their
+    // zero-extended 32-bit arithmetic are not width-correct (a byte sum of
+    // 0x100 is nonzero in 32 bits, yet x86 ZF is set, and host C never
+    // carries out of bit 31 while x86 CF is the borrow/carry of bit 7/15).
+    // Only 32/64-bit producers keep host flags in the exact x86 shape.
     if live != ALL_FLAGS
+        || !matches!(previous.size, 4 | 8)
         || !is_native(previous)
         || may_leave_block(previous)
         || !matches!(
@@ -14179,6 +14186,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn narrow_producers_never_forward_host_flags_to_a_branch() {
+        // add al, 1 with AL = 0xFF produces the byte sum zero: x86 ZF is set
+        // and JE jumps. The zero-extended 32-bit host sum is 0x100, whose Z
+        // is clear, so a forwarded host predicate would fall through. Every
+        // width-discriminating narrow producer/branch pair must therefore use
+        // the reloaded guest flags, which the exact agreement checks prove.
+        // mov al, imm; <producer>; jcc +1; hlt; hlt.
+        let cases: &[(&[u8], u8, &str)] = &[
+            (&[0x04, 0x01], 4, "add al,1 / je"),       // je jumps on ZF
+            (&[0x2C, 0x01], 4, "sub al,1 / je"),       // 0xFF - 1 != 0
+            (&[0x04, 0x01], 2, "add al,1 / jb"),       // carry out of bit 7
+            (&[0x66, 0x05, 0xFF, 0x7F], 4, "add ax,0x7FFF / je"),
+            (&[0x38, 0xD8], 2, "cmp al,bl / jb"),
+        ];
+        for &(producer, cc, label) in cases {
+            let mut code = vec![0xB0, 0xFF]; // mov al, 0xFF
+            code.extend_from_slice(producer);
+            code.extend_from_slice(&[0x70 | cc, 1, 0xF4, 0xF4]);
+            for budget in 1..=4 {
+                let rx = MemoryPermissions::READ_EXECUTE;
+                let cpu = link_cpu();
+                let expected = interpreted_with_cpu(cpu.clone(), &code, rx, budget);
+                let (actual, _) = translated_with_cpu(cpu.clone(), &code, rx, budget, true);
+                assert_eq!(actual, expected, "{label} at budget {budget}");
+            }
+        }
+    }
+
     /// `rel8` from the end of an instruction at `next` to `target`.
     fn rel8(next: u64, target: u64) -> u8 {
         let offset = target.wrapping_sub(next) as i64;
@@ -15439,13 +15475,13 @@ mod tests {
 
     #[test]
     fn shared_semantics_without_executable_stores_keeps_chains() {
-        // mov ecx, 10; L: add al, 1; sub rcx, 1; jnz L; hlt. The 8-bit ADD
+        // mov ecx, 10; L: xchg rax, rbx; sub rcx, 1; jnz L; hlt. The XCHG
         // runs through the shared semantics, but register-only fallback
         // instructions write no memory, so no mutation epoch moves and the
         // chain survives: invalidation is precise instead of conservative.
         let mut code = vec![0xB9, 10, 0, 0, 0];
         let head = ENTRY + code.len() as u64;
-        code.extend_from_slice(&[0x04, 0x01, 0x48, 0x83, 0xE9, 0x01, 0x75]);
+        code.extend_from_slice(&[0x48, 0x93, 0x48, 0x83, 0xE9, 0x01, 0x75]);
         let next = ENTRY + code.len() as u64 + 1;
         code.push(rel8(next, head));
         code.push(0xF4);
