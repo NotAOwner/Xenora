@@ -6,6 +6,7 @@ mod support;
 
 use support::*;
 use xenora_loader::cpu::Register;
+use xenora_loader::memory::MemoryPermissions;
 
 const KERNEL32: &str = "kernel32.dll";
 const IMPORTS: &[(&str, &str)] = &[
@@ -25,6 +26,9 @@ const IMPORTS: &[(&str, &str)] = &[
     (KERNEL32, "CreateIoCompletionPort"),
     (KERNEL32, "GetQueuedCompletionStatus"),
     (KERNEL32, "CreateEventW"),
+    (KERNEL32, "CreateThread"),
+    (KERNEL32, "WaitForSingleObject"),
+    (KERNEL32, "ExitThread"),
     (KERNEL32, "CloseHandle"),
 ];
 
@@ -66,6 +70,15 @@ fn overlapped_pipe(guest: &mut Guest, name: &str) -> (u64, u64) {
     );
     assert_ne!(client, u64::MAX);
     (server, client)
+}
+
+fn completion_recorder(bytes_out: u64, overlapped_out: u64) -> Vec<u8> {
+    let mut callback = vec![0x48, 0xB8];
+    callback.extend(bytes_out.to_le_bytes());
+    callback.extend([0x48, 0x89, 0x10, 0x48, 0xB8]);
+    callback.extend(overlapped_out.to_le_bytes());
+    callback.extend([0x4C, 0x89, 0x00, 0xC3]);
+    callback
 }
 
 fn zero_overlapped(guest: &mut Guest, address: u64) {
@@ -266,12 +279,7 @@ fn pipe_completion_posts_iocp_unless_the_overlapped_event_low_bit_is_set() {
 fn file_ex_completion_routines_complete_pipe_operations_at_alertable_waits() {
     let bytes_out = SCRATCH + 0x380;
     let overlapped_out = SCRATCH + 0x388;
-    let mut callback = vec![0x48, 0xB8];
-    callback.extend(bytes_out.to_le_bytes());
-    callback.extend([0x48, 0x89, 0x10, 0x48, 0xB8]);
-    callback.extend(overlapped_out.to_le_bytes());
-    callback.extend([0x4C, 0x89, 0x00, 0xC3]);
-    let mut guest = Guest::new(IMPORTS, &[callback]);
+    let mut guest = Guest::new(IMPORTS, &[completion_recorder(bytes_out, overlapped_out)]);
     let (server, client) = overlapped_pipe(&mut guest, r"\\.\pipe\xenora-file-ex");
     let overlapped = SCRATCH + 0x100;
     let count = SCRATCH + 0x180;
@@ -317,6 +325,217 @@ fn file_ex_completion_routines_complete_pipe_operations_at_alertable_waits() {
         .read_bytes(BUFFER + 16, &mut echoed[..2])
         .unwrap();
     assert_eq!(&echoed[..2], b"xy");
+
+    assert_eq!(guest.call("CloseHandle", &[client]), 1);
+    assert_eq!(guest.call("CloseHandle", &[server]), 1);
+}
+
+#[test]
+fn regular_file_ex_transfers_at_explicit_offsets_and_delivers_completion_routines() {
+    fn mov_rax(code: &mut Vec<u8>, value: u64) {
+        code.extend([0x48, 0xB8]);
+        code.extend(value.to_le_bytes());
+    }
+    fn import_slot_address(symbol: &str) -> u64 {
+        let index = IMPORTS
+            .iter()
+            .position(|(_, name)| *name == symbol)
+            .unwrap();
+        import_slot(IMPORTS, index)
+    }
+    fn file_ex_call(
+        code: &mut Vec<u8>,
+        write: bool,
+        file_slot: u64,
+        buffer: u64,
+        count: u32,
+        overlapped: u64,
+        completion: u64,
+    ) {
+        mov_rax(code, file_slot);
+        code.extend([0x48, 0x8B, 0x08]); // mov rcx, [rax]
+        code.push(0xBA); // mov edx, buffer32
+        code.extend((buffer as u32).to_le_bytes());
+        code.extend([0x41, 0xB8]); // mov r8d, count
+        code.extend(count.to_le_bytes());
+        code.extend([0x41, 0xB9]); // mov r9d, overlapped32
+        code.extend((overlapped as u32).to_le_bytes());
+        mov_rax(code, completion);
+        code.extend([0x48, 0x89, 0x44, 0x24, 0x20]); // mov [rsp+0x20], rax
+        mov_rax(
+            code,
+            import_slot_address(if write { "WriteFileEx" } else { "ReadFileEx" }),
+        );
+        code.extend([0xFF, 0x10]); // call [rax]
+    }
+    fn sleep_alertable(code: &mut Vec<u8>) {
+        code.extend([0x31, 0xC9]); // xor ecx, ecx
+        code.push(0xBA); // mov edx, 1
+        code.extend(1u32.to_le_bytes());
+        mov_rax(code, import_slot_address("SleepEx"));
+        code.extend([0xFF, 0x10]); // call [rax]
+    }
+
+    let bytes_out = SCRATCH + 0x380;
+    let overlapped_out = SCRATCH + 0x388;
+    let file_slot = SCRATCH + 0x390;
+    let write_overlapped = SCRATCH + 0x100;
+    let read_overlapped = SCRATCH + 0x140;
+    let mut guest = Guest::new(IMPORTS, &[completion_recorder(bytes_out, overlapped_out)]);
+    let path = wide(&mut guest, SCRATCH + 0x700, "regular-ex.bin");
+    let file = guest.call(
+        "CreateFileW",
+        &[path, 0xC000_0000, 3, 0, 2, FILE_FLAG_OVERLAPPED, 0],
+    );
+    assert_ne!(file, u64::MAX);
+    guest.memory.write_u64(file_slot, file).unwrap();
+    zero_overlapped(&mut guest, write_overlapped);
+    zero_overlapped(&mut guest, read_overlapped);
+    guest.memory.write_u64(write_overlapped + 16, 2).unwrap();
+    guest.memory.write_bytes(BUFFER, b"zz").unwrap();
+    guest.memory.write_bytes(BUFFER + 16, &[0xAA; 4]).unwrap();
+
+    let mut flow = vec![0x48, 0x83, 0xEC, 0x38]; // sub rsp, 0x38
+    file_ex_call(
+        &mut flow,
+        true,
+        file_slot,
+        BUFFER,
+        2,
+        write_overlapped,
+        routine(0),
+    );
+    sleep_alertable(&mut flow);
+    file_ex_call(
+        &mut flow,
+        false,
+        file_slot,
+        BUFFER + 16,
+        4,
+        read_overlapped,
+        routine(0),
+    );
+    sleep_alertable(&mut flow);
+    flow.extend([0x48, 0x83, 0xC4, 0x38, 0xF4]); // add rsp, 0x38; hlt
+
+    const EXEC: u64 = 0x9_0000;
+    guest
+        .memory
+        .map_region(EXEC, 0x1000, MemoryPermissions::READ_WRITE_EXECUTE)
+        .unwrap();
+    guest.memory.write_bytes(EXEC, &flow).unwrap();
+    let report = guest.scheduled_entry(EXEC, 1, 20_000);
+
+    assert_eq!(report.main.get(Register::Rax), 0xC0);
+    assert_eq!(guest.u64_at(write_overlapped), 0);
+    assert_eq!(guest.u64_at(write_overlapped + 8), 2);
+    assert_eq!(guest.u64_at(read_overlapped), 0);
+    assert_eq!(guest.u64_at(read_overlapped + 8), 4);
+    assert_eq!(guest.u64_at(bytes_out), 4);
+    assert_eq!(guest.u64_at(overlapped_out), read_overlapped);
+    let mut content = [0; 4];
+    guest.memory.read_bytes(BUFFER + 16, &mut content).unwrap();
+    assert_eq!(&content, b"\0\0zz");
+
+    assert_eq!(guest.call("CloseHandle", &[file]), 1);
+}
+
+#[test]
+fn thread_exit_cancels_pending_pipe_io_initiated_by_that_thread() {
+    fn mov_rax(code: &mut Vec<u8>, value: u64) {
+        code.extend([0x48, 0xB8]);
+        code.extend(value.to_le_bytes());
+    }
+    fn mov_rcx(code: &mut Vec<u8>, value: u64) {
+        code.extend([0x48, 0xB9]);
+        code.extend(value.to_le_bytes());
+    }
+    fn mov_rdx(code: &mut Vec<u8>, value: u64) {
+        code.extend([0x48, 0xBA]);
+        code.extend(value.to_le_bytes());
+    }
+    fn mov_r8(code: &mut Vec<u8>, value: u64) {
+        code.extend([0x49, 0xB8]);
+        code.extend(value.to_le_bytes());
+    }
+    fn mov_r9(code: &mut Vec<u8>, value: u64) {
+        code.extend([0x49, 0xB9]);
+        code.extend(value.to_le_bytes());
+    }
+    fn call_import(code: &mut Vec<u8>, symbol: &str) {
+        let index = IMPORTS
+            .iter()
+            .position(|(_, name)| *name == symbol)
+            .unwrap();
+        mov_rax(code, import_slot(IMPORTS, index));
+        code.extend([0xFF, 0x10]); // call [rax]
+    }
+    fn load_handle(code: &mut Vec<u8>, slot: u64) {
+        mov_rax(code, slot);
+        code.extend([0x48, 0x8B, 0x08]); // mov rcx, [rax]
+    }
+
+    let server_slot = SCRATCH + 0x398;
+    let thread_slot = SCRATCH + 0x3A0;
+    let overlapped = SCRATCH + 0x100;
+    let count = SCRATCH + 0x180;
+    let mut guest = Guest::new(IMPORTS, &[]);
+    let (server, client) = overlapped_pipe(&mut guest, r"\\.\pipe\xenora-thread-exit-cancel");
+    guest.memory.write_u64(server_slot, server).unwrap();
+    zero_overlapped(&mut guest, overlapped);
+
+    const EXEC: u64 = 0x9_0000;
+    const WORKER: u64 = EXEC + 0x200;
+    guest
+        .memory
+        .map_region(EXEC, 0x1000, MemoryPermissions::READ_WRITE_EXECUTE)
+        .unwrap();
+
+    // The worker starts a genuinely pending overlapped pipe read and exits.
+    let mut worker = vec![0x48, 0x83, 0xEC, 0x38]; // sub rsp, 0x38
+    load_handle(&mut worker, server_slot);
+    mov_rdx(&mut worker, BUFFER);
+    mov_r8(&mut worker, 8);
+    mov_r9(&mut worker, count);
+    mov_rax(&mut worker, overlapped);
+    worker.extend([0x48, 0x89, 0x44, 0x24, 0x20]); // mov [rsp+0x20], rax
+    call_import(&mut worker, "ReadFile");
+    mov_rcx(&mut worker, 0);
+    call_import(&mut worker, "ExitThread");
+    worker.push(0xF4);
+    guest.memory.write_bytes(WORKER, &worker).unwrap();
+
+    // The main thread creates the worker, waits for it, then examines the
+    // overlapped operation whose initiating thread has exited.
+    let mut main = vec![0x48, 0x83, 0xEC, 0x38];
+    mov_rcx(&mut main, 0);
+    mov_rdx(&mut main, 0);
+    mov_r8(&mut main, WORKER);
+    mov_r9(&mut main, 0);
+    for offset in [0x20, 0x28] {
+        main.extend([0x48, 0xC7, 0x44, 0x24, offset, 0, 0, 0, 0]); // mov qword [rsp+offset], 0
+    }
+    call_import(&mut main, "CreateThread");
+    main.extend([0x48, 0x89, 0xC1]); // mov rcx, rax
+    mov_rax(&mut main, thread_slot);
+    main.extend([0x48, 0x89, 0x08]); // mov [rax], rcx
+    load_handle(&mut main, thread_slot);
+    mov_rdx(&mut main, u64::from(u32::MAX));
+    call_import(&mut main, "WaitForSingleObject");
+    load_handle(&mut main, server_slot);
+    mov_rdx(&mut main, overlapped);
+    mov_r8(&mut main, count);
+    mov_r9(&mut main, 0);
+    call_import(&mut main, "GetOverlappedResult");
+    main.extend([0x48, 0x83, 0xC4, 0x38, 0xF4]);
+    guest.memory.write_bytes(EXEC, &main).unwrap();
+
+    let report = guest.scheduled_entry(EXEC, 1, 30_000);
+    assert_eq!(report.main.get(Register::Rax), 0);
+    assert_eq!(guest.error(), ERROR_OPERATION_ABORTED);
+    assert_eq!(guest.u32_at(count), 0);
+    assert_eq!(guest.u64_at(overlapped), STATUS_CANCELLED);
+    assert_eq!(guest.u64_at(overlapped + 8), 0);
 
     assert_eq!(guest.call("CloseHandle", &[client]), 1);
     assert_eq!(guest.call("CloseHandle", &[server]), 1);

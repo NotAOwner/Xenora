@@ -85,7 +85,7 @@ fn overlapped_event_valid(state: &ServicesState, event: u64) -> bool {
     )
 }
 
-fn signal_overlapped_event(state: &Arc<ServicesState>, event: u64, signaled: bool) {
+fn signal_overlapped_event(state: &ServicesState, event: u64, signaled: bool) {
     use super::GuestObject;
     use super::events::Waitable;
     let event = event & !1;
@@ -119,7 +119,7 @@ fn signal_overlapped_event(state: &Arc<ServicesState>, event: u64, signaled: boo
 
 #[allow(clippy::too_many_arguments)]
 fn arm_operation(
-    state: &Arc<ServicesState>,
+    state: &ServicesState,
     teb: u64,
     memory: &mut GuestMemory,
     handle: u64,
@@ -204,7 +204,7 @@ fn arm_operation(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn arm_pipe_read(
-    state: &Arc<ServicesState>,
+    state: &ServicesState,
     teb: u64,
     memory: &mut GuestMemory,
     handle: u64,
@@ -234,7 +234,7 @@ pub(super) fn arm_pipe_read(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn arm_pipe_write(
-    state: &Arc<ServicesState>,
+    state: &ServicesState,
     teb: u64,
     memory: &mut GuestMemory,
     handle: u64,
@@ -260,7 +260,7 @@ pub(super) fn arm_pipe_write(
 }
 
 pub(super) fn arm_pipe_connect(
-    state: &Arc<ServicesState>,
+    state: &ServicesState,
     teb: u64,
     memory: &mut GuestMemory,
     handle: u64,
@@ -279,7 +279,7 @@ pub(super) fn arm_pipe_connect(
 }
 
 fn complete_operation(
-    state: &Arc<ServicesState>,
+    state: &ServicesState,
     table: &mut AsyncIoState,
     memory: &mut GuestMemory,
     operation: PendingIo,
@@ -351,7 +351,7 @@ fn complete_operation(
 /// Complete every pipe operation whose peer state can make progress. Passing
 /// over a still-blocked operation is deterministic because insertion sequence
 /// order is retained and the table is bounded.
-pub(crate) fn pump_pending(state: &Arc<ServicesState>, memory: &mut GuestMemory) {
+pub(crate) fn pump_pending(state: &ServicesState, memory: &mut GuestMemory) {
     let keys: Vec<u64> = {
         let table = state.async_io();
         let mut operations: Vec<(u64, u64)> = table
@@ -421,7 +421,7 @@ pub(crate) fn pump_pending(state: &Arc<ServicesState>, memory: &mut GuestMemory)
 /// completion for each one. The owner filter implements CancelIo's initiating
 /// thread rule; None matches every thread for CancelIoEx.
 pub(super) fn cancel(
-    state: &Arc<ServicesState>,
+    state: &ServicesState,
     memory: &mut GuestMemory,
     handle: u64,
     overlapped: Option<u64>,
@@ -459,9 +459,41 @@ pub(super) fn cancel(
 /// `GetOverlappedResult` and its extended form. Timeout waits are retried by
 /// the scheduler rather than by host blocking; the deadline belongs to one
 /// continuous logical wait keyed by thread and overlapped token.
+/// Cancel every pending operation initiated by one thread. Windows uses this
+/// process-wide teardown rule when the initiating thread exits; notification
+/// state is still published exactly as for an explicit cancellation.
+pub(crate) fn cancel_thread(
+    state: &ServicesState,
+    memory: &mut GuestMemory,
+    owner_teb: u64,
+) -> u32 {
+    let keys: Vec<u64> = state
+        .async_io()
+        .pending
+        .iter()
+        .filter_map(|(key, operation)| (operation.owner_teb == owner_teb).then_some(*key))
+        .collect();
+    let count = keys.len() as u32;
+    for key in keys {
+        let Some(operation) = state.async_io().pending.remove(&key) else {
+            continue;
+        };
+        let mut table = state.async_io();
+        complete_operation(
+            state,
+            &mut table,
+            memory,
+            operation,
+            ERROR_OPERATION_ABORTED,
+            0,
+        );
+    }
+    count
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn get_overlapped_result(
-    state: &Arc<ServicesState>,
+    state: &ServicesState,
     teb: u64,
     memory: &mut GuestMemory,
     handle: u64,

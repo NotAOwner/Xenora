@@ -231,7 +231,7 @@ pub(crate) fn nt_queue_apc_thread_typed(
 /// routines receive `(error, bytes, overlapped)` and run only at alertable
 /// points, never through the special preemption path.
 pub(crate) fn queue_io_completion(
-    state: &Arc<ServicesState>,
+    state: &ServicesState,
     target_teb: u64,
     routine: u64,
     error: u64,
@@ -267,6 +267,18 @@ pub(crate) fn queue_io_completion(
         state.hooks.signal();
     }
     queued
+}
+
+/// Whether one more I/O-completion APC can be queued for the thread. This is
+/// a submission-time preflight only; insertion remains atomic in the queueing
+/// function itself.
+pub(crate) fn can_queue_io_completion(state: &ServicesState, target_teb: u64) -> bool {
+    let table = state.threads.lock().expect("guest thread table");
+    table
+        .threads
+        .values()
+        .find(|thread| thread.teb == target_teb)
+        .is_some_and(|thread| thread.apcs.len() < MAX_APCS_PER_THREAD)
 }
 
 /// Whether this thread has any queued APC. Wait services use this to enter an

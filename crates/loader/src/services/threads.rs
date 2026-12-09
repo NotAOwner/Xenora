@@ -782,6 +782,7 @@ impl ServicesState {
         {
             *exit_code = Some(code);
         }
+        super::async_io::cancel_thread(self, memory, thread.teb);
         super::msvc_xnotify::drain_thread_exit(self, memory, id, thread.teb);
         self.abandon_mutexes(thread.teb);
         self.pthreads

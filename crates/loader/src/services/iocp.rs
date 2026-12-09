@@ -140,7 +140,7 @@ pub(super) fn queue_file_completion(
 /// become ready after the initiating call, so capacity is reported rather
 /// than asserted.
 pub(super) fn queue_socket_completion(
-    state: &Arc<ServicesState>,
+    state: &ServicesState,
     port: &Arc<Mutex<CompletionPort>>,
     bytes: u32,
     key: u64,
@@ -172,7 +172,7 @@ pub(super) fn queue_socket_completion(
 /// was broken; the caller still publishes the operation result in overlapped
 /// memory so the guest is never left without a completion state.
 pub(super) fn queue_reserved_socket_completion(
-    state: &Arc<ServicesState>,
+    state: &ServicesState,
     port: &Arc<Mutex<CompletionPort>>,
     bytes: u32,
     key: u64,

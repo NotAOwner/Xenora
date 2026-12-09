@@ -11461,9 +11461,9 @@ pub static SERVICES: [ServiceMetadata; 2050] = [
         result: "bool32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "zero for an invalid or non-overlapped pipe handle, insufficient pipe access, unreadable output storage, a duplicate overlapped operation, an IOCP-associated handle or exhaustion of the bounded pending-operation table; regular files remain an explicit unsupported boundary, while named-pipe completion routines are delivered as I/O-completion APCs",
+        failure: "zero for an invalid or non-overlapped handle, insufficient access, unreadable output storage, a duplicate overlapped pipe operation, an IOCP-associated handle or exhaustion of the bounded pending-operation table; named-pipe completion routines are delivered when pending operations finish, while regular synthetic files transfer immediately at the explicit offset and then queue the completion APC",
         reference: "fileapi.h ReadFileEx",
-        tests: &["runtime_async_io::file_ex_completion_routines_complete_pipe_operations_at_alertable_waits"],
+        tests: &["runtime_async_io::file_ex_completion_routines_complete_pipe_operations_at_alertable_waits", "runtime_async_io::regular_file_ex_transfers_at_explicit_offsets_and_delivers_completion_routines"],
     },
     ServiceMetadata {
         library: "kernel32.dll",
@@ -11472,9 +11472,9 @@ pub static SERVICES: [ServiceMetadata; 2050] = [
         result: "bool32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "zero for an invalid or non-overlapped pipe handle, insufficient pipe access, unreadable input storage, a duplicate overlapped operation, an IOCP-associated handle or exhaustion of the bounded pending-operation table; regular files remain an explicit unsupported boundary, while named-pipe completion routines are delivered as I/O-completion APCs",
+        failure: "zero for an invalid or non-overlapped handle, insufficient access, unreadable input storage, a duplicate overlapped pipe operation, an IOCP-associated handle or exhaustion of the bounded pending-operation table; named-pipe completion routines are delivered when pending operations finish, while regular synthetic files transfer immediately at the explicit offset and then queue the completion APC",
         reference: "fileapi.h WriteFileEx",
-        tests: &["runtime_async_io::file_ex_completion_routines_complete_pipe_operations_at_alertable_waits"],
+        tests: &["runtime_async_io::file_ex_completion_routines_complete_pipe_operations_at_alertable_waits", "runtime_async_io::regular_file_ex_transfers_at_explicit_offsets_and_delivers_completion_routines"],
     },
     ServiceMetadata {
         library: "kernel32.dll",
