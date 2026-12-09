@@ -438,6 +438,7 @@ pub fn run_package_startup(
         imports,
         entry_budget,
         scheduler,
+        None,
         |_| {},
     )
 }
@@ -463,6 +464,7 @@ pub fn run_package_startup_with_entry_observer(
     imports: ImportRegistry,
     entry_budget: usize,
     scheduler: Option<(Arc<ServicesState>, usize)>,
+    jit_cache: Option<&std::path::Path>,
     observe: impl FnMut(PackageEntryEvent),
 ) -> Result<PackageStartupResult, PackageStartupError> {
     run_package_startup_impl(
@@ -473,6 +475,7 @@ pub fn run_package_startup_with_entry_observer(
         entry_budget,
         scheduler,
         PackageStartupEngineMode::Dbt,
+        jit_cache,
         observe,
     )
 }
@@ -491,6 +494,7 @@ pub fn run_package_startup_parallel_with_entry_observer(
     entry_budget: usize,
     scheduler: Option<(Arc<ServicesState>, usize)>,
     workers: usize,
+    jit_cache: Option<&std::path::Path>,
     observe: impl FnMut(PackageEntryEvent),
 ) -> Result<PackageStartupResult, PackageStartupError> {
     run_package_startup_impl(
@@ -501,6 +505,7 @@ pub fn run_package_startup_parallel_with_entry_observer(
         entry_budget,
         scheduler,
         PackageStartupEngineMode::Parallel(workers),
+        jit_cache,
         observe,
     )
 }
@@ -528,6 +533,7 @@ pub fn run_package_startup_interpreted(
         entry_budget,
         scheduler,
         PackageStartupEngineMode::Interpreted,
+        None,
         |_| {},
     )
 }
@@ -541,6 +547,7 @@ fn run_package_startup_impl(
     entry_budget: usize,
     scheduler: Option<(Arc<ServicesState>, usize)>,
     mode: PackageStartupEngineMode,
+    jit_cache: Option<&std::path::Path>,
     mut observe: impl FnMut(PackageEntryEvent),
 ) -> Result<PackageStartupResult, PackageStartupError> {
     let interpreted = matches!(mode, PackageStartupEngineMode::Interpreted);
@@ -893,6 +900,11 @@ fn run_package_startup_impl(
 
     let mut engine = DbtEngine::new_hosted().map_err(PackageStartupError::Jit)?;
     engine.set_import_registry(imports);
+    if let Some(dir) = jit_cache {
+        engine
+            .attach_jit_cache_dir(dir, package[entry_image].bytes)
+            .map_err(|error| PackageStartupError::InvalidLayout(error.to_string()))?;
+    }
     let mut cpu = CpuState::new(0, layout.stack_top);
     cpu.gs_base = teb_base;
 

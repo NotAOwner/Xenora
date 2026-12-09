@@ -754,6 +754,9 @@ pub struct DbtEngine {
     /// are stored, and every restored block is verified before publication.
     persistent_cache: Option<PersistentTranslationCache>,
     cache_identity: Option<CacheIdentity>,
+    /// Directory the cache was opened from, kept so parallel workers can open
+    /// their own handles on the same store.
+    cache_dir: Option<std::path::PathBuf>,
     last_persistent_cache_error: Option<String>,
 }
 
@@ -789,6 +792,7 @@ impl DbtEngine {
             exited: None,
             persistent_cache: None,
             cache_identity: None,
+            cache_dir: None,
             last_persistent_cache_error: None,
         })
     }
@@ -828,9 +832,21 @@ impl DbtEngine {
         engine.rip_hash_prediction = false;
         engine.profiling = self.profiling;
         engine.import_registry = self.import_registry.clone();
-        // Persistent-cache state and identity stay worker-local/disabled. Sharing
-        // one host cache file or validation stream across native workers is not
-        // part of this experimental boundary.
+        // Multi-worker translation sharing: each worker opens its own handle
+        // on the same bounded directory. The store coordinates concurrent
+        // access with file locks and atomic renames, every restored block is
+        // re-verified against the guest bytes and re-derived from a fresh
+        // translation before publication, and a block one worker publishes
+        // spares the others the translation.
+        if let (Some(dir), Some(identity)) = (&self.cache_dir, &self.cache_identity) {
+            if let Ok(cache) = crate::dbt_cache::PersistentTranslationCache::open(
+                dir,
+                crate::dbt_cache::CacheLimits::default(),
+            ) {
+                engine.attach_persistent_cache(cache, identity.clone());
+                engine.cache_dir = Some(dir.clone());
+            }
+        }
         Ok(engine)
     }
 
@@ -926,11 +942,31 @@ impl DbtEngine {
         self.last_persistent_cache_error = None;
     }
 
+    /// Open the bounded on-disk translation cache at `dir` and attach it with
+    /// the identity derived from the guest image bytes. Every concurrent or
+    /// later handle on the same directory coordinates through the cache's file
+    /// locks; entries written by other processes are fully verified before use.
+    pub fn attach_jit_cache_dir(
+        &mut self,
+        dir: impl AsRef<std::path::Path>,
+        guest_code: &[u8],
+    ) -> Result<(), crate::dbt_cache::CacheError> {
+        let cache = crate::dbt_cache::PersistentTranslationCache::open(
+            dir.as_ref(),
+            crate::dbt_cache::CacheLimits::default(),
+        )?;
+        let identity = crate::dbt_cache::default_identity(guest_code);
+        self.attach_persistent_cache(cache, identity);
+        self.cache_dir = Some(dir.as_ref().to_path_buf());
+        Ok(())
+    }
+
     /// Stop using a persistent cache. Already published blocks in the in-memory
     /// code cache are unaffected.
     pub fn detach_persistent_cache(&mut self) {
         self.persistent_cache = None;
         self.cache_identity = None;
+        self.cache_dir = None;
     }
 
     /// Stable benchmark seam: process-local cache counters, or `None` when no
@@ -10644,6 +10680,42 @@ mod tests {
         );
         assert_eq!(warm.persistent_cache_snapshot().unwrap().hits, 1);
         assert_eq!(warm.persistent_cache_snapshot().unwrap().writes, 0);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn parallel_workers_share_published_cache_translations() {
+        // The multi-worker translation-sharing contract: a worker derived
+        // from a cache-attached template opens its own verified handle on
+        // the same bounded store, so translations one engine publishes are
+        // hits for the others rather than duplicate compilations.
+        let root = cache_root("worker-sharing");
+        let code = portable_program();
+        let mut memory = GuestMemory::new();
+        memory
+            .map_region_with_data(ENTRY, code.len(), MemoryPermissions::READ_EXECUTE, &code)
+            .unwrap();
+        let mut template = DbtEngine::new(64 * 1024).unwrap();
+        template
+            .attach_jit_cache_dir(&root, &code)
+            .expect("cache directory opens");
+        let cold_result = portable_result(&mut template, &mut memory);
+        assert_eq!(template.persistent_cache_snapshot().unwrap().writes, 1);
+
+        let mut worker = template.new_parallel_worker().unwrap();
+        assert!(
+            worker.persistent_cache_snapshot().is_some(),
+            "the worker must inherit the shared cache"
+        );
+        let worker_result = portable_result(&mut worker, &mut memory);
+        assert_eq!(worker_result.exit_reason, cold_result.exit_reason);
+        assert_eq!(
+            worker_result.instructions_executed,
+            cold_result.instructions_executed
+        );
+        let snapshot = worker.persistent_cache_snapshot().unwrap();
+        assert_eq!(snapshot.hits, 1, "the worker must reuse, not retranslate");
+        assert_eq!(snapshot.writes, 0);
         std::fs::remove_dir_all(root).unwrap();
     }
 
