@@ -561,6 +561,7 @@ version = "0.1.0"
 name = "xenora-benchmarks"
 version = "0.1.0"
 dependencies = [
+ "xenora-dxil",
  "xenora-frame",
  "xenora-isa",
  "xenora-loader",
