@@ -424,6 +424,58 @@ fn get_packets_ex(
     timeout: u32,
     alertable: u64,
 ) -> Result<u64, ExitReason> {
+    let alertable_wait = alertable != 0;
+    let Some(port) = port_for(state, handle) else {
+        return state.fail(teb, ERROR_INVALID_HANDLE, 0);
+    };
+    if count == 0 {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
+    }
+    if !batch_output_valid(memory, entries, count, removed) {
+        return state.fail(teb, ERROR_NOACCESS, 0);
+    }
+    if alertable_wait && super::apc::take_delivered(state, teb) {
+        port.lock().expect("completion port").waiters.remove(&teb);
+        super::apc::set_alertable(state, teb, false);
+        memory
+            .write_u32(removed, 0)
+            .map_err(ExitReason::MemoryFault)?;
+        return state.fail(teb, super::apc::WAIT_IO_COMPLETION as u32, 0);
+    }
+    if alertable_wait {
+        super::apc::set_alertable(state, teb, true);
+        if super::apc::has_pending(state, teb) {
+            if !state.hooks.is_attached() {
+                return state.fail(teb, ERROR_NOT_SUPPORTED, 0);
+            }
+            let mut locked = port.lock().expect("completion port");
+            if locked.waiters.len() == MAX_WAITERS {
+                return state.fail(teb, ERROR_NOT_ENOUGH_MEMORY, 0);
+            }
+            locked.waiters.insert(teb, state.deadline(timeout));
+            return Err(ExitReason::GuestBlocked);
+        }
+    }
+    let result = get_packets_ex_inner(
+        state, memory, teb, handle, entries, count, removed, timeout, alertable,
+    );
+    if alertable_wait && !matches!(result, Err(ExitReason::GuestBlocked)) {
+        super::apc::set_alertable(state, teb, false);
+    }
+    result
+}
+
+fn get_packets_ex_inner(
+    state: &Arc<ServicesState>,
+    memory: &mut GuestMemory,
+    teb: u64,
+    handle: u64,
+    entries: u64,
+    count: u32,
+    removed: u64,
+    timeout: u32,
+    _alertable: u64,
+) -> Result<u64, ExitReason> {
     let Some(port) = port_for(state, handle) else {
         return state.fail(teb, ERROR_INVALID_HANDLE, 0);
     };
@@ -452,7 +504,7 @@ fn get_packets_ex(
                 .map_err(ExitReason::MemoryFault)?;
             return state.fail(teb, ERROR_WAIT_TIMEOUT, 0);
         }
-        if alertable != 0 || !state.hooks.is_attached() {
+        if !state.hooks.is_attached() {
             return state.fail(teb, ERROR_NOT_SUPPORTED, 0);
         }
         if port.waiters.len() == MAX_WAITERS {

@@ -8033,9 +8033,9 @@ service ucrtbase.dll asinf(x: f32) -> f32
     ref math.h asinf
     test crt_math_special_values_follow_annex_f
 
-# The sleeping surface of kernel32. No APCs can be queued, so an alertable
-# SleepEx always runs to completion; a thread attached to the scheduler
-# yields through it while a detached one advances the injected clock.
+# The sleeping surface of kernel32. Alertable SleepEx participates in the
+# guest APC queue; a thread attached to the scheduler yields through sleeps
+# while a detached one advances the injected clock.
 
 service kernel32.dll Sleep(millis: u32) -> u64
     handler sleep
@@ -8052,6 +8052,44 @@ service kernel32.dll SleepEx(millis: u32, alertable: u64) -> u64
     ref synchapi.h SleepEx
     alias api-ms-win-core-synch-l1-1-0.dll
     test runtime_sysinfo::sleeping_advances_the_injected_clock
+
+# FIFO asynchronous procedure calls. Ordinary user APCs execute only at
+# alertable service boundaries; QueueUserAPC2's documented special-user form
+# may preempt at the next scheduler-owned instruction boundary.
+
+service kernel32.dll QueueUserAPC(callback: ptr, thread: handle, data: ptr) -> u64
+    handler queue_user_apc
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for a null routine, ERROR_INVALID_HANDLE for an unknown thread or ERROR_NOT_ENOUGH_MEMORY when the bounded per-thread APC queue is full
+    ref processthreadsapi.h QueueUserAPC
+    test runtime_apc::apc_services_reject_invalid_arguments_through_the_import_table
+    alias api-ms-win-core-processthreads-l1-1-0.dll
+    alias api-ms-win-core-processthreads-l1-1-1.dll
+    alias api-ms-win-core-processthreads-l1-1-2.dll
+
+service kernel32.dll QueueUserAPC2(callback: ptr, thread: handle, data: ptr, flags: u64) -> u64
+    handler queue_user_apc2
+    status partial
+    fails 0 with ERROR_INVALID_PARAMETER for a null routine or unknown flag bits, ERROR_INVALID_HANDLE for an unknown thread or ERROR_NOT_ENOUGH_MEMORY when the bounded per-thread APC queue is full
+    ref processthreadsapi.h QueueUserAPC2
+    test runtime_apc::apc_services_reject_invalid_arguments_through_the_import_table
+    alias api-ms-win-core-processthreads-l1-1-2.dll
+    alias api-ms-win-core-processthreads-l1-1-3.dll
+    alias api-ms-win-core-processthreads-l1-1-4.dll
+
+service ntdll.dll NtQueueApcThread(thread: handle, callback: ptr, arg1: ptr, arg2: ptr, arg3: ptr) -> u32
+    handler nt_queue_apc_thread
+    status partial
+    fails a nonzero NTSTATUS when the target cannot be resolved or the bounded per-thread APC queue is full
+    ref ntddk.h NtQueueApcThread
+    test runtime_apc::apc_services_reject_invalid_arguments_through_the_import_table
+
+service ntdll.dll NtTestAlert() -> u32
+    handler nt_test_alert
+    status partial
+    fails never of its own: queued APCs execute before the service returns
+    ref ntddk.h NtTestAlert
+    test runtime_apc::apc_services_reject_invalid_arguments_through_the_import_table
 
 service kernel32.dll FlushProcessWriteBuffers() -> u64
     handler flush_process_write_buffers
@@ -12974,7 +13012,7 @@ service ws2_32.dll WSAEnumNetworkEvents(socket: handle, event: handle, network_e
 service ws2_32.dll WSAWaitForMultipleEvents(count: u32, events: ptr, wait_all: u32, timeout: u32, alertable: u32) -> u32
     handler wsa_wait_for_multiple_events
     status partial
-    fails WSA_WAIT_FAILED with a Winsock error for an invalid count, event array or unsupported alertable wait
+    fails WSA_WAIT_FAILED with a Winsock error for an invalid count, event array or unsupported detached nonzero timeout; alertable waits participate in the APC queue
     ref winsock2.h WSAWaitForMultipleEvents
     test guest_winhttp_https_winsock::winsock_readiness_on_guest_engines
 

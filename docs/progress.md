@@ -324,9 +324,13 @@ with fences, on a software reference and native Metal. Its shaders are authored
 for Xenora; it translates no console shader and shows nothing about Xbox
 hardware.
 
+## Guest user APCs and alertable waits
+
+`QueueUserAPC`, `QueueUserAPC2`, `NtQueueApcThread` and `NtTestAlert` are backed by a bounded per-thread FIFO. Scheduler injection executes user APCs with the complete interrupted CPU context restored before the originating service is retried. Ordinary routines require an alertable boundary; the documented `QueueUserAPC2` special-user form may preempt at scheduler boundaries. `SleepEx`, `WaitForSingleObjectEx`, `WaitForMultipleObjectsEx`, `SignalObjectAndWait`, alertable `GetQueuedCompletionStatusEx` and alertable `WSAWaitForMultipleEvents` report the I/O-completion result when APC delivery interrupts them. The original freestanding PE32+ witness passes locally in the interpreter, cooperative ARM64 DBT at quanta 1 and 64, and the opt-in parallel DBT scheduler with four workers. Recursive alertable waits nested inside an APC, file `ReadFileEx`/`WriteFileEx`, Windows comparison and independent acceptance remain pending.
+
 ## Winsock overlapped loopback
 
-The process-local Winsock loopback now supports bounded overlapped send and receive operations, socket IOCP association, `WSAGetOverlappedResult`, cancellation/close completion, and the `AcceptEx`, `ConnectEx` and `GetAcceptExSockaddrs` extension-function path. Original PE32+ witnesses pass through the cooperative scheduler under both the ARM64 DBT and the x86-64 interpreter at quanta 1 and 64, and through the experimental opt-in native parallel DBT scheduler with two workers at the same quanta. This remains loopback-only research behavior: no host socket, external network route, APC completion routine, production multicore networking, Windows comparison or Xbox execution is claimed.
+The process-local Winsock loopback now supports bounded overlapped send and receive operations, socket IOCP association, `WSAGetOverlappedResult`, cancellation/close completion, and the `AcceptEx`, `ConnectEx` and `GetAcceptExSockaddrs` extension-function path. Original PE32+ witnesses pass through the cooperative scheduler under both the ARM64 DBT and the x86-64 interpreter at quanta 1 and 64, and through the experimental opt-in native parallel DBT scheduler with two workers at the same quanta. This remains loopback-only research behavior. Overlapped send/receive completion routines are represented as I/O-completion APCs for their initiating thread, including routines for operations that complete immediately; the event field is ignored in that form and an IOCP-associated socket rejects the mutually exclusive completion-routine form. No host socket, external network route, production multicore networking, Windows comparison or Xbox execution is claimed.
 
 ## Local XUser and XGameSave persistence
 

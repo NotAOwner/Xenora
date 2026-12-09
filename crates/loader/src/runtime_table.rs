@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 2042] = [
+pub static SERVICES: [ServiceMetadata; 2046] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -10612,6 +10612,50 @@ pub static SERVICES: [ServiceMetadata; 2042] = [
     },
     ServiceMetadata {
         library: "kernel32.dll",
+        symbol: "QueueUserAPC",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "thread", kind: "handle" }, Parameter { name: "data", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-processthreads-l1-1-0.dll", "api-ms-win-core-processthreads-l1-1-1.dll", "api-ms-win-core-processthreads-l1-1-2.dll"],
+        failure: "0 with ERROR_INVALID_PARAMETER for a null routine, ERROR_INVALID_HANDLE for an unknown thread or ERROR_NOT_ENOUGH_MEMORY when the bounded per-thread APC queue is full",
+        reference: "processthreadsapi.h QueueUserAPC",
+        tests: &["runtime_apc::apc_services_reject_invalid_arguments_through_the_import_table"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "QueueUserAPC2",
+        parameters: &[Parameter { name: "callback", kind: "ptr" }, Parameter { name: "thread", kind: "handle" }, Parameter { name: "data", kind: "ptr" }, Parameter { name: "flags", kind: "u64" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-processthreads-l1-1-2.dll", "api-ms-win-core-processthreads-l1-1-3.dll", "api-ms-win-core-processthreads-l1-1-4.dll"],
+        failure: "0 with ERROR_INVALID_PARAMETER for a null routine or unknown flag bits, ERROR_INVALID_HANDLE for an unknown thread or ERROR_NOT_ENOUGH_MEMORY when the bounded per-thread APC queue is full",
+        reference: "processthreadsapi.h QueueUserAPC2",
+        tests: &["runtime_apc::apc_services_reject_invalid_arguments_through_the_import_table"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "NtQueueApcThread",
+        parameters: &[Parameter { name: "thread", kind: "handle" }, Parameter { name: "callback", kind: "ptr" }, Parameter { name: "arg1", kind: "ptr" }, Parameter { name: "arg2", kind: "ptr" }, Parameter { name: "arg3", kind: "ptr" }],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "a nonzero NTSTATUS when the target cannot be resolved or the bounded per-thread APC queue is full",
+        reference: "ntddk.h NtQueueApcThread",
+        tests: &["runtime_apc::apc_services_reject_invalid_arguments_through_the_import_table"],
+    },
+    ServiceMetadata {
+        library: "ntdll.dll",
+        symbol: "NtTestAlert",
+        parameters: &[],
+        result: "u32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "never of its own: queued APCs execute before the service returns",
+        reference: "ntddk.h NtTestAlert",
+        tests: &["runtime_apc::apc_services_reject_invalid_arguments_through_the_import_table"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
         symbol: "FlushProcessWriteBuffers",
         parameters: &[],
         result: "u64",
@@ -17408,7 +17452,7 @@ pub static SERVICES: [ServiceMetadata; 2042] = [
         result: "u32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "WSA_WAIT_FAILED with a Winsock error for an invalid count, event array or unsupported alertable wait",
+        failure: "WSA_WAIT_FAILED with a Winsock error for an invalid count, event array or unsupported detached nonzero timeout; alertable waits participate in the APC queue",
         reference: "winsock2.h WSAWaitForMultipleEvents",
         tests: &["guest_winhttp_https_winsock::winsock_readiness_on_guest_engines"],
     },
@@ -31009,6 +31053,46 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a1 = call.u64(1)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: u64 = handlers::sleep_ex(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "QueueUserAPC", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::queue_user_apc(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "QueueUserAPC2", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::queue_user_apc2(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "NtQueueApcThread", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::nt_queue_apc_thread(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("ntdll.dll", "NtTestAlert", ServiceStatus::Partial, move |args, cpu, memory| {
+        let _ = args;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u32 = handlers::nt_test_alert(&mut context)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();

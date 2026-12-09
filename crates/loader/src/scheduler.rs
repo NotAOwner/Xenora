@@ -1101,6 +1101,20 @@ impl Scheduler {
                 .notification = Some(notification);
         }
         self.state.hooks.take_switch();
+        if modules.is_none_or(|modules| !modules.notifying())
+            && let Some(registry) = engine.import_registry.as_deref()
+        {
+            let injected = with_parallel_memory(memory, |memory| {
+                crate::services::apc::inject_ready(&self.state, registry, &mut cpu, memory)
+            });
+            if let Err(reason) = injected {
+                return Stop::Outcome(Outcome::Fault {
+                    thread: id,
+                    reason,
+                    rip: cpu.rip,
+                });
+            }
+        }
         report.wake_generation = self.state.hooks.wake_generation();
         let result = engine.run_slice_parallel(&mut cpu, memory.pointer, limit);
         // The engine does not count a call that stops it.
@@ -1129,13 +1143,25 @@ impl Scheduler {
             // DLL notification turns remain exclusive. Defer unrelated guest
             // callbacks until TLS and DllMain have completed.
             if modules.is_none_or(|modules| !modules.notifying()) {
-                match crate::services::threadpool::inject_ready(
-                    &self.state,
-                    registry,
-                    &mut cpu,
-                    memory,
-                ) {
-                    Ok(injected) => threadpool_injected = injected,
+                match crate::services::apc::inject_ready(&self.state, registry, &mut cpu, memory) {
+                    Ok(true) => threadpool_injected = true,
+                    Ok(false) => {
+                        match crate::services::threadpool::inject_ready(
+                            &self.state,
+                            registry,
+                            &mut cpu,
+                            memory,
+                        ) {
+                            Ok(injected) => threadpool_injected = injected,
+                            Err(reason) => {
+                                return Stop::Outcome(Outcome::Fault {
+                                    thread: id,
+                                    reason,
+                                    rip: cpu.rip,
+                                });
+                            }
+                        }
+                    }
                     Err(reason) => {
                         return Stop::Outcome(Outcome::Fault {
                             thread: id,
@@ -1362,19 +1388,16 @@ impl Scheduler {
                 .notification = Some(notification);
         }
         self.state.hooks.take_switch();
-        // A waiter wakes with RIP still positioned on its service trampoline.
-        // If threadpool work became ready while the waiter was asleep, enter it
-        // before retrying that service; otherwise a finite wait can consume its
-        // whole timeout without ever giving a matured timer or newly signaled
-        // wait object a chance to run.
+        // APCs are scheduler-boundary work: special user APCs preempt ordinary
+        // execution here, while ordinary user and I/O-completion APCs become
+        // deliverable because their target entered an alertable service. A
+        // waiter wakes with RIP still positioned on its service trampoline; the
+        // injected frame restores that exact context before the wait is retried.
         let mut preinjected = false;
-        if was_blocked
-            && modules.is_none_or(|modules| !modules.notifying())
+        if modules.is_none_or(|modules| !modules.notifying())
             && let Some(registry) = engine.imports()
-            && registry.is_service_trampoline(cpu.rip)
         {
-            match crate::services::threadpool::inject_ready(&self.state, registry, &mut cpu, memory)
-            {
+            match crate::services::apc::inject_ready(&self.state, registry, &mut cpu, memory) {
                 Ok(injected) => preinjected = injected,
                 Err(reason) => {
                     return Stop::Outcome(Outcome::Fault {
@@ -1382,6 +1405,23 @@ impl Scheduler {
                         reason,
                         rip: cpu.rip,
                     });
+                }
+            }
+            if !preinjected && was_blocked && registry.is_service_trampoline(cpu.rip) {
+                match crate::services::threadpool::inject_ready(
+                    &self.state,
+                    registry,
+                    &mut cpu,
+                    memory,
+                ) {
+                    Ok(injected) => preinjected = injected,
+                    Err(reason) => {
+                        return Stop::Outcome(Outcome::Fault {
+                            thread: id,
+                            reason,
+                            rip: cpu.rip,
+                        });
+                    }
                 }
             }
         }
@@ -1408,9 +1448,25 @@ impl Scheduler {
         ) && modules.is_none_or(|modules| !modules.notifying())
             && let Some(registry) = engine.imports()
         {
-            match crate::services::threadpool::inject_ready(&self.state, registry, &mut cpu, memory)
-            {
-                Ok(injected) => threadpool_injected = injected,
+            match crate::services::apc::inject_ready(&self.state, registry, &mut cpu, memory) {
+                Ok(true) => threadpool_injected = true,
+                Ok(false) => {
+                    match crate::services::threadpool::inject_ready(
+                        &self.state,
+                        registry,
+                        &mut cpu,
+                        memory,
+                    ) {
+                        Ok(injected) => threadpool_injected = injected,
+                        Err(reason) => {
+                            return Stop::Outcome(Outcome::Fault {
+                                thread: id,
+                                reason,
+                                rip: cpu.rip,
+                            });
+                        }
+                    }
+                }
                 Err(reason) => {
                     return Stop::Outcome(Outcome::Fault {
                         thread: id,

@@ -153,7 +153,7 @@ pub(crate) struct GuestThread {
     pub(crate) suspend: u32,
     /// What is left of a turn the thread interrupted by signaling.
     pub(crate) credit: Option<usize>,
-    object: Arc<Mutex<Waitable>>,
+    pub(super) object: Arc<Mutex<Waitable>>,
     slot: Option<u64>,
     allocations: Vec<u64>,
     /// Set by ExitThread and TerminateThread.
@@ -161,6 +161,10 @@ pub(crate) struct GuestThread {
     pub(crate) clean_exit: bool,
     pub(crate) attach_cutoff: Option<u64>,
     pub(crate) notification: Option<ThreadNotification>,
+    pub(crate) apcs: VecDeque<super::apc::PendingApc>,
+    pub(crate) apc_alertable: bool,
+    pub(crate) apc_delivered: bool,
+    pub(crate) apc_running: bool,
     fls_cleanup_started: bool,
 }
 
@@ -604,6 +608,10 @@ impl ServicesState {
                 clean_exit: false,
                 attach_cutoff: None,
                 notification,
+                apcs: VecDeque::new(),
+                apc_alertable: false,
+                apc_delivered: false,
+                apc_running: false,
                 fls_cleanup_started: false,
             },
         );
@@ -859,6 +867,52 @@ impl ServicesState {
         Err(ExitReason::GuestBlocked)
     }
 
+    /// Alertable `SleepEx`. APC delivery wins over timeout completion exactly
+    /// because the injected APC frame restores the service trampoline and the
+    /// retried import observes the delivery marker before completing the wait.
+    pub(super) fn sleep_ex_thread(
+        &self,
+        teb: u64,
+        milliseconds: u32,
+        alertable: bool,
+    ) -> Result<u64, ExitReason> {
+        if super::apc::take_delivered(self, teb) {
+            self.clear_sleep_wait(teb);
+            super::apc::set_alertable(self, teb, false);
+            return Ok(super::apc::WAIT_IO_COMPLETION);
+        }
+        if !alertable {
+            return self.sleep_thread(teb, milliseconds);
+        }
+        super::apc::set_alertable(self, teb, true);
+        if super::apc::has_pending(self, teb) {
+            self.arm_immediate_sleep_wait(teb);
+            return Err(ExitReason::GuestBlocked);
+        }
+        let result = self.sleep_thread(teb, milliseconds);
+        if result.is_ok() {
+            super::apc::set_alertable(self, teb, false);
+        }
+        result
+    }
+
+    pub(super) fn arm_immediate_sleep_wait(&self, teb: u64) {
+        let now = self.clock.performance_count();
+        self.threads
+            .lock()
+            .expect("guest thread table")
+            .waits
+            .insert(teb, Pending::Sleep(Some(now)));
+    }
+
+    pub(super) fn clear_sleep_wait(&self, teb: u64) {
+        self.threads
+            .lock()
+            .expect("guest thread table")
+            .waits
+            .remove(&teb);
+    }
+
     /// Wake the oldest thread asleep on a condition variable, or all of them. A
     /// sleep whose timeout has passed is over and takes no wake-up.
     pub(super) fn wake_condition(&self, variable: u64, all: bool) {
@@ -1059,6 +1113,10 @@ impl ServicesState {
                 clean_exit: false,
                 attach_cutoff,
                 notification: None,
+                apcs: VecDeque::new(),
+                apc_alertable: false,
+                apc_delivered: false,
+                apc_running: false,
                 fls_cleanup_started: false,
             },
         );

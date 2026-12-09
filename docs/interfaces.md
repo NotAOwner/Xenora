@@ -2608,9 +2608,13 @@ separately, for diagnostics.
 - `Sleep` and `SleepEx` suspend the calling thread through the clock, so the
   mock clock advances instead of waiting. With a scheduler other guest threads
   run meanwhile, zero gives up the rest of the turn, and any duration is
-  accepted. No APCs exist, so an alertable sleep always returns zero. Without a
-  scheduler, `INFINITE` and sleeps longer than 10 seconds stop the guest with
-  the runtime-limit fault, because a single guest thread could not be woken.
+  accepted. Alertable `SleepEx` drains the bounded per-thread APC FIFO through
+  scheduler-injected callback frames and returns `WAIT_IO_COMPLETION` when at
+  least one routine ran. User APCs queued by an APC are drained before that
+  same alertable service returns, matching the documented FIFO rule; recursive
+  alertable waits nested inside an APC remain a boundary. Without a scheduler,
+  `INFINITE` and sleeps longer than 10 seconds stop the guest with the
+  runtime-limit fault, because a single guest thread could not be woken.
 
 ### Pointer encoding
 
@@ -4422,7 +4426,7 @@ unsupported. Nothing here was compared with Windows or an Xbox console.
 
 `ws2_32.dll` supports the bounded overlapped form of its process-local IPv4 loopback sockets. `socket()` keeps the documented overlapped-capable legacy behavior, while `WSASocketA/W` accepts `WSA_FLAG_OVERLAPPED` and rejects other flag bits. `WSARecv`, `WSASend`, `WSARecvFrom` and `WSASendTo` validate their x64 `WSABUF` arrays and `WSAOVERLAPPED` storage before starting an operation. When loopback input or stream-window space is already available they complete synchronously, write the byte count, set `OVERLAPPED.Internal` and `InternalHigh`, signal a valid `hEvent`, and queue the associated completion-port packet unless `FILE_SKIP_COMPLETION_PORT_ON_SUCCESS` suppresses that synchronous-success packet. When a stream receive is empty or a stream send has no window space, a bounded per-socket and process-local pending table holds the operation, returns `WSA_IO_PENDING`, and completes it when the loopback peer writes, drains, shuts down or closes. Pending stream sends consume newly opened window space incrementally but publish completion only after their whole captured gather image has been consumed; same-socket send order is retained. Completion-port slots are reserved while an operation is pending, so a later manual-post flood cannot silently consume the capacity needed for that completion.
 
-`WSAGetOverlappedResult` reports successful byte counts and flags or the recorded socket error. A nonblocking query of a live pending operation reports `WSA_IO_INCOMPLETE`; a waiting query parks through the cooperative scheduler and is retried after socket progress. `CancelIo`, `CancelIoEx` and `closesocket` complete canceled operations with `WSA_OPERATION_ABORTED` and their normal event or IOCP notification. `CancelIo` is restricted to operations owned by the calling guest thread; `CancelIoEx` can cancel process-local operations regardless of their owner thread. Completion routines are not silently ignored: a non-null `lpCompletionRoutine` remains an explicit `WSAEOPNOTSUPP` refusal because Xenora has no user APC dispatcher.
+`WSAGetOverlappedResult` reports successful byte counts and flags or the recorded socket error. A nonblocking query of a live pending operation reports `WSA_IO_INCOMPLETE`; a waiting query parks through the cooperative scheduler and is retried after socket progress. `CancelIo`, `CancelIoEx` and `closesocket` complete canceled operations with `WSA_OPERATION_ABORTED` and their normal event or IOCP notification. `CancelIo` is restricted to operations owned by the calling guest thread; `CancelIoEx` can cancel process-local operations regardless of their owner thread. A non-null `lpCompletionRoutine` on an overlapped receive or send is queued as an I/O-completion APC for the initiating guest thread and runs at a later alertable boundary, including when the operation completes immediately. In that form `hEvent` is ignored as completion state, and an IOCP-associated socket rejects the mutually exclusive completion-routine form with `WSAEINVAL`. A null overlapped still ignores the routine and behaves synchronously.
 
 `CreateIoCompletionPort` now associates overlapped socket handles as well as overlapped synthetic-file handles. A socket uses the same permanent one-port association and completion-key rules even though its handle lives in the Winsock table rather than the kernel object table. `GetQueuedCompletionStatus` writes a null overlapped output on timeout, and `GetQueuedCompletionStatusEx` uses the documented Win64 `OVERLAPPED_ENTRY` field order: completion key, overlapped pointer, internal status, then byte count. Setting the low bit of `OVERLAPPED.hEvent` suppresses the completion-port packet as Microsoft documents.
 

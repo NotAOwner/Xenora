@@ -10,6 +10,7 @@
 //! - Xbox physical memory: `XMemAlloc`, `XMemFree`
 
 mod advapi;
+pub(crate) mod apc;
 mod apu_memory;
 mod audio_hal_fixture;
 mod bink_allocator;
@@ -4408,15 +4409,58 @@ pub(crate) mod handlers {
         super::sysinfo::sleep_typed(context.state, teb, millis)
     }
 
-    /// SleepEx is the alertable form; no APCs can be queued, so it always
-    /// runs to completion exactly as documented.
-    pub fn sleep_ex(
-        context: &mut ServiceContext<'_>,
-        millis: u32,
-        _alertable: u64,
-    ) -> Outcome<u64> {
+    /// SleepEx is the alertable form. A delivered user or I/O-completion APC
+    /// completes it with WAIT_IO_COMPLETION before the requested timeout.
+    pub fn sleep_ex(context: &mut ServiceContext<'_>, millis: u32, alertable: u64) -> Outcome<u64> {
         let teb = context.teb;
-        super::sysinfo::sleep_typed(context.state, teb, millis)
+        context.state.sleep_ex_thread(teb, millis, alertable != 0)
+    }
+
+    /// QueueUserAPC appends one ordinary user APC to the target thread's FIFO.
+    pub fn queue_user_apc(
+        context: &mut ServiceContext<'_>,
+        callback: u64,
+        thread: u64,
+        data: u64,
+    ) -> Outcome<u64> {
+        super::apc::queue_user_apc_typed(context.state, context.teb, callback, thread, data)
+    }
+
+    /// QueueUserAPC2 additionally accepts the documented special-user flag.
+    pub fn queue_user_apc2(
+        context: &mut ServiceContext<'_>,
+        callback: u64,
+        thread: u64,
+        data: u64,
+        flags: u64,
+    ) -> Outcome<u64> {
+        super::apc::queue_user_apc2_typed(context.state, context.teb, callback, thread, data, flags)
+    }
+
+    /// NtQueueApcThread carries the NT triple-argument user-APC form.
+    pub fn nt_queue_apc_thread(
+        context: &mut ServiceContext<'_>,
+        thread: u64,
+        callback: u64,
+        arg1: u64,
+        arg2: u64,
+        arg3: u64,
+    ) -> Outcome<u32> {
+        super::apc::nt_queue_apc_thread_typed(
+            context.state,
+            context.teb,
+            thread,
+            callback,
+            arg1,
+            arg2,
+            arg3,
+        )
+        .map(|status| status as u32)
+    }
+
+    /// NtTestAlert drains APCs already pending on the calling thread.
+    pub fn nt_test_alert(context: &mut ServiceContext<'_>) -> Outcome<u32> {
+        super::apc::nt_test_alert_typed(context.state, context.teb).map(|status| status as u32)
     }
 
     /// FlushProcessWriteBuffers records one synthetic barrier of hardware

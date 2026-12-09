@@ -6,15 +6,15 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 2042 |
+| Services with a declared ABI | 2046 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 2027 |
-| Unique handler implementations | 1920 |
+| Generated adapters | 2031 |
+| Unique handler implementations | 1924 |
 | Implemented | 377 |
-| Partial | 1658 |
+| Partial | 1662 |
 | Stub | 7 |
-| Conformance-tested through guest dispatch | 2042 |
-| API-set aliases (not services) | 1281 |
+| Conformance-tested through guest dispatch | 2046 |
+| API-set aliases (not services) | 1287 |
 | Independently accepted | 0 |
 
 | Service | Signature | Status | Failure |
@@ -982,6 +982,10 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `ucrtbase.dll!asinf` | `(x: f32) -> f32` | partial | the default NaN with errno EDOM outside the domain; a quieted NaN for a NaN input |
 | `kernel32.dll!Sleep` | `(millis: u32) -> u64` | partial | never of its own: an infinite or overlong sleep on a detached thread stops the guest as honestly unsupported |
 | `kernel32.dll!SleepEx` | `(millis: u32, alertable: u64) -> u64` | partial | never of its own: an infinite or overlong sleep on a detached thread stops the guest as honestly unsupported |
+| `kernel32.dll!QueueUserAPC` | `(callback: ptr, thread: handle, data: ptr) -> u64` | partial | 0 with ERROR_INVALID_PARAMETER for a null routine, ERROR_INVALID_HANDLE for an unknown thread or ERROR_NOT_ENOUGH_MEMORY when the bounded per-thread APC queue is full |
+| `kernel32.dll!QueueUserAPC2` | `(callback: ptr, thread: handle, data: ptr, flags: u64) -> u64` | partial | 0 with ERROR_INVALID_PARAMETER for a null routine or unknown flag bits, ERROR_INVALID_HANDLE for an unknown thread or ERROR_NOT_ENOUGH_MEMORY when the bounded per-thread APC queue is full |
+| `ntdll.dll!NtQueueApcThread` | `(thread: handle, callback: ptr, arg1: ptr, arg2: ptr, arg3: ptr) -> u32` | partial | a nonzero NTSTATUS when the target cannot be resolved or the bounded per-thread APC queue is full |
+| `ntdll.dll!NtTestAlert` | `() -> u32` | partial | never of its own: queued APCs execute before the service returns |
 | `kernel32.dll!FlushProcessWriteBuffers` | `() -> u64` | partial | never of its own |
 | `bcrypt.dll!BCryptOpenAlgorithmProvider` | `(output: ptr, algorithm: ptr, implementation: ptr, flags: u64) -> u64` | partial | with STATUS_INVALID_PARAMETER for a null or unwritable output or an invalid provider name, STATUS_NOT_SUPPORTED for unknown or RNG-incompatible flags, STATUS_NOT_FOUND for anything but the documented RNG/hash spellings and STATUS_NO_MEMORY beyond the process table, exactly as documented |
 | `bcrypt.dll!BCryptGenRandom` | `(provider: ptr, buffer: ptr, length: u64, flags: u64) -> u64` | partial | with STATUS_INVALID_PARAMETER for unknown flags, a null or unwritable buffer or a system-preferred misuse, STATUS_INVALID_HANDLE for a foreign provider and STATUS_UNSUCCESSFUL when the host entropy source fails, exactly as documented |
@@ -1597,7 +1601,7 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `ws2_32.dll!WSAPoll` | `(fds: ptr, count: u32, timeout: i32) -> i32` | partial | SOCKET_ERROR with a Winsock error for an invalid count, descriptor array, event mask or unsupported timeout |
 | `ws2_32.dll!WSAEventSelect` | `(socket: handle, event: handle, network_events: i32) -> i32` | partial | SOCKET_ERROR with a Winsock error for an invalid socket, event or unsupported network event mask |
 | `ws2_32.dll!WSAEnumNetworkEvents` | `(socket: handle, event: handle, network_events: ptr) -> i32` | partial | SOCKET_ERROR with a Winsock error for an invalid socket, event or output structure |
-| `ws2_32.dll!WSAWaitForMultipleEvents` | `(count: u32, events: ptr, wait_all: u32, timeout: u32, alertable: u32) -> u32` | partial | WSA_WAIT_FAILED with a Winsock error for an invalid count, event array or unsupported alertable wait |
+| `ws2_32.dll!WSAWaitForMultipleEvents` | `(count: u32, events: ptr, wait_all: u32, timeout: u32, alertable: u32) -> u32` | partial | WSA_WAIT_FAILED with a Winsock error for an invalid count, event array or unsupported detached nonzero timeout; alertable waits participate in the APC queue |
 | `d3d12.dll!D3D12CreateDevice` | `(adapter: ptr, minimum_feature_level: u32, riid: ptr, device: ptr) -> i32` | partial | HRESULT for unsupported feature levels, unknown interface identifiers or invalid output; creates the synthetic device whose command, resource and synchronization objects run through the COM vtables |
 | `d3d12.dll!D3D12GetDebugInterface` | `(riid: ptr, debug: ptr) -> i32` | partial | HRESULT for unknown interface identifiers or invalid output; admits the bounded debug interface whose EnableDebugLayer is tracked on devices |
 | `cabinet.dll!CreateCompressor` | `(algorithm: u32, routines: ptr, output: ptr) -> bool32` | partial | false with ERROR_INVALID_PARAMETER for an unknown algorithm, non-null custom allocation routines or a null output pointer |
