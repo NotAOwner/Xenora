@@ -694,6 +694,7 @@ dependencies = [
  "xenora-d3d9",
  "xenora-dsound",
  "xenora-dxbc",
+ "xenora-dxil",
  "xenora-frame",
  "xenora-gameinput",
  "xenora-hid",
