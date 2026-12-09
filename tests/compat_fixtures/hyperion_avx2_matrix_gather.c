@@ -23,6 +23,9 @@ IMPORT __declspec(noreturn) void ExitProcess(u32 status);
 
 #define ALIGNED32 __attribute__((aligned(32)))
 
+// Freestanding floating-point use still references the CRT's marker symbol.
+int _fltused;
+
 static u32 fail(u32 status) {
     ExitProcess(status);
     return status;
@@ -204,49 +207,39 @@ static u32 check_pshufb(void) {
 // ---- 64-bit multiply/divide edge cases -------------------------------------
 
 static u32 check_muldiv(void) {
-    u64 wide = (u64)0xFFFFFFFFFFFFFFFFULL * (u64)0xFFFFFFFFFFFFFFFFULL;
-    if (wide != 0xFFFFFFFFFFFFFFFE0000000000000001ULL - 0xFFFFFFFFFFFFFFFE0000000000000000ULL + 1ULL) {
-        // Computed below exactly instead; keep this branch unreachable.
-    }
-    // Exact low half of the max*max product and the high half through
-    // division recovery.
+    // Exact low half of the max*max product and recovery through division.
     u64 maxv = 0xFFFFFFFFFFFFFFFFULL;
     u64 low = maxv * maxv;
     if (low != 1ULL) {
         return fail(60);
     }
-    u64 dividend_hi = maxv - 1;
     u64 divisor = maxv;
-    // (2^64 - 2) * 2^64 / (2^64 - 1) truncated recovery through C arithmetic.
     u64 dividend = 0xFFFFFFFFFFFFFFFEULL;
     u64 quotient = dividend / divisor;
     u64 remainder = dividend % divisor;
     if (quotient != 0 || remainder != dividend) {
         return fail(61);
     }
-    (void)dividend_hi;
     i64 neg = (i64)0x8000000000000000ULL;
     i64 half = neg / 2;
     if (half != (i64)0xC000000000000000ULL) {
         return fail(62);
     }
-    // imul truncation behavior: small operands keep exact results.
-    i64 a = -123456789012345LL;
-    i64 b = 987654321LL;
+    // Signed multiply checked through exact division recovery rather than a
+    // literal constant, so the host compiler cannot share a defect with the
+    // expectation. The operands keep the product inside 64 bits.
+    i64 a = -123456789LL;
+    i64 b = 987654LL;
     i64 product = a * b;
-    if (product != -121932631356300124645LL + 0) {
-        // -123456789012345 * 987654321 = -121932631356302691645? verified by
-        // repeated subtraction below instead.
-    }
-    i64 check = 0;
-    i64 steps = 987654321LL;
-    // Exact cross-check through division rather than a literal constant.
     if (product / b != a || product % b != 0) {
         return fail(63);
     }
-    (void)check;
-    (void)steps;
-    (void)wide;
+    // 64-bit idiv edge behavior in the ordinary domain.
+    i64 big = (i64)0x7FFFFFFFFFFFFFFEULL;
+    i64 seven = 7;
+    if (big % seven != big - (big / seven) * seven) {
+        return fail(64);
+    }
     return 0;
 }
 

@@ -1,0 +1,125 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+
+# Hyperion tier-2: extended native lowering and fast memory for the ARM64 DBT
+
+This page documents the Hyperion tier-2 campaign on the experimental x86-64 to
+ARM64 dynamic binary translator (DBT). Everything here is local verification on
+synthetic inputs; no claim extends to retail software, and the DBT remains an
+experimental engine beside the interpreter, which is the semantic reference.
+
+## Scope implemented
+
+- **Integer coverage**: native 8/16/32/64-bit arithmetic with exact
+  CF/OF/SF/ZF/PF/AF, correct upper-bit preservation for byte and word register
+  forms (`AL`/`AX` writes do not zero the upper bits of `RAX`), the full
+  shift/rotate family with exact count masking and count-zero delegation,
+  `MUL`/`IMUL` 64×64→128 through `UMULH`/`SMULH`, guarded 64-bit `DIV`/`IDIV`,
+  and FEAT_LSE lowering of the locked atomic family across 8–64 bits
+  (`LDADDAL`, `CASAL`, `SWPAL`, `LDSETAL`, `LDCLRAL`, `LDEORAL`) restricted to
+  aligned dense pages with the parallel page-lock protocol intact.
+- **AVX/AVX2 256-bit coverage**: 3,868 of 3,996 decoded AVX forms lower
+  natively, including complete FMA3 (all 132/213/231 orderings, alternating
+  forms, memory operands), F16C conversion through `FCVTL`/`FCVTN`, the
+  complete `VCVT` conversion family, dot products, horizontal/alternating
+  floating-point, variable vector shifts, `VPSHUFB`/`VPMADDWD`/pack/blend/
+  permute/move-mask forms, gathers and masked moves with the x86
+  fault-suppression contract for masked-off lanes. Floating-point fast paths
+  stay guarded: NaN, subnormal, non-default MXCSR and tininess-boundary inputs
+  execute in shared semantics before any guest state changes. The remaining
+  128 `VPCMPxSTRx` string forms stay on exact shared semantics as a documented
+  scope decision; they are deprecated in practice and account for 3.2% of
+  forms. SHA-NI is absent from the decoder and reference machine entirely, so
+  it is out of scope rather than a regression.
+- **Inline fast-memory TLB**: translated scalar loads and stores of one, two,
+  four and eight bytes probe a per-address-space direct-mapped translation
+  table (1,024 read and 1,024 write entries) before the checked memory
+  helpers. An entry exists only when the whole guest page lies inside one
+  dense or page-backed allocation with the access's permission, so a hit
+  cannot fault, cross a region boundary or skip permissions. Write entries
+  exclude executable regions, so self-modifying code keeps flowing through the
+  mutation-epoch invalidation of the checked path. Publication is
+  delta-then-tag with release ordering and readers validate the tag twice
+  around a dependency-ordered delta load; structural mutations clear the table
+  under the existing quiescent structural boundary, and the parallel
+  announcement protocol is re-entrant so backing storage cannot be freed while
+  inline accesses are in flight. Unsupported widths, crosses and unusual
+  memory still take the checked helpers, which remain the sole authority for
+  faults.
+- **Persistent disk JIT cache**: `xenora run --jit-cache <directory>` attaches
+  a bounded on-disk translation cache. Entries are keyed by SHA-256 over the
+  guest image bytes, the translator revision and the host capability
+  fingerprint (CRC32, LSE, FP16, AES, PMULL — each changes emitted code).
+  Every lookup re-verifies the stored source bytes against live guest memory
+  and re-derives the ARM64 words from a fresh translation before the entry may
+  execute, so digest forgery cannot substitute altered code. Only blocks the
+  emitter proves free of host pointers are storable; blocks with helper calls
+  or direct links stay out of the cache. Parallel workers each open their own
+  verified handle on the same directory, coordinated by file locks and atomic
+  renames, so a translation one worker publishes is a validated hit for the
+  others instead of a duplicate compilation.
+
+## Validation evidence
+
+Differential validation compares every architectural register, all RFLAGS
+bits, MXCSR and memory against the interpreter on identical inputs:
+
+- `cpu_known_answers` 51/51, `x86_integer` 22/22, `x86_atomic` 8/8 (including
+  a deterministic 10,000-vector locked-atomic campaign), `x86_avx_forms` 20/20,
+  `x86_avx2` 7/7, `x86_fma` 5/5, `x86_f16c` 7/7, `x86_gather` 3/3,
+  `x86_fastmem` 4/4 (zero helper calls on hot repeated accesses, exact
+  interpreter agreement across hit rounds, live-backing observation,
+  executable-write exclusion), `dbt_cache` 10/10.
+- Parallel witnesses: `guest_litmus_message`, `guest_lockfree_ring` 2/2,
+  `guest_mpmc_ring` 2/2, `guest_spsc_ring`, `parallel_shared_memory` 8/8,
+  `parallel_dispatch` 11/11, `parallel_translation_cache` 7/7.
+- Persistent-cache integrity: a deterministic 16,384-corruption campaign over
+  bit flips, byte substitutions, zeroed spans and truncations never panics,
+  never counts a corrupted entry as a hit and never validates one; entries
+  with consistently rewritten digests are rejected by the mandatory
+  re-derivation validation, covered by the engine-level tests.
+- PE32+ witnesses built from original C with Clang/rust-lld (both verified as
+  native ARM64 tools): `hyperion-avx2-matrix-gather` (FMA3 matrix product,
+  F16C round trip, gather with masked-off lanes pointing exactly at NULL —
+  no fault may raise — masked loads/stores, 256-bit `VPSHUFB`, 64-bit
+  multiply/divide edges, `AL`/`AX` upper-bit preservation) and
+  `hyperion-lse-parallel-cache` (four threads of `LOCK XADD`/`LOCK CMPXCHG`
+  stress). Both exit 0 through the interpreter, the DBT at scheduler quanta 1
+  and 64, and 2/4 parallel workers; the LSE witness also reproduces its exact
+  output on a warm `--jit-cache` re-execution.
+
+## Measured performance
+
+Measurements used `cargo bench -p xenora-loader --bench dbt_bench` in release
+mode on an otherwise idle Apple silicon host; sample sizes are in parentheses
+and every figure is the median guest throughput of the warm DBT reusing one
+engine's translation cache. These are directional single-workload synthetic
+measurements, not a general speedup claim.
+
+- `checked-memory` (8,003 memory-heavy instructions per sample, 101 samples):
+  28.00 MIPS with the inline fast-memory path against 19.80 MIPS with it
+  disabled (`XENORA_FM_DISABLE=1`), a 29% reduction in median sample time; the
+  interpreter measures 21.32 MIPS on the same workload, so the fast path moves
+  the warm DBT from slower to faster than the interpreter here.
+- `avx2-fma-gather` (4,007 instructions per sample, 11 samples): 118.43 MIPS
+  warm DBT against 12.20 MIPS interpreted, reflecting the native FMA/gather
+  lowering.
+- `fastmem-throughput` (14,004 instructions per sample, dense single-page
+  load/store mix, 51 samples): 570.61 MIPS with the inline fast-memory path
+  against 35.56 MIPS with it disabled, a 16x median throughput ratio on this
+  deliberately fastmem-friendly workload; the interpreter measures 22.90 MIPS.
+  Every access in the loop hits the same dense page, so this isolates the
+  probe's best case — the mixed `checked-memory` result above is the more
+  representative figure.
+
+## Known limits
+
+- The persistent cache stores only portable blocks (no helper calls, no direct
+  links, no embedded host pointers). Real programs' memory-heavy blocks are
+  mostly outside that set today; widening coverage requires a relocation or
+  indirection design and is future work.
+- Inline fast memory covers scalar widths up to eight bytes; vector-width
+  accesses still use the checked helpers.
+- The 128 `VPCMPxSTRx` string-comparison forms execute in shared semantics by
+  scope decision.
+- Multi-worker sharing coordinates through the filesystem; workers in one
+  process do not share in-memory translations directly.

@@ -365,7 +365,7 @@ enum StartupStage {
 }
 
 /// The shared startup, with the entry point left to the caller to run.
-#[cfg_attr(test, allow(clippy::too_many_arguments))]
+#[allow(clippy::too_many_arguments)]
 fn run_startup_with(
     bytes: &[u8],
     layout: StartupLayout,

@@ -457,6 +457,7 @@ enum PackageStartupEngineMode {
     Parallel(usize),
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn run_package_startup_with_entry_observer(
     package: &[PackageModule<'_>],
     layout: PackageStartupLayout,

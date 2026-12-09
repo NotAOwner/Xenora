@@ -838,14 +838,14 @@ impl DbtEngine {
         // re-verified against the guest bytes and re-derived from a fresh
         // translation before publication, and a block one worker publishes
         // spares the others the translation.
-        if let (Some(dir), Some(identity)) = (&self.cache_dir, &self.cache_identity) {
-            if let Ok(cache) = crate::dbt_cache::PersistentTranslationCache::open(
+        if let (Some(dir), Some(identity)) = (&self.cache_dir, &self.cache_identity)
+            && let Ok(cache) = crate::dbt_cache::PersistentTranslationCache::open(
                 dir,
                 crate::dbt_cache::CacheLimits::default(),
-            ) {
-                engine.attach_persistent_cache(cache, identity.clone());
-                engine.cache_dir = Some(dir.clone());
-            }
+            )
+        {
+            engine.attach_persistent_cache(cache, identity.clone());
+            engine.cache_dir = Some(dir.clone());
         }
         Ok(engine)
     }
