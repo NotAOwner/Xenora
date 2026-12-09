@@ -41,6 +41,20 @@ fn uses_fma(module: &Module) -> bool {
     })
 }
 
+fn uses_rayquery(module: &Module) -> bool {
+    module.blocks.iter().any(|block| {
+        block.instructions.iter().any(|instruction| {
+            matches!(
+                instruction.op,
+                Op::Call {
+                    opcode: 178..=210,
+                    ..
+                }
+            )
+        })
+    })
+}
+
 fn handle_type(module: &Module, id: usize) -> bool {
     matches!(module.types.get(id), Some(Type::Struct(fields)) if fields.len() == 1
         && matches!(module.types.get(fields[0]), Some(Type::Pointer { pointee, address_space: 0 })
@@ -195,6 +209,10 @@ struct Lower<'a> {
     payload_words: Option<u32>,
     mesh_stage: bool,
     mesh_input: bool,
+    mesh_input_map: Vec<(u32, u32, bool)>,
+    bindless: Option<(u32, u32)>,
+    rayquery: bool,
+    rayquery_candidates: bool,
 }
 
 fn layout_words(module: &Module, ty: usize, depth: usize) -> Result<u32, Error> {
@@ -254,7 +272,25 @@ impl<'a> Lower<'a> {
             payload_words: None,
             mesh_stage: false,
             mesh_input: false,
-        })
+            mesh_input_map: Vec::new(),
+            bindless: None,
+            rayquery: uses_rayquery(module),
+            rayquery_candidates: false,
+        })?
+        .with_rayquery_candidate_detection()
+    }
+
+    fn with_rayquery_candidate_detection(mut self) -> Result<Self, Error> {
+        for block in &self.module.blocks {
+            for instruction in &block.instructions {
+                if let Op::Call { opcode: 179, args } = &instruction.op
+                    && self.immediate(args[2])? & 1 == 0
+                {
+                    self.rayquery_candidates = true;
+                }
+            }
+        }
+        Ok(self)
     }
 
     fn type_of(&self, value: usize) -> Result<String, Error> {
@@ -279,10 +315,46 @@ impl<'a> Lower<'a> {
         Ok(lower)
     }
 
-    fn with_mesh_input(module: &'a Module, prefix: &'static str) -> Result<Self, Error> {
+    fn with_mesh_input(
+        module: &'a Module,
+        prefix: &'static str,
+        mesh_input_map: Vec<(u32, u32, bool)>,
+    ) -> Result<Self, Error> {
         let mut lower = Self::new(module, prefix)?;
         lower.mesh_input = true;
+        lower.mesh_input_map = mesh_input_map;
         Ok(lower)
+    }
+
+    fn with_bindless(
+        module: &'a Module,
+        prefix: &'static str,
+        texture_count: u32,
+        sampler_count: u32,
+    ) -> Result<Self, Error> {
+        let mut lower = Self::new(module, prefix)?;
+        lower.bindless = Some((texture_count, sampler_count));
+        Ok(lower)
+    }
+
+    /// Returns whether an SSA handle chain is an unannotated/annotated heap
+    /// sampler (`Some(true)`) or resource (`Some(false)`), or `None` for the
+    /// fixed createHandle ABI. Validation has already checked annotation types.
+    fn heap_handle_kind(&self, handle: usize) -> Result<Option<bool>, Error> {
+        for block in &self.module.blocks {
+            for instruction in &block.instructions {
+                if instruction.result != Some(handle) {
+                    continue;
+                }
+                return match &instruction.op {
+                    Op::Call { opcode: 216, args } => self.heap_handle_kind(args[0]),
+                    Op::Call { opcode: 218, args } => Ok(Some(self.immediate(args[1])? != 0)),
+                    Op::Call { opcode: 57, .. } => Ok(None),
+                    _ => Err(unsupported("heap resource handle chain")),
+                };
+            }
+        }
+        Err(unsupported("resource handle origin"))
     }
 
     fn memory_len(&self) -> u32 {
@@ -832,6 +904,37 @@ impl<'a> Lower<'a> {
         opcode: u32,
         args: &[usize],
     ) -> Result<(), Error> {
+        if let Some(sampler_heap) = self.heap_handle_kind(args[0])? {
+            if sampler_heap || opcode != 60 {
+                return Err(unsupported("bindless texture operation"));
+            }
+            let Some((texture_count, sampler_count)) = self.bindless else {
+                return Err(unsupported("bindless texture outside resource-array ABI"));
+            };
+            if self.heap_handle_kind(args[1])? != Some(true) {
+                return Err(Error::InvalidDxil("bindless sampler handle class"));
+            }
+            let result = result.ok_or(Error::InvalidDxil("texture read result"))?;
+            let texture_handle = self.value(args[0])?;
+            let sampler_handle = self.value(args[1])?;
+            let x = self.value(args[2])?;
+            let y = self.value(args[3])?;
+            emit(
+                out,
+                format_args!(
+                    "      bool sample_valid{result} = isfinite({x}) && isfinite({y}) && ({texture_handle} & 0xc0000000u) == 0x40000000u && ({sampler_handle} & 0xc0000000u) == 0x80000000u;
+      valid = valid && sample_valid{result};
+      uint texture_index{result} = min({texture_handle} & 0x3fffffffu, {texture_count}u - 1u);
+      uint sampler_index{result} = min({sampler_handle} & 0x3fffffffu, {sampler_count}u - 1u);
+      float4 sampled{result} = (sample_valid{result} ? descriptors.textures[texture_index{result}].sample(descriptors.samplers[sampler_index{result}], float2({x}, {y}), level(0.0f)) : float4(0.0f));
+"
+                ),
+            );
+            let words: Vec<_> = (0..4)
+                .map(|component| format!("as_type<uint>(sampled{result}[{component}])"))
+                .collect();
+            return self.assign_aggregate(out, result, &words, true);
+        }
         let resource = self.handle_resource(args[0])?;
         if resource.shape != 2 || resource.binding != 0 || resource.component_type != Some(9) {
             return Err(unsupported("native RGBA8 texture binding"));
@@ -942,8 +1045,36 @@ impl<'a> Lower<'a> {
                         if !self.module.inputs.iter().any(|input| input.id == sig) {
                             return Err(Error::InvalidDxil("mesh pixel input signature"));
                         }
-                        let input = format!("input.v{sig}");
-                        let expression = format!("{input}[{col}]");
+                        let (field, primitive) = self
+                            .mesh_input_map
+                            .iter()
+                            .find(|(input, _, _)| *input == sig)
+                            .map(|(_, field, primitive)| (*field, *primitive))
+                            .ok_or(Error::InvalidDxil("mesh pixel input binding"))?;
+                        let input = if primitive {
+                            format!("input.prim.p{field}")
+                        } else {
+                            format!("input.vert.v{field}")
+                        };
+                        let input_signature = self
+                            .module
+                            .inputs
+                            .iter()
+                            .find(|input| input.id == sig)
+                            .ok_or(Error::InvalidDxil("mesh pixel input signature"))?;
+                        let scalar = if col == 0 && input_signature.columns == 1 {
+                            input
+                        } else {
+                            format!("{input}[{col}]")
+                        };
+                        let result_is_float = result
+                            .and_then(|value| self.module.value_type(value).ok())
+                            .is_some_and(|ty| matches!(ty, Type::Float));
+                        let expression = if input_signature.component_type != 9 && result_is_float {
+                            format!("as_type<float>({scalar})")
+                        } else {
+                            scalar
+                        };
                         // This arm intentionally bypasses the legacy string table below.
                         return self.assign_scalar_intrinsic(out, result, expression);
                     }
@@ -1062,6 +1193,206 @@ impl<'a> Lower<'a> {
                     format_args!("      if ({} != 0u) valid = false;\n", a[2]),
                 );
                 format!("{}u", Self::resource_slot(resource)?)
+            }
+            178 => {
+                emit(
+                    out,
+                    format_args!("      if ({} > 1u) valid = false;\n", a[0]),
+                );
+                "0u".to_owned()
+            }
+            179 => {
+                let flags = self.immediate(args[2])?;
+                let cull = if flags & 0x10 != 0 {
+                    "back"
+                } else if flags & 0x20 != 0 {
+                    "front"
+                } else {
+                    "none"
+                };
+                if flags & 1 == 0 {
+                    if flags & 0x30 != 0 {
+                        return Err(unsupported("native non-opaque ray cull flags"));
+                    }
+                    let forced = if flags & 2 != 0 { "non_opaque" } else { "none" };
+                    emit(
+                        out,
+                        format_args!(
+                            "      if ({0} != 0u || {1} != 1u || !all(isfinite(float3({4}, {5}, {6}))) || !all(isfinite(float3({8}, {9}, {10}))) || !isfinite({7}) || {7} < 0.0f || isnan({11}) || {11} < {7} || all(abs(float3({8}, {9}, {10})) == float3(0.0f))) {{ valid = false; }} else {{
+        raytracing::ray dx_ray(float3({4}, {5}, {6}), float3({8}, {9}, {10}), {7}, {11});
+        raytracing::intersection_params dx_params;
+        dx_params.force_opacity(raytracing::forced_opacity::{forced});
+        dx_query.reset(dx_ray, dx_scene, {3}, dx_params);
+        dx_qinitialized = true; dx_qhit = 0u; dx_qdistance = 0.0f; dx_qprimitive = 0u; dx_qinstance = 0u;
+        dx_qbary = float2(0.0f); dx_qorigin = float3({4}, {5}, {6}); dx_qdirection = float3({8}, {9}, {10});
+        dx_qtmin = {7}; dx_qflags = {2}; dx_qaborted = false;
+      }}
+",
+                            a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11],
+                        ),
+                    );
+                    return Ok(());
+                }
+                emit(
+                    out,
+                    format_args!(
+                        "      if ({0} != 0u || {1} != 1u || !all(isfinite(float3({4}, {5}, {6}))) || !all(isfinite(float3({8}, {9}, {10}))) || !isfinite({7}) || {7} < 0.0f || isnan({11}) || {11} < {7} || all(abs(float3({8}, {9}, {10})) == float3(0.0f))) {{ valid = false; }} else {{
+        raytracing::ray dx_ray(float3({4}, {5}, {6}), float3({8}, {9}, {10}), {7}, {11});
+        raytracing::intersector<raytracing::triangle_data, raytracing::instancing> dx_tracer;
+        dx_tracer.assume_geometry_type(raytracing::geometry_type::triangle);
+        dx_tracer.force_opacity(raytracing::forced_opacity::opaque);
+        dx_tracer.set_triangle_cull_mode(raytracing::triangle_cull_mode::{cull});
+        raytracing::intersection_result<raytracing::triangle_data, raytracing::instancing> dx_found = dx_tracer.intersect(dx_ray, dx_scene, {3});
+        dx_qhit = dx_found.type == raytracing::intersection_type::triangle ? 1u : 0u;
+        dx_qdistance = dx_qhit != 0u ? dx_found.distance : 0.0f;
+        dx_qprimitive = dx_qhit != 0u ? dx_found.primitive_id : 0u;
+        dx_qinstance = dx_qhit != 0u ? dx_found.instance_id : 0u;
+        dx_qbary = dx_qhit != 0u ? dx_found.triangle_barycentric_coord : float2(0.0f);
+        dx_qorigin = float3({4}, {5}, {6}); dx_qdirection = float3({8}, {9}, {10});
+        dx_qtmin = {7}; dx_qflags = {2}; dx_qaborted = false;
+      }}
+",
+                        a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11],
+                    ),
+                );
+                return Ok(());
+            }
+            180 => {
+                emit(
+                    out,
+                    format_args!("      if ({} != 0u) valid = false;\n", a[0]),
+                );
+                if self.rayquery_candidates {
+                    let id = result.ok_or(Error::InvalidDxil("ray query Proceed result"))?;
+                    emit(
+                        out,
+                        format_args!(
+                            "      bool dx_proceed{id} = dx_qinitialized && !dx_qaborted && dx_query.next();\n      dx_qhit = dx_query.get_committed_intersection_type() == raytracing::intersection_type::triangle ? 1u : 0u;\n      dx_qdistance = dx_qhit != 0u ? dx_query.get_committed_distance() : 0.0f;\n      dx_qprimitive = dx_qhit != 0u ? dx_query.get_committed_primitive_id() : 0u;\n      dx_qinstance = dx_qhit != 0u ? dx_query.get_committed_instance_id() : 0u;\n      dx_qbary = dx_qhit != 0u ? dx_query.get_committed_triangle_barycentric_coord() : float2(0.0f);\n"
+                        ),
+                    );
+                    format!("dx_proceed{id}")
+                } else {
+                    "false".to_owned()
+                }
+            }
+            181 => {
+                emit(
+                    out,
+                    format_args!(
+                        "      if ({0} != 0u) valid = false; else {{ dx_qaborted = true; if (dx_qinitialized) dx_query.abort(); }}\n",
+                        a[0]
+                    ),
+                );
+                return Ok(());
+            }
+            182 => {
+                if !self.rayquery_candidates {
+                    return Err(unsupported("commit outside non-opaque RayQuery"));
+                }
+                emit(
+                    out,
+                    format_args!(
+                        "      if ({0} != 0u || !dx_qinitialized || dx_query.get_candidate_intersection_type() != raytracing::intersection_type::triangle) valid = false; else {{ dx_query.commit_triangle_intersection(); dx_qhit = 1u; dx_qdistance = dx_query.get_committed_distance(); dx_qprimitive = dx_query.get_committed_primitive_id(); dx_qinstance = dx_query.get_committed_instance_id(); dx_qbary = dx_query.get_committed_triangle_barycentric_coord(); }}\n",
+                        a[0]
+                    ),
+                );
+                return Ok(());
+            }
+            185 => {
+                if !self.rayquery_candidates {
+                    return Err(unsupported("candidate type outside non-opaque RayQuery"));
+                }
+                emit(
+                    out,
+                    format_args!(
+                        "      if ({0} != 0u || !dx_qinitialized || dx_query.get_candidate_intersection_type() != raytracing::intersection_type::triangle) valid = false;\n",
+                        a[0]
+                    ),
+                );
+                "0u".to_owned()
+            }
+            184 => {
+                emit(
+                    out,
+                    format_args!("      if ({} != 0u) valid = false;\n", a[0]),
+                );
+                "(dx_qhit != 0u ? 1u : 0u)".to_owned()
+            }
+            194 => {
+                emit(
+                    out,
+                    format_args!("      if ({} != 0u) valid = false;\n", a[0]),
+                );
+                match self.immediate(args[1])? {
+                    0 => "dx_qbary.x".to_owned(),
+                    1 => "dx_qbary.y".to_owned(),
+                    _ => return Err(unsupported("ray query barycentric component")),
+                }
+            }
+            195 => {
+                emit(
+                    out,
+                    format_args!("      if ({} != 0u) valid = false;\n", a[0]),
+                );
+                "dx_qflags".to_owned()
+            }
+            196 | 197 => {
+                emit(
+                    out,
+                    format_args!("      if ({} != 0u) valid = false;\n", a[0]),
+                );
+                let vector = if opcode == 196 {
+                    "dx_qorigin"
+                } else {
+                    "dx_qdirection"
+                };
+                let component = match self.immediate(args[1])? {
+                    0 => "x",
+                    1 => "y",
+                    2 => "z",
+                    _ => return Err(unsupported("ray query world component")),
+                };
+                format!("{vector}.{component}")
+            }
+            198 => {
+                emit(
+                    out,
+                    format_args!("      if ({} != 0u) valid = false;\n", a[0]),
+                );
+                "dx_qtmin".to_owned()
+            }
+            200 | 207 | 210 => {
+                emit(
+                    out,
+                    format_args!("      if ({} != 0u) valid = false;\n", a[0]),
+                );
+                match opcode {
+                    200 => "dx_qdistance",
+                    207 => "dx_qinstance",
+                    _ => "dx_qprimitive",
+                }
+                .to_owned()
+            }
+            216 => a[0].clone(),
+            218 => {
+                let Some((texture_count, sampler_count)) = self.bindless else {
+                    return Err(unsupported("descriptor heap outside bindless ABI"));
+                };
+                let sampler = self.immediate(args[1])? != 0;
+                let (count, tag) = if sampler {
+                    (sampler_count, 0x8000_0000u32)
+                } else {
+                    (texture_count, 0x4000_0000u32)
+                };
+                emit(
+                    out,
+                    format_args!(
+                        "      if ({} >= {count}u) valid = false;
+",
+                        a[0]
+                    ),
+                );
+                format!("({tag}u | min({} & 0x3fffffffu, {count}u - 1u))", a[0])
             }
             80 => {
                 if self.immediate(args[0])? != 9 {
@@ -1451,6 +1782,16 @@ impl<'a> Lower<'a> {
 
     fn body(&self, out: &mut String) -> Result<(), Error> {
         out.push_str("  bool valid = true; bool done = false; uint pc = 0u;\n");
+        if self.rayquery {
+            out.push_str(
+                "  uint dx_qhit = 0u; float dx_qdistance = 0.0f; uint dx_qprimitive = 0u; uint dx_qinstance = 0u;\n  float2 dx_qbary = float2(0.0f); float3 dx_qorigin = float3(0.0f); float3 dx_qdirection = float3(0.0f);\n  float dx_qtmin = 0.0f; uint dx_qflags = 0u; bool dx_qaborted = false;\n",
+            );
+            if self.rayquery_candidates {
+                out.push_str(
+                    "  raytracing::intersection_query<raytracing::instancing, raytracing::triangle_data> dx_query = {}; bool dx_qinitialized = false;\n",
+                );
+            }
+        }
         for block in &self.module.blocks {
             for instruction in &block.instructions {
                 if let Some(id) = instruction.result {
@@ -1501,8 +1842,26 @@ pub fn compile(module: &Module) -> Result<String, Error> {
     {
         return Err(unsupported("use a native image ABI for textures"));
     }
+    let rayquery = uses_rayquery(module);
+    if rayquery
+        && !module
+            .resources
+            .iter()
+            .any(|resource| resource.class == 0 && resource.shape == 16 && resource.binding == 0)
+    {
+        return Err(unsupported(
+            "native RayQuery acceleration structure binding",
+        ));
+    }
     let lower = Lower::new(module, "Dx")?;
     let mut source = HEADER.to_owned();
+    if rayquery {
+        source.push_str(
+            "#include <metal_raytracing>
+using namespace metal::raytracing;
+",
+        );
+    }
     if uses_fma(module) {
         source.push_str(FMA_HEADER);
     }
@@ -1520,7 +1879,11 @@ pub fn compile(module: &Module) -> Result<String, Error> {
             format_args!("  device uint* uav{slot} [[buffer({})]],\n", slot + 5),
         );
     }
-    source.push_str("  device const uint* parameters [[buffer(9)]], device atomic_uint* fault [[buffer(10)]],\n  uint3 tid [[thread_position_in_grid]], uint3 gid [[threadgroup_position_in_grid]],\n  uint3 lid [[thread_position_in_threadgroup]], uint3 group_size [[threads_per_threadgroup]],\n  uint lane [[thread_index_in_simdgroup]], uint simd_width [[threads_per_simdgroup]]) {\n");
+    source.push_str("  device const uint* parameters [[buffer(9)]], device atomic_uint* fault [[buffer(10)]],\n");
+    if rayquery {
+        source.push_str("  instance_acceleration_structure dx_scene [[buffer(11)]],\n");
+    }
+    source.push_str("  uint3 tid [[thread_position_in_grid]], uint3 gid [[threadgroup_position_in_grid]],\n  uint3 lid [[thread_position_in_threadgroup]], uint3 group_size [[threads_per_threadgroup]],\n  uint lane [[thread_index_in_simdgroup]], uint simd_width [[threads_per_simdgroup]]) {\n");
     let group = module.threads[0];
     emit(
         &mut source,
@@ -1582,6 +1945,75 @@ pub fn compile_raster(vertex: &Module, pixel: &Module) -> Result<String, Error> 
     source.push_str(") {\n  float4 color{}; uint color_written = 0u; bool discarded = false;\n");
     ps.body(&mut source)?;
     source.push_str("  if (!valid || discarded || color_written != 15u || !all(isfinite(color))) discard_fragment();\n  return color;\n}\n");
+    if source.len() > MAX_SOURCE {
+        return Err(Error::Limit("generated MSL size"));
+    }
+    Ok(source)
+}
+
+/// Lower the bounded one-triangle SM 6.6 bindless texture/sampler raster
+/// profile. The fragment receives one Metal argument-buffer descriptor table
+/// at buffer zero; the vertex ABI remains positions at buffer zero and
+/// auxiliary constants at buffer one. Only float4 texture2D sampling at
+/// explicit LOD zero is admitted. Callers preflight exact inputs through the
+/// CPU raster reference.
+pub fn compile_bindless_raster(
+    vertex: &Module,
+    pixel: &Module,
+    texture_count: u32,
+    sampler_count: u32,
+) -> Result<String, Error> {
+    validate::validate(vertex)?;
+    validate::validate(pixel)?;
+    if vertex.stage != Stage::Vertex || pixel.stage != Stage::Pixel {
+        return Err(Error::InvalidDxil("bindless raster stage pair"));
+    }
+    if !(1..=64).contains(&texture_count) || !(1..=16).contains(&sampler_count) {
+        return Err(Error::Limit("bindless resource array size"));
+    }
+    if !pixel.resources.is_empty() {
+        return Err(unsupported("fixed resources in bindless raster"));
+    }
+    let vs = Lower::new(vertex, "Vs")?;
+    let ps = Lower::with_bindless(pixel, "Ps", texture_count, sampler_count)?;
+    if vs.shared_words != 0 || ps.shared_words != 0 {
+        return Err(unsupported("raster threadgroup memory"));
+    }
+    let mut source = HEADER.to_owned();
+    if uses_fma(vertex) || uses_fma(pixel) {
+        source.push_str(FMA_HEADER);
+    }
+    vs.structures(&mut source)?;
+    ps.structures(&mut source)?;
+    emit(
+        &mut source,
+        format_args!(
+            "struct DxDescriptorTable {{ array<texture2d<float>, {texture_count}> textures [[id(0)]]; array<sampler, {sampler_count}> samplers [[id({texture_count})]]; }};\n"
+        ),
+    );
+    source.push_str("struct DxVertex { float4 position [[position]]; float4 varying [[center_perspective]]; };
+vertex DxVertex dxil_vertex(uint id [[vertex_id]], device const float4* positions [[buffer(0)]], device const float4* auxiliary [[buffer(1)]]) {
+  device const uint* cb = (device const uint*)auxiliary;
+  float4 position{}, varying{}; uint position_written = 0u, varying_written = 0u;
+");
+    vs.body(&mut source)?;
+    source.push_str("  valid = valid && position_written == 15u && varying_written == 15u && all(isfinite(position)) && all(isfinite(varying));
+  return valid ? DxVertex{position, varying} : DxVertex{float4(0.0f), float4(0.0f)};
+}
+");
+    emit(
+        &mut source,
+        format_args!(
+            "fragment float4 dxil_fragment(DxVertex input [[stage_in]], constant DxDescriptorTable& descriptors [[buffer(0)]]) {{
+  float4 color{{}}; uint color_written = 0u; bool discarded = false;
+"
+        ),
+    );
+    ps.body(&mut source)?;
+    source.push_str("  if (!valid || discarded || color_written != 15u || !all(isfinite(color))) discard_fragment();
+  return color;
+}
+");
     if source.len() > MAX_SOURCE {
         return Err(Error::Limit("generated MSL size"));
     }
@@ -1732,32 +2164,109 @@ pub fn compile_mesh_pipeline(
     mesh: &Module,
     pixel: &Module,
 ) -> Result<String, Error> {
+    compile_mesh_pipeline_impl(amplification, mesh, pixel, None)
+}
+
+/// Lower the bounded object/mesh/fragment witness pipeline whose fragment
+/// stage uses the SM 6.6 resource/sampler descriptor heaps. The fragment
+/// receives one Metal argument-buffer descriptor table at buffer zero. Only
+/// float4 texture2D sampling at explicit LOD zero is admitted, matching
+/// [`compile_bindless_raster`].
+pub fn compile_mesh_pipeline_bindless(
+    amplification: &Module,
+    mesh: &Module,
+    pixel: &Module,
+    texture_count: u32,
+    sampler_count: u32,
+) -> Result<String, Error> {
+    if !(1..=64).contains(&texture_count) || !(1..=16).contains(&sampler_count) {
+        return Err(Error::Limit("bindless resource array size"));
+    }
+    compile_mesh_pipeline_impl(
+        amplification,
+        mesh,
+        pixel,
+        Some((texture_count, sampler_count)),
+    )
+}
+
+fn compile_mesh_pipeline_impl(
+    amplification: &Module,
+    mesh: &Module,
+    pixel: &Module,
+    bindless: Option<(u32, u32)>,
+) -> Result<String, Error> {
     validate::validate(pixel)?;
     if pixel.stage != Stage::Pixel {
         return Err(Error::InvalidDxil("mesh fragment stage"));
     }
+    let mut mesh_input_map = Vec::new();
     for input in &pixel.inputs {
-        let output = mesh
-            .outputs
-            .iter()
-            .find(|output| output.id == input.id)
-            .ok_or(Error::InvalidDxil("mesh fragment input signature"))?;
-        if input.rows != output.rows
-            || input.columns != output.columns
-            || input.component_type != output.component_type
-        {
-            return Err(Error::InvalidDxil("mesh fragment input layout"));
+        let matches = |output: &&Signature| {
+            output.name.eq_ignore_ascii_case(&input.name)
+                && input.rows == output.rows
+                && input.columns == output.columns
+                && input.component_type == output.component_type
+        };
+        if let Some(output) = mesh.outputs.iter().find(matches) {
+            mesh_input_map.push((input.id, output.id, false));
+        } else if let Some(output) = mesh.primitive_outputs.iter().find(matches) {
+            mesh_input_map.push((input.id, output.id, true));
+        } else {
+            return Err(Error::InvalidDxil("mesh fragment input signature"));
         }
     }
+    let uses_primitive = mesh_input_map.iter().any(|(_, _, primitive)| *primitive);
     let mut source = compile_mesh_pair(amplification, mesh)?;
-    let pixel_lower = Lower::with_mesh_input(pixel, "DxMeshPs")?;
+    let mut pixel_lower = Lower::with_mesh_input(pixel, "DxMeshPs", mesh_input_map)?;
+    if let Some((texture_count, sampler_count)) = bindless {
+        if !pixel.resources.is_empty() {
+            return Err(unsupported("fixed resources in bindless mesh fragment"));
+        }
+        pixel_lower.bindless = Some((texture_count, sampler_count));
+    }
     if pixel_lower.shared_words != 0 {
         return Err(unsupported("mesh fragment threadgroup memory"));
     }
     pixel_lower.structures(&mut source)?;
+    if let Some((texture_count, sampler_count)) = bindless {
+        emit(
+            &mut source,
+            format_args!(
+                "struct DxDescriptorTable {{ array<texture2d<float>, {texture_count}> textures [[id(0)]]; array<sampler, {sampler_count}> samplers [[id({texture_count})]]; }};
+"
+            ),
+        );
+    }
+    let descriptor_argument = bindless.map_or(
+        "",
+        |_| ", constant DxDescriptorTable& descriptors [[buffer(0)]]",
+    );
+    if uses_primitive {
+        source.push_str(
+            "struct DxMeshPs {
+  DxMeshVertex vert;
+  DxMeshPrimitive prim;
+};
+",
+        );
+    } else {
+        source.push_str(
+            "struct DxMeshPs {
+  DxMeshVertex vert;
+};
+",
+        );
+    }
+    emit(
+        &mut source,
+        format_args!(
+            "fragment float4 dxil_mesh_fragment(DxMeshPs input [[stage_in]]{descriptor_argument}) {{
+"
+        ),
+    );
     source.push_str(
-        "fragment float4 dxil_mesh_fragment(DxMeshVertex input [[stage_in]]) {
-  float4 color{}; uint color_written = 0u; bool discarded = false;
+        "  float4 color{}; uint color_written = 0u; bool discarded = false;
 ",
     );
     pixel_lower.body(&mut source)?;

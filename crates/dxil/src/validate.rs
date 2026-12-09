@@ -94,6 +94,21 @@ pub(crate) fn validate_name(opcode: u32, name: &str) -> Result<(), Error> {
             "dx.op.storePrimitiveOutput.i32",
         ],
         173 => &["dx.op.dispatchMesh"],
+        178 => &["dx.op.allocateRayQuery"],
+        179 => &["dx.op.rayQuery_TraceRayInline"],
+        180 => &["dx.op.rayQuery_Proceed"],
+        181 => &["dx.op.rayQuery_Abort"],
+        182 => &["dx.op.rayQuery_CommitNonOpaqueTriangleHit"],
+        184 => &["dx.op.rayQuery_CommittedStatus"],
+        185 => &["dx.op.rayQuery_CandidateType"],
+        194 => &["dx.op.rayQuery_CommittedTriangleBarycentrics"],
+        195 => &["dx.op.rayQuery_RayFlags"],
+        196 => &["dx.op.rayQuery_WorldRayOrigin"],
+        197 => &["dx.op.rayQuery_WorldRayDirection"],
+        198 => &["dx.op.rayQuery_RayTMin"],
+        200 => &["dx.op.rayQuery_CommittedRayT"],
+        207 => &["dx.op.rayQuery_CommittedInstanceIndex"],
+        210 => &["dx.op.rayQuery_CommittedPrimitiveIndex"],
         216 => &["dx.op.annotateHandle"],
         218 => &["dx.op.createHandleFromHeap"],
         _ => return Err(unsupported("DXIL intrinsic opcode")),
@@ -320,6 +335,18 @@ fn result_type(module: &Module, inst: &Instruction, expected: &Type) -> Result<(
 fn literal(module: &Module, id: usize, ty: &Type) -> Result<u64, Error> {
     typed(module, id, ty)?;
     module.constant_bits(id)
+}
+
+fn static_index_below(
+    module: &Module,
+    id: usize,
+    bound: u32,
+    what: &'static str,
+) -> Result<(), Error> {
+    if let Ok(value) = module.constant_bits(id) {
+        require(value < u64::from(bound), what)?;
+    }
+    Ok(())
 }
 
 fn unused(module: &Module, id: usize, expected: &Type) -> Result<(), Error> {
@@ -958,6 +985,12 @@ impl Analysis<'_> {
                     typed(m, arg, &i32t)?;
                     ordinary(m, arg)?;
                 }
+                if let Some(state) = &m.mesh {
+                    static_index_below(m, args[0], state.max_primitives, "mesh primitive index")?;
+                    for &arg in &args[1..] {
+                        static_index_below(m, arg, state.max_vertices, "mesh vertex index")?;
+                    }
+                }
                 if m.mesh
                     .as_ref()
                     .is_some_and(|state| state.topology == MeshOutputTopology::Line)
@@ -1012,6 +1045,18 @@ impl Analysis<'_> {
                 ordinary(m, args[3])?;
                 typed(m, args[4], &i32t)?;
                 ordinary(m, args[4])?;
+                if let Some(state) = &m.mesh {
+                    static_index_below(
+                        m,
+                        args[4],
+                        if opcode == 171 {
+                            state.max_vertices
+                        } else {
+                            state.max_primitives
+                        },
+                        "mesh output index",
+                    )?;
+                }
                 no_result(inst)
             }
             173 => {
@@ -1033,6 +1078,87 @@ impl Analysis<'_> {
                     "amplification payload type exceeds metadata size",
                 )?;
                 no_result(inst)
+            }
+            178 => {
+                supported(m.stage == Stage::Compute, "RayQuery stage profile")?;
+                supported(m.shader_model.1 >= 5, "RayQuery shader model")?;
+                require(args.len() == 1, "allocateRayQuery arity")?;
+                let flags = literal(m, args[0], &i32t)?;
+                require(matches!(flags, 0 | 1), "bounded RayQuery template flags")?;
+                supported(mesh_count(m, 178) == 1, "multiple RayQuery objects")?;
+                result_type(m, inst, &i32t)
+            }
+            179 => {
+                supported(m.stage == Stage::Compute, "RayQuery stage profile")?;
+                require(args.len() == 12, "rayQuery TraceRayInline arity")?;
+                ordinary(m, args[0])?;
+                typed(m, args[0], &i32t)?;
+                let (class, shape, _, _) = self.resource_handle_info(args[1])?;
+                require(class == 0 && shape == 16, "acceleration structure handle")?;
+                let flags = literal(m, args[2], &i32t)?;
+                require(
+                    flags & !0x231 == 0
+                        && flags & 0x30 != 0x30
+                        && !(flags & 1 != 0 && flags & 2 != 0),
+                    "bounded RayQuery ray flags",
+                )?;
+                typed(m, args[3], &i32t)?;
+                ordinary(m, args[3])?;
+                for &arg in &args[4..] {
+                    ordinary(m, arg)?;
+                    typed(m, arg, &float)?;
+                }
+                no_result(inst)
+            }
+            180 => {
+                require(args.len() == 1, "rayQuery Proceed arity")?;
+                ordinary(m, args[0])?;
+                typed(m, args[0], &i32t)?;
+                result_type(m, inst, &boolt)
+            }
+            181 => {
+                require(args.len() == 1, "rayQuery Abort arity")?;
+                ordinary(m, args[0])?;
+                typed(m, args[0], &i32t)?;
+                no_result(inst)
+            }
+            182 => {
+                require(args.len() == 1, "rayQuery commit non-opaque arity")?;
+                ordinary(m, args[0])?;
+                typed(m, args[0], &i32t)?;
+                no_result(inst)
+            }
+            185 => {
+                require(args.len() == 1, "RayQuery candidate type arity")?;
+                ordinary(m, args[0])?;
+                typed(m, args[0], &i32t)?;
+                result_type(m, inst, &i32t)
+            }
+            184 | 195 | 200 | 207 | 210 => {
+                require(args.len() == 1, "RayQuery scalar arity")?;
+                ordinary(m, args[0])?;
+                typed(m, args[0], &i32t)?;
+                result_type(m, inst, if opcode == 200 { &float } else { &i32t })
+            }
+            194 => {
+                require(args.len() == 2, "RayQuery barycentrics arity")?;
+                ordinary(m, args[0])?;
+                typed(m, args[0], &i32t)?;
+                require(literal(m, args[1], &i8t)? < 2, "barycentric component")?;
+                result_type(m, inst, &float)
+            }
+            196 | 197 => {
+                require(args.len() == 2, "RayQuery world vector arity")?;
+                ordinary(m, args[0])?;
+                typed(m, args[0], &i32t)?;
+                require(literal(m, args[1], &i8t)? < 3, "world ray component")?;
+                result_type(m, inst, &float)
+            }
+            198 => {
+                require(args.len() == 1, "RayQuery RayTMin arity")?;
+                ordinary(m, args[0])?;
+                typed(m, args[0], &i32t)?;
+                result_type(m, inst, &float)
             }
             216 => {
                 require(args.len() == 2, "annotateHandle arity")?;
@@ -1058,6 +1184,13 @@ impl Analysis<'_> {
                 require(
                     m.shader_flags & (1 << if sampler == 1 { 31 } else { 30 }) != 0,
                     "missing descriptor heap shader flag",
+                )?;
+                // The bounded profile cannot prove arbitrary dynamic indices
+                // uniform. A nonconstant index therefore has to carry the
+                // explicit nonuniform operand; literal indices may use zero.
+                require(
+                    nonuniform == 1 || m.constant_bits(args[0]).is_ok(),
+                    "dynamic descriptor heap index without nonuniform",
                 )?;
                 Ok(())
             }
@@ -1480,11 +1613,25 @@ fn validate_layout(module: &Module) -> Result<(), Error> {
                 && names(&module.outputs, &["SV_Position", "COLOR"]),
             "vertex signature binding profile",
         )?,
-        Stage::Pixel => supported(
-            names(&module.inputs, &["SV_Position", "COLOR"])
-                && names(&module.outputs, &["SV_Target"]),
-            "pixel signature binding profile",
-        )?,
+        Stage::Pixel => {
+            let input_names = module
+                .inputs
+                .iter()
+                .map(|sig| sig.name.as_str())
+                .collect::<Vec<_>>();
+            let standard = input_names == ["SV_Position", "COLOR"]
+                && module.inputs.iter().all(|sig| sig.columns == 4);
+            let primitive = input_names == ["SV_Position", "COLOR", "SV_PrimitiveID"]
+                && module.inputs[..2].iter().all(|sig| sig.columns == 4)
+                && module.inputs[2].rows == 1
+                && module.inputs[2].columns == 1
+                && module.inputs[2].component_type == 5
+                && module.inputs[2].interpolation == 1;
+            supported(
+                (standard || primitive) && names(&module.outputs, &["SV_Target"]),
+                "pixel signature binding profile",
+            )?;
+        }
         Stage::Compute => {}
         Stage::Amplification => {}
         Stage::Mesh => supported(
@@ -1503,6 +1650,7 @@ fn validate_layout(module: &Module) -> Result<(), Error> {
         supported(r.space == 0 && r.count == 1, "resource binding profile")?;
         supported(
             match (module.stage, r.class, r.shape) {
+                (Stage::Compute, 0, 16) => r.binding == 0,
                 (Stage::Compute | Stage::Amplification | Stage::Mesh, 0 | 1, 11) => {
                     r.binding < 4 && r.stride.is_none()
                 }
@@ -1750,7 +1898,7 @@ pub fn validate(module: &Module) -> Result<(), Error> {
                 Op::Switch { cases, .. } if cases.len() >= count => {
                     return Err(Error::Limit("switch successor count"));
                 }
-                Op::Call { args, .. } if args.len() > 10 => {
+                Op::Call { args, .. } if args.len() > 12 => {
                     return Err(Error::Limit("intrinsic operand count"));
                 }
                 Op::Gep { indices, .. } | Op::Extract { indices, .. } if indices.len() > 2 => {

@@ -3,12 +3,110 @@
 use crate::Error;
 use crate::dxil::{Constant, Module, Op, Stage, Type, ValueKind};
 use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
 
 const MAX_STEPS: usize = 1_048_576;
 const MAX_TRANSITIONS: usize = 4096;
 const MAX_LANE_VALUES: usize = 1_048_576;
 const MAX_PIXELS: usize = 1_048_576;
 const MAX_GROUPS: usize = 65_536;
+
+/// One ray supplied to the bounded inline ray-query execution backend.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RayQueryRay {
+    pub origin: [f32; 3],
+    pub direction: [f32; 3],
+    pub t_min: f32,
+    pub t_max: f32,
+    pub mask: u32,
+    pub flags: u32,
+}
+
+/// Closest opaque triangle hit returned by a ray-query execution backend.
+/// `instance_id` is the instance position, matching the committed instance
+/// index exposed by the bounded profile. User instance IDs are not yet admitted.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RayQueryHit {
+    pub distance: f32,
+    pub primitive_id: u32,
+    pub instance_id: u32,
+    pub barycentric: [f32; 2],
+}
+
+/// One triangle intersection in deterministic front-to-back order. `opaque`
+/// is the effective geometry opacity before ray flags that force opacity one
+/// way or the other.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RayQueryCandidate {
+    pub hit: RayQueryHit,
+    pub opaque: bool,
+}
+
+/// Backend used by the CPU interpreter to resolve acceleration-structure
+/// intersection. Implementations are supplied by tests or integrating crates;
+/// xenora-dxil deliberately does not depend on a particular scene backend.
+pub trait RayQueryBackend: fmt::Debug + Send + Sync {
+    fn trace_closest(
+        &self,
+        binding: usize,
+        ray: &RayQueryRay,
+    ) -> Result<Option<RayQueryHit>, String>;
+
+    /// Return triangle intersections in front-to-back order for bounded
+    /// non-opaque candidate traversal. The default preserves the original
+    /// opaque-only integration contract by treating the closest hit as opaque.
+    fn trace_candidates(
+        &self,
+        binding: usize,
+        ray: &RayQueryRay,
+    ) -> Result<Vec<RayQueryCandidate>, String> {
+        Ok(self
+            .trace_closest(binding, ray)?
+            .into_iter()
+            .map(|hit| RayQueryCandidate { hit, opaque: true })
+            .collect())
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct RayQueryState {
+    valid: bool,
+    aborted: bool,
+    ray: Option<RayQueryRay>,
+    hit: Option<RayQueryHit>,
+    pending: Option<RayQueryHit>,
+    candidates: Vec<RayQueryCandidate>,
+    next_candidate: usize,
+}
+
+fn advance_ray_query(state: &mut RayQueryState) -> bool {
+    if state.aborted {
+        return false;
+    }
+    let ray = state.ray.map(|ray| ray.flags).unwrap_or(0);
+    while let Some(candidate) = state.candidates.get(state.next_candidate).copied() {
+        state.next_candidate += 1;
+        if state
+            .hit
+            .is_some_and(|hit| candidate.hit.distance > hit.distance)
+        {
+            // A committed hit becomes the current far bound; farther candidates
+            // are outside the remaining ray extent.
+            state.next_candidate = state.candidates.len();
+            return false;
+        }
+        let forced_opaque = ray & 1 != 0;
+        let forced_nonopaque = ray & 2 != 0;
+        if (candidate.opaque || forced_opaque) && !forced_nonopaque {
+            state.hit = Some(candidate.hit);
+        } else {
+            state.pending = Some(candidate.hit);
+            return true;
+        }
+    }
+    false
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Bindings {
@@ -21,6 +119,9 @@ pub struct Bindings {
     /// SM 6.6 sampler descriptor heap entries. The bounded sampler profile is
     /// normalized coordinates, nearest filtering and clamp addressing.
     pub sampler_heap: Vec<SamplerDescriptor>,
+    /// Acceleration-structure backend for the bounded opaque RayQuery profile.
+    /// Static binding zero is the only admitted acceleration-structure binding.
+    pub raytracing: Option<Arc<dyn RayQueryBackend>>,
     /// A single, tightly packed RGBA8Unorm 2D image. The selected
     /// sampler profile is normalized coordinates, nearest and clamp.
     pub texture: Option<Texture2D>,
@@ -373,6 +474,7 @@ struct Lane {
     index: usize,
     inputs: Vec<[f32; 4]>,
     outputs: Vec<[f32; 4]>,
+    ray_queries: Vec<RayQueryState>,
 }
 impl Lane {
     fn new(
@@ -400,6 +502,7 @@ impl Lane {
             index,
             inputs: inputs.to_vec(),
             outputs: vec![[f32::NAN; 4]; module.outputs.len()],
+            ray_queries: Vec::new(),
         }
     }
     fn value(&self, id: usize) -> Result<&RuntimeValue, Error> {
@@ -1246,6 +1349,197 @@ fn call(
             mesh.dispatch = Some(launch);
             None
         }
+        178 => {
+            if lane.ray_queries.len() >= 4 {
+                return Err(Error::Limit("ray query count"));
+            }
+            let index = lane.ray_queries.len() as u32;
+            lane.ray_queries.push(RayQueryState::default());
+            Some(word(index))
+        }
+        179 => {
+            let query_index = w(0)? as usize;
+            let acceleration = resource_for(module, value(1)?)?;
+            if acceleration.class != 0 || acceleration.shape != 16 || acceleration.heap {
+                return Err(fault("acceleration structure handle"));
+            }
+            let flags = w(2)?;
+            if flags & !0x231 != 0 || flags & 0x30 == 0x30 || (flags & 1 != 0 && flags & 2 != 0) {
+                return Err(fault("ray flags outside bounded profile"));
+            }
+            let ray = RayQueryRay {
+                origin: [f(4)?, f(5)?, f(6)?],
+                direction: [f(8)?, f(9)?, f(10)?],
+                t_min: f(7)?,
+                t_max: f(11)?,
+                mask: w(3)?,
+                flags,
+            };
+            if !ray
+                .origin
+                .iter()
+                .chain(&ray.direction)
+                .all(|component| component.is_finite())
+                || ray.direction == [0.0; 3]
+                || !ray.t_min.is_finite()
+                || ray.t_min < 0.0
+                || ray.t_max.is_nan()
+                || ray.t_max < ray.t_min
+            {
+                return Err(fault("invalid ray query ray"));
+            }
+            let backend = bindings
+                .raytracing
+                .as_ref()
+                .ok_or(fault("missing ray tracing backend"))?;
+            let forced_opaque = ray.flags & 1 != 0;
+            let (hit, candidates) = if forced_opaque {
+                (
+                    backend
+                        .trace_closest(acceleration.binding, &ray)
+                        .map_err(|_| fault("ray tracing backend"))?,
+                    Vec::new(),
+                )
+            } else {
+                (
+                    None,
+                    backend
+                        .trace_candidates(acceleration.binding, &ray)
+                        .map_err(|_| fault("ray tracing backend"))?,
+                )
+            };
+            if candidates.len() > 4096 {
+                return Err(Error::Limit("ray query candidates"));
+            }
+            let state = lane
+                .ray_queries
+                .get_mut(query_index)
+                .ok_or(fault("ray query handle"))?;
+            *state = RayQueryState {
+                valid: true,
+                aborted: false,
+                ray: Some(ray),
+                hit,
+                pending: None,
+                candidates,
+                next_candidate: 0,
+            };
+            None
+        }
+        180 => {
+            let query_index = w(0)? as usize;
+            let state = lane
+                .ray_queries
+                .get(query_index)
+                .ok_or(fault("ray query handle"))?;
+            if !state.valid {
+                return Err(fault("uninitialized ray query"));
+            }
+            let state = lane
+                .ray_queries
+                .get_mut(query_index)
+                .ok_or(fault("ray query handle"))?;
+            Some(boolean(advance_ray_query(state)))
+        }
+        181 => {
+            let query_index = w(0)? as usize;
+            let state = lane
+                .ray_queries
+                .get_mut(query_index)
+                .ok_or(fault("ray query handle"))?;
+            if !state.valid {
+                return Err(fault("uninitialized ray query"));
+            }
+            state.aborted = true;
+            None
+        }
+        182 => {
+            let query_index = w(0)? as usize;
+            let state = lane
+                .ray_queries
+                .get_mut(query_index)
+                .ok_or(fault("ray query handle"))?;
+            if !state.valid {
+                return Err(fault("uninitialized ray query"));
+            }
+            if let Some(pending) = state.pending {
+                state.hit = Some(pending);
+            }
+            None
+        }
+        185 => {
+            let query_index = w(0)? as usize;
+            let state = lane
+                .ray_queries
+                .get(query_index)
+                .ok_or(fault("ray query handle"))?;
+            if !state.valid || state.pending.is_none() {
+                return Err(fault("ray query triangle candidate"));
+            }
+            Some(word(0))
+        }
+        184 | 195 | 200 | 207 | 210 => {
+            let query_index = w(0)? as usize;
+            let state = lane
+                .ray_queries
+                .get(query_index)
+                .ok_or(fault("ray query handle"))?;
+            if !state.valid {
+                return Err(fault("uninitialized ray query"));
+            }
+            match opcode {
+                184 => Some(word(u32::from(state.hit.is_some()))),
+                195 => Some(word(state.ray.ok_or(fault("ray query ray"))?.flags)),
+                200 => Some(float(state.hit.map_or(0.0, |hit| hit.distance))),
+                207 => Some(word(state.hit.map_or(0, |hit| hit.instance_id))),
+                210 => Some(word(state.hit.map_or(0, |hit| hit.primitive_id))),
+                _ => unreachable!(),
+            }
+        }
+        194 => {
+            let query_index = w(0)? as usize;
+            let component = w(1)? as usize;
+            if component >= 2 {
+                return Err(fault("ray query barycentric component"));
+            }
+            let state = lane
+                .ray_queries
+                .get(query_index)
+                .ok_or(fault("ray query handle"))?;
+            if !state.valid {
+                return Err(fault("uninitialized ray query"));
+            }
+            Some(float(
+                state.hit.map_or(0.0, |hit| hit.barycentric[component]),
+            ))
+        }
+        196 | 197 => {
+            let query_index = w(0)? as usize;
+            let component = w(1)? as usize;
+            if component >= 3 {
+                return Err(fault("ray query world component"));
+            }
+            let state = lane
+                .ray_queries
+                .get(query_index)
+                .ok_or(fault("ray query handle"))?;
+            let ray = state.ray.ok_or(fault("uninitialized ray query"))?;
+            Some(float(if opcode == 196 {
+                ray.origin[component]
+            } else {
+                ray.direction[component]
+            }))
+        }
+        198 => {
+            let query_index = w(0)? as usize;
+            let state = lane
+                .ray_queries
+                .get(query_index)
+                .ok_or(fault("ray query handle"))?;
+            Some(float(
+                state.ray.ok_or(fault("uninitialized ray query"))?.t_min,
+            ))
+        }
         82 => {
             if value(0)?.boolean()? {
                 lane.discarded = true;
@@ -1834,10 +2128,12 @@ pub fn run_amplification(
                     &mut writes,
                 )?;
                 let (gx, gy, gz, payload) = state.dispatch.ok_or(fault("missing dispatchMesh"))?;
-                if checked_product([gx, gy, gz])? == 0
-                    || checked_product([gx, gy, gz])? > MAX_GROUPS
-                {
+                let mesh_group_count = checked_product([gx, gy, gz])?;
+                if mesh_group_count > MAX_GROUPS {
                     return Err(Error::Limit("mesh grid"));
+                }
+                if mesh_group_count == 0 {
+                    continue;
                 }
                 launches.push(MeshDispatch {
                     groups: [gx, gy, gz],
@@ -2002,10 +2298,12 @@ pub fn run_mesh_pipeline(
                     &mut writes,
                 )?;
                 let (gx, gy, gz, payload) = state.dispatch.ok_or(fault("missing dispatchMesh"))?;
-                if checked_product([gx, gy, gz])? == 0
-                    || checked_product([gx, gy, gz])? > MAX_GROUPS
-                {
+                let mesh_group_count = checked_product([gx, gy, gz])?;
+                if mesh_group_count > MAX_GROUPS {
                     return Err(Error::Limit("mesh grid"));
+                }
+                if mesh_group_count == 0 {
+                    continue;
                 }
                 for mz in 0..gz {
                     for my in 0..gy {
@@ -2122,6 +2420,7 @@ fn rasterize_prepared(
     output_id: usize,
     size: [usize; 2],
     clear: [u8; 4],
+    initial: Option<&[u8]>,
     budget: &mut usize,
 ) -> Result<Vec<u8>, Error> {
     let [width, height] = size;
@@ -2131,7 +2430,14 @@ fn rasterize_prepared(
     if pixels == 0 || pixels > MAX_PIXELS {
         return Err(Error::Limit("raster size"));
     }
-    let mut image = clear.repeat(pixels);
+    let mut image = if let Some(initial) = initial {
+        if initial.len() != pixels * 4 {
+            return Err(fault("initial raster byte count"));
+        }
+        initial.to_vec()
+    } else {
+        clear.repeat(pixels)
+    };
     let mut depth_buffer = vec![f32::INFINITY; pixels];
     for triangle in triangles {
         let clip = triangle.clip;
@@ -2305,6 +2611,7 @@ pub fn render_triangle(
         output_id,
         size,
         clear,
+        None,
         &mut budget,
     )?;
     *bindings = staging;
@@ -2321,6 +2628,36 @@ pub fn render_meshlets(
     meshlets: &[Meshlet],
     size: [usize; 2],
     clear: [u8; 4],
+) -> Result<Vec<u8>, Error> {
+    render_meshlets_impl(mesh, pixel, bindings, meshlets, size, clear, None)
+}
+
+/// Rasterize meshlets over an existing tightly packed RGBA8 image. Pixels not
+/// covered by newly emitted primitives retain their previous values, while
+/// the bounded mesh depth ordering remains the renderer's documented model.
+#[allow(clippy::too_many_arguments)]
+pub fn render_meshlets_over(
+    mesh: &Module,
+    pixel: &Module,
+    bindings: &mut Bindings,
+    meshlets: &[Meshlet],
+    size: [usize; 2],
+    target: &mut [u8],
+) -> Result<(), Error> {
+    let image = render_meshlets_impl(mesh, pixel, bindings, meshlets, size, [0; 4], Some(target))?;
+    target.copy_from_slice(&image);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_meshlets_impl(
+    mesh: &Module,
+    pixel: &Module,
+    bindings: &mut Bindings,
+    meshlets: &[Meshlet],
+    size: [usize; 2],
+    clear: [u8; 4],
+    initial: Option<&[u8]>,
 ) -> Result<Vec<u8>, Error> {
     crate::validate::validate(mesh)?;
     crate::validate::validate(pixel)?;
@@ -2412,6 +2749,7 @@ pub fn render_meshlets(
         output_id,
         size,
         clear,
+        initial,
         &mut budget,
     )?;
     *bindings = staging;

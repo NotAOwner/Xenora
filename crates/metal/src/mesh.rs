@@ -4,17 +4,23 @@
 use std::ptr::NonNull;
 
 use objc2::rc::autoreleasepool;
+use objc2::runtime::ProtocolObject;
 use objc2_foundation::NSRange;
 use objc2_metal::{
-    MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLDevice, MTLGPUFamily,
-    MTLIndirectCommandBuffer, MTLIndirectCommandBufferDescriptor, MTLIndirectCommandType,
-    MTLIndirectRenderCommand, MTLLoadAction, MTLMeshRenderPipelineDescriptor, MTLPixelFormat,
-    MTLRegion, MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLResourceOptions, MTLSize,
-    MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage, MTLViewport,
+    MTLArgumentBuffersTier, MTLBuffer, MTLClearColor, MTLCommandBuffer, MTLCommandEncoder,
+    MTLCommandQueue, MTLDevice, MTLGPUFamily, MTLIndirectCommandBuffer,
+    MTLIndirectCommandBufferDescriptor, MTLIndirectCommandType, MTLIndirectRenderCommand,
+    MTLLoadAction, MTLMeshRenderPipelineDescriptor, MTLPixelFormat, MTLRegion,
+    MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderStages, MTLResourceOptions,
+    MTLResourceUsage, MTLSamplerState, MTLSize, MTLStorageMode, MTLStoreAction, MTLTexture,
+    MTLTextureDescriptor, MTLTextureUsage, MTLViewport,
 };
 
+use super::BindlessTexture2D;
+use super::bindless::resource_id_word;
 use super::render::verify_render_validation;
 use crate::cache_key::{AttachmentKey, BindingLayout, PipelineKey, ShaderIdentity, Specialization};
+use crate::sampler::MetalSampler;
 
 use super::{
     MetalError, NativeCompute, compile_options, complete_command, find_function, validate_source,
@@ -101,8 +107,20 @@ pub struct MeshDraw<'a> {
     pub payload_bytes: usize,
     pub extent: [usize; 2],
     pub clear: [u8; 4],
+    /// Optional initial tightly packed RGBA8 target contents. When present the
+    /// pass loads them instead of clearing, preserving overlay semantics.
+    pub initial: Option<&'a [u8]>,
     /// Execute the mesh draw through a one-command `MTLIndirectCommandBuffer`.
     pub indirect: bool,
+}
+
+/// Bounded object/mesh/fragment draw plus SM 6.6 descriptor-heap inputs.
+/// Texture entries occupy the first consecutive Metal argument-buffer resource
+/// IDs and sampler entries follow them, matching the generated descriptor table.
+pub struct BindlessMeshDraw<'a> {
+    pub draw: MeshDraw<'a>,
+    pub textures: &'a [BindlessTexture2D<'a>],
+    pub samplers: &'a [&'a MetalSampler],
 }
 
 fn indirect_command_buffer(
@@ -125,6 +143,28 @@ impl NativeCompute {
     /// grid through `mesh_grid_properties`. No host-created geometry buffers
     /// are part of this witness ABI.
     pub fn render_mesh_rgba8(&self, draw: MeshDraw<'_>) -> Result<Vec<u8>, MetalError> {
+        self.render_mesh_rgba8_impl(draw, None)
+    }
+
+    /// Render one bounded object+mesh+fragment pipeline whose fragment stage
+    /// consumes the SM 6.6 descriptor-table ABI through a Metal 3 argument buffer.
+    pub fn render_bindless_mesh_rgba8(
+        &self,
+        draw: BindlessMeshDraw<'_>,
+    ) -> Result<Vec<u8>, MetalError> {
+        let BindlessMeshDraw {
+            draw,
+            textures,
+            samplers,
+        } = draw;
+        self.render_mesh_rgba8_impl(draw, Some((textures, samplers)))
+    }
+
+    fn render_mesh_rgba8_impl(
+        &self,
+        draw: MeshDraw<'_>,
+        bindless: Option<(&[BindlessTexture2D<'_>], &[&MetalSampler])>,
+    ) -> Result<Vec<u8>, MetalError> {
         let MeshDraw {
             source,
             entries,
@@ -134,12 +174,19 @@ impl NativeCompute {
             payload_bytes,
             extent: [width, height],
             clear,
+            initial,
             indirect,
         } = draw;
         let pixels = width
             .checked_mul(height)
             .filter(|&count| (1..=MAX_MESH_PIXELS).contains(&count))
             .ok_or_else(|| MetalError::new("mesh render bounds", "expected 1..=4096 pixels"))?;
+        if initial.is_some_and(|bytes| bytes.len() != pixels * 4) {
+            return Err(MetalError::new(
+                "mesh initial target",
+                "expected exact RGBA8 byte count",
+            ));
+        }
         if payload_bytes == 0 || payload_bytes > 16 * 1024 || !payload_bytes.is_multiple_of(4) {
             return Err(MetalError::new(
                 "mesh payload bounds",
@@ -147,6 +194,45 @@ impl NativeCompute {
             ));
         }
         validate_source(source, &entries)?;
+        if let Some((textures, samplers)) = bindless {
+            if indirect {
+                return Err(MetalError::new(
+                    "bindless mesh indirect",
+                    "bindless mesh indirect execution is outside the bounded witness",
+                ));
+            }
+            if self.device.argumentBuffersSupport() != MTLArgumentBuffersTier::Tier2 {
+                return Err(MetalError::new(
+                    MetalError::ARGUMENT_BUFFER_UNAVAILABLE,
+                    "Metal argument buffers tier 2 is required for bindless mesh resources",
+                ));
+            }
+            if !(1..=64).contains(&textures.len()) || !(1..=16).contains(&samplers.len()) {
+                return Err(MetalError::new(
+                    "bindless mesh descriptor table",
+                    "expected 1..=64 textures and 1..=16 samplers",
+                ));
+            }
+            for sampler in samplers {
+                if !sampler.supports_argument_buffers() {
+                    return Err(MetalError::new(
+                        MetalError::ARGUMENT_BUFFER_UNAVAILABLE,
+                        "bindless mesh sampler was not created with argument-buffer support",
+                    ));
+                }
+            }
+            for texture in textures {
+                let count = texture.width.checked_mul(texture.height).ok_or_else(|| {
+                    MetalError::new("bindless mesh texture", "texture extent overflow")
+                })?;
+                if count == 0 || count > MAX_MESH_PIXELS || count * 4 != texture.rgba8.len() {
+                    return Err(MetalError::new(
+                        "bindless mesh texture",
+                        "invalid RGBA8 extent or byte count",
+                    ));
+                }
+            }
+        }
         if indirect && !self.supports_mesh_indirect_commands() {
             return Err(MetalError::new(
                 MetalError::MESH_INDIRECT_UNAVAILABLE,
@@ -242,12 +328,116 @@ impl NativeCompute {
                         "mesh render target allocation failed",
                     )
                 })?;
+            if let Some(initial) = initial {
+                let region = MTLRegion {
+                    origin: objc2_metal::MTLOrigin { x: 0, y: 0, z: 0 },
+                    size: MTLSize {
+                        width,
+                        height,
+                        depth: 1,
+                    },
+                };
+                // SAFETY: the initial slice was length-checked to cover this shared RGBA8 texture.
+                unsafe {
+                    texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
+                        region,
+                        0,
+                        NonNull::from(initial).cast(),
+                        width * 4,
+                    );
+                }
+            }
+            let bindless_resources = if let Some((textures, samplers)) = bindless {
+                let native_textures = textures
+                    .iter()
+                    .map(|input| {
+                        // SAFETY: dimensions are nonzero and bounded above.
+                        let descriptor = unsafe {
+                            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
+                                MESH_PIXEL_FORMAT,
+                                input.width,
+                                input.height,
+                                false,
+                            )
+                        };
+                        descriptor.setStorageMode(MTLStorageMode::Shared);
+                        descriptor.setUsage(MTLTextureUsage::ShaderRead);
+                        let texture = self
+                            .device
+                            .newTextureWithDescriptor(&descriptor)
+                            .ok_or_else(|| {
+                                MetalError::new(
+                                    "newTextureWithDescriptor",
+                                    "bindless mesh texture allocation failed",
+                                )
+                            })?;
+                        let region = MTLRegion {
+                            origin: objc2_metal::MTLOrigin { x: 0, y: 0, z: 0 },
+                            size: MTLSize {
+                                width: input.width,
+                                height: input.height,
+                                depth: 1,
+                            },
+                        };
+                        // SAFETY: the validated tightly packed input covers the entire region.
+                        unsafe {
+                            texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
+                                region,
+                                0,
+                                NonNull::from(input.rgba8).cast(),
+                                input.width * 4,
+                            );
+                        }
+                        Ok(texture)
+                    })
+                    .collect::<Result<Vec<_>, MetalError>>()?;
+                let argument_len = textures.len() + samplers.len();
+                let argument_bytes =
+                    argument_len.checked_mul(size_of::<u64>()).ok_or_else(|| {
+                        MetalError::new("bindless mesh argument buffer", "size overflow")
+                    })?;
+                let argument_buffer = self
+                    .device
+                    .newBufferWithLength_options(
+                        argument_bytes,
+                        MTLResourceOptions::StorageModeShared,
+                    )
+                    .ok_or_else(|| {
+                        MetalError::new(
+                            "newBufferWithLength",
+                            "bindless mesh argument buffer allocation failed",
+                        )
+                    })?;
+                // SAFETY: the shared buffer is argument_bytes long and every write is
+                // inside the tightly packed Metal 3 resource-ID array.
+                unsafe {
+                    let words = argument_buffer.contents().as_ptr().cast::<u64>();
+                    for (index, texture) in native_textures.iter().enumerate() {
+                        words
+                            .add(index)
+                            .write(resource_id_word(texture.gpuResourceID()));
+                    }
+                    for (index, sampler) in samplers.iter().enumerate() {
+                        words
+                            .add(textures.len() + index)
+                            .write(resource_id_word(sampler.raw().gpuResourceID()));
+                    }
+                }
+                std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+                Some((native_textures, argument_buffer))
+            } else {
+                None
+            };
             let pass = MTLRenderPassDescriptor::renderPassDescriptor();
             let [red, green, blue, alpha] = clear.map(|value| f64::from(value) / 255.0);
             // SAFETY: slot zero is in range for the fixed color attachment array.
             let attachment = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
             attachment.setTexture(Some(&texture));
-            attachment.setLoadAction(MTLLoadAction::Clear);
+            attachment.setLoadAction(if initial.is_some() {
+                MTLLoadAction::Load
+            } else {
+                MTLLoadAction::Clear
+            });
             attachment.setClearColor(MTLClearColor {
                 red,
                 green,
@@ -318,6 +508,20 @@ impl NativeCompute {
                 znear: 0.0,
                 zfar: 1.0,
             });
+            if let Some((native_textures, argument_buffer)) = &bindless_resources {
+                // SAFETY: all argument resources originate from this device, match
+                // the generated bounded fragment ABI, and remain alive until completion.
+                unsafe {
+                    encoder.setFragmentBuffer_offset_atIndex(Some(argument_buffer), 0, 0);
+                    for texture in native_textures {
+                        encoder.useResource_usage_stages(
+                            ProtocolObject::from_ref(&**texture),
+                            MTLResourceUsage::Read,
+                            MTLRenderStages::Fragment,
+                        );
+                    }
+                }
+            }
             if let Some(indirect_buffer) = &indirect_buffer {
                 // SAFETY: The buffer contains one live mesh command and remains
                 // retained by this scope until command completion below.

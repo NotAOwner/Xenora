@@ -18,9 +18,9 @@ use objc2_foundation::NSString;
 use objc2_metal::{
     MTLBarrierScope, MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder,
     MTLCommandQueue, MTLCompileOptions, MTLComputeCommandEncoder, MTLComputePipelineState,
-    MTLCreateSystemDefaultDevice, MTLDevice, MTLFunction, MTLGPUFamily, MTLLibrary,
-    MTLMathFloatingPointFunctions, MTLMathMode, MTLOrigin, MTLPixelFormat, MTLRegion,
-    MTLRenderPipelineState, MTLResidencySet, MTLResourceOptions, MTLSamplerState,
+    MTLCreateSystemDefaultDevice, MTLDevice, MTLFunction, MTLGPUFamily, MTLLanguageVersion,
+    MTLLibrary, MTLMathFloatingPointFunctions, MTLMathMode, MTLOrigin, MTLPixelFormat, MTLRegion,
+    MTLRenderPipelineState, MTLResidencySet, MTLResourceOptions, MTLResourceUsage, MTLSamplerState,
     MTLShaderValidation, MTLSharedEvent, MTLSize, MTLStorageMode, MTLTexture, MTLTextureDescriptor,
     MTLTextureUsage,
 };
@@ -30,11 +30,14 @@ use xenora_texture::{
     BptcFormat, BptcUpload, FilterMode, TiledBc1,
 };
 
+#[path = "bindless.rs"]
+mod bindless;
+pub use bindless::BindlessTexture2D;
 #[path = "graphics_pass.rs"]
 mod graphics_pass;
 #[path = "mesh.rs"]
 mod mesh;
-pub use mesh::MeshDraw;
+pub use mesh::{BindlessMeshDraw, MeshDraw};
 #[path = "render.rs"]
 mod render;
 pub(crate) use render::DxbcStageBindings;
@@ -341,13 +344,20 @@ impl MetalError {
     /// indirect command buffers (Apple family 9 or later is required).
     pub const MESH_INDIRECT_UNAVAILABLE: &'static str = "meshIndirectCommandBuffers";
 
+    /// Operation name when the device, runtime or sampler lacks the Metal 3
+    /// argument-buffer representation required for bindless resource heaps.
+    pub const ARGUMENT_BUFFER_UNAVAILABLE: &'static str = "argumentBufferUnsupported";
+
     /// Whether the device lacks a required capability, as opposed to a failure
     /// in Xenora's validation or Metal execution.
     #[must_use]
     pub fn is_capability_unavailable(&self) -> bool {
         matches!(
             self.operation,
-            Self::BC_UNAVAILABLE | Self::RESIDENCY_UNAVAILABLE | Self::MESH_INDIRECT_UNAVAILABLE
+            Self::BC_UNAVAILABLE
+                | Self::RESIDENCY_UNAVAILABLE
+                | Self::MESH_INDIRECT_UNAVAILABLE
+                | Self::ARGUMENT_BUFFER_UNAVAILABLE
         )
     }
 
@@ -1378,10 +1388,36 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
     /// Returns an error for an out-of-contract dispatch, unsupported device or
     /// pipeline dimensions, compilation, allocation, encoding or completion,
     /// or a guest access outside a declared buffer/LDS range.
+    /// Run a trusted preflighted DXIL guest compute dispatch. The shader owns
+    /// checked memory access and bounded control flow; this method supplies the
+    /// fixed 11-buffer ABI and discards staged UAVs if the shader reports a fault.
     pub fn run_guest_dispatch(
         &self,
         source: &str,
         dispatch: &xenora_ref::guest_compute::Dispatch,
+    ) -> Result<[Vec<u32>; 4], MetalError> {
+        self.run_guest_dispatch_inner(source, dispatch, None)
+    }
+
+    /// Run the same checked guest dispatch with a native instance acceleration
+    /// structure bound at buffer index 11. The generated shader must declare
+    /// that binding; the bottom-level structures are declared resident for the
+    /// compute pass. The caller preflights exact behavior through the CPU
+    /// interpreter because this API does not implement DXR itself.
+    pub fn run_guest_dispatch_raytracing(
+        &self,
+        source: &str,
+        dispatch: &xenora_ref::guest_compute::Dispatch,
+        scene: &crate::raytracing::TopLevelAccelerationStructure,
+    ) -> Result<[Vec<u32>; 4], MetalError> {
+        self.run_guest_dispatch_inner(source, dispatch, Some(scene))
+    }
+
+    fn run_guest_dispatch_inner(
+        &self,
+        source: &str,
+        dispatch: &xenora_ref::guest_compute::Dispatch,
+        scene: Option<&crate::raytracing::TopLevelAccelerationStructure>,
     ) -> Result<[Vec<u32>; 4], MetalError> {
         const ENTRY: &str = "xenora_compute";
         const SLOT_COUNT: usize = 11;
@@ -1390,8 +1426,9 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
             .map_err(|error| MetalError::new("guest compute dispatch", error.to_string()))?;
         validate_source(source, &[ENTRY])?;
         autoreleasepool(|_| {
+            let buffer_slots = SLOT_COUNT + usize::from(scene.is_some());
             let mut layout = BindingLayout::empty();
-            for slot in 0..SLOT_COUNT {
+            for slot in 0..buffer_slots {
                 layout = layout.with_buffer(slot)?;
             }
             let (pipeline, _, _) = self.prepare_compute_pipeline(source, ENTRY, layout)?;
@@ -1444,11 +1481,23 @@ kernel void sample_rgba8(texture2d<float, access::sample> tex [[texture(0)]],
             // SAFETY: Each distinct retained buffer has exactly the
             // allocated extent, or one dummy word for a logical zero extent.
             // The verified shader binds indices 0..10 and guards guest
-            // indices against the supplied logical lengths. All resources
-            // remain live through synchronous completion.
+            // indices against the supplied logical lengths. When present, the
+            // validated top-level structure is bound at index 11 and remains
+            // live through synchronous completion.
             unsafe {
                 for (slot, buffer) in buffers.iter().enumerate() {
                     encoder.setBuffer_offset_atIndex(Some(buffer), 0, slot);
+                }
+                if let Some(scene) = scene {
+                    encoder.setAccelerationStructure_atBufferIndex(Some(scene.structure()), 11);
+                }
+            }
+            if let Some(scene) = scene {
+                for bottom in scene.bottom_level() {
+                    encoder.useResource_usage(
+                        ProtocolObject::from_ref(&**bottom),
+                        MTLResourceUsage::Read,
+                    );
                 }
             }
             encoder.dispatchThreadgroups_threadsPerThreadgroup(
@@ -3223,6 +3272,7 @@ pub(crate) fn compile_options() -> Result<Retained<MTLCompileOptions>, MetalErro
     }
     options.setMathMode(MTLMathMode::Safe);
     options.setMathFloatingPointFunctions(MTLMathFloatingPointFunctions::Precise);
+    options.setLanguageVersion(MTLLanguageVersion::Version3_1);
     Ok(options)
 }
 

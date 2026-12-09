@@ -254,6 +254,8 @@ class Module:
             members = [self.i32] * 4
         elif shape == 2:
             type_name, members = "struct.Texture2D", [self.f32] * 4
+        elif shape == 16:
+            type_name, members = "struct.RaytracingAccelerationStructure", [self.i32]
         else:
             type_name = "struct.ByteAddressBuffer" if kind == "srv" else "struct.RWByteAddressBuffer"
             members = [self.i32]
@@ -622,7 +624,7 @@ def sampled_pixel():
 
 
 
-def bindless_pixel():
+def bindless_pixel(negative=None):
     """SM 6.6 dynamically indexed texture/sampler descriptor heaps."""
     m = Module("ps", minor=6)
     i, f32, b, c, h = m.i32, m.f32, m.i1, m.i8, m.handle
@@ -646,8 +648,12 @@ def bindless_pixel():
     z, undef_i, undef_f = m.ci(0), m.undef(i), m.undef(f32)
     x = fn.call("dx.op.loadInput.f32", 4, z, z, m.byte(0), undef_i, result="x")
     xint = fn.inst(3, [("rel", x), i, 4], "xint")
-    index = fn.binary("heap_index", xint, m.ci(4), 4)
-    raw_texture = fn.call("dx.op.createHandleFromHeap", 218, index, m.cb(0), m.cb(1), result="raw_texture")
+    if negative == "heap-index":
+        index = m.ci(2)
+    else:
+        index = fn.binary("heap_index", xint, m.ci(4), 4)
+    texture_nonuniform = m.cb(0 if negative == "nonuniform" else 1)
+    raw_texture = fn.call("dx.op.createHandleFromHeap", 218, index, m.cb(0), texture_nonuniform, result="raw_texture")
     texture = fn.call("dx.op.annotateHandle", 216, raw_texture, texture_props, result="texture")
     raw_sampler = fn.call("dx.op.createHandleFromHeap", 218, z, m.cb(1), m.cb(0), result="raw_sampler")
     sampler = fn.call("dx.op.annotateHandle", 216, raw_sampler, sampler_props, result="sampler")
@@ -659,6 +665,182 @@ def bindless_pixel():
     for component in range(4):
         value = fn.extract(f"component{component}", sample, component)
         fn.call("dx.op.storeOutput.f32", 5, z, z, m.byte(component), value)
+    fn.ret()
+    return m.encode(fn.encode())
+
+
+def rayquery_compute():
+    """SM 6.5 inline opaque ray query writing committed state to a raw UAV."""
+    m = Module("cs", minor=5)
+    i, f32, b, c, h = m.i32, m.f32, m.i1, m.i8, m.handle
+    entry = declare(m, [
+        ("dx.op.threadId.i32", i, (i, i)),
+        ("dx.op.createHandle", h, (i, c, i, i, b)),
+        ("dx.op.allocateRayQuery", i, (i, i)),
+        ("dx.op.rayQuery_TraceRayInline", m.void,
+         (i, i, h, i, i, f32, f32, f32, f32, f32, f32, f32, f32)),
+        ("dx.op.rayQuery_Proceed", b, (i, i)),
+        ("dx.op.rayQuery_CommittedStatus", i, (i, i)),
+        ("dx.op.rayQuery_CommittedRayT", f32, (i, i)),
+        ("dx.op.rayQuery_CommittedTriangleBarycentrics", f32, (i, i, c)),
+        ("dx.op.rayQuery_CommittedPrimitiveIndex", i, (i, i)),
+        ("dx.op.rayQuery_CommittedInstanceIndex", i, (i, i)),
+        ("dx.op.rayQuery_RayFlags", i, (i, i)),
+        ("dx.op.rayQuery_WorldRayOrigin", f32, (i, i, c)),
+        ("dx.op.rayQuery_WorldRayDirection", f32, (i, i, c)),
+        ("dx.op.rayQuery_RayTMin", f32, (i, i)),
+        ("dx.op.bufferStore.i32", m.void, (i, h, i, i, i, i, i, i, c)),
+    ])
+    resources = m.node(m.node(m.resource("scene", "srv", shape=16)),
+                       m.node(m.resource("dst", "uav")), 0, 0)
+    m.metadata_nodes(entry, resources=resources, threads=(32, 1, 1),
+                     flags=RAW_STRUCTURED_FLAG)
+    fn = Function(m, 1)
+    z, undef = m.ci(0), m.undef(i)
+    tid = fn.call("dx.op.threadId.i32", 93, z, result="tid")
+    scene = fn.call("dx.op.createHandle", 57, m.byte(0), z, z, m.cb(0), result="scene")
+    dst = fn.call("dx.op.createHandle", 57, m.byte(1), z, z, m.cb(0), result="dst")
+    query = fn.call("dx.op.allocateRayQuery", 178, m.ci(1), result="query")
+    fn.call("dx.op.rayQuery_TraceRayInline", 179, query, scene,
+            m.ci(1), m.ci(255),
+            m.cf(0.0), m.cf(0.0), m.cf(1.0), m.cf(0.0),
+            m.cf(0.0), m.cf(0.0), m.cf(-1.0), m.cf(10.0))
+    proceeding = fn.call("dx.op.rayQuery_Proceed", 180, query, result="proceeding")
+    proceed_word = fn.inst(3, [("rel", proceeding), i, 1], "proceed_word")
+
+    def bits(name, value):
+        return fn.inst(3, [("rel", value), i, 11], name)
+
+    status = fn.call("dx.op.rayQuery_CommittedStatus", 184, query, result="status")
+    distance = fn.call("dx.op.rayQuery_CommittedRayT", 200, query, result="distance")
+    bary_u = fn.call("dx.op.rayQuery_CommittedTriangleBarycentrics", 194, query,
+                     m.byte(0), result="bary_u")
+    bary_v = fn.call("dx.op.rayQuery_CommittedTriangleBarycentrics", 194, query,
+                     m.byte(1), result="bary_v")
+    primitive = fn.call("dx.op.rayQuery_CommittedPrimitiveIndex", 210, query,
+                        result="primitive")
+    instance = fn.call("dx.op.rayQuery_CommittedInstanceIndex", 207, query,
+                       result="instance")
+    flags = fn.call("dx.op.rayQuery_RayFlags", 195, query, result="ray_flags")
+    origins = [fn.call("dx.op.rayQuery_WorldRayOrigin", 196, query, m.byte(component),
+                       result=f"origin{component}") for component in range(3)]
+    directions = [fn.call("dx.op.rayQuery_WorldRayDirection", 197, query, m.byte(component),
+                          result=f"direction{component}") for component in range(3)]
+    tmin = fn.call("dx.op.rayQuery_RayTMin", 198, query, result="tmin")
+    results = [proceed_word, status, bits("distance_bits", distance),
+               bits("bary_u_bits", bary_u), bits("bary_v_bits", bary_v),
+               primitive, instance, flags]
+    results.extend(bits(f"origin_bits{component}", value)
+                   for component, value in enumerate(origins))
+    results.extend(bits(f"direction_bits{component}", value)
+                   for component, value in enumerate(directions))
+    results.append(bits("tmin_bits", tmin))
+    results.append(m.ci(0x5150))
+    output = fn.binary("output", tid, m.ci(64), 2)
+    for group in range(4):
+        address = output if group == 0 else fn.binary(
+            f"output{group}", output, m.ci(16 * group), 0)
+        fn.call("dx.op.bufferStore.i32", 69, dst, address, undef,
+                *results[4 * group:4 * (group + 1)], m.byte(15))
+    fn.ret()
+    return m.encode(fn.encode())
+
+
+def rayquery_nonopaque_compute():
+    """SM 6.5 non-opaque triangle candidate RayQuery witness."""
+    m = Module("cs", minor=5)
+    i, f32, b, c, h = m.i32, m.f32, m.i1, m.i8, m.handle
+    entry = declare(m, [
+        ("dx.op.threadId.i32", i, (i, i)),
+        ("dx.op.createHandle", h, (i, c, i, i, b)),
+        ("dx.op.allocateRayQuery", i, (i, i)),
+        ("dx.op.rayQuery_TraceRayInline", m.void,
+         (i, i, h, i, i, f32, f32, f32, f32, f32, f32, f32, f32)),
+        ("dx.op.rayQuery_Proceed", b, (i, i)),
+        ("dx.op.rayQuery_CommitNonOpaqueTriangleHit", m.void, (i, i)),
+        ("dx.op.rayQuery_CandidateType", i, (i, i)),
+        ("dx.op.rayQuery_CommittedStatus", i, (i, i)),
+        ("dx.op.rayQuery_CommittedRayT", f32, (i, i)),
+        ("dx.op.rayQuery_CommittedInstanceIndex", i, (i, i)),
+        ("dx.op.rayQuery_CommittedPrimitiveIndex", i, (i, i)),
+        ("dx.op.bufferStore.i32", m.void, (i, h, i, i, i, i, i, i, c)),
+    ])
+    resources = m.node(m.node(m.resource("scene", "srv", shape=16)),
+                       m.node(m.resource("output", "uav")), 0, 0)
+    m.metadata_nodes(entry, resources=resources, threads=(32, 1, 1),
+                     flags=RAW_STRUCTURED_FLAG)
+    fn = Function(m, 4)
+    z = m.ci(0)
+    undef = m.undef(i)
+    tid = fn.call("dx.op.threadId.i32", 93, z, result="tid")
+    scene = fn.call("dx.op.createHandle", 57, m.byte(0), z, z, m.cb(0), result="scene")
+    dst = fn.call("dx.op.createHandle", 57, m.byte(1), z, z, m.cb(0), result="dst")
+    query = fn.call("dx.op.allocateRayQuery", 178, z, result="query")
+    fn.call("dx.op.rayQuery_TraceRayInline", 179, query, scene,
+            z, m.ci(255),
+            m.cf(0.0), m.cf(0.0), m.cf(1.0), m.cf(0.0),
+            m.cf(0.0), m.cf(0.0), m.cf(-1.0), m.cf(10.0))
+    first = fn.call("dx.op.rayQuery_Proceed", 180, query, result="first")
+    first_word = fn.inst(3, [("rel", first), i, 1], "first_word")
+    candidate_type = fn.call("dx.op.rayQuery_CandidateType", 185, query, result="candidate_type")
+    lane_bit = fn.binary("lane_bit", tid, m.ci(1), 10)
+    even_lane = fn.inst(28, [("rel", lane_bit), ("rel", z), 32], "even_lane")
+    fn.inst(11, [1, 2, ("rel", even_lane)])
+    fn.call("dx.op.rayQuery_CommitNonOpaqueTriangleHit", 182, query)
+    fn.inst(11, [3])
+    fn.inst(11, [3])
+    second = fn.call("dx.op.rayQuery_Proceed", 180, query, result="second")
+    second_word = fn.inst(3, [("rel", second), i, 1], "second_word")
+    status = fn.call("dx.op.rayQuery_CommittedStatus", 184, query, result="status")
+    distance = fn.call("dx.op.rayQuery_CommittedRayT", 200, query, result="distance")
+    distance_bits = fn.inst(3, [("rel", distance), i, 11], "distance_bits")
+    primitive = fn.call("dx.op.rayQuery_CommittedPrimitiveIndex", 210, query, result="primitive")
+    instance = fn.call("dx.op.rayQuery_CommittedInstanceIndex", 207, query, result="instance")
+    results = [first_word, candidate_type, second_word, status,
+               distance_bits, primitive, instance, m.ci(0x5250)]
+    output = fn.binary("output", tid, m.ci(32), 2)
+    for group in range(2):
+        address = output if group == 0 else fn.binary(
+            f"output{group}", output, m.ci(16 * group), 0)
+        fn.call("dx.op.bufferStore.i32", 69, dst, address, undef,
+                *results[4 * group:4 * (group + 1)], m.byte(15))
+    fn.ret()
+    return m.encode(fn.encode())
+
+
+def indirect_args_compute(mesh_x=1):
+    """SM 6.6 compute shader writing a count word and DispatchMesh arguments."""
+    m = Module("cs", minor=6)
+    i, b, c, h = m.i32, m.i1, m.i8, m.handle
+    entry = declare(m, [
+        ("dx.op.threadId.i32", i, (i, i)),
+        ("dx.op.waveIsFirstLane", b, (i,)),
+        ("dx.op.createHandle", h, (i, c, i, i, b)),
+        ("dx.op.bufferStore.i32", m.void, (i, h, i, i, i, i, i, i, c)),
+    ])
+    resources = m.node(0, m.node(m.resource("args", "uav")), 0, 0)
+    m.metadata_nodes(entry, resources=resources, threads=(32, 1, 1))
+    fn = Function(m, 1)
+    z = m.ci(0)
+    undef = m.undef(i)
+    tid = fn.call("dx.op.threadId.i32", 93, z, result="tid")
+    first = fn.call("dx.op.waveIsFirstLane", 110, result="first")
+    first_word = fn.inst(3, [("rel", first), i, 1], "first_word")
+    args = fn.call("dx.op.createHandle", 57, m.byte(1), z, z, m.cb(0), result="args")
+    count_offset = fn.binary("count_offset", tid, m.ci(4), 2)
+    fn.call("dx.op.bufferStore.i32", 69, args, count_offset, undef,
+            first_word, undef, undef, undef, m.byte(1))
+    lane_offset = fn.binary("lane_offset", tid, m.ci(12), 2)
+    arg_base = fn.binary("arg_base", lane_offset, m.ci(256), 0)
+    mesh_x_word = first_word
+    if mesh_x != 1:
+        mesh_x_word = fn.binary("mesh_x_word", first_word, m.ci(mesh_x), 2)
+    component_words = [mesh_x_word, first_word, first_word]
+    for component in range(3):
+        offset = arg_base if component == 0 else fn.binary(
+            f"arg_offset{component}", arg_base, m.ci(4 * component), 0)
+        fn.call("dx.op.bufferStore.i32", 69, args, offset, undef,
+                component_words[component], undef, undef, undef, m.byte(1))
     fn.ret()
     return m.encode(fn.encode())
 
@@ -688,11 +870,11 @@ def image_store_compute():
 
 
 
-def amplification_shader(negative=None):
-    """SM 6.5 amplification shader writing a two-word groupshared payload."""
+def amplification_shader(negative=None, select=False):
+    """SM 6.5 amplification shader writing a bounded groupshared payload."""
     m = Module("as", minor=5)
     i, b, c = m.i32, m.i1, m.i8
-    payload = m.struct("struct.Payload", i, i)
+    payload = m.struct("struct.Payload", i, i, i) if select else m.struct("struct.Payload", i, i)
     payload_ptr = m.pointer(payload, 3)
     m.pointer(i, 3)
     shared = m.define("payload")
@@ -708,7 +890,7 @@ def amplification_shader(negative=None):
     declaration = list(m.declarations[0])
     declaration[3] = m.values[init] + 1
     m.declarations[0] = tuple(declaration)
-    m.metadata_nodes(entry, threads=(1, 1, 1), amplification_state=8)
+    m.metadata_nodes(entry, threads=(1, 1, 1), amplification_state=12 if select else 8)
     fn = Function(m, 1)
     z, one = m.ci(0), m.ci(1)
     group = fn.call("dx.op.groupId.i32", 94, z, result="group")
@@ -716,26 +898,39 @@ def amplification_shader(negative=None):
     address0 = fn.inst(43, [1, payload, ("rel", "payload"), ("rel", z), ("rel", z)], "payload0")
     fn.inst(44, [("rel", address0), ("rel", first), 4, 0])
     address1 = fn.inst(43, [1, payload, ("rel", "payload"), ("rel", z), ("rel", one)], "payload1")
-    cull_flag = one if negative == "cull" else z
-    fn.inst(44, [("rel", address1), ("rel", cull_flag), 4, 0])
+    if select:
+        # Surviving candidate groups zero and one use meshlet slots zero/one;
+        # the final candidate is rejected below. Compare/select keeps dispatch
+        # count generation scalar and branch-free in the bounded SSA profile.
+        fn.inst(44, [("rel", address1), ("rel", group), 4, 0])
+        address2 = fn.inst(43, [1, payload, ("rel", "payload"), ("rel", z), ("rel", m.ci(2))], "payload2")
+        fn.inst(44, [("rel", address2), ("rel", z), 4, 0])
+    else:
+        cull_flag = one if negative == "cull" else z
+        fn.inst(44, [("rel", address1), ("rel", cull_flag), 4, 0])
     fn.call("dx.op.barrier", 80, m.ci(9))
     if negative != "no-dispatch":
-        fn.call("dx.op.dispatchMesh.struct.Payload", 173, m.ci(2), one, one, "payload")
+        count_x = m.ci(2)
+        if select:
+            rejected = fn.inst(28, [("rel", group), ("rel", m.ci(2)), 32], "rejected")
+            count_x = fn.inst(29, [("rel", z), ("rel", one), ("rel", rejected)], "count_x")
+        fn.call("dx.op.dispatchMesh.struct.Payload", 173, count_x, one, one, "payload")
     fn.ret()
     return m.encode(fn.encode())
 
 
-def mesh_shader(negative=None):
-    """SM 6.5 mesh shader consuming the payload and emitting one triangle."""
+def mesh_shader(negative=None, multi=False, payload_select=False):
+    """SM 6.5 mesh shader consuming the payload and emitting one or two triangles."""
     m = Module("ms", minor=5)
     i, f32, b, c = m.i32, m.f32, m.i1, m.i8
-    payload = m.struct("struct.Payload", i, i)
+    payload = m.struct("struct.Payload", i, i, i) if payload_select else m.struct("struct.Payload", i, i)
     payload_ptr = m.pointer(payload, 3)
     m.pointer(i, 3)
     entry = declare(m, [
         ("dx.op.setMeshOutputCounts", m.void, (i, i, i)),
         ("dx.op.emitIndices", m.void, (i, i, i, i, i)),
         ("dx.op.getMeshPayload.struct.Payload", payload_ptr, (i,)),
+        ("dx.op.groupId.i32", i, (i, i)),
         ("dx.op.storeVertexOutput.f32", m.void, (i, i, i, c, f32, i)),
         ("dx.op.storePrimitiveOutput.i32", m.void, (i, i, i, c, i, i)),
     ])
@@ -753,17 +948,19 @@ def mesh_shader(negative=None):
                   m.integer(5, m.i8), m.integer(27, m.i8), indices,
                   m.integer(1, m.i8), m.integer(1), m.integer(1, m.i8),
                   m.integer(1), m.integer(0, m.i8), 0)
+    max_vertices = 6 if multi else 3
+    primitive_count = 2 if multi else 1
     m.metadata_nodes(entry, outputs=[position, color], primitive_outputs=[primitive_id, cull],
                      threads=(1, 1, 1),
-                     mesh_state=((257 if negative == "max-vertices" else 3), 1,
-                                 (3 if negative == "bad-topology" else 2), 8))
+                     mesh_state=((257 if negative == "max-vertices" else max_vertices), primitive_count,
+                                 (3 if negative == "bad-topology" else 2), 12 if payload_select else 8))
     fn = Function(m, 1)
-    z, one, two, three = (m.ci(x) for x in range(4))
+    z, one, two, three, four, five, six = (m.ci(x) for x in range(7))
     payload_pointer = fn.call("dx.op.getMeshPayload.struct.Payload", 170, result="payload_pointer")
     if negative == "early-output":
         fn.call("dx.op.storeVertexOutput.f32", 171, z, z, m.byte(0), m.cf(0.0), z)
     if negative != "missing-counts":
-        fn.call("dx.op.setMeshOutputCounts", 168, three, one)
+        fn.call("dx.op.setMeshOutputCounts", 168, six if multi else three, two if multi else one)
     if negative == "duplicate-counts":
         fn.call("dx.op.setMeshOutputCounts", 168, three, one)
     # Use the payload's first word as the primitive ID. The second word selects
@@ -772,20 +969,54 @@ def mesh_shader(negative=None):
     primitive_value = fn.inst(20, [("rel", address0), i, 4, 0], "primitive_value")
     address1 = fn.inst(43, [1, payload, ("rel", payload_pointer), ("rel", z), ("rel", one)], "payload1")
     cull_value = fn.inst(20, [("rel", address1), i, 4, 0], "cull_value")
+    if payload_select:
+        address2 = fn.inst(43, [1, payload, ("rel", payload_pointer), ("rel", z), ("rel", two)], "payload2")
+        zero_cull = fn.inst(20, [("rel", address2), i, 4, 0], "zero_cull")
+        # word1 is the surviving meshlet slot; word2 remains zero in this
+        # positive witness. XOR-like arithmetic is unnecessary because the
+        # culling helper below only tests bit zero of the slot.
+        meshlet_slot = cull_value
+        cull_value = zero_cull
     positions = [
         (m.cf(-0.75), m.cf(-0.75)),
         (m.cf(0.0), m.cf(0.75)),
         (m.cf(0.75), m.cf(-0.75)),
     ]
+    shades = [0.25, 0.5, 0.75]
+    if multi:
+        positions = [
+            (m.cf(-0.9), m.cf(-0.7)),
+            (m.cf(-0.55), m.cf(0.7)),
+            (m.cf(-0.2), m.cf(-0.7)),
+            (m.cf(0.2), m.cf(-0.7)),
+            (m.cf(0.55), m.cf(0.7)),
+            (m.cf(0.9), m.cf(-0.7)),
+        ]
+        shades = [0.25, 0.5, 0.75, 0.75, 0.5, 0.25]
     for vertex, (x, y) in enumerate(positions):
         for column, value in enumerate((x, y, m.cf(0.5), m.cf(1.0))):
             fn.call("dx.op.storeVertexOutput.f32", 171, z, z, m.byte(column), value, m.ci(vertex))
-        shade = m.cf(0.25 + 0.25 * vertex)
+        shade = m.cf(shades[vertex])
         for column, value in enumerate((shade, shade, shade, m.cf(1.0))):
             fn.call("dx.op.storeVertexOutput.f32", 171, one, z, m.byte(column), value, m.ci(vertex))
-    fn.call("dx.op.emitIndices", 169, z, z, one, two)
+    first_index = three if negative == "vertex-index" else z
+    fn.call("dx.op.emitIndices", 169, z, first_index, one, two)
     fn.call("dx.op.storePrimitiveOutput.i32", 172, z, z, m.byte(0), primitive_value, z)
-    fn.call("dx.op.storePrimitiveOutput.i32", 172, one, z, m.byte(0), cull_value, z)
+    if not multi:
+        fn.call("dx.op.storePrimitiveOutput.i32", 172, one, z, m.byte(0), cull_value, z)
+    if multi:
+        fn.call("dx.op.emitIndices", 169, one, three, four, five)
+        second_primitive = fn.binary("second_primitive", primitive_value, one)
+        mesh_group = fn.call("dx.op.groupId.i32", 94, z, result="mesh_group")
+        selector = meshlet_slot if payload_select else mesh_group
+        inverse_group = fn.binary("inverse_group", one, selector, 1)
+        first_cull = fn.binary("first_cull", cull_value, selector, 11)
+        second_cull = fn.binary("second_cull", cull_value, inverse_group, 11)
+        # Mesh group zero keeps primitive zero, while group one keeps
+        # primitive one.
+        fn.call("dx.op.storePrimitiveOutput.i32", 172, one, z, m.byte(0), first_cull, z)
+        fn.call("dx.op.storePrimitiveOutput.i32", 172, z, z, m.byte(0), second_primitive, one)
+        fn.call("dx.op.storePrimitiveOutput.i32", 172, one, z, m.byte(0), second_cull, one)
     fn.ret()
     return m.encode(fn.encode())
 
@@ -893,6 +1124,38 @@ def mesh_pixel():
     z = m.ci(0)
     for column in range(4):
         value = fn.call("dx.op.loadInput.f32", 4, m.ci(1), z, m.byte(column), m.undef(i), result=f"c{column}")
+        fn.call("dx.op.storeOutput.f32", 5, z, z, m.byte(column), value)
+    fn.ret()
+    return m.encode(fn.encode())
+
+
+
+def mesh_primitive_pixel():
+    """SM 6.5 pixel shader consuming flat SV_PrimitiveID and vertex COLOR."""
+    m = Module("ps", minor=5)
+    i, f32, b, c = m.i32, m.f32, m.i1, m.i8
+    entry = declare(m, [
+        ("dx.op.loadInput.f32", f32, (i, i, i, c, i)),
+        ("dx.op.storeOutput.f32", m.void, (i, i, i, c, f32)),
+    ])
+    position = m.signature_element(0, "SV_Position", 3)
+    color = m.signature_element(1, "COLOR", 0)
+    indices = m.node(m.integer(0))
+    primitive_input = m.node(m.integer(2), m.string("SV_PrimitiveID"),
+                             m.integer(5, m.i8), m.integer(10, m.i8), indices,
+                             m.integer(1, m.i8), m.integer(1), m.integer(1, m.i8),
+                             m.integer(2), m.integer(0, m.i8), 0)
+    target = m.signature_element(0, "SV_Target", 16)
+    m.metadata_nodes(entry, inputs=[position, color, primitive_input], outputs=[target])
+    fn = Function(m, 1)
+    z, undef_i = m.ci(0), m.undef(i)
+    raw_id = fn.call("dx.op.loadInput.f32", 4, m.ci(2), z, m.byte(0), undef_i,
+                     result="raw_primitive_id")
+    id_bits = fn.inst(3, [("rel", raw_id), i, 11], "primitive_id_bits")
+    primitive = fn.inst(3, [("rel", id_bits), f32, 5], "primitive_id_float")
+    scaled_primitive = fn.binary("scaled_primitive", primitive, m.cf(0.25), 2)
+    shade = fn.call("dx.op.loadInput.f32", 4, m.ci(1), z, m.byte(0), undef_i, result="shade")
+    for column, value in enumerate((scaled_primitive, shade, shade, m.cf(1.0))):
         fn.call("dx.op.storeOutput.f32", 5, z, z, m.byte(column), value)
     fn.ret()
     return m.encode(fn.encode())
@@ -1161,13 +1424,24 @@ def main():
         "amplification-cull.dxil": container(14, amplification_shader("cull"), minor=5),
         "mesh.dxil": container(13, mesh_shader(), minor=5),
         "mesh-pixel.dxil": container(0, mesh_pixel(), minor=5),
+        "mesh-primitive-pixel.dxil": container(0, mesh_primitive_pixel(), minor=5),
+        "mesh-multi.dxil": container(13, mesh_shader(multi=True), minor=5),
+        "amplification-select.dxil": container(14, amplification_shader(select=True), minor=5),
+        "mesh-payload-select.dxil": container(13, mesh_shader(multi=True, payload_select=True), minor=5),
         "bindless-pixel.dxil": container(0, bindless_pixel(), minor=6),
+        "bad-bindless-nonuniform.dxil": container(0, bindless_pixel("nonuniform"), minor=6),
+        "bad-bindless-heap-index.dxil": container(0, bindless_pixel("heap-index"), minor=6),
+        "rayquery-compute.dxil": container(5, rayquery_compute(), minor=5),
+        "rayquery-nonopaque-compute.dxil": container(5, rayquery_nonopaque_compute(), minor=5),
+        "indirect-args-compute.dxil": container(5, indirect_args_compute(), minor=6),
+        "indirect-args-select-compute.dxil": container(5, indirect_args_compute(3), minor=6),
         "sm66-ops.dxil": container(5, sm66_ops_compute(), minor=6),
         "bad-mesh-max-vertices.dxil": container(13, mesh_shader("max-vertices"), minor=5),
         "bad-mesh-topology.dxil": container(13, mesh_shader("bad-topology"), minor=5),
         "bad-mesh-missing-counts.dxil": container(13, mesh_shader("missing-counts"), minor=5),
         "bad-mesh-duplicate-counts.dxil": container(13, mesh_shader("duplicate-counts"), minor=5),
         "bad-mesh-early-output.dxil": container(13, mesh_shader("early-output"), minor=5),
+        "bad-mesh-vertex-index.dxil": container(13, mesh_shader("vertex-index"), minor=5),
         "bad-as-no-dispatch.dxil": container(14, amplification_shader("no-dispatch"), minor=5),
     }
     for error in ("abbrev", "phi", "loop", "opcode"):
