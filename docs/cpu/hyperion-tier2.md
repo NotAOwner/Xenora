@@ -135,9 +135,11 @@ substantially across sessions on this host independent of the fix.
   indirection design and is future work.
 - Inline fast memory covers scalar widths up to eight bytes plus full-width
   128/256-bit vector loads and stores, which move data in 64-bit
-  acquire/release halves; narrower vector-memory operands (broadcast, insert
-  and lane forms) and the per-lane masked/gather accesses still use the
-  checked helpers.
+  acquire/release halves. Narrower vector-memory operands of scalar width
+  (broadcast, insert and extract lane forms) share the probed scalar helpers
+  and therefore hit inline as well; the per-lane masked/gather accesses keep
+  their checked lowering because x86 fault suppression for masked-off lanes
+  forbids whole-access probing.
 - The 128 `VPCMPxSTRx` string-comparison forms execute in shared semantics by
   scope decision.
 - Multi-worker sharing coordinates through the filesystem; workers in one

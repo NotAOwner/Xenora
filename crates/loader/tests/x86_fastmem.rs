@@ -372,3 +372,32 @@ fn page_end_boundary_exact_fit_and_crossing() {
         }
     }
 }
+
+#[test]
+fn narrow_vector_lane_forms_probe_through_the_scalar_path() {
+    // vpbroadcastb xmm0, byte [rsi] and vpinsrb xmm0, xmm1, byte [rsi], 2 —
+    // narrow vector memory operands of scalar width share the checked scalar
+    // helpers, so they install and hit translation entries exactly like
+    // scalar accesses.
+    const BCAST: &[u8] = &[0xC4, 0xE2, 0x79, 0x78, 0x06]; // vpbroadcastb xmm0, [rsi]
+    const INS: &[u8] = &[0xC4, 0xE3, 0x71, 0x20, 0x06, 0x02]; // vpinsrb xmm0, xmm1, [rsi], 2
+    for (name, code) in [("vpbroadcastb", BCAST), ("vpinsrb", INS)] {
+        let (mut cpu, mut memory) = load(code);
+        memory.write_bytes(DATA, &[0xA5]).unwrap();
+        let mut engine = DbtEngine::new(64 * 1024).unwrap();
+        engine.set_profiling(true);
+        cpu.rip = ENTRY;
+        let first = engine.run(&mut cpu, &mut memory, 1);
+        assert_eq!(first.exit_reason, ExitReason::StepLimitExceeded, "{name}");
+        let warm = engine.profile().guest_memory_helper_calls;
+        assert!(warm > 0, "{name}: first round must use the checked helper");
+        cpu.rip = ENTRY;
+        let second = engine.run(&mut cpu, &mut memory, 1);
+        assert_eq!(second.exit_reason, ExitReason::StepLimitExceeded, "{name}");
+        let hot = engine.profile().guest_memory_helper_calls;
+        assert_eq!(
+            hot, warm,
+            "{name}: hot round must be served inline without further helpers"
+        );
+    }
+}
