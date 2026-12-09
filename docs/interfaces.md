@@ -5279,6 +5279,10 @@ interfaces. The binary64 Fma lowering performs exact integer software
 arithmetic and rounds once. This standalone research component has no guest
 Direct3D or Xbox-native shader execution claim. See [Public DXIL Shader Model 6](shaders/dxil-sm6.md)
 for supported operations, concrete-input preflight and the evidence boundary.
+The separate bounded mesh/SM6.6 research profile exposes
+`compile_mesh_pair` and `compile_bindless_raster`; bindless native execution is
+currently a bounded Metal 3 argument buffer of texture/sampler GPU resource IDs. See
+[DXIL mesh, bindless and DXR research](runtime/dxil-mesh-dxr.md).
 
 ## Guest property store and PROPVARIANT helpers
 

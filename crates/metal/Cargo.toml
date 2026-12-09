@@ -79,6 +79,8 @@ objc2-metal = { version = "=0.3.2", default-features = false, features = [
     "MTLDevice",
     "MTLEvent",
     "MTLHeap",
+    "MTLIndirectCommandBuffer",
+    "MTLIndirectCommandEncoder",
     "MTLLibrary",
     "MTLPixelFormat",
     "MTLPipeline",

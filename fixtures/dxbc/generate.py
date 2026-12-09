@@ -127,6 +127,24 @@ def vertex_program():
     ]
 
 
+def pixel_solid_program():
+    out = operand("o", 0, mask="xyzw")
+    temp = operand("r", 0, mask="xyzw")
+    def put(component, value):
+        return inst("mov", operand("r", 0, mask=component), imm_float(value))
+    return [
+        inst("dcl_global_flags"),
+        inst("dcl_output", out),
+        inst("dcl_temps", [1]),
+        put("x", 1.0),
+        put("y", 0.0),
+        put("z", 0.0),
+        put("w", 1.0),
+        inst("mov", out, temp),
+        inst("ret"),
+    ]
+
+
 def pixel_program():
     return [
         inst("dcl_global_flags"),
@@ -261,6 +279,7 @@ def container(chunks):
 
 def fixtures():
     cs, vs, ps = compute_program(), vertex_program(), pixel_program()
+    solid = pixel_solid_program()
     cb_cs = [("Constants", 16, [("Bias", 0, 4, 0, 19, 1)])]
     resources_cs = [("Constants", 0, 0, 0, 0, 0, 1, 0),
                     ("Words", 5, 6, 1, 4, 0, 1, 0),
@@ -283,6 +302,9 @@ def fixtures():
         "pixel.dxbc": container([("RDEF", reflection(0xffff0500, [], resources_ps)),
             ("ISGN", signature([pixel_uv])), ("OSGN", signature([pixel_out])),
             ("SHEX", shader(0, ps)), ("STAT", statistics(ps, 2))]),
+        "pixel-solid.dxbc": container([("RDEF", reflection(0xffff0500, [], [])),
+            ("ISGN", signature([])), ("OSGN", signature([pixel_out])),
+            ("SHEX", shader(0, solid)), ("STAT", statistics(solid, 1))]),
     }
 
 

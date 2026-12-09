@@ -33,14 +33,14 @@ pub use cache_key::{
 };
 
 pub use compute::{
-    BlendDraw, BlendFactor, BlendOperation, BlendPass, BlendState, ColorWriteMask,
-    ConstantBufferBinding, DepthCompare, DepthDraw, DepthFill, DepthOutput, DepthPass, DepthState,
-    DxbcCullMode, GraphicsColorFormat, GraphicsColorTarget, GraphicsPass, GraphicsPassDraw,
-    GraphicsPassOutput, GuestBuffer, GuestBufferView, IndexBuffer, IndexedDraw, IndexedPass,
-    MAX_TRANSLATED_CONSTANT_BUFFER_BYTES, MAX_TRANSLATED_SCENE_HEIGHT, MAX_TRANSLATED_SCENE_WIDTH,
-    MetalError, NativeCompute, PipelineCacheStats, RunProfile, Submission, SubmissionGate,
-    TranslatedColorAttachment, TranslatedConstantBuffer, TranslatedDepth,
-    TranslatedDepthAttachment, TranslatedIndexedOutput, TranslatedIndexedPass,
+    BindlessMeshDraw, BindlessTexture2D, BlendDraw, BlendFactor, BlendOperation, BlendPass,
+    BlendState, ColorWriteMask, ConstantBufferBinding, DepthCompare, DepthDraw, DepthFill,
+    DepthOutput, DepthPass, DepthState, DxbcCullMode, GraphicsColorFormat, GraphicsColorTarget,
+    GraphicsPass, GraphicsPassDraw, GraphicsPassOutput, GuestBuffer, GuestBufferView, IndexBuffer,
+    IndexedDraw, IndexedPass, MAX_TRANSLATED_CONSTANT_BUFFER_BYTES, MAX_TRANSLATED_SCENE_HEIGHT,
+    MAX_TRANSLATED_SCENE_WIDTH, MeshDraw, MetalError, NativeCompute, PipelineCacheStats,
+    RunProfile, Submission, SubmissionGate, TranslatedColorAttachment, TranslatedConstantBuffer,
+    TranslatedDepth, TranslatedDepthAttachment, TranslatedIndexedOutput, TranslatedIndexedPass,
     TranslatedIndexedPassOutput, TranslatedIndexedScene, TranslatedLoad, TranslatedSampledTexture,
     TranslatedStencilAttachment, TranslatedStencilFace, TranslatedStencilOperation,
     TranslatedSurfaceBindings, TranslatedSurfaceCache, TranslatedSurfaceCacheStats,
