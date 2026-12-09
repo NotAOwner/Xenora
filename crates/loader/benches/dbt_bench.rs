@@ -261,6 +261,32 @@ fn avx2_fma_gather() -> Workload {
     }
 }
 
+/// Dense vector memory traffic: 128/256-bit unaligned-capable loads and
+/// stores inside one page. Every access is a candidate inline fastmem hit
+/// after the first iteration; the loop isolates the vector probe's cost.
+/// Encodings verified with the LLVM assembler.
+fn vector_memory() -> Workload {
+    let mut code = vec![0xB9]; // mov ecx, iterations
+    code.extend_from_slice(&(MEMORY_ITERATIONS as u32).to_le_bytes());
+    code.extend_from_slice(&[0x48, 0xBE]); // mov rsi, DATA_BASE
+    code.extend_from_slice(&DATA_BASE.to_le_bytes());
+    let loop_at = code.len();
+    code.extend_from_slice(&[0xC5, 0xFA, 0x6F, 0x06]); // vmovdqu xmm0, [rsi]
+    code.extend_from_slice(&[0xC5, 0xFA, 0x7F, 0x46, 0x10]); // vmovdqu [rsi+16], xmm0
+    code.extend_from_slice(&[0xC5, 0xFE, 0x6F, 0x0E]); // vmovdqu ymm1, [rsi]
+    code.extend_from_slice(&[0xC5, 0xFE, 0x7F, 0x4E, 0x40]); // vmovdqu [rsi+64], ymm1
+    code.extend_from_slice(&[0x83, 0xE9, 1]); // sub ecx, 1
+    loop_backedge(&mut code, loop_at);
+    code.extend_from_slice(&[0x48, 0x89, 0xC8, 0xF4]); // mov rax, rcx; hlt
+    Workload {
+        name: "vector-memory",
+        code,
+        instructions: 2 + MEMORY_ITERATIONS * 6 + 2,
+        final_rax: 0,
+        final_xmm: Vec::new(),
+    }
+}
+
 /// A short conditional backedge to the known beginning of a synthetic loop.
 fn loop_backedge(code: &mut Vec<u8>, loop_at: usize) {
     let displacement = i8::try_from(loop_at as isize - (code.len() + 2) as isize).unwrap();
@@ -524,8 +550,9 @@ fn workload(name: Option<&str>) -> Result<Workload, String> {
         "polymorphic-loop" => Ok(polymorphic_loop()),
         "fastmem-throughput" => Ok(fastmem_throughput()),
         "avx2-fma-gather" => Ok(avx2_fma_gather()),
+        "vector-memory" => Ok(vector_memory()),
         other => Err(format!(
-            "unknown workload `{other}`; expected add-chain, branch-loop, call-return-loop, checked-memory, fp-loop, crypto-loop, indirect-call-loop, polymorphic-loop, frame-loop, compare-loop, gpr-cache-loop, xmm-cache-loop, fastmem-throughput or avx2-fma-gather"
+            "unknown workload `{other}`; expected add-chain, branch-loop, call-return-loop, checked-memory, fp-loop, crypto-loop, indirect-call-loop, polymorphic-loop, frame-loop, compare-loop, gpr-cache-loop, xmm-cache-loop, fastmem-throughput, avx2-fma-gather or vector-memory"
         )),
     }
 }
@@ -537,7 +564,10 @@ fn prepare(workload: &Workload, memory: &mut GuestMemory) {
             .write_bytes(DATA_BASE, &[0xCC; MEMORY_ITERATIONS * 4])
             .unwrap();
     }
-    if matches!(workload.name, "fastmem-throughput" | "avx2-fma-gather") {
+    if matches!(
+        workload.name,
+        "fastmem-throughput" | "avx2-fma-gather" | "vector-memory"
+    ) {
         // Seed the data page with nonzero content so gathers and reloads
         // observe defined values in every run, warm or cold.
         memory.write_bytes(DATA_BASE, &[0x11; 0x1000]).unwrap();

@@ -4173,6 +4173,24 @@ impl Emitter<'_> {
     /// keep live state there across memory accesses.
     /// Returns the branch index of the hit exit.
     fn fastmem_probe(&mut self, size: u8, store: bool) -> usize {
+        self.fastmem_probe_ex(size, store, 0, FastmemAccess::Scalar)
+    }
+
+    /// The probe with a vector-width access tail. `align_bits` is the base-2
+    /// logarithm of the alignment an aligned form requires (4 for 16 bytes, 5
+    /// for 32); a misaligned address misses so the checked helper raises the
+    /// alignment fault instead. Vector loads and stores move data in 64-bit
+    /// acquire/release halves: x86 defines no intra-instruction byte ordering
+    /// for a vector access, and each half keeps the instruction boundary
+    /// ordered exactly like the scalar probe. 256-bit accesses mirror the
+    /// helper contract through [`BlockContext::vector_scratch`].
+    fn fastmem_probe_ex(
+        &mut self,
+        size: u8,
+        store: bool,
+        align_bits: u8,
+        access: FastmemAccess,
+    ) -> usize {
         let asm = &mut *self.asm;
         asm.lsr_imm_64(X9, X1, 12);
         asm.and_lowmask_64(X9, X9, 10); // page & 1023
@@ -4211,12 +4229,53 @@ impl Emitter<'_> {
             asm.cmp_imm_64(X10, 4096 - size as u16);
             misses.push((asm.current_offset(), Condition::Hi));
             asm.b_cond(Condition::Hi, 0);
+            if align_bits != 0 {
+                // Aligned vector forms fault on a misaligned address; the
+                // alignment inside the page is the absolute alignment because
+                // the page size is a multiple of every vector width.
+                asm.and_lowmask_64(X9, X10, align_bits);
+                asm.cmp_reg_64(X9, XZR);
+                misses.push((asm.current_offset(), Condition::Ne));
+                asm.b_cond(Condition::Ne, 0);
+            }
         }
         asm.add_reg_64(X10, X1, X12);
-        if store {
-            asm.stlr_width(X2, X10, size);
-        } else {
-            asm.ldar_width(X0, X10, size);
+        match access {
+            FastmemAccess::Scalar => {
+                if store {
+                    asm.stlr_width(X2, X10, size);
+                } else {
+                    asm.ldar_width(X0, X10, size);
+                }
+            }
+            FastmemAccess::VecLoad128 => {
+                asm.ldar_width(X0, X10, 8);
+                asm.add_imm_64(X10, X10, 8);
+                asm.ldar_width(X1, X10, 8);
+            }
+            FastmemAccess::VecStore128 => {
+                asm.stlr_width(X2, X10, 8);
+                asm.add_imm_64(X10, X10, 8);
+                asm.stlr_width(X3, X10, 8);
+            }
+            FastmemAccess::VecLoad256 => {
+                for quarter in 0..4u32 {
+                    asm.ldar_width(X0, X10, 8);
+                    asm.str_uoff_64(X0, X20, BLOCK_CTX_VECTOR_SCRATCH_OFFSET + quarter * 8);
+                    if quarter != 3 {
+                        asm.add_imm_64(X10, X10, 8);
+                    }
+                }
+            }
+            FastmemAccess::VecStore256 => {
+                for quarter in 0..4u32 {
+                    asm.ldr_uoff_64(X0, X20, BLOCK_CTX_VECTOR_SCRATCH_OFFSET + quarter * 8);
+                    asm.stlr_width(X0, X10, 8);
+                    if quarter != 3 {
+                        asm.add_imm_64(X10, X10, 8);
+                    }
+                }
+            }
         }
         let done = asm.current_offset();
         asm.b(0);
@@ -4599,12 +4658,26 @@ impl Emitter<'_> {
     /// Load a 16-byte memory operand into X0 (low) and X1 (high).
     fn load_wide(&mut self, insn: &Insn, operand: &MemOperand, completed: usize) {
         self.effective_address(operand, true);
-        let helper = if FORMS[usize::from(insn.form)].unaligned {
+        let unaligned_form = FORMS[usize::from(insn.form)].unaligned;
+        let probe = std::env::var_os("XENORA_FM_DISABLE").is_none();
+        let done = probe.then(|| {
+            self.fastmem_probe_ex(
+                16,
+                false,
+                if unaligned_form { 0 } else { 4 },
+                FastmemAccess::VecLoad128,
+            )
+        });
+        let helper = if unaligned_form {
             read_u128_helper as *const ()
         } else {
             read_aligned_u128_helper as *const ()
         };
         self.call_helper(helper as u64);
+        let end = self.asm.current_offset();
+        if let Some(done) = done {
+            self.asm.patch_b(done, end as i32 - done as i32);
+        }
         self.guard(insn, completed);
     }
 
@@ -4625,7 +4698,25 @@ impl Emitter<'_> {
     fn wide_memory(&mut self, insn: &Insn, operand: &MemOperand, unaligned: u64, aligned: u64) {
         self.effective_address(operand, true);
         let unaligned_form = FORMS[usize::from(insn.form)].unaligned;
+        let store = unaligned == write_u256_helper as *const () as u64;
+        let probe = std::env::var_os("XENORA_FM_DISABLE").is_none();
+        let done = probe.then(|| {
+            self.fastmem_probe_ex(
+                32,
+                store,
+                if unaligned_form { 0 } else { 5 },
+                if store {
+                    FastmemAccess::VecStore256
+                } else {
+                    FastmemAccess::VecLoad256
+                },
+            )
+        });
         self.call_helper(if unaligned_form { unaligned } else { aligned });
+        let end = self.asm.current_offset();
+        if let Some(done) = done {
+            self.asm.patch_b(done, end as i32 - done as i32);
+        }
     }
 
     /// Read the ModRM source of a VEX form into V1 (low) and, at 256 bits, V3
@@ -8074,12 +8165,26 @@ impl Emitter<'_> {
                 self.asm.ldr_uoff_64(X2, X19, from);
                 self.asm.ldr_uoff_64(X3, X19, from + 8);
                 self.effective_address(&operand, true);
-                let helper = if FORMS[usize::from(insn.form)].unaligned {
+                let unaligned_form = FORMS[usize::from(insn.form)].unaligned;
+                let probe = std::env::var_os("XENORA_FM_DISABLE").is_none();
+                let done = probe.then(|| {
+                    self.fastmem_probe_ex(
+                        16,
+                        true,
+                        if unaligned_form { 0 } else { 4 },
+                        FastmemAccess::VecStore128,
+                    )
+                });
+                let helper = if unaligned_form {
                     write_u128_helper as *const ()
                 } else {
                     write_aligned_u128_helper as *const ()
                 };
                 self.call_helper(helper as u64);
+                let end = self.asm.current_offset();
+                if let Some(done) = done {
+                    self.asm.patch_b(done, end as i32 - done as i32);
+                }
                 self.guard(insn, completed);
             }
             Some(RmOperand::Mem(_)) => {
@@ -10272,6 +10377,17 @@ fn record_exit(ctx: *mut BlockContext, reason: ExitReason) {
 }
 
 /// Read 16 bytes at any alignment; returned in X0 (low) and X1 (high).
+/// Vector-width inline fast-memory access kinds. Scalar is the ordinary
+/// probed width in `size`; the vector kinds always move 64-bit halves.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum FastmemAccess {
+    Scalar,
+    VecLoad128,
+    VecStore128,
+    VecLoad256,
+    VecStore256,
+}
+
 extern "C" fn read_u128_helper(ctx: *mut BlockContext, addr: u64) -> u128 {
     let _memory_guard = shared_read_guard(ctx, addr, 16);
     note_guest_memory_call(ctx);
@@ -10279,6 +10395,7 @@ extern "C" fn read_u128_helper(ctx: *mut BlockContext, addr: u64) -> u128 {
         return 0;
     }
     let memory = unsafe { &mut *(*ctx).memory_ptr };
+    memory.fastmem_fill(addr, false);
     let mut bytes = [0; 16];
     if let Err(error) = memory.guest_read_bytes(addr, &mut bytes) {
         fault(ctx, ExitReason::MemoryFault(error));
@@ -10302,6 +10419,7 @@ extern "C" fn write_u128_helper(ctx: *mut BlockContext, addr: u64, value: u128) 
         return;
     }
     let memory = unsafe { &mut *(*ctx).memory_ptr };
+    memory.fastmem_fill(addr, true);
     if let Err(error) = memory.guest_write_bytes(addr, &value.to_le_bytes()) {
         fault(ctx, ExitReason::MemoryFault(error));
     }
@@ -10325,6 +10443,7 @@ extern "C" fn read_u256_helper(ctx: *mut BlockContext, addr: u64) {
         return;
     }
     let memory = unsafe { &mut *(*ctx).memory_ptr };
+    memory.fastmem_fill(addr, false);
     let mut bytes = [0; 32];
     if let Err(error) = memory.guest_read_bytes(addr, &mut bytes) {
         fault(ctx, ExitReason::MemoryFault(error));
@@ -10354,6 +10473,7 @@ extern "C" fn write_u256_helper(ctx: *mut BlockContext, addr: u64) {
     bytes[..16].copy_from_slice(&low.to_le_bytes());
     bytes[16..].copy_from_slice(&high.to_le_bytes());
     let memory = unsafe { &mut *(*ctx).memory_ptr };
+    memory.fastmem_fill(addr, true);
     if let Err(error) = memory.guest_write_bytes(addr, &bytes) {
         fault(ctx, ExitReason::MemoryFault(error));
     }
@@ -14195,9 +14315,9 @@ mod tests {
         // the reloaded guest flags, which the exact agreement checks prove.
         // mov al, imm; <producer>; jcc +1; hlt; hlt.
         let cases: &[(&[u8], u8, &str)] = &[
-            (&[0x04, 0x01], 4, "add al,1 / je"),       // je jumps on ZF
-            (&[0x2C, 0x01], 4, "sub al,1 / je"),       // 0xFF - 1 != 0
-            (&[0x04, 0x01], 2, "add al,1 / jb"),       // carry out of bit 7
+            (&[0x04, 0x01], 4, "add al,1 / je"), // je jumps on ZF
+            (&[0x2C, 0x01], 4, "sub al,1 / je"), // 0xFF - 1 != 0
+            (&[0x04, 0x01], 2, "add al,1 / jb"), // carry out of bit 7
             (&[0x66, 0x05, 0xFF, 0x7F], 4, "add ax,0x7FFF / je"),
             (&[0x38, 0xD8], 2, "cmp al,bl / jb"),
         ];

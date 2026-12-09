@@ -31,7 +31,8 @@ experimental engine beside the interpreter, which is the semantic reference.
   forms. SHA-NI is absent from the decoder and reference machine entirely, so
   it is out of scope rather than a regression.
 - **Inline fast-memory TLB**: translated scalar loads and stores of one, two,
-  four and eight bytes probe a per-address-space direct-mapped translation
+  four and eight bytes — and full-width 128/256-bit vector loads and stores —
+  probe a per-address-space direct-mapped translation
   table (1,024 read and 1,024 write entries) before the checked memory
   helpers. An entry exists only when the whole guest page lies inside one
   dense or page-backed allocation with the access's permission, so a hit
@@ -103,6 +104,10 @@ measurements, not a general speedup claim.
 - `avx2-fma-gather` (4,007 instructions per sample, 11 samples): 118.43 MIPS
   warm DBT against 12.20 MIPS interpreted, reflecting the native FMA/gather
   lowering.
+- `vector-memory` (12,004 instructions per sample, dense 128/256-bit vector
+  load/store mix, 31 samples): 304.54 MIPS with the vector fast-memory path
+  against 29.50 MIPS with it disabled, a 10.3x median throughput ratio; the
+  interpreter measures 13.84 MIPS.
 - `fastmem-throughput` (14,004 instructions per sample, dense single-page
   load/store mix, 51 samples): 570.61 MIPS with the inline fast-memory path
   against 35.56 MIPS with it disabled, a 16x median throughput ratio on this
@@ -117,8 +122,11 @@ measurements, not a general speedup claim.
   links, no embedded host pointers). Real programs' memory-heavy blocks are
   mostly outside that set today; widening coverage requires a relocation or
   indirection design and is future work.
-- Inline fast memory covers scalar widths up to eight bytes; vector-width
-  accesses still use the checked helpers.
+- Inline fast memory covers scalar widths up to eight bytes plus full-width
+  128/256-bit vector loads and stores, which move data in 64-bit
+  acquire/release halves; narrower vector-memory operands (broadcast, insert
+  and lane forms) and the per-lane masked/gather accesses still use the
+  checked helpers.
 - The 128 `VPCMPxSTRx` string-comparison forms execute in shared semantics by
   scope decision.
 - Multi-worker sharing coordinates through the filesystem; workers in one

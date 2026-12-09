@@ -144,3 +144,103 @@ fn write_entries_never_cover_executable_regions() {
     // here is simply that the write happened at all through the helpers.
     assert_eq!(memory.read_u64(ENTRY + 32).unwrap(), cpu.gpr[0]);
 }
+
+/// vmovdqu/vmovdqa loads and stores at 128 and 256 bits, all inside one
+/// dense page: vmovdqu xmm0,[rsi]; vmovdqu [rsi+16],xmm0; vmovdqu ymm1,[rsi];
+/// vmovdqu [rsi+32],ymm1; vmovdqa xmm2,[rsi]; vmovdqa [rsi+48],xmm2.
+/// rsi is page-aligned, so every aligned form is correctly aligned here.
+const VECTOR_PROGRAM: &[u8] = &[
+    0xC5, 0xFA, 0x6F, 0x06, // vmovdqu xmm0, [rsi]
+    0xC5, 0xFA, 0x7F, 0x46, 0x10, // vmovdqu [rsi+16], xmm0
+    0xC5, 0xFE, 0x6F, 0x0E, // vmovdqu ymm1, [rsi]
+    0xC5, 0xFE, 0x7F, 0x4E, 0x20, // vmovdqu [rsi+32], ymm1
+    0xC5, 0xF9, 0x6F, 0x16, // vmovdqa xmm2, [rsi]
+    0xC5, 0xF9, 0x7F, 0x76, 0x30, // vmovdqa [rsi+48], xmm2
+];
+
+#[test]
+fn vector_accesses_stop_calling_the_checked_helpers() {
+    let (mut cpu, mut memory) = load(VECTOR_PROGRAM);
+    // Seed distinct contents so load/store confusion is observable.
+    for index in 0..64u64 {
+        memory
+            .write_bytes(DATA + index, &[index as u8 ^ 0x5A])
+            .unwrap();
+    }
+    let mut engine = DbtEngine::new(64 * 1024).unwrap();
+    engine.set_profiling(true);
+    cpu.rip = ENTRY;
+    let first = engine.run(&mut cpu, &mut memory, 6);
+    assert_eq!(first.exit_reason, ExitReason::StepLimitExceeded);
+    let warm_calls = engine.profile().guest_memory_helper_calls;
+    assert!(warm_calls > 0, "first run must use the checked helpers");
+    cpu.rip = ENTRY;
+    let second = engine.run(&mut cpu, &mut memory, 6);
+    assert_eq!(second.exit_reason, ExitReason::StepLimitExceeded);
+    let hot_calls = engine.profile().guest_memory_helper_calls;
+    assert_eq!(
+        hot_calls, warm_calls,
+        "the second run must serve every vector access inline: {warm_calls} -> {hot_calls}"
+    );
+}
+
+#[test]
+fn vector_fastmem_state_matches_the_interpreter_exactly() {
+    let seed = |memory: &mut GuestMemory| {
+        for index in 0..96u64 {
+            memory
+                .write_bytes(DATA + index, &[index as u8 ^ 0x5A])
+                .unwrap();
+        }
+    };
+    let (cpu_i, mut mem_i) = load(VECTOR_PROGRAM);
+    seed(&mut mem_i);
+    let interpreted = Interpreter::new(cpu_i, &mut mem_i, 6).run();
+    let (mut cpu_d, mut mem_d) = load(VECTOR_PROGRAM);
+    seed(&mut mem_d);
+    let mut engine = DbtEngine::new(64 * 1024).unwrap();
+    // One warm-up round so the measured round runs entirely on inline hits.
+    cpu_d.rip = ENTRY;
+    engine.run(&mut cpu_d, &mut mem_d, 6);
+    // Reset the data page so both engines see the same input.
+    seed(&mut mem_d);
+    cpu_d.rip = ENTRY;
+    let translated = engine.run(&mut cpu_d, &mut mem_d, 6);
+    assert_eq!(translated.final_state.xmm, interpreted.final_state.xmm);
+    assert_eq!(
+        translated.final_state.ymm_high, interpreted.final_state.ymm_high,
+        "YMM high halves must match"
+    );
+    for index in 0..96u64 {
+        let mut byte = [0];
+        mem_i.read_bytes(DATA + index, &mut byte).unwrap();
+        let mut other = [0];
+        mem_d.read_bytes(DATA + index, &mut other).unwrap();
+        assert_eq!(byte, other, "data byte {index}");
+    }
+}
+
+#[test]
+fn aligned_vector_fault_survives_inline_hits() {
+    // vmovdqa xmm0, [rsi+1]: misaligned for an aligned form. Even with the
+    // page fully resident in the fast-memory table, the probe must miss and
+    // the checked helper must raise the alignment fault.
+    const MISALIGNED: &[u8] = &[0xC5, 0xF9, 0x6F, 0x46, 0x01];
+    let (cpu_i, mut mem_i) = load(MISALIGNED);
+    let interpreted = Interpreter::new(cpu_i, &mut mem_i, 2).run();
+    assert_eq!(
+        interpreted.exit_reason,
+        ExitReason::GeneralProtection,
+        "the interpreter must fault on the misaligned aligned form"
+    );
+    let (mut cpu_d, mut mem_d) = load(MISALIGNED);
+    let mut engine = DbtEngine::new(64 * 1024).unwrap();
+    for round in 0..4 {
+        cpu_d.rip = ENTRY;
+        let result = engine.run(&mut cpu_d, &mut mem_d, 2);
+        assert_eq!(
+            result.exit_reason, interpreted.exit_reason,
+            "round {round}: the fault must survive even when the page is hot"
+        );
+    }
+}
