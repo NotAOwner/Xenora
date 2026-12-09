@@ -58,6 +58,11 @@ const TLS_OUT_OF_INDEXES: u64 = u32::MAX as u64;
 /// FLS_MAXIMUM_AVAILABLE in the MinGW-w64 winnt.h.
 const FLS_MAX_INDEXES: u32 = 128;
 const FLS_OUT_OF_INDEXES: u64 = u32::MAX as u64;
+const SYNCHRONIZATION_BARRIER_SIZE: usize = 32;
+const SYNCHRONIZATION_BARRIER_FLAGS_SPIN_ONLY: u32 = 1;
+const SYNCHRONIZATION_BARRIER_FLAGS_BLOCK_ONLY: u32 = 2;
+const SYNCHRONIZATION_BARRIER_FLAGS_NO_DELETE: u32 = 4;
+const MAX_BARRIERS: usize = 1024;
 
 pub(super) fn unsupported<T>() -> Result<T, ExitReason> {
     Err(ExitReason::IllegalInstruction(0xFE))
@@ -92,6 +97,13 @@ impl SrwLock {
     fn is_free(&self) -> bool {
         self.exclusive.is_none() && self.shared.is_empty()
     }
+}
+
+struct Barrier {
+    total: u32,
+    entered: std::collections::BTreeSet<u64>,
+    release_pending: std::collections::BTreeSet<u64>,
+    winner: Option<u64>,
 }
 
 struct FlsSlot {
@@ -167,6 +179,7 @@ pub(super) struct Synch {
     tls_values: BTreeMap<(u64, u32), u64>,
     fls_slots: BTreeMap<u32, FlsSlot>,
     fls_values: BTreeMap<(u64, u32), u64>,
+    barriers: BTreeMap<u64, Barrier>,
 }
 
 impl Synch {
@@ -850,6 +863,134 @@ pub(super) fn resume_sleep(
         SleepPhase::TimedOut => state.fail(teb, ERROR_TIMEOUT, 0),
         SleepPhase::Asleep | SleepPhase::Woken => Ok(1),
     })
+}
+
+/// `InitializeSynchronizationBarrier`: initialize the opaque 32-byte Win64
+/// barrier cell. The implementation state is process-local and bounded; the
+/// cell itself is zeroed because applications must not inspect it.
+pub(super) fn initialize_synchronization_barrier(
+    state: &ServicesState,
+    memory: &mut GuestMemory,
+    teb: u64,
+    address: u64,
+    total: u32,
+    _spin: u32,
+) -> Result<u32, ExitReason> {
+    if total == 0 || total as usize > super::threads::MAX_THREADS {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
+    }
+    if memory
+        .check_write(address, SYNCHRONIZATION_BARRIER_SIZE)
+        .is_err()
+    {
+        return state.fail(teb, super::ERROR_NOACCESS, 0);
+    }
+    let mut synch = state.synch.lock().expect("guest synchronization state");
+    if synch.barriers.len() >= MAX_BARRIERS && !synch.barriers.contains_key(&address) {
+        return state.fail(teb, ERROR_NOT_ENOUGH_MEMORY, 0);
+    }
+    memory
+        .write_bytes(address, &[0; SYNCHRONIZATION_BARRIER_SIZE])
+        .map_err(fault)?;
+    synch.barriers.insert(
+        address,
+        Barrier {
+            total,
+            entered: std::collections::BTreeSet::new(),
+            release_pending: std::collections::BTreeSet::new(),
+            winner: None,
+        },
+    );
+    Ok(1)
+}
+
+/// `EnterSynchronizationBarrier`: count one arrival per generation, release
+/// every participant when the configured maximum arrives and return TRUE only
+/// to the last arriving thread. Spin-only and block-only affect host blocking
+/// strategy on Windows; Xenora's scheduler boundary is already cooperative, so
+/// both spellings use the same bounded guest wait. NO_DELETE is accepted but
+/// does not change deletion accounting in this process-local model.
+pub(super) fn enter_synchronization_barrier(
+    state: &ServicesState,
+    memory: &mut GuestMemory,
+    teb: u64,
+    address: u64,
+    flags: u32,
+) -> Result<u32, ExitReason> {
+    if memory
+        .check_write(address, SYNCHRONIZATION_BARRIER_SIZE)
+        .is_err()
+    {
+        return state.fail(teb, super::ERROR_NOACCESS, 0);
+    }
+    if flags
+        & !(SYNCHRONIZATION_BARRIER_FLAGS_SPIN_ONLY
+            | SYNCHRONIZATION_BARRIER_FLAGS_BLOCK_ONLY
+            | SYNCHRONIZATION_BARRIER_FLAGS_NO_DELETE)
+        != 0
+    {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
+    }
+    let released = {
+        let mut synch = state.synch.lock().expect("guest synchronization state");
+        let Some(barrier) = synch.barriers.get_mut(&address) else {
+            return unsupported();
+        };
+        if barrier.release_pending.remove(&teb) {
+            Some(barrier.winner == Some(teb))
+        } else if barrier.entered.contains(&teb) {
+            None
+        } else {
+            if barrier.entered.len() >= barrier.total as usize {
+                return unsupported();
+            }
+            barrier.entered.insert(teb);
+            if barrier.entered.len() == barrier.total as usize {
+                barrier.release_pending = barrier.entered.clone();
+                barrier.entered.clear();
+                barrier.winner = Some(teb);
+                barrier.release_pending.remove(&teb);
+                Some(true)
+            } else {
+                None
+            }
+        }
+    };
+    if let Some(last) = released {
+        if last {
+            state.wake_blocked();
+        }
+        return Ok(u32::from(last));
+    }
+    if !state.hooks.is_attached() {
+        return state.fail(teb, ERROR_NOT_SUPPORTED, 0);
+    }
+    state
+        .threads
+        .lock()
+        .expect("guest thread table")
+        .waits
+        .insert(teb, Pending::SynchronizationBarrier);
+    Err(ExitReason::GuestBlocked)
+}
+
+/// `DeleteSynchronizationBarrier`: remove the process-local state. As on
+/// Windows, deleting while participants still depend on deletion safety is not
+/// a supported use; normal phased use is safe because Enter does not return
+/// until the generation has left the barrier internals.
+pub(super) fn delete_synchronization_barrier(
+    state: &ServicesState,
+    memory: &mut GuestMemory,
+    address: u64,
+) -> Result<u32, ExitReason> {
+    memory
+        .check_write(address, SYNCHRONIZATION_BARRIER_SIZE)
+        .map_err(fault)?;
+    let mut synch = state.synch.lock().expect("guest synchronization state");
+    if synch.barriers.remove(&address).is_none() {
+        return unsupported();
+    }
+    Ok(1)
 }
 
 /// `WaitOnAddress`: TRUE when the address no longer holds the compared value,

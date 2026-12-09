@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 2050 |
+| Services with a declared ABI | 2053 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 2035 |
-| Unique handler implementations | 1928 |
+| Generated adapters | 2038 |
+| Unique handler implementations | 1931 |
 | Implemented | 377 |
-| Partial | 1666 |
+| Partial | 1669 |
 | Stub | 7 |
-| Conformance-tested through guest dispatch | 2050 |
+| Conformance-tested through guest dispatch | 2053 |
 | API-set aliases (not services) | 1287 |
 | Independently accepted | 0 |
 
@@ -555,6 +555,9 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!FindNextFileW` | `(handle: ptr, output: ptr) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for a handle that is not a search, ERROR_NOACCESS for unwritable output and ERROR_NO_MORE_FILES when the snapshot is exhausted |
 | `kernel32.dll!FindNextFileA` | `(handle: ptr, output: ptr) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for a handle that is not a search, ERROR_NOACCESS for unwritable output and ERROR_NO_MORE_FILES when the snapshot is exhausted |
 | `ucrtbase.dll!nexttowardf` | `(from: f32, toward: f64) -> f32` | partial | finite overflow returns signed infinity and sets errno to ERANGE; the direction is binary64 because Microsoft x64 represents long double as double. Floating-point exception flags remain unsupported |
+| `kernel32.dll!InitializeSynchronizationBarrier` | `(barrier: ptr, total: i32, spin: i32) -> bool32` | partial | zero for a nonpositive or oversized thread count, unwritable opaque barrier storage or exhaustion of the bounded barrier table |
+| `kernel32.dll!EnterSynchronizationBarrier` | `(barrier: ptr, flags: u32) -> bool32` | partial | zero for invalid flags or unwritable barrier storage; an uninitialized barrier is an explicit unsupported boundary, while valid entrants block through the guest scheduler and exactly the last arrival returns TRUE |
+| `kernel32.dll!DeleteSynchronizationBarrier` | `(barrier: ptr) -> bool32` | partial | never of its own for an initialized writable barrier; deleting an uninitialized barrier is an explicit unsupported boundary |
 | `kernel32.dll!WaitOnAddress` | `(address: ptr, compare: ptr, size: u64, timeout: u32) -> bool32` | partial | FALSE with ERROR_INVALID_PARAMETER for a width outside 1, 2, 4 or 8; FALSE with ERROR_TIMEOUT when the deadline expires; FALSE with ERROR_NOT_SUPPORTED when no scheduler is attached |
 | `kernel32.dll!WakeByAddressSingle` | `(address: ptr) -> void` | partial | never; waking an address nobody waits on is a documented no-op |
 | `kernel32.dll!WakeByAddressAll` | `(address: ptr) -> void` | partial | never; waking an address nobody waits on is a documented no-op |

@@ -4629,6 +4629,31 @@ service ucrtbase.dll nexttowardf(from: f32, toward: f64) -> f32
     ref https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/nextafter-functions
     test guest_crt_nexttowardf::original_guest_steps_toward_an_exact_binary64_direction
 
+service kernel32.dll InitializeSynchronizationBarrier(barrier: ptr, total: i32, spin: i32) -> bool32
+    handler initialize_synchronization_barrier
+    status partial
+    fails zero for a nonpositive or oversized thread count, unwritable opaque barrier storage or exhaustion of the bounded barrier table
+    ref synchapi.h InitializeSynchronizationBarrier
+
+    test runtime_synch::synchronization_barrier_validates_and_releases_a_single_arrival_as_last
+
+service kernel32.dll EnterSynchronizationBarrier(barrier: ptr, flags: u32) -> bool32
+    handler enter_synchronization_barrier
+    status partial
+    fails zero for invalid flags or unwritable barrier storage; an uninitialized barrier is an explicit unsupported boundary, while valid entrants block through the guest scheduler and exactly the last arrival returns TRUE
+    ref synchapi.h EnterSynchronizationBarrier
+
+    test runtime_synch::synchronization_barrier_validates_and_releases_a_single_arrival_as_last
+    test runtime_synch::synchronization_barrier_releases_two_threads_with_exactly_one_last
+
+service kernel32.dll DeleteSynchronizationBarrier(barrier: ptr) -> bool32
+    handler delete_synchronization_barrier
+    status partial
+    fails never of its own for an initialized writable barrier; deleting an uninitialized barrier is an explicit unsupported boundary
+    ref synchapi.h DeleteSynchronizationBarrier
+
+    test runtime_synch::synchronization_barrier_validates_and_releases_a_single_arrival_as_last
+
 service kernel32.dll WaitOnAddress(address: ptr, compare: ptr, size: u64, timeout: u32) -> bool32
     handler wait_on_address
     status partial

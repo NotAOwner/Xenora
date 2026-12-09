@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 2050] = [
+pub static SERVICES: [ServiceMetadata; 2053] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -5910,6 +5910,39 @@ pub static SERVICES: [ServiceMetadata; 2050] = [
         failure: "finite overflow returns signed infinity and sets errno to ERANGE; the direction is binary64 because Microsoft x64 represents long double as double. Floating-point exception flags remain unsupported",
         reference: "https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/nextafter-functions",
         tests: &["guest_crt_nexttowardf::original_guest_steps_toward_an_exact_binary64_direction"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "InitializeSynchronizationBarrier",
+        parameters: &[Parameter { name: "barrier", kind: "ptr" }, Parameter { name: "total", kind: "i32" }, Parameter { name: "spin", kind: "i32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "zero for a nonpositive or oversized thread count, unwritable opaque barrier storage or exhaustion of the bounded barrier table",
+        reference: "synchapi.h InitializeSynchronizationBarrier",
+        tests: &["runtime_synch::synchronization_barrier_validates_and_releases_a_single_arrival_as_last"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "EnterSynchronizationBarrier",
+        parameters: &[Parameter { name: "barrier", kind: "ptr" }, Parameter { name: "flags", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "zero for invalid flags or unwritable barrier storage; an uninitialized barrier is an explicit unsupported boundary, while valid entrants block through the guest scheduler and exactly the last arrival returns TRUE",
+        reference: "synchapi.h EnterSynchronizationBarrier",
+        tests: &["runtime_synch::synchronization_barrier_validates_and_releases_a_single_arrival_as_last", "runtime_synch::synchronization_barrier_releases_two_threads_with_exactly_one_last"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "DeleteSynchronizationBarrier",
+        parameters: &[Parameter { name: "barrier", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "never of its own for an initialized writable barrier; deleting an uninitialized barrier is an explicit unsupported boundary",
+        reference: "synchapi.h DeleteSynchronizationBarrier",
+        tests: &["runtime_synch::synchronization_barrier_validates_and_releases_a_single_arrival_as_last"],
     },
     ServiceMetadata {
         library: "kernel32.dll",
@@ -27262,6 +27295,33 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a1 = call.f64(1)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: crate::runtime::Float32 = handlers::nexttowardf(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "InitializeSynchronizationBarrier", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.i32(1)?;
+        let a2 = call.i32(2)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::initialize_synchronization_barrier(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "EnterSynchronizationBarrier", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::enter_synchronization_barrier(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "DeleteSynchronizationBarrier", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::delete_synchronization_barrier(&mut context, a0)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();

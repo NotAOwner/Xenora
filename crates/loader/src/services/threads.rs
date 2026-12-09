@@ -326,6 +326,8 @@ pub(super) enum Pending {
     Threadpool {
         deadline: Option<u64>,
     },
+    /// A user-mode synchronization barrier generation.
+    SynchronizationBarrier,
 }
 
 impl Pending {
@@ -339,7 +341,7 @@ impl Pending {
             Self::TaskQueue { deadline, .. } | Self::NamedPipe { deadline } => *deadline,
             Self::Threadpool { deadline } => *deadline,
             Self::Srw { deadline, .. } => *deadline,
-            Self::Condition(_) | Self::Address(_) => None,
+            Self::Condition(_) | Self::Address(_) | Self::SynchronizationBarrier => None,
         }
     }
 

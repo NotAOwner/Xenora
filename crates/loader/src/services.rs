@@ -11744,6 +11744,46 @@ pub(crate) mod handlers {
         super::synch::set_critical_section_spin_count(context.state, context.memory, section, spin)
     }
 
+    pub fn initialize_synchronization_barrier(
+        context: &mut ServiceContext<'_>,
+        barrier: u64,
+        total: i32,
+        spin: i32,
+    ) -> Outcome<bool> {
+        super::synch::initialize_synchronization_barrier(
+            context.state,
+            context.memory,
+            context.teb,
+            barrier,
+            total as u32,
+            spin as u32,
+        )
+        .map(|value| value != 0)
+    }
+
+    pub fn enter_synchronization_barrier(
+        context: &mut ServiceContext<'_>,
+        barrier: u64,
+        flags: u32,
+    ) -> Outcome<bool> {
+        super::synch::enter_synchronization_barrier(
+            context.state,
+            context.memory,
+            context.teb,
+            barrier,
+            flags,
+        )
+        .map(|value| value != 0)
+    }
+
+    pub fn delete_synchronization_barrier(
+        context: &mut ServiceContext<'_>,
+        barrier: u64,
+    ) -> Outcome<bool> {
+        super::synch::delete_synchronization_barrier(context.state, context.memory, barrier)
+            .map(|value| value != 0)
+    }
+
     pub fn wait_for_single_object(
         context: &mut ServiceContext<'_>,
         handle: u64,

@@ -2518,6 +2518,15 @@ one-time initialization that another thread has pending.
   sleeper is not remembered. Sleeping with a section entered more than once
   stops the guest. Without a scheduler longer sleeps return
   `ERROR_NOT_SUPPORTED`.
+- `InitializeSynchronizationBarrier`, `EnterSynchronizationBarrier` and
+  `DeleteSynchronizationBarrier` implement bounded process-local generations of
+  the opaque 32-byte Win64 barrier cell. Valid entrants block through the
+  scheduler until the configured thread count arrives; exactly the last
+  arrival returns TRUE. Spin-count fidelity is not modelled: spin-only and
+  block-only are accepted as wait-shape flags but use the same cooperative
+  scheduler retry. Deleting a barrier is supported for the documented normal
+  phased-use shape after entrants have left; deletion while participants still
+  depend on deletion safety remains outside the model.
 - `InitOnceBeginInitialize` and `InitOnceComplete` support the synchronous
   mode, `INIT_ONCE_CHECK_ONLY` and `INIT_ONCE_INIT_FAILED`. The completed
   context is stored in the `INIT_ONCE` word, so later calls read it back.
