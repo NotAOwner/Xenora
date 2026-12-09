@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 2046] = [
+pub static SERVICES: [ServiceMetadata; 2050] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -11453,6 +11453,50 @@ pub static SERVICES: [ServiceMetadata; 2046] = [
         failure: "zero for unsupported transfer sizes or overlapped/pipe shapes, invalid handles, insufficient access, missing OVERLAPPED on an overlapped file, unreadable input or unwritable count, disk or pipe budget exhaustion, a closed pipe reader or full completion queues; synchronous transfers and bounded immediate IOCP transfers at explicit offsets are modeled",
         reference: "fileapi.h WriteFile",
         tests: &["runtime_file_types::the_nul_device_discards_writes_and_reads_end_of_file", "crt_files::a_file_written_through_win32_is_read_through_a_c_stream", "runtime_overlapped_io::overlapped_file_transfers_use_offsets_and_complete_through_iocp", "runtime_overlapped_io::overlapped_file_boundaries_are_explicit_errors", "guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "ReadFileEx",
+        parameters: &[Parameter { name: "file", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "count", kind: "u32" }, Parameter { name: "overlapped", kind: "u64" }, Parameter { name: "completion_routine", kind: "u64" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "zero for an invalid or non-overlapped pipe handle, insufficient pipe access, unreadable output storage, a duplicate overlapped operation, an IOCP-associated handle or exhaustion of the bounded pending-operation table; regular files remain an explicit unsupported boundary, while named-pipe completion routines are delivered as I/O-completion APCs",
+        reference: "fileapi.h ReadFileEx",
+        tests: &["runtime_async_io::file_ex_completion_routines_complete_pipe_operations_at_alertable_waits"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "WriteFileEx",
+        parameters: &[Parameter { name: "file", kind: "handle" }, Parameter { name: "buffer", kind: "ptr" }, Parameter { name: "count", kind: "u32" }, Parameter { name: "overlapped", kind: "u64" }, Parameter { name: "completion_routine", kind: "u64" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "zero for an invalid or non-overlapped pipe handle, insufficient pipe access, unreadable input storage, a duplicate overlapped operation, an IOCP-associated handle or exhaustion of the bounded pending-operation table; regular files remain an explicit unsupported boundary, while named-pipe completion routines are delivered as I/O-completion APCs",
+        reference: "fileapi.h WriteFileEx",
+        tests: &["runtime_async_io::file_ex_completion_routines_complete_pipe_operations_at_alertable_waits"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetOverlappedResult",
+        parameters: &[Parameter { name: "file", kind: "handle" }, Parameter { name: "overlapped", kind: "u64" }, Parameter { name: "transferred", kind: "ptr" }, Parameter { name: "wait", kind: "bool32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "zero with ERROR_IO_INCOMPLETE for a still-pending nonwaiting query, ERROR_INVALID_HANDLE for a mismatched file, ERROR_INVALID_PARAMETER for an unknown overlapped token or invalid output, and the completed operation error after cancellation or transport failure; named-pipe pending operations are modeled, while regular-file transfers still complete inside their initiating call",
+        reference: "fileapi.h GetOverlappedResult",
+        tests: &["runtime_async_io::overlapped_pipe_write_pends_then_get_overlapped_result_reports_completion", "runtime_async_io::cancel_io_ex_completes_a_pending_pipe_read_as_aborted"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetOverlappedResultEx",
+        parameters: &[Parameter { name: "file", kind: "handle" }, Parameter { name: "overlapped", kind: "u64" }, Parameter { name: "transferred", kind: "ptr" }, Parameter { name: "timeout", kind: "u32" }, Parameter { name: "alertable", kind: "bool32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "zero with ERROR_IO_INCOMPLETE for a zero timeout while pending, WAIT_TIMEOUT after the timeout deadline, WAIT_IO_COMPLETION when an APC interrupts an alertable wait, and the completed operation error after cancellation or transport failure; named-pipe pending operations are modeled, while regular-file transfers still complete inside their initiating call",
+        reference: "fileapi.h GetOverlappedResultEx",
+        tests: &["runtime_async_io::cancel_io_ex_completes_a_pending_pipe_read_as_aborted"],
     },
     ServiceMetadata {
         library: "kernel32.dll",
@@ -31843,6 +31887,53 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a4 = call.u64(4)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: u64 = handlers::write_file(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "ReadFileEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::read_file_ex(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "WriteFileEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::write_file_ex(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetOverlappedResult", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.bool32(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::get_overlapped_result(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetOverlappedResultEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u32(3)?;
+        let a4 = call.bool32(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::get_overlapped_result_ex(&mut context, a0, a1, a2, a3, a4)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();

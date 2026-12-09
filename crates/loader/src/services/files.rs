@@ -1827,7 +1827,8 @@ pub(super) fn read_write_file_typed(
             state,
             teb,
             memory,
-            &endpoint,
+            handle,
+            endpoint,
             buffer,
             count,
             transferred_out,
@@ -2115,6 +2116,57 @@ pub(super) fn read_write_file_typed(
             .store(position + transferred as u64, Ordering::Relaxed);
     }
     Ok(1)
+}
+
+/// ReadFileEx/WriteFileEx for overlapped named pipes. The completion routine
+/// is delivered as an I/O-completion APC to the initiating thread when the
+/// pending operation finishes. Regular files remain outside this first pending
+/// implementation and fail explicitly rather than silently dropping the routine.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn read_write_file_ex_typed(
+    state: &Arc<ServicesState>,
+    teb: u64,
+    memory: &mut GuestMemory,
+    handle: u64,
+    buffer: u64,
+    count: u32,
+    overlapped: u64,
+    completion_routine: u64,
+    writing: bool,
+) -> Result<u64, ExitReason> {
+    let count = count as usize;
+    if count > MAX_TRANSFER {
+        return state.fail(teb, ERROR_NOT_SUPPORTED, 0);
+    }
+    let named_end = {
+        let objects = state.objects.lock().expect("guest object state");
+        if matches!(
+            objects.handles.get(&handle),
+            Some(GuestObject::Pipe { .. } | GuestObject::NamedPipe(_))
+        ) && !objects.has_pipe_reference(handle, state.process_id)
+        {
+            return state.fail(teb, ERROR_INVALID_HANDLE, 0);
+        }
+        match objects.handles.get(&handle) {
+            Some(GuestObject::NamedPipe(endpoint)) => Some(Arc::clone(endpoint)),
+            _ => None,
+        }
+    };
+    let Some(endpoint) = named_end else {
+        return state.fail(teb, ERROR_NOT_SUPPORTED, 0);
+    };
+    super::named_pipes::transfer_ex(
+        state,
+        teb,
+        memory,
+        handle,
+        endpoint,
+        buffer,
+        count,
+        overlapped,
+        completion_routine,
+        writing,
+    )
 }
 
 /// `_fullpath` is GetFullPathName of the narrow form with the CRT

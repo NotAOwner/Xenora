@@ -1105,6 +1105,7 @@ impl Scheduler {
             && let Some(registry) = engine.import_registry.as_deref()
         {
             let injected = with_parallel_memory(memory, |memory| {
+                crate::services::async_io::pump_pending(&self.state, memory);
                 crate::services::apc::inject_ready(&self.state, registry, &mut cpu, memory)
             });
             if let Err(reason) = injected {
@@ -1143,6 +1144,7 @@ impl Scheduler {
             // DLL notification turns remain exclusive. Defer unrelated guest
             // callbacks until TLS and DllMain have completed.
             if modules.is_none_or(|modules| !modules.notifying()) {
+                crate::services::async_io::pump_pending(&self.state, memory);
                 match crate::services::apc::inject_ready(&self.state, registry, &mut cpu, memory) {
                     Ok(true) => threadpool_injected = true,
                     Ok(false) => {
@@ -1397,6 +1399,7 @@ impl Scheduler {
         if modules.is_none_or(|modules| !modules.notifying())
             && let Some(registry) = engine.imports()
         {
+            crate::services::async_io::pump_pending(&self.state, memory);
             match crate::services::apc::inject_ready(&self.state, registry, &mut cpu, memory) {
                 Ok(injected) => preinjected = injected,
                 Err(reason) => {
@@ -1448,6 +1451,7 @@ impl Scheduler {
         ) && modules.is_none_or(|modules| !modules.notifying())
             && let Some(registry) = engine.imports()
         {
+            crate::services::async_io::pump_pending(&self.state, memory);
             match crate::services::apc::inject_ready(&self.state, registry, &mut cpu, memory) {
                 Ok(true) => threadpool_injected = true,
                 Ok(false) => {

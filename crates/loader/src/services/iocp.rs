@@ -278,6 +278,23 @@ fn create_port(
     }
 
     let mut objects = state.objects.lock().expect("guest object state");
+    if let Some(GuestObject::NamedPipe(endpoint)) = objects.handles.get(&file) {
+        if !endpoint.overlapped() || endpoint.completion().is_some() {
+            return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
+        }
+        let port = existing_port.unwrap_or_else(|| Arc::new(Mutex::new(CompletionPort::new())));
+        if !endpoint.set_completion(FileCompletion {
+            port: Arc::clone(&port),
+            key: args.r8,
+        }) {
+            return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
+        }
+        if let Some(handle) = new_handle {
+            objects.insert_handle(handle, GuestObject::CompletionPort(port));
+            return Ok(handle);
+        }
+        return Ok(existing);
+    }
     let Some(GuestObject::File(open)) = objects.handles.get_mut(&file) else {
         return state.fail(teb, ERROR_INVALID_HANDLE, 0);
     };
@@ -465,6 +482,7 @@ fn get_packets_ex(
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 fn get_packets_ex_inner(
     state: &Arc<ServicesState>,
     memory: &mut GuestMemory,
@@ -642,18 +660,17 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
                 Err(error) => cancel.fail(cpu.gs_base, error, 0),
             };
         }
-        let is_file = matches!(
+        let valid_file_object = matches!(
             cancel
                 .objects
                 .lock()
                 .expect("guest object state")
                 .handles
                 .get(&handle),
-            Some(GuestObject::File(_))
+            Some(GuestObject::File(_) | GuestObject::NamedPipe(_))
         );
-        if is_file {
-            // File transfers in this machine finish inside their initiating
-            // call, so there is never a pending file operation left to cancel.
+        if valid_file_object {
+            let _ = super::async_io::cancel(&cancel, memory, handle, None, Some(cpu.gs_base));
             Ok(1)
         } else {
             cancel.fail(cpu.gs_base, ERROR_INVALID_HANDLE, 0)
@@ -686,16 +703,26 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
                 Err(error) => cancel_ex.fail(cpu.gs_base, error, 0),
             };
         }
-        let is_file = matches!(
-            cancel_ex
-                .objects
-                .lock()
-                .expect("guest object state")
-                .handles
-                .get(&handle),
-            Some(GuestObject::File(_))
-        );
-        if is_file {
+        let (is_file, is_pipe) = match cancel_ex
+            .objects
+            .lock()
+            .expect("guest object state")
+            .handles
+            .get(&handle)
+        {
+            Some(GuestObject::File(_)) => (true, false),
+            Some(GuestObject::NamedPipe(_)) => (false, true),
+            _ => (false, false),
+        };
+        if is_pipe {
+            let count = super::async_io::cancel(&cancel_ex, memory, handle, requested, None);
+            if count == 0 {
+                cancel_ex.fail(cpu.gs_base, ERROR_NOT_FOUND, 0)
+            } else {
+                Ok(1)
+            }
+        } else if is_file {
+            let _ = super::async_io::cancel(&cancel_ex, memory, handle, requested, None);
             Ok(1)
         } else {
             cancel_ex.fail(cpu.gs_base, ERROR_INVALID_HANDLE, 0)

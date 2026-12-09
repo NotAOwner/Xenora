@@ -906,6 +906,7 @@ fn finish_overlapped_operation(
     signal_progress(state);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn arm_overlapped_operation(
     state: &Arc<ServicesState>,
     net: &mut Winsock,
@@ -7756,12 +7757,16 @@ fn overlapped_completion_routines_queue_io_apcs_and_reject_iocp_association() {
     memory
         .map_region(0x1000, 0x4000, MemoryPermissions::READ_WRITE)
         .unwrap();
-    let mut boot = CpuState::default();
-    boot.gs_base = TEB;
+    let boot = CpuState {
+        gs_base: TEB,
+        ..Default::default()
+    };
     state.attach_scheduler(&boot, &memory).unwrap();
     let call = |memory: &mut GuestMemory, module: &str, symbol: &str, args: &[u64]| {
-        let mut cpu = CpuState::default();
-        cpu.gs_base = TEB;
+        let mut cpu = CpuState {
+            gs_base: TEB,
+            ..Default::default()
+        };
         cpu.set(Register::Rsp, 0x2000);
         for (reg, &value) in [Register::Rcx, Register::Rdx, Register::R8, Register::R9]
             .into_iter()

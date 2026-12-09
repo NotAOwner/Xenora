@@ -8712,6 +8712,35 @@ service kernel32.dll WriteFile(file: handle, buffer: ptr, count: u32, transferre
     note Owned HID handles transfer one report at a time, with checked counts, access, report ID and immediate OVERLAPPED completion. A synchronous scheduled HID read may cooperatively wait for a new reading.
     test guest_hid_dinput8::hid_dinput8_dbt_quantum_sixty_four
 
+service kernel32.dll ReadFileEx(file: handle, buffer: ptr, count: u32, overlapped: u64, completion_routine: u64) -> bool32
+    handler read_file_ex
+    status partial
+    fails zero for an invalid or non-overlapped pipe handle, insufficient pipe access, unreadable output storage, a duplicate overlapped operation, an IOCP-associated handle or exhaustion of the bounded pending-operation table; regular files remain an explicit unsupported boundary, while named-pipe completion routines are delivered as I/O-completion APCs
+    ref fileapi.h ReadFileEx
+    test runtime_async_io::file_ex_completion_routines_complete_pipe_operations_at_alertable_waits
+
+service kernel32.dll WriteFileEx(file: handle, buffer: ptr, count: u32, overlapped: u64, completion_routine: u64) -> bool32
+    handler write_file_ex
+    status partial
+    fails zero for an invalid or non-overlapped pipe handle, insufficient pipe access, unreadable input storage, a duplicate overlapped operation, an IOCP-associated handle or exhaustion of the bounded pending-operation table; regular files remain an explicit unsupported boundary, while named-pipe completion routines are delivered as I/O-completion APCs
+    ref fileapi.h WriteFileEx
+    test runtime_async_io::file_ex_completion_routines_complete_pipe_operations_at_alertable_waits
+
+service kernel32.dll GetOverlappedResult(file: handle, overlapped: u64, transferred: ptr, wait: bool32) -> bool32
+    handler get_overlapped_result
+    status partial
+    fails zero with ERROR_IO_INCOMPLETE for a still-pending nonwaiting query, ERROR_INVALID_HANDLE for a mismatched file, ERROR_INVALID_PARAMETER for an unknown overlapped token or invalid output, and the completed operation error after cancellation or transport failure; named-pipe pending operations are modeled, while regular-file transfers still complete inside their initiating call
+    ref fileapi.h GetOverlappedResult
+    test runtime_async_io::overlapped_pipe_write_pends_then_get_overlapped_result_reports_completion
+    test runtime_async_io::cancel_io_ex_completes_a_pending_pipe_read_as_aborted
+
+service kernel32.dll GetOverlappedResultEx(file: handle, overlapped: u64, transferred: ptr, timeout: u32, alertable: bool32) -> bool32
+    handler get_overlapped_result_ex
+    status partial
+    fails zero with ERROR_IO_INCOMPLETE for a zero timeout while pending, WAIT_TIMEOUT after the timeout deadline, WAIT_IO_COMPLETION when an APC interrupts an alertable wait, and the completed operation error after cancellation or transport failure; named-pipe pending operations are modeled, while regular-file transfers still complete inside their initiating call
+    ref fileapi.h GetOverlappedResultEx
+    test runtime_async_io::cancel_io_ex_completes_a_pending_pipe_read_as_aborted
+
 service kernel32.dll WriteConsoleOutputW(console: handle, buffer: ptr, dimensions: u64, origin: u64, region: ptr) -> u64
     handler write_console_output_w
     status partial

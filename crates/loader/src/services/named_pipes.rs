@@ -5,7 +5,7 @@
 //! See Microsoft Learn: CreateNamedPipeW, ConnectNamedPipe, DisconnectNamedPipe,
 //! WaitNamedPipeW, PeekNamedPipe and SetNamedPipeHandleState.
 
-use super::{GuestObject, ServicesState, threads::Pending};
+use super::{GuestObject, ServicesState, iocp::FileCompletion, threads::Pending};
 use crate::{cpu::ExitReason, memory::GuestMemory, runtime::ServiceContext};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -23,6 +23,7 @@ const MAX_INSTANCES: usize = 128;
 const MAX_QUEUE: usize = 1024 * 1024;
 const MAX_MESSAGES: usize = 65536;
 const DEFAULT_QUEUE: usize = 4096;
+const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
 
 type Outcome<T> = Result<T, ExitReason>;
 
@@ -85,6 +86,8 @@ pub(super) struct Endpoint {
     epoch: u64,
     readable: bool,
     writable: bool,
+    overlapped: bool,
+    completion: Mutex<Option<FileCompletion>>,
     mode: Mutex<u32>,
 }
 
@@ -141,6 +144,37 @@ impl Endpoint {
 
     pub(super) fn writable(&self) -> bool {
         self.writable
+    }
+
+    pub(super) fn overlapped(&self) -> bool {
+        self.overlapped
+    }
+
+    pub(super) fn completion(&self) -> Option<FileCompletion> {
+        self.completion
+            .lock()
+            .expect("named pipe completion association")
+            .clone()
+    }
+
+    pub(super) fn set_completion(&self, completion: FileCompletion) -> bool {
+        let mut current = self
+            .completion
+            .lock()
+            .expect("named pipe completion association");
+        if current.is_some() {
+            return false;
+        }
+        *current = Some(completion);
+        true
+    }
+
+    pub(super) fn connected(&self) -> bool {
+        self.instance
+            .connection
+            .lock()
+            .expect("named pipe connection")
+            .connected
     }
 
     pub(super) fn read(&self, limit: usize, peek: bool) -> Result<(Vec<u8>, usize, usize), u32> {
@@ -268,8 +302,9 @@ fn create(
         return fail(123);
     };
     let access = open_mode & 3;
+    let overlapped = open_mode & FILE_FLAG_OVERLAPPED != 0;
     if access == 0
-        || open_mode & !(3 | 0x0008_0000) != 0
+        || open_mode & !(3 | 0x0008_0000 | FILE_FLAG_OVERLAPPED) != 0
         || pipe_mode & !15 != 0
         || (pipe_mode & 2 != 0 && pipe_mode & 4 == 0)
         || !(1..=255).contains(&instances)
@@ -354,6 +389,8 @@ fn create(
         epoch: 0,
         readable: access & 1 != 0,
         writable: access & 2 != 0,
+        overlapped,
+        completion: Mutex::new(None),
         mode: Mutex::new(pipe_mode & 3),
     });
     servers.push(Arc::downgrade(&server));
@@ -406,7 +443,12 @@ pub(super) fn open(
     flags: u32,
 ) -> Outcome<u64> {
     let fail = |error| state.fail(teb, error, INVALID_HANDLE);
-    if disposition != 3 || flags & !0x80 != 0 || access & !0xc000_0000 != 0 || access == 0 {
+    let overlapped = flags & FILE_FLAG_OVERLAPPED != 0;
+    if disposition != 3
+        || flags & !(0x80 | FILE_FLAG_OVERLAPPED) != 0
+        || access & !0xc000_0000 != 0
+        || access == 0
+    {
         return fail(87);
     }
     let Some(key) = key(name) else {
@@ -451,6 +493,8 @@ pub(super) fn open(
             epoch: connection.epoch,
             readable,
             writable,
+            overlapped,
+            completion: Mutex::new(None),
             mode: Mutex::new(0),
         });
         objects.insert_handle(handle, GuestObject::NamedPipe(client));
@@ -471,7 +515,25 @@ pub fn connect_named_pipe(
         return ctx.state.fail(ctx.teb, 6, false);
     };
     if overlapped != 0 {
-        return ctx.state.fail(ctx.teb, 50, false);
+        if !endpoint.overlapped() {
+            return ctx.state.fail(ctx.teb, 87, false);
+        }
+        if endpoint.connected() {
+            return ctx.state.fail(ctx.teb, ERROR_PIPE_CONNECTED, false);
+        }
+        return match super::async_io::arm_pipe_connect(
+            &Arc::clone(ctx.state),
+            ctx.teb,
+            ctx.memory,
+            handle,
+            endpoint,
+            overlapped,
+        ) {
+            Ok(()) => ctx
+                .state
+                .fail(ctx.teb, super::async_io::ERROR_IO_PENDING, false),
+            Err(error) => ctx.state.fail(ctx.teb, error, false),
+        };
     }
     let nonblocking = *endpoint.mode.lock().expect("named pipe mode") & 1 != 0;
     let mut connection = endpoint
@@ -636,10 +698,11 @@ pub fn set_named_pipe_handle_state(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn transfer(
-    state: &ServicesState,
+    state: &Arc<ServicesState>,
     teb: u64,
     memory: &mut GuestMemory,
-    end: &Endpoint,
+    handle: u64,
+    end: Arc<Endpoint>,
     buffer: u64,
     count: usize,
     transferred_out: u64,
@@ -647,7 +710,41 @@ pub(super) fn transfer(
     writing: bool,
 ) -> Outcome<u64> {
     if overlapped != 0 {
-        return state.fail(teb, 50, 0);
+        if !end.overlapped() {
+            return state.fail(teb, 87, 0);
+        }
+        if (writing && !end.writable()) || (!writing && !end.readable()) {
+            return state.fail(teb, 5, 0);
+        }
+        let armed = if writing {
+            super::async_io::arm_pipe_write(
+                state,
+                teb,
+                memory,
+                handle,
+                Arc::clone(&end),
+                buffer,
+                count,
+                overlapped,
+                0,
+            )
+        } else {
+            super::async_io::arm_pipe_read(
+                state,
+                teb,
+                memory,
+                handle,
+                Arc::clone(&end),
+                buffer,
+                count,
+                overlapped,
+                0,
+            )
+        };
+        return match armed {
+            Ok(()) => state.fail(teb, super::async_io::ERROR_IO_PENDING, 0),
+            Err(error) => state.fail(teb, error, 0),
+        };
     }
     if transferred_out == 0 || memory.check_write(transferred_out, 4).is_err() {
         return state.fail(teb, 998, 0);
@@ -691,6 +788,57 @@ pub(super) fn transfer(
         }
         Err(ERROR_PIPE_BUSY) if state.hooks.is_attached() => Err(ExitReason::GuestBlocked),
         Err(ERROR_PIPE_BUSY) => state.fail(teb, 50, 0),
+        Err(error) => state.fail(teb, error, 0),
+    }
+}
+#[allow(clippy::too_many_arguments)]
+pub(super) fn transfer_ex(
+    state: &Arc<ServicesState>,
+    teb: u64,
+    memory: &mut GuestMemory,
+    handle: u64,
+    end: Arc<Endpoint>,
+    buffer: u64,
+    count: usize,
+    overlapped: u64,
+    completion_routine: u64,
+    writing: bool,
+) -> Outcome<u64> {
+    if overlapped == 0 || !end.overlapped() {
+        return state.fail(teb, 87, 0);
+    }
+    if (writing && !end.writable()) || (!writing && !end.readable()) {
+        return state.fail(teb, 5, 0);
+    }
+    let armed = if writing {
+        super::async_io::arm_pipe_write(
+            state,
+            teb,
+            memory,
+            handle,
+            end,
+            buffer,
+            count,
+            overlapped,
+            completion_routine,
+        )
+    } else {
+        super::async_io::arm_pipe_read(
+            state,
+            teb,
+            memory,
+            handle,
+            end,
+            buffer,
+            count,
+            overlapped,
+            completion_routine,
+        )
+    };
+    match armed {
+        // ReadFileEx and WriteFileEx report successful submission, unlike the
+        // plain forms which expose ERROR_IO_PENDING as a false return.
+        Ok(()) => Ok(1),
         Err(error) => state.fail(teb, error, 0),
     }
 }

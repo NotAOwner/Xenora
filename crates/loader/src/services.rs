@@ -12,6 +12,7 @@
 mod advapi;
 pub(crate) mod apc;
 mod apu_memory;
+pub(crate) mod async_io;
 mod audio_hal_fixture;
 mod bink_allocator;
 mod bink_container;
@@ -879,6 +880,7 @@ pub struct ServicesState {
     hid: Mutex<hid::HidState>,
     dinput8: Mutex<dinput8::Shared>,
     winsock: Mutex<winsock::Winsock>,
+    async_io: Mutex<async_io::AsyncIoState>,
     task_fixture: Mutex<task_fixture::TaskFixture>,
     platform_fixture: Mutex<platform_fixture::PlatformFixture>,
     gdk_queues: Mutex<gdk_queue::QueueHandles>,
@@ -966,6 +968,10 @@ impl ServicesState {
 
     pub(crate) fn winsock(&self) -> std::sync::MutexGuard<'_, winsock::Winsock> {
         self.winsock.lock().expect("Winsock state")
+    }
+
+    pub(crate) fn async_io(&self) -> std::sync::MutexGuard<'_, async_io::AsyncIoState> {
+        self.async_io.lock().expect("async overlapped I/O state")
     }
 
     /// Record the static TLS templates of the initial package images.
@@ -1185,6 +1191,7 @@ impl ServicesState {
             hid: Mutex::default(),
             dinput8: Mutex::default(),
             winsock: Mutex::default(),
+            async_io: Mutex::default(),
             task_fixture: Mutex::default(),
             platform_fixture: Mutex::default(),
             gdk_queues: Mutex::default(),
@@ -7161,6 +7168,103 @@ pub(crate) mod handlers {
             overlapped,
             true,
         )
+    }
+
+    /// ReadFileEx starts an overlapped pipe read with a completion routine.
+    pub fn read_file_ex(
+        context: &mut ServiceContext<'_>,
+        file: u64,
+        buffer: u64,
+        count: u32,
+        overlapped: u64,
+        completion_routine: u64,
+    ) -> Outcome<bool> {
+        match super::files::read_write_file_ex_typed(
+            context.state,
+            context.teb,
+            context.memory,
+            file,
+            buffer,
+            count,
+            overlapped,
+            completion_routine,
+            false,
+        ) {
+            Ok(value) => Ok(value != 0),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// WriteFileEx starts an overlapped pipe write with a completion routine.
+    pub fn write_file_ex(
+        context: &mut ServiceContext<'_>,
+        file: u64,
+        buffer: u64,
+        count: u32,
+        overlapped: u64,
+        completion_routine: u64,
+    ) -> Outcome<bool> {
+        match super::files::read_write_file_ex_typed(
+            context.state,
+            context.teb,
+            context.memory,
+            file,
+            buffer,
+            count,
+            overlapped,
+            completion_routine,
+            true,
+        ) {
+            Ok(value) => Ok(value != 0),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// GetOverlappedResult reports one completed overlapped file or pipe operation.
+    pub fn get_overlapped_result(
+        context: &mut ServiceContext<'_>,
+        file: u64,
+        overlapped: u64,
+        transferred: u64,
+        wait: bool,
+    ) -> Outcome<bool> {
+        match super::async_io::get_overlapped_result(
+            context.state,
+            context.teb,
+            context.memory,
+            file,
+            overlapped,
+            transferred,
+            if wait { u32::MAX } else { 0 },
+            false,
+        ) {
+            Ok(value) => Ok(value != 0),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// GetOverlappedResultEx reports one overlapped operation with timeout and alertable-wait semantics.
+    pub fn get_overlapped_result_ex(
+        context: &mut ServiceContext<'_>,
+        file: u64,
+        overlapped: u64,
+        transferred: u64,
+        timeout: u32,
+        alertable: bool,
+    ) -> Outcome<bool> {
+        match super::async_io::get_overlapped_result(
+            context.state,
+            context.teb,
+            context.memory,
+            file,
+            overlapped,
+            transferred,
+            timeout,
+            alertable,
+        ) {
+            Ok(value) => Ok(value != 0),
+            Err(error) => Err(error),
+        }
     }
 
     /// _fullpath resolves the narrow CRT form with the errno contract.
