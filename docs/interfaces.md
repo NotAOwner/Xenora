@@ -4183,6 +4183,29 @@ library, caps windows and outputs, and returns typed errors for malformed input.
 The detailed evidence boundary is in
 [Zstandard DirectStorage to D3D12](runtime/dstorage-zstd.md).
 
+The crate also contains an original Zstandard encoder (`zstd::encode`), LZ4
+block and frame encoders and decoders with xxHash32, DEFLATE, zlib and gzip
+encoders and decoders, an LZX decoder for Cabinet folders and a Cabinet writer
+(`cab::CabBuilder`). They are checked against round trips, committed golden
+vectors and, in ignored tests, the `zstd` and `lz4` command-line tools, Python's
+zlib and libarchive. Ratio, speed and agreement with Windows or an Xbox are not
+claimed. See [Compression codecs](runtime/compression-codecs.md).
+
+### cabinet.dll FCI and FDI
+
+The loader's `cabinet.dll` implements the File Decompression Interface
+(`FDICreate`, `FDIIsCabinet`, `FDICopy`, `FDIDestroy`) and the File Compression
+Interface (`FCICreate`, `FCIAddFile`, `FCIFlushFolder`, `FCIFlushCabinet`,
+`FCIDestroy`) as callback tasks that call the guest's own allocator, file-I/O,
+notification, temporary-file and status routines. FCI writes uncompressed and
+MSZIP cabinets of one set; FDI reads uncompressed, MSZIP and LZX folders.
+`FDICreate` with seven null routines keeps the older bounded reader of the
+synthetic drive. The `fci.h` and `fdi.h` layouts are the author's reading of the
+public headers and were not compiled against the Windows SDK. Harness code can
+read a file the guest wrote to the synthetic drive with
+`ServicesState::read_drive_file`, the counterpart of `install_drive_file`. See
+[cabinet.dll FCI and FDI](runtime/cabinet-fci-fdi.md).
+
 ### Host archive streaming
 
 The independent `xenora-streaming` crate accepts the original `XSTRM01` synthetic

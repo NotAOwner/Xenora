@@ -39,6 +39,9 @@ pub struct CabFile {
     pub folder_index: u16,
     pub folder_offset: u32,
     pub attributes: u16,
+    /// MS-DOS date and time of the file.
+    pub date: u16,
+    pub time: u16,
 }
 
 #[derive(Clone, Debug)]
@@ -95,8 +98,14 @@ pub fn parse(input: &[u8]) -> Result<Cabinet> {
     let folder_count = usize::from(u16le(input, 26)?);
     let file_count = usize::from(u16le(input, 28)?);
     let flags = u16le(input, 30)?;
-    if folder_count == 0 || folder_count > 64 || file_count > 1024 {
+    if folder_count == 0 || folder_count > MAX_FOLDERS || file_count > MAX_FILES {
         return Err(CompressError::Corrupt);
+    }
+    // A cabinet chained to a previous or next one carries extra name fields
+    // after the header, and its folders and files may continue across the
+    // set. The bounded extractor reads single cabinets only.
+    if flags & 0x0003 != 0 {
+        return Err(CompressError::Unsupported);
     }
     let mut header_size = 36usize;
     if flags & 0x0004 != 0 {
@@ -137,6 +146,8 @@ pub fn parse(input: &[u8]) -> Result<Cabinet> {
         let size = u32le(input, pos)?;
         let folder_offset = u32le(input, pos + 4)?;
         let folder_index = u16le(input, pos + 8)?;
+        let date = u16le(input, pos + 10)?;
+        let time = u16le(input, pos + 12)?;
         let attributes = u16le(input, pos + 14)?;
         let name_start = pos + 16;
         let name_end = input[name_start..]
@@ -161,6 +172,8 @@ pub fn parse(input: &[u8]) -> Result<Cabinet> {
             folder_index,
             folder_offset,
             attributes,
+            date,
+            time,
         });
         pos = name_end + 1;
     }
@@ -456,7 +469,7 @@ impl CabBuilder {
             let (type_word, blocks) = match &folder.content {
                 Content::Plain { compression, data } => (
                     type_word_of(*compression),
-                    compress_folder(*compression, data)?,
+                    compress_blocks(*compression, data)?,
                 ),
                 Content::Blocks { type_word, blocks } => (*type_word, blocks.clone()),
             };
@@ -486,7 +499,7 @@ impl CabBuilder {
         out.extend_from_slice(&(self.file_count() as u16).to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes()); // flags
         out.extend_from_slice(&self.set_id.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes()); // iCabinet
+        out.extend_from_slice(&0u16.to_le_bytes()); // iCabinet: a set of one
 
         for (type_word, blocks) in &compressed {
             out.extend_from_slice(&(data_offset as u32).to_le_bytes());
@@ -534,7 +547,8 @@ impl CabBuilder {
     }
 }
 
-fn type_word_of(compression: Compression) -> u16 {
+/// The `typeCompress` word of a folder this builder compresses.
+pub fn type_word_of(compression: Compression) -> u16 {
     match compression {
         Compression::None => TYPE_NONE,
         // MSZIP carries no parameters.
@@ -542,7 +556,9 @@ fn type_word_of(compression: Compression) -> u16 {
     }
 }
 
-fn compress_folder(compression: Compression, data: &[u8]) -> Result<Vec<CfData>> {
+/// Cut `data` into CFDATA blocks of 32 768 bytes and compress each the way a
+/// folder of this type stores them.
+pub fn compress_blocks(compression: Compression, data: &[u8]) -> Result<Vec<CfData>> {
     let mut blocks = Vec::with_capacity(data.len().div_ceil(BLOCK_SIZE));
     for (index, chunk) in data.chunks(BLOCK_SIZE).enumerate() {
         let payload = match compression {

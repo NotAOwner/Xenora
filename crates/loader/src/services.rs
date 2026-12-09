@@ -18,6 +18,7 @@ mod bink_playback_fixture;
 mod bink_workers;
 mod bvh_fixture_bridge;
 mod cabinet;
+mod cabinet_guest;
 mod chad_dsp;
 mod codepages;
 mod com;
@@ -943,6 +944,13 @@ impl ServicesState {
             .lock()
             .expect("guest object state")
             .install_drive_file(path, bytes);
+    }
+
+    /// Read the bytes of a synthetic drive file after a run, for witnesses
+    /// whose guest saves an output that the harness then checks with code the
+    /// guest did not use. Returns `None` for a path the guest never wrote.
+    pub fn read_drive_file(&self, path: &str) -> Option<Vec<u8>> {
+        cabinet::read_vfs_file(self, path)
     }
 
     /// Select the host root below which local XGameSave providers persist.
@@ -2562,9 +2570,12 @@ pub(crate) mod handlers {
     };
     pub(crate) use super::cabinet::{
         close_compressor, close_decompressor, compress, create_compressor, create_decompressor,
-        decompress, fdi_copy, fdi_create, fdi_destroy, fdi_is_cabinet,
-        query_compressor_information, query_decompressor_information, reset_compressor,
+        decompress, query_compressor_information, query_decompressor_information, reset_compressor,
         reset_decompressor, set_compressor_information, set_decompressor_information,
+    };
+    pub(crate) use super::cabinet_guest::{
+        fci_add_file, fci_create, fci_destroy, fci_flush_cabinet, fci_flush_folder, fdi_copy,
+        fdi_create, fdi_destroy, fdi_is_cabinet,
     };
     pub(crate) use super::crypt32::{
         cert_free_certificate_chain, cert_get_certificate_chain, cert_get_name_string_a,

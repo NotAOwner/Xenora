@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 2042] = [
+pub static SERVICES: [ServiceMetadata; 2047] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -17573,9 +17573,9 @@ pub static SERVICES: [ServiceMetadata; 2042] = [
         result: "handle",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "null for an unsupported CPU selector; allocation callbacks are opaque and not invoked by the bounded reader",
+        failure: "null with ERROR_INVALID_PARAMETER when only some of the seven routines are given or the CPU selector is unsupported, and with ERROR_NOT_ENOUGH_MEMORY (ERF FDIERROR_ALLOC_FAIL) when the guest allocator returns null; the handle is the block the guest allocator returned; all seven routines null selects the older bounded reader of the synthetic drive, which calls no guest routine",
         reference: "fdi.h FDICreate",
-        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract", "guest_cabinet_fci_fdi::dbt_fci_fdi_round_trip", "guest_cabinet_fci_fdi::interpreter_fci_fdi_round_trip"],
     },
     ServiceMetadata {
         library: "cabinet.dll",
@@ -17584,9 +17584,9 @@ pub static SERVICES: [ServiceMetadata; 2042] = [
         result: "bool32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "false for a non-file or malformed cabinet; only synthetic kernel file handles are inspectable",
+        failure: "false with ERROR_FILE_CORRUPT (ERF FDIERROR_NOT_A_CABINET) when the file read through the guest routines does not start with a version 1 cabinet header, and with ERROR_INVALID_PARAMETER for a null output; a context created without guest routines accepts only synthetic kernel file handles",
         reference: "fdi.h FDIIsCabinet",
-        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract", "guest_cabinet_fci_fdi::dbt_fci_fdi_round_trip", "guest_cabinet_fci_fdi::interpreter_fci_fdi_round_trip"],
     },
     ServiceMetadata {
         library: "cabinet.dll",
@@ -17595,9 +17595,9 @@ pub static SERVICES: [ServiceMetadata; 2042] = [
         result: "bool32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "false for an unknown or duplicate FDI handle",
+        failure: "false for an unknown or duplicate FDI handle; a context made with guest routines gives its block back through the guest free routine",
         reference: "fdi.h FDIDestroy",
-        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract", "guest_cabinet_fci_fdi::dbt_fci_fdi_round_trip", "guest_cabinet_fci_fdi::interpreter_fci_fdi_round_trip"],
     },
     ServiceMetadata {
         library: "cabinet.dll",
@@ -17606,9 +17606,64 @@ pub static SERVICES: [ServiceMetadata; 2042] = [
         result: "bool32",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "false with ERROR_INVALID_HANDLE, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED or ERROR_BAD_COMPRESSION_BUFFER; guest notify callbacks are not invoked in this bounded reader",
+        failure: "false with ERROR_INVALID_HANDLE, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, ERROR_FILE_NOT_FOUND, ERROR_FILE_CORRUPT, ERROR_WRITE_FAULT or ERROR_OPERATION_ABORTED, filling the ERF given to FDICreate; folders other than uncompressed, MSZIP and LZX and cabinets that name a previous or next cabinet are refused with ERROR_NOT_SUPPORTED, and the decrypt routine is accepted and never called; a context created without guest routines extracts into the synthetic drive and never calls notify",
         reference: "fdi.h FDICopy",
-        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract"],
+        tests: &["guest_cabinet_compress::dbt_buffer_mode_fdi_and_error_contract", "guest_cabinet_compress::interpreter_buffer_mode_fdi_and_error_contract", "guest_cabinet_fci_fdi::dbt_fci_fdi_round_trip", "guest_cabinet_fci_fdi::interpreter_fci_fdi_round_trip"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "FCICreate",
+        parameters: &[Parameter { name: "erf", kind: "ptr" }, Parameter { name: "file_placed", kind: "ptr" }, Parameter { name: "alloc", kind: "ptr" }, Parameter { name: "free", kind: "ptr" }, Parameter { name: "open", kind: "ptr" }, Parameter { name: "read", kind: "ptr" }, Parameter { name: "write", kind: "ptr" }, Parameter { name: "close", kind: "ptr" }, Parameter { name: "seek", kind: "ptr" }, Parameter { name: "delete", kind: "ptr" }, Parameter { name: "temp_file", kind: "ptr" }, Parameter { name: "ccab", kind: "ptr" }, Parameter { name: "context", kind: "ptr" }],
+        result: "handle",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "null with ERROR_INVALID_PARAMETER for a null routine or CCAB, ERROR_NOT_SUPPORTED (ERF FCIERR_CAB_FORMAT_LIMIT) for reserved header, folder or data bytes or for a CCAB cabinet number above 1 (a later member of a set is never written), and ERROR_NOT_ENOUGH_MEMORY (ERF FCIERR_ALLOC_FAIL) when the guest allocator returns null; the handle is the block the guest allocator returned",
+        reference: "fci.h FCICreate",
+        tests: &["guest_cabinet_fci_fdi::dbt_fci_fdi_round_trip", "guest_cabinet_fci_fdi::interpreter_fci_fdi_round_trip"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "FCIAddFile",
+        parameters: &[Parameter { name: "context_handle", kind: "handle" }, Parameter { name: "source", kind: "ptr" }, Parameter { name: "name", kind: "ptr" }, Parameter { name: "execute", kind: "i32" }, Parameter { name: "next_cabinet", kind: "ptr" }, Parameter { name: "status", kind: "ptr" }, Parameter { name: "get_open_info", kind: "ptr" }, Parameter { name: "type_compress", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE, ERROR_INVALID_PARAMETER for a bad name, ERROR_NOT_SUPPORTED (ERF FCIERR_BAD_COMPR_TYPE) for any compression other than none and MSZIP, ERROR_FILE_NOT_FOUND (ERF FCIERR_OPEN_SRC) or ERROR_READ_FAULT (ERF FCIERR_READ_SRC); a null get_open_info reads the source from the synthetic drive; the next_cabinet routine is accepted and never called because cabinets are not split",
+        reference: "fci.h FCIAddFile",
+        tests: &["guest_cabinet_fci_fdi::dbt_fci_fdi_round_trip", "guest_cabinet_fci_fdi::interpreter_fci_fdi_round_trip"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "FCIFlushFolder",
+        parameters: &[Parameter { name: "context_handle", kind: "handle" }, Parameter { name: "next_cabinet", kind: "ptr" }, Parameter { name: "status", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE, or with an ERF FCIERR_TEMP_FILE, FCIERR_MCI_FAIL or FCIERR_USER_ABORT when a guest routine fails; a folder with no files is a successful no-op",
+        reference: "fci.h FCIFlushFolder",
+        tests: &["guest_cabinet_fci_fdi::dbt_fci_fdi_round_trip", "guest_cabinet_fci_fdi::interpreter_fci_fdi_round_trip"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "FCIFlushCabinet",
+        parameters: &[Parameter { name: "context_handle", kind: "handle" }, Parameter { name: "get_next_cabinet", kind: "i32" }, Parameter { name: "next_cabinet", kind: "ptr" }, Parameter { name: "status", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE or an ERF FCIERR_TEMP_FILE, FCIERR_CAB_FILE, FCIERR_CAB_FORMAT_LIMIT or FCIERR_USER_ABORT; a cabinet larger than the CCAB size limit, or one with more than 64 folders or 1024 files, is refused instead of split",
+        reference: "fci.h FCIFlushCabinet",
+        tests: &["guest_cabinet_fci_fdi::dbt_fci_fdi_round_trip", "guest_cabinet_fci_fdi::interpreter_fci_fdi_round_trip"],
+    },
+    ServiceMetadata {
+        library: "cabinet.dll",
+        symbol: "FCIDestroy",
+        parameters: &[Parameter { name: "context_handle", kind: "handle" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "false with ERROR_INVALID_HANDLE for an unknown or duplicate handle; temporary files of folders never put in a cabinet are deleted through the guest delete routine",
+        reference: "fci.h FCIDestroy",
+        tests: &["guest_cabinet_fci_fdi::dbt_fci_fdi_round_trip", "guest_cabinet_fci_fdi::interpreter_fci_fdi_round_trip"],
     },
     ServiceMetadata {
         library: "gdi32.dll",
@@ -37354,52 +37409,89 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         Ok(result.place(cpu))
     });
     let s = state.clone();
-    registry.register_with_status("cabinet.dll", "FDICreate", ServiceStatus::Partial, move |args, cpu, memory| {
-        let call = Call::new(args, cpu, memory);
-        let a0 = call.u64(0)?;
-        let a1 = call.u64(1)?;
-        let a2 = call.u64(2)?;
-        let a3 = call.u64(3)?;
-        let a4 = call.u64(4)?;
-        let a5 = call.u64(5)?;
-        let a6 = call.u64(6)?;
-        let a7 = call.i32(7)?;
-        let a8 = call.u64(8)?;
-        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
-        let result: u64 = handlers::fdi_create(&mut context, a0, a1, a2, a3, a4, a5, a6, a7, a8)?;
-        Ok(result.place(cpu))
+    registry.register_callback_task("cabinet.dll", "FDICreate", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a5 = args.get(5, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a6 = args.get(6, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a7 = args.get(7, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as i32;
+        let a8 = args.get(8, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::fdi_create(&s, memory, teb, scratch, a0, a1, a2, a3, a4, a5, a6, a7, a8)
     });
     let s = state.clone();
-    registry.register_with_status("cabinet.dll", "FDIIsCabinet", ServiceStatus::Partial, move |args, cpu, memory| {
-        let call = Call::new(args, cpu, memory);
-        let a0 = call.u64(0)?;
-        let a1 = call.u64(1)?;
-        let a2 = call.u64(2)?;
-        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
-        let result: bool = handlers::fdi_is_cabinet(&mut context, a0, a1, a2)?;
-        Ok(result.place(cpu))
+    registry.register_callback_task("cabinet.dll", "FDIIsCabinet", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::fdi_is_cabinet(&s, memory, teb, scratch, a0, a1, a2)
     });
     let s = state.clone();
-    registry.register_with_status("cabinet.dll", "FDIDestroy", ServiceStatus::Partial, move |args, cpu, memory| {
-        let call = Call::new(args, cpu, memory);
-        let a0 = call.u64(0)?;
-        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
-        let result: bool = handlers::fdi_destroy(&mut context, a0)?;
-        Ok(result.place(cpu))
+    registry.register_callback_task("cabinet.dll", "FDIDestroy", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::fdi_destroy(&s, memory, teb, scratch, a0)
     });
     let s = state.clone();
-    registry.register_with_status("cabinet.dll", "FDICopy", ServiceStatus::Partial, move |args, cpu, memory| {
-        let call = Call::new(args, cpu, memory);
-        let a0 = call.u64(0)?;
-        let a1 = call.u64(1)?;
-        let a2 = call.u64(2)?;
-        let a3 = call.i32(3)?;
-        let a4 = call.u64(4)?;
-        let a5 = call.u64(5)?;
-        let a6 = call.u64(6)?;
-        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
-        let result: bool = handlers::fdi_copy(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
-        Ok(result.place(cpu))
+    registry.register_callback_task("cabinet.dll", "FDICopy", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as i32;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a5 = args.get(5, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a6 = args.get(6, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::fdi_copy(&s, memory, teb, scratch, a0, a1, a2, a3, a4, a5, a6)
+    });
+    let s = state.clone();
+    registry.register_callback_task("cabinet.dll", "FCICreate", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a5 = args.get(5, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a6 = args.get(6, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a7 = args.get(7, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a8 = args.get(8, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a9 = args.get(9, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a10 = args.get(10, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a11 = args.get(11, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a12 = args.get(12, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::fci_create(&s, memory, teb, scratch, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12)
+    });
+    let s = state.clone();
+    registry.register_callback_task("cabinet.dll", "FCIAddFile", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as i32;
+        let a4 = args.get(4, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a5 = args.get(5, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a6 = args.get(6, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a7 = args.get(7, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as u32;
+        handlers::fci_add_file(&s, memory, teb, scratch, a0, a1, a2, a3, a4, a5, a6, a7)
+    });
+    let s = state.clone();
+    registry.register_callback_task("cabinet.dll", "FCIFlushFolder", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::fci_flush_folder(&s, memory, teb, scratch, a0, a1, a2)
+    });
+    let s = state.clone();
+    registry.register_callback_task("cabinet.dll", "FCIFlushCabinet", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)? as i32;
+        let a2 = args.get(2, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a3 = args.get(3, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::fci_flush_cabinet(&s, memory, teb, scratch, a0, a1, a2, a3)
+    });
+    let s = state.clone();
+    registry.register_callback_task("cabinet.dll", "FCIDestroy", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        handlers::fci_destroy(&s, memory, teb, scratch, a0)
     });
     let s = state.clone();
     registry.register_with_status("gdi32.dll", "GetStockObject", ServiceStatus::Partial, move |args, cpu, memory| {
