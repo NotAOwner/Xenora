@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 2053 |
+| Services with a declared ABI | 2057 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 2038 |
-| Unique handler implementations | 1931 |
+| Generated adapters | 2042 |
+| Unique handler implementations | 1935 |
 | Implemented | 377 |
-| Partial | 1669 |
+| Partial | 1673 |
 | Stub | 7 |
-| Conformance-tested through guest dispatch | 2053 |
+| Conformance-tested through guest dispatch | 2057 |
 | API-set aliases (not services) | 1287 |
 | Independently accepted | 0 |
 
@@ -1029,6 +1029,10 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!CreateRemoteThread` | `(process: ptr, security: ptr, stack: u64, start: ptr, parameter: ptr, flags: u64, id_out: ptr) -> u64` | stub | with the invalid handle value and ERROR_NOT_SUPPORTED always: a remote thread in another process has no target on a machine with one process |
 | `kernel32.dll!ReadDirectoryChangesW` | `(directory: ptr, buffer: ptr, length: u64, subtree: u64, filter: u64, returned: ptr, overlapped: ptr, completion: ptr) -> u64` | stub | with the invalid handle value and ERROR_NOT_SUPPORTED always: directory watching has no watcher machinery on this machine |
 | `kernel32.dll!CreateNamedPipeA` | `(name: ptr, open_mode: u32, pipe_mode: u32, instances: u32, out_buffer: u32, in_buffer: u32, timeout: u32, security: ptr) -> u64` | partial | with the invalid handle value and ERROR_INVALID_NAME for an invalid local pipe name, ERROR_INVALID_PARAMETER for unsupported access, mode, instance or queue size, ERROR_ACCESS_DENIED for incompatible instances, ERROR_PIPE_BUSY at the instance limit, or ERROR_NOT_ENOUGH_MEMORY at the session quota |
+| `kernel32.dll!CreateMailslotA` | `(name: ptr, max_message: u32, timeout: u32, security: ptr) -> u64` | partial | INVALID_HANDLE_VALUE with ERROR_INVALID_NAME for an invalid local mailslot name, ERROR_INVALID_PARAMETER for an excessive message bound, ERROR_ALREADY_EXISTS for a live duplicate local server, ERROR_NOT_SUPPORTED for security attributes or ERROR_NOT_ENOUGH_MEMORY at the bounded quota |
+| `kernel32.dll!CreateMailslotW` | `(name: ptr, max_message: u32, timeout: u32, security: ptr) -> u64` | partial | INVALID_HANDLE_VALUE with ERROR_INVALID_NAME for an invalid local mailslot name, ERROR_INVALID_PARAMETER for an excessive message bound, ERROR_ALREADY_EXISTS for a live duplicate local server, ERROR_NOT_SUPPORTED for security attributes or ERROR_NOT_ENOUGH_MEMORY at the bounded quota |
+| `kernel32.dll!GetMailslotInfo` | `(handle: handle, max_out: ptr, next_out: ptr, count_out: ptr, timeout_out: ptr) -> bool32` | partial | zero with ERROR_INVALID_HANDLE for a handle that is not a live server mailslot or ERROR_NOACCESS for an unwritable output |
+| `kernel32.dll!SetMailslotInfo` | `(handle: handle, timeout: u32) -> bool32` | partial | zero with ERROR_INVALID_HANDLE for a handle that is not a live server mailslot |
 | `kernel32.dll!WaitNamedPipeW` | `(name: ptr, timeout: u32) -> bool32` | partial | 0 with ERROR_INVALID_NAME for an invalid local pipe name, ERROR_FILE_NOT_FOUND when no server exists, or ERROR_SEM_TIMEOUT when the wait expires |
 | `kernel32.dll!SetNamedPipeHandleState` | `(handle: ptr, mode: ptr, max_collection: ptr, collect_timeout: ptr) -> bool32` | partial | 0 with ERROR_INVALID_HANDLE for a handle that is not a pipe, ERROR_INVALID_PARAMETER for unknown mode bits, and ERROR_NOT_SUPPORTED for client-only collection parameters |
 | `kernel32.dll!UnhandledExceptionFilter` | `(exception_pointers: ptr) -> u64` | stub | never: the answer is the constant zero of a machine with no host unhandled-filter integration, the fail-safe answer documented for the filter that cannot act |

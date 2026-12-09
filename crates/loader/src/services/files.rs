@@ -1483,8 +1483,18 @@ pub(super) fn create_file_typed(
         );
         return Ok(handle);
     }
-    if let Some(path) = raw_path.filter(|path| path.starts_with("\\\\.\\pipe\\")) {
-        return super::named_pipes::open(state, teb, &path, access, disposition, flags);
+    if let Some(path) = raw_path
+        .as_deref()
+        .filter(|path| path.starts_with("\\\\.\\pipe\\"))
+    {
+        return super::named_pipes::open(state, teb, path, access, disposition, flags);
+    }
+    if let Some(path) = raw_path.filter(|path| {
+        const PREFIX: &str = "\\\\.\\mailslot\\";
+        path.get(..PREFIX.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(PREFIX))
+    }) {
+        return super::mailslots::open(state, teb, &path, access, share, disposition, flags);
     }
     if let Some(name) =
         package_name(state, memory, path_ptr, narrow).map_err(ExitReason::MemoryFault)?
@@ -1828,6 +1838,26 @@ pub(super) fn read_write_file_typed(
             teb,
             memory,
             handle,
+            endpoint,
+            buffer,
+            count,
+            transferred_out,
+            overlapped,
+            writing,
+        );
+    }
+    let mailslot_end = {
+        let objects = state.objects.lock().expect("guest object state");
+        match objects.owned_handle(handle, state.process_id) {
+            Some(GuestObject::Mailslot(endpoint)) => Some(Arc::clone(endpoint)),
+            _ => None,
+        }
+    };
+    if let Some(endpoint) = mailslot_end {
+        return super::mailslots::transfer(
+            state,
+            teb,
+            memory,
             endpoint,
             buffer,
             count,
@@ -2961,7 +2991,12 @@ pub(super) fn get_file_type_typed(
         {
             Ok(3)
         } // FILE_TYPE_PIPE
-        Some(_) => Ok(0),                                                  // FILE_TYPE_UNKNOWN
+        Some(GuestObject::Mailslot(_))
+            if objects.owned_handle(handle, state.process_id).is_some() =>
+        {
+            Ok(3)
+        }
+        Some(_) => Ok(0), // FILE_TYPE_UNKNOWN
         None => state.fail(teb, ERROR_INVALID_HANDLE, 0),
     }
 }

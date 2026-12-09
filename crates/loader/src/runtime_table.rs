@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 2053] = [
+pub static SERVICES: [ServiceMetadata; 2057] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -11130,6 +11130,50 @@ pub static SERVICES: [ServiceMetadata; 2053] = [
         failure: "with the invalid handle value and ERROR_INVALID_NAME for an invalid local pipe name, ERROR_INVALID_PARAMETER for unsupported access, mode, instance or queue size, ERROR_ACCESS_DENIED for incompatible instances, ERROR_PIPE_BUSY at the instance limit, or ERROR_NOT_ENOUGH_MEMORY at the session quota",
         reference: "namedpipeapi.h CreateNamedPipeA",
         tests: &["runtime_pipes::named_pipe_server_instance_and_modes"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CreateMailslotA",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "max_message", kind: "u32" }, Parameter { name: "timeout", kind: "u32" }, Parameter { name: "security", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "INVALID_HANDLE_VALUE with ERROR_INVALID_NAME for an invalid local mailslot name, ERROR_INVALID_PARAMETER for an excessive message bound, ERROR_ALREADY_EXISTS for a live duplicate local server, ERROR_NOT_SUPPORTED for security attributes or ERROR_NOT_ENOUGH_MEMORY at the bounded quota",
+        reference: "winbase.h CreateMailslotA",
+        tests: &["runtime_mailslots::mailslot_datagrams_info_and_validation", "runtime_mailslots::a_writer_releases_a_blocked_mailslot_read", "runtime_mailslots::finite_mailslot_read_timeout_expires_under_the_scheduler"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CreateMailslotW",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "max_message", kind: "u32" }, Parameter { name: "timeout", kind: "u32" }, Parameter { name: "security", kind: "ptr" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "INVALID_HANDLE_VALUE with ERROR_INVALID_NAME for an invalid local mailslot name, ERROR_INVALID_PARAMETER for an excessive message bound, ERROR_ALREADY_EXISTS for a live duplicate local server, ERROR_NOT_SUPPORTED for security attributes or ERROR_NOT_ENOUGH_MEMORY at the bounded quota",
+        reference: "winbase.h CreateMailslotW",
+        tests: &["runtime_mailslots::wide_mailslot_round_trip"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetMailslotInfo",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "max_out", kind: "ptr" }, Parameter { name: "next_out", kind: "ptr" }, Parameter { name: "count_out", kind: "ptr" }, Parameter { name: "timeout_out", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "zero with ERROR_INVALID_HANDLE for a handle that is not a live server mailslot or ERROR_NOACCESS for an unwritable output",
+        reference: "winbase.h GetMailslotInfo",
+        tests: &["runtime_mailslots::mailslot_datagrams_info_and_validation"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "SetMailslotInfo",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "timeout", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "zero with ERROR_INVALID_HANDLE for a handle that is not a live server mailslot",
+        reference: "winbase.h SetMailslotInfo",
+        tests: &["runtime_mailslots::mailslot_datagrams_info_and_validation", "runtime_mailslots::a_writer_releases_a_blocked_mailslot_read", "runtime_mailslots::finite_mailslot_read_timeout_expires_under_the_scheduler"],
     },
     ServiceMetadata {
         library: "kernel32.dll",
@@ -31614,6 +31658,49 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a7 = call.u64(7)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: u64 = handlers::create_named_pipe_a(&mut context, a0, a1, a2, a3, a4, a5, a6, a7)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CreateMailslotA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::create_mailslot_a(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CreateMailslotW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::create_mailslot_w(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetMailslotInfo", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u64(4)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::get_mailslot_info(&mut context, a0, a1, a2, a3, a4)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SetMailslotInfo", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::set_mailslot_info(&mut context, a0, a1)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();

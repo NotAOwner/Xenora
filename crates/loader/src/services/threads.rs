@@ -321,6 +321,10 @@ pub(super) enum Pending {
     NamedPipe {
         deadline: Option<u64>,
     },
+    /// A local mailslot read waits for a datagram or its timeout.
+    Mailslot {
+        deadline: Option<u64>,
+    },
     /// A threadpool timer/wait callback wait. The scheduler retries when the
     /// deadline passes or another thread signals progress.
     Threadpool {
@@ -338,7 +342,9 @@ impl Pending {
             Self::Condition(sleep) if sleep.phase == SleepPhase::Asleep => sleep.deadline,
             Self::Address(wait) if !wait.woken => wait.deadline,
             Self::Sleep(deadline) => *deadline,
-            Self::TaskQueue { deadline, .. } | Self::NamedPipe { deadline } => *deadline,
+            Self::TaskQueue { deadline, .. }
+            | Self::NamedPipe { deadline }
+            | Self::Mailslot { deadline } => *deadline,
             Self::Threadpool { deadline } => *deadline,
             Self::Srw { deadline, .. } => *deadline,
             Self::Condition(_) | Self::Address(_) | Self::SynchronizationBarrier => None,

@@ -85,6 +85,7 @@ mod iocp;
 pub(crate) mod jobs;
 mod legacy_audio;
 mod locale;
+mod mailslots;
 mod media_foundation;
 mod mf_attributes;
 mod mfreadwrite;
@@ -346,6 +347,7 @@ enum GuestObject {
         access: u32,
     },
     NamedPipe(Arc<named_pipes::Endpoint>),
+    Mailslot(Arc<mailslots::Endpoint>),
     CompletionPort(Arc<Mutex<iocp::CompletionPort>>),
     Pipe {
         state: Arc<Mutex<files::PipeState>>,
@@ -2116,6 +2118,9 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
                 Some(GuestObject::NamedPipe(endpoint)) => {
                     (0, GuestObject::NamedPipe(Arc::clone(endpoint)))
                 }
+                Some(GuestObject::Mailslot(endpoint)) => {
+                    (0, GuestObject::Mailslot(Arc::clone(endpoint)))
+                }
                 Some(GuestObject::CompletionPort(port)) => {
                     (0, GuestObject::CompletionPort(Arc::clone(port)))
                 }
@@ -2155,6 +2160,7 @@ pub fn register_standard_services(registry: &mut ImportRegistry, state: Arc<Serv
             // and readable however the handle is duplicated.
             GuestObject::Pipe { .. }
             | GuestObject::NamedPipe(_)
+            | GuestObject::Mailslot(_)
             | GuestObject::ChildProcess(_)
             | GuestObject::CompletionPort(_) => {}
             GuestObject::Search(_)
@@ -5300,6 +5306,10 @@ pub(crate) mod handlers {
     pub use super::named_pipes::{
         connect_named_pipe, create_named_pipe_a, create_named_pipe_w, disconnect_named_pipe,
         set_named_pipe_handle_state, wait_named_pipe_a, wait_named_pipe_w,
+    };
+
+    pub use super::mailslots::{
+        create_mailslot_a, create_mailslot_w, get_mailslot_info, set_mailslot_info,
     };
 
     /// UnhandledExceptionFilter answers the fail-safe zero.
