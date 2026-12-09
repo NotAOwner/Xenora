@@ -19,6 +19,28 @@ pub const WAVE_OPS: &[u8] = include_bytes!("../../../../fixtures/dxil/wave-ops.d
 pub const SCALAR_OPS: &[u8] = include_bytes!("../../../../fixtures/dxil/scalar-ops.dxil");
 pub const FMA: &[u8] = include_bytes!("../../../../fixtures/dxil/fma.dxil");
 pub const SCALAR_CAST: &[u8] = include_bytes!("../../../../fixtures/dxil/scalar-cast.dxil");
+pub const AMPLIFICATION: &[u8] = include_bytes!("../../../../fixtures/dxil/amplification.dxil");
+pub const AMPLIFICATION_CULL: &[u8] =
+    include_bytes!("../../../../fixtures/dxil/amplification-cull.dxil");
+pub const MESH: &[u8] = include_bytes!("../../../../fixtures/dxil/mesh.dxil");
+pub const MESH_PIXEL: &[u8] = include_bytes!("../../../../fixtures/dxil/mesh-pixel.dxil");
+pub const MESH_PRIMITIVE_PIXEL: &[u8] =
+    include_bytes!("../../../../fixtures/dxil/mesh-primitive-pixel.dxil");
+pub const MESH_MULTI: &[u8] = include_bytes!("../../../../fixtures/dxil/mesh-multi.dxil");
+pub const AMPLIFICATION_SELECT: &[u8] =
+    include_bytes!("../../../../fixtures/dxil/amplification-select.dxil");
+pub const MESH_PAYLOAD_SELECT: &[u8] =
+    include_bytes!("../../../../fixtures/dxil/mesh-payload-select.dxil");
+pub const BINDLESS_PIXEL: &[u8] = include_bytes!("../../../../fixtures/dxil/bindless-pixel.dxil");
+pub const SM66_OPS: &[u8] = include_bytes!("../../../../fixtures/dxil/sm66-ops.dxil");
+pub const RAYQUERY_COMPUTE: &[u8] =
+    include_bytes!("../../../../fixtures/dxil/rayquery-compute.dxil");
+pub const RAYQUERY_NONOPAQUE_COMPUTE: &[u8] =
+    include_bytes!("../../../../fixtures/dxil/rayquery-nonopaque-compute.dxil");
+pub const INDIRECT_ARGS_COMPUTE: &[u8] =
+    include_bytes!("../../../../fixtures/dxil/indirect-args-compute.dxil");
+pub const INDIRECT_ARGS_SELECT_COMPUTE: &[u8] =
+    include_bytes!("../../../../fixtures/dxil/indirect-args-select-compute.dxil");
 
 pub const GROUPS: [u32; 3] = [2, 1, 1];
 pub const WAVE_SIZE: u32 = 32;
