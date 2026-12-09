@@ -13,6 +13,7 @@ pub mod deflate;
 mod length_limited;
 pub mod lz4;
 pub mod lzms;
+pub mod lzx;
 mod match_compare;
 mod memory;
 pub mod mszip;
