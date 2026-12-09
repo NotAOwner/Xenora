@@ -323,3 +323,52 @@ fn unaligned_vector_form_at_odd_address_falls_back_safely() {
         );
     }
 }
+
+#[test]
+fn page_end_boundary_exact_fit_and_crossing() {
+    // The DATA mapping is two pages (0x2000 bytes). Place a qword RMW whose
+    // 8 bytes end exactly at the second page's end (offset 0x1ff8..=0x1fff),
+    // and another that starts one byte later and therefore crosses into the
+    // unmapped page. The exact-fit access must succeed inline once hot; the
+    // crossing access must produce exactly the interpreter's fault on every
+    // round - never a hit into unmapped memory.
+    //   0: add [rsi], rax        48 01 06   (exact-fit qword RMW at DATA+0x1ff8)
+    //   3: hlt                   f4
+    let exact_fit: &[u8] = &[0x48, 0x01, 0x06, 0xf4];
+    let crossing: &[u8] = &[0x48, 0x01, 0x06, 0xf4];
+    for (code, addr, expect_fault, label) in [
+        (exact_fit, DATA + 0x1ff8, false, "exact-fit"),
+        (crossing, DATA + 0x1ff9, true, "crossing"),
+    ] {
+        let (mut cpu, mut memory) = load(code);
+        cpu.gpr[6] = addr; // rsi
+        cpu.gpr[0] = 0x100;
+        let interpreted = {
+            let (mut ci, mut mi) = load(code);
+            ci.gpr[6] = addr;
+            ci.gpr[0] = 0x100;
+            Interpreter::new(ci, &mut mi, 1).run()
+        };
+        let mut engine = DbtEngine::new(64 * 1024).unwrap();
+        for round in 0..4 {
+            cpu.rip = ENTRY;
+            let result = engine.run(&mut cpu, &mut memory, 1);
+            assert_eq!(
+                result.exit_reason, interpreted.exit_reason,
+                "{label} round {round}: exit reasons must agree"
+            );
+            if expect_fault {
+                assert_ne!(
+                    result.exit_reason,
+                    ExitReason::StepLimitExceeded,
+                    "{label}: the crossing access must fault exactly like the interpreter"
+                );
+            }
+        }
+        if !expect_fault {
+            // 0x100 added four times: exact-fit hits must accumulate correctly.
+            let value = memory.read_u64(addr).unwrap();
+            assert_eq!(value, 0x400, "{label}: inline hits must store correctly");
+        }
+    }
+}
