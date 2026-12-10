@@ -80,9 +80,22 @@ bits, MXCSR and memory against the interpreter on identical inputs:
 - `cpu_known_answers` 51/51, `x86_integer` 22/22, `x86_atomic` 8/8 (including
   a deterministic 10,000-vector locked-atomic campaign), `x86_avx_forms` 20/20,
   `x86_avx2` 7/7, `x86_fma` 5/5, `x86_f16c` 7/7, `x86_gather` 3/3,
-  `x86_fastmem` 4/4 (zero helper calls on hot repeated accesses, exact
-  interpreter agreement across hit rounds, live-backing observation,
-  executable-write exclusion), `dbt_cache` 10/10.
+  `x86_fastmem` 11/11 (zero helper calls on hot repeated scalar, vector and
+  narrow-lane accesses, exact interpreter agreement across hit rounds,
+  live-backing observation, executable-write exclusion, page-end boundary
+  edges, under-aligned scalar and vector fallback without faulting),
+  `x86_smc` 5/5 (the fuzz-discovered intra-block rewrite shape in cold and
+  split execution, a register-indirect backward overwrite, read-execute
+  fault behavior, a loop backedge flipped into an exit by its own store, and
+  a hot loop under constant rewrite pressure), `dbt_cache` 10/10.
+- The `cpu_engines` differential fuzzer — the same bytes on both engines,
+  compared on exit reason, retirement count, final architectural state and
+  memory — found the two correctness faults this campaign fixed post
+  completion: the cache-line-crossing misaligned probe-hit SIGBUS (a host
+  memory-safety fault) and the intra-block self-modifying-code divergence,
+  each minimized and covered by permanent regression tests. A 900-second
+  campaign against the alignment-fixed build completed crash-free; the
+  extended campaign against the final build is recorded in the changelog.
 - Parallel witnesses: `guest_litmus_message`, `guest_lockfree_ring` 2/2,
   `guest_mpmc_ring` 2/2, `guest_spsc_ring`, `parallel_shared_memory` 8/8,
   `parallel_dispatch` 11/11, `parallel_translation_cache` 7/7.
