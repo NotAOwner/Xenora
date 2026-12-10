@@ -816,6 +816,10 @@ pub struct ServicesState {
     pub(crate) msvc_standard_ostreams: Arc<Mutex<[Option<u64>; 2]>>,
     crt_clock: Mutex<crt_clock::ClockServices>,
     pub(crate) threads: Mutex<threads::ThreadTable>,
+    /// Serializes the atomic compare-and-park transition of address waits
+    /// against WakeByAddress publication. The lock is private to the
+    /// synchronization services and is always acquired before the thread table.
+    pub(crate) address_wait_lock: Mutex<()>,
     pub(crate) hooks: Arc<threads::SchedulerHooks>,
     /// Functions registered with `atexit`, run in reverse order by `_cexit`.
     atexit: Mutex<Vec<u64>>,
@@ -1164,6 +1168,7 @@ impl ServicesState {
             winrt: Mutex::default(),
             winrt_system: Mutex::default(),
             threads: Mutex::default(),
+            address_wait_lock: Mutex::new(()),
             hooks: Arc::default(),
             atexit: Mutex::default(),
             exe_tls_exit: Mutex::default(),

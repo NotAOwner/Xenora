@@ -10,6 +10,8 @@ reproducible tests, not by estimated game compatibility percentages.
 - **Decoded forms** counts rows marked decoded in the [status registry](status.toml), out of all rows in that reviewed gfx1030 instruction inventory.
 - **Accepted Metal forms** counts rows with accepted native fixture readback, over the same inventory. See the [form-by-form results](shaders/instruction-coverage.md) and [implementation checkpoint](testing/phase-02-baseline.md#implementation-checkpoint) for class A evidence from Apple M5.
 
+- Address waits now serialize comparison and parking against same-address wake publication, closing the local lost-wakeup race; broader cross-core x86 memory-order certification remains separately bounded.
+
 ## Feature status
 
 <!-- status:features:start -->

@@ -1015,6 +1015,15 @@ pub(super) fn wait_on_address(
     let width = size as usize;
     let mut value = [0; 8];
     let mut comparing = [0; 8];
+    // Hold the address-wait publication lock from the comparison through the
+    // queue insertion. A concurrent writer stores its new value before calling
+    // WakeByAddress; this ordering therefore gives the required two cases:
+    // either the wake publishes after the waiter is queued and marks it, or
+    // the waiter starts after that publication and observes the new value.
+    let _address_wait = state
+        .address_wait_lock
+        .lock()
+        .expect("address-wait publication state");
     memory
         .read_bytes(address, &mut value[..width])
         .map_err(fault)?;
@@ -1046,6 +1055,10 @@ pub(super) fn wait_on_address(
 /// `WakeByAddressSingle` and `WakeByAddressAll`: wake one or every wait parked
 /// on the address. Waking never fails, as the contract documents.
 pub(super) fn wake_by_address(state: &ServicesState, address: u64, all: bool) {
+    let _address_wait = state
+        .address_wait_lock
+        .lock()
+        .expect("address-wait publication state");
     state.wake_address(address, all);
 }
 
@@ -1098,6 +1111,10 @@ pub(super) fn std_execution_wait_on_uchar(
     if let Some(result) = resume_address_wait(state, teb) {
         return result.map(|_| ());
     }
+    let _address_wait = state
+        .address_wait_lock
+        .lock()
+        .expect("address-wait publication state");
     let value = memory.read_u8(address).map_err(fault)?;
     if value != compare as u8 {
         return Ok(());
