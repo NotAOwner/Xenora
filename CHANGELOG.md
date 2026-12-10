@@ -6,6 +6,8 @@ exact revision and known limitations.
 
 ## [Unreleased]
 
+- Added an SMP threadpool torture witness (`#3083`). The freestanding Clang/LLD PE32+ guest runs four affinity-placed lanes through concurrent work-object drains and staggered timer-object drains, validating exact once-only callback completion, context/object identity and valid logical-processor execution. The witness deliberately does not require a pool callback to run on the draining lane because ready callbacks have no lane ownership at cooperative pump boundaries; it passes in the interpreter, ARM64 DBT quanta 1/64 and four opt-in parallel workers locally.
+
 - Added the first combined Clang/LLD APC/overlapped-I/O torture witness (`#3083`). The freestanding PE32+ guest starts a pending named-pipe `ReadFileEx`, completes it from a concurrent writer thread, verifies completion-APC argument/byte transfer and recursive user-APC ordering at an alertable wait, then exercises `CancelIoEx`/`GetOverlappedResult` abortion state. It passes in the interpreter, ARM64 DBT quanta 1/64 and four opt-in parallel workers locally.
 
 - Restored Unicode-backed BMP `CT_CTYPE1` classification in the loader NLS service. `GetStringTypeW` and `GetStringTypeExA/W` now classify tab and no-break space as blank, Latin-1/Latin Extended/Greek letters through the existing Unicode database rather than the stale ASCII/Latin-1-only table, and preserve the documented refusal of bidirectional `CT_CTYPE2`; the original compiled control-character witness and focused NLS runtime tests pass locally. Supplementary-plane characters are still outside the service's bounded per-unit classification path.
