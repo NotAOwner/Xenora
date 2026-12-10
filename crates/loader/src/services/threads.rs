@@ -366,6 +366,11 @@ pub(super) enum Pending {
     PipeConnect {
         instance: u64,
     },
+    /// A blocking WSAGetOverlappedResult retry waits for that operation to
+    /// leave the pending table and publish its completion state.
+    WinsockOverlapped {
+        overlapped: u64,
+    },
     /// A user-mode synchronization barrier generation.
     SynchronizationBarrier,
 }
@@ -388,6 +393,7 @@ impl Pending {
             | Self::Address(_)
             | Self::PipeTransaction { .. }
             | Self::PipeConnect { .. }
+            | Self::WinsockOverlapped { .. }
             | Self::SynchronizationBarrier => None,
         }
     }
@@ -1511,6 +1517,7 @@ impl ServicesState {
                 target: Option<(u8, u64)>,
                 deadline: Option<u64>,
             },
+            WinsockOverlapped(u64),
             Srw {
                 lock: u64,
                 mode: SrwMode,
@@ -1580,6 +1587,9 @@ impl ServicesState {
                             writer_ahead: *mode == SrwMode::Shared
                                 && table.writer_waits(*lock, thread.teb, *ticket),
                         },
+                        Pending::WinsockOverlapped { overlapped } => {
+                            WaitSnapshot::WinsockOverlapped(*overlapped)
+                        }
                         Pending::SynchronizationBarrier => WaitSnapshot::Barrier,
                         Pending::TaskQueue { .. } => WaitSnapshot::Conservative,
                         Pending::Threadpool { target, deadline } => WaitSnapshot::Threadpool {
@@ -1632,6 +1642,9 @@ impl ServicesState {
                         } => super::named_pipes::call_ready(self, handle, written, &key, write_len),
                         WaitSnapshot::Threadpool { target, deadline } => {
                             super::threadpool::wait_ready(self, target, deadline)
+                        }
+                        WaitSnapshot::WinsockOverlapped(overlapped) => {
+                            super::winsock::overlapped_result_ready(self, overlapped)
                         }
                         WaitSnapshot::Srw {
                             lock,

@@ -6,6 +6,8 @@ exact revision and known limitations.
 
 ## [Unreleased]
 
+- Fixed parallel blocking Winsock overlapped-result waits (`#3083`). `WSAGetOverlappedResult` now publishes the exact overlapped operation before parking, rechecks completion after publication, and is targeted by the parallel scheduler when that operation completes or otherwise leaves the pending table. The previously intermittent `socket_iocp_parallel_quantum_1` witness moved from 7 failures in 20 local runs to 0 failures in 30 runs, and its full 16-test loopback suite passes; this is strong local regression evidence, not proof of realtime wake ordering.
+
 - Fixed detached-startup thread affinity queries (`#3083`). `GetThreadGroupAffinity` on the current-thread pseudo-handle again works when a direct unscheduled guest entry has no scheduler thread registration, and `SetThreadGroupAffinity` accepts the complete process mask as the no-op inherited state while still refusing unrepresentable restrictions. The original thread-group-affinity fixture passes again and scheduled SMP affinity coverage remains green locally.
 
 - Added a mailslot/transactional-pipe torture witness (`#3083`). The freestanding Clang/LLD PE32+ guest overlaps an eight-datagram FIFO mailslot stream with a cross-thread message-pipe `CallNamedPipeA` transaction, checking datagram ordering, byte counts, request/response payloads and thread completion. It passes in the interpreter, ARM64 DBT quanta 1/64 and four opt-in parallel workers locally; this remains synthetic IPC scheduling evidence rather than Windows equivalence evidence.

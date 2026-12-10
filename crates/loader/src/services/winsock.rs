@@ -280,6 +280,55 @@ fn signal_progress(state: &ServicesState) {
     state.hooks.signal();
 }
 
+/// Exact parallel-scheduler readiness for a blocking WSAGetOverlappedResult
+/// retry. Completion is the normal ready case; disappearance from the pending
+/// table is also progress because the retried service must then report the
+/// operation state instead of sleeping forever.
+pub(crate) fn overlapped_result_ready(state: &ServicesState, overlapped: u64) -> bool {
+    let net = state.winsock.lock().expect("guest Winsock state");
+    net.completed_io.contains_key(&overlapped) || !net.pending_io.contains_key(&overlapped)
+}
+
+fn probe_overlapped_result(
+    state: &Arc<ServicesState>,
+    memory: &mut GuestMemory,
+    socket: u64,
+    overlapped: u64,
+    transferred_out: u64,
+    flags_ptr: u64,
+) -> Result<u64, u32> {
+    if transferred_out == 0 || overlapped == 0 {
+        return Err(WSAEFAULT);
+    }
+    memory
+        .check_write(transferred_out, 4)
+        .map_err(|_| WSAEFAULT)?;
+    if flags_ptr != 0 {
+        memory.check_write(flags_ptr, 4).map_err(|_| WSAEFAULT)?;
+    }
+    let net = state.winsock.lock().expect("guest Winsock state");
+    net.socket(socket)?;
+    if net.pending_io.contains_key(&overlapped) {
+        return Err(WSA_IO_INCOMPLETE);
+    }
+    let Some(completed) = net.completed_io.get(&overlapped).copied() else {
+        return Err(WSAEINVAL);
+    };
+    memory
+        .write_u32(transferred_out, completed.bytes)
+        .map_err(|_| WSAEFAULT)?;
+    if flags_ptr != 0 {
+        memory
+            .write_u32(flags_ptr, completed.flags)
+            .map_err(|_| WSAEFAULT)?;
+    }
+    if completed.status == 0 {
+        Ok(1)
+    } else {
+        Err(completed.status)
+    }
+}
+
 /// Blocking guest socket operations park cooperatively after a would-block
 /// result. The original service is retried on another socket's progress.
 fn park_socket<T>(
@@ -2574,8 +2623,9 @@ fn register_wsa_io(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
 
     // WSAGetOverlappedResult reports the completion recorded in the
     // WSAOVERLAPPED storage. A nonblocking inquiry distinguishes a still
-    // pending operation with WSA_IO_INCOMPLETE; a blocking inquiry parks in
-    // the cooperative scheduler and is retried when socket progress signals.
+    // pending operation with WSA_IO_INCOMPLETE; a blocking inquiry publishes
+    // its exact operation before parking so parallel socket progress can wake
+    // this waiter rather than relying on a broadcast retry.
     let overlapped_result = Arc::clone(state);
     registry.register_with_status(
         MODULE,
@@ -2583,54 +2633,53 @@ fn register_wsa_io(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         ServiceStatus::Partial,
         move |args, cpu, memory| {
             let flags_ptr = args.get(4, memory).unwrap_or(0);
-            let result = (|| {
-                if args.r8 == 0 || args.rdx == 0 {
-                    return Err(WSAEFAULT);
-                }
-                memory.check_write(args.r8, 4).map_err(|_| WSAEFAULT)?;
-                if flags_ptr != 0 {
-                    memory.check_write(flags_ptr, 4).map_err(|_| WSAEFAULT)?;
-                }
-                let net = overlapped_result
-                    .winsock
-                    .lock()
-                    .expect("guest Winsock state");
-                net.socket(args.rcx)?;
-                if net.pending_io.contains_key(&args.rdx) {
-                    if args.r9 != 0 && overlapped_result.hooks.is_attached() {
-                        return Err(WSA_IO_INCOMPLETE);
-                    }
-                    return Err(WSA_IO_INCOMPLETE);
-                }
-                let Some(completed) = net.completed_io.get(&args.rdx).copied() else {
-                    return Err(WSAEINVAL);
-                };
-                memory
-                    .write_u32(args.r8, completed.bytes)
-                    .map_err(|_| WSAEFAULT)?;
-                if flags_ptr != 0 {
-                    memory
-                        .write_u32(flags_ptr, completed.flags)
-                        .map_err(|_| WSAEFAULT)?;
-                }
-                if completed.status == 0 {
-                    Ok(1)
-                } else {
-                    Err(completed.status)
-                }
-            })();
-            if result == Err(WSA_IO_INCOMPLETE)
+            let probe = probe_overlapped_result(
+                &overlapped_result,
+                memory,
+                args.rcx,
+                args.rdx,
+                args.r8,
+                flags_ptr,
+            );
+            let result = if probe == Err(WSA_IO_INCOMPLETE)
                 && args.r9 != 0
                 && overlapped_result.hooks.is_attached()
-                && overlapped_result
-                    .winsock
-                    .lock()
-                    .expect("guest Winsock state")
-                    .pending_io
-                    .contains_key(&args.rdx)
             {
-                return Err(ExitReason::GuestBlocked);
-            }
+                // Publish before rechecking. A completion either already
+                // visible here is returned immediately; one arriving after
+                // the recheck sees the waiter marker and can target it.
+                overlapped_result
+                    .threads
+                    .lock()
+                    .expect("guest thread table")
+                    .waits
+                    .insert(
+                        cpu.gs_base,
+                        Pending::WinsockOverlapped {
+                            overlapped: args.rdx,
+                        },
+                    );
+                let recheck = probe_overlapped_result(
+                    &overlapped_result,
+                    memory,
+                    args.rcx,
+                    args.rdx,
+                    args.r8,
+                    flags_ptr,
+                );
+                if recheck == Err(WSA_IO_INCOMPLETE) {
+                    return Err(ExitReason::GuestBlocked);
+                }
+                recheck
+            } else {
+                probe
+            };
+            overlapped_result
+                .threads
+                .lock()
+                .expect("guest thread table")
+                .waits
+                .remove(&cpu.gs_base);
             bool_socket_result(&overlapped_result, cpu.gs_base, result)
         },
     );
@@ -7969,6 +8018,43 @@ fn overlapped_completion_routines_queue_io_apcs_and_reject_iocp_association() {
 }
 
 #[cfg(test)]
+#[test]
+fn overlapped_result_readiness_tracks_exact_operation_state() {
+    use crate::services::MockClock;
+
+    let state = ServicesState::new(Arc::new(MockClock::new(0)));
+    let overlapped = 0x4444;
+    // An unknown operation is progress rather than a sleeper: the retried
+    // service must report its invalid state instead of disappearing forever.
+    assert!(overlapped_result_ready(&state, overlapped));
+    {
+        let mut net = state.winsock.lock().expect("guest Winsock state");
+        net.pending_io.insert(
+            overlapped,
+            PendingWsaIo {
+                socket: 7,
+                overlapped,
+                event: 0,
+                kind: PendingIoKind::Send {
+                    data: Vec::new(),
+                    completed: 0,
+                },
+                completion_reserved: false,
+                completion_routine: 0,
+                owner_teb: 0,
+                sequence: 0,
+            },
+        );
+    }
+    assert!(!overlapped_result_ready(&state, overlapped));
+    {
+        let mut net = state.winsock.lock().expect("guest Winsock state");
+        net.pending_io.remove(&overlapped);
+        record_completed(&mut net, overlapped, 0, 3, 0);
+    }
+    assert!(overlapped_result_ready(&state, overlapped));
+}
+
 #[test]
 fn overlapped_capacity_and_close_cleanup_are_bounded() {
     use crate::cpu::{CpuState, Register};
