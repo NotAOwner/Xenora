@@ -335,6 +335,7 @@ pub(super) enum Pending {
     /// A local mailslot read waits for a datagram or its timeout.
     Mailslot {
         deadline: Option<u64>,
+        slot: u64,
     },
     /// A threadpool timer/wait callback wait. The scheduler retries when the
     /// deadline passes or another thread signals progress.
@@ -367,7 +368,7 @@ impl Pending {
             Self::Sleep(deadline) => *deadline,
             Self::TaskQueue { deadline, .. }
             | Self::NamedPipe { deadline }
-            | Self::Mailslot { deadline }
+            | Self::Mailslot { deadline, .. }
             | Self::PipeCall { deadline, .. } => *deadline,
             Self::Threadpool { deadline } => *deadline,
             Self::Srw { deadline, .. } => *deadline,
@@ -1432,8 +1433,8 @@ impl ServicesState {
     /// Blocked threads whose source-of-truth wait state can make progress now.
     /// Parallel dispatch uses this after a service signal instead of retrying
     /// every waiter. Types without a cheap exact readiness marker remain
-    /// conservative; object, SRW, barrier, condition, address, sleep and APC
-    /// waits are exact.
+    /// conservative; object, SRW, barrier, mailslot, condition, address,
+    /// sleep and APC waits are exact.
     pub(crate) fn parallel_progress_waiters(&self) -> Vec<u32> {
         enum WaitSnapshot {
             Objects {
@@ -1443,6 +1444,7 @@ impl ServicesState {
             Condition(SleepPhase),
             Address(bool),
             Sleep,
+            Mailslot(u64),
             Srw {
                 lock: u64,
                 mode: SrwMode,
@@ -1476,6 +1478,7 @@ impl ServicesState {
                         Pending::Condition(sleep) => WaitSnapshot::Condition(sleep.phase),
                         Pending::Address(wait) => WaitSnapshot::Address(wait.woken),
                         Pending::Sleep(_) => WaitSnapshot::Sleep,
+                        Pending::Mailslot { slot, .. } => WaitSnapshot::Mailslot(*slot),
                         Pending::Srw {
                             lock, mode, ticket, ..
                         } => WaitSnapshot::Srw {
@@ -1487,7 +1490,6 @@ impl ServicesState {
                         Pending::SynchronizationBarrier => WaitSnapshot::Barrier,
                         Pending::TaskQueue { .. }
                         | Pending::NamedPipe { .. }
-                        | Pending::Mailslot { .. }
                         | Pending::Threadpool { .. }
                         | Pending::PipeTransaction { .. }
                         | Pending::PipeCall { .. } => WaitSnapshot::Conservative,
@@ -1515,6 +1517,7 @@ impl ServicesState {
                         WaitSnapshot::Condition(phase) => phase != SleepPhase::Asleep,
                         WaitSnapshot::Address(woken) => woken,
                         WaitSnapshot::Sleep => false,
+                        WaitSnapshot::Mailslot(slot) => super::mailslots::read_ready(self, slot),
                         WaitSnapshot::Srw {
                             lock,
                             mode,

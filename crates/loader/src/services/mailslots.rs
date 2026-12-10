@@ -9,7 +9,10 @@ use super::{GuestObject, ServicesState, threads::Pending};
 use crate::{cpu::ExitReason, memory::GuestMemory, runtime::ServiceContext};
 use std::{
     collections::{BTreeMap, VecDeque},
-    sync::{Arc, Mutex, Weak},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 const INVALID_HANDLE: u64 = u64::MAX;
@@ -31,6 +34,7 @@ const MAX_MESSAGES: usize = 1024;
 const MAX_MESSAGE: usize = 1024 * 1024;
 const MAX_QUEUE_BYTES: usize = 1024 * 1024;
 const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
+static NEXT_SLOT_ID: AtomicU64 = AtomicU64::new(1);
 
 type Outcome<T> = Result<T, ExitReason>;
 
@@ -54,6 +58,7 @@ impl MailslotNamespace {
 }
 
 struct Slot {
+    id: u64,
     max_message: u32,
     timeout: Mutex<u32>,
     queue: Mutex<VecDeque<Vec<u8>>>,
@@ -140,6 +145,7 @@ fn create(
         return state.fail(teb, ERROR_NOT_ENOUGH_MEMORY, INVALID_HANDLE);
     };
     let slot = Arc::new(Slot {
+        id: NEXT_SLOT_ID.fetch_add(1, Ordering::Relaxed),
         max_message,
         timeout: Mutex::new(timeout),
         queue: Mutex::new(VecDeque::new()),
@@ -230,6 +236,21 @@ fn endpoint(state: &ServicesState, handle: u64) -> Option<Arc<Endpoint>> {
     }
 }
 
+/// Whether the server queue represented by a parked mailslot read currently
+/// has a datagram. The namespace is the ownership index; the reading handle
+/// keeps its slot alive, so a live weak entry is sufficient here.
+pub(super) fn read_ready(state: &ServicesState, slot_id: u64) -> bool {
+    state
+        .session
+        .mailslots
+        .lock()
+        .expect("mailslot namespace")
+        .servers
+        .values()
+        .filter_map(Weak::upgrade)
+        .any(|slot| slot.id == slot_id && !slot.queue.lock().expect("mailslot queue").is_empty())
+}
+
 /// WriteFile/ReadFile on a mailslot handle. Writes are complete datagrams;
 /// reads consume exactly one datagram and a short buffer leaves it queued.
 #[allow(clippy::too_many_arguments)]
@@ -309,6 +330,7 @@ pub(super) fn transfer(
         let mut table = state.threads.lock().expect("guest thread table");
         if let Some(Pending::Mailslot {
             deadline: Some(deadline),
+            ..
         }) = table.waits.get(&teb)
             && now >= *deadline
         {
@@ -322,12 +344,18 @@ pub(super) fn transfer(
                 .waits
                 .get(&teb)
                 .and_then(|wait| match wait {
-                    Pending::Mailslot { deadline } => *deadline,
+                    Pending::Mailslot { deadline, .. } => *deadline,
                     _ => None,
                 })
                 .or_else(|| state.deadline(timeout))
         };
-        table.waits.insert(teb, Pending::Mailslot { deadline });
+        table.waits.insert(
+            teb,
+            Pending::Mailslot {
+                deadline,
+                slot: slot.id,
+            },
+        );
         return Err(ExitReason::GuestBlocked);
     }
 
@@ -412,4 +440,43 @@ pub fn set_mailslot_info(ctx: &mut ServiceContext<'_>, handle: u64, timeout: u32
     *slot.timeout.lock().expect("mailslot timeout") = timeout;
     ctx.state.hooks.signal();
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_ready_follows_the_exact_slot_queue() {
+        let state = ServicesState::new(Arc::new(super::super::MockClock::new(0)));
+        let first = Arc::new(Slot {
+            id: NEXT_SLOT_ID.fetch_add(1, Ordering::Relaxed),
+            max_message: 0,
+            timeout: Mutex::new(0),
+            queue: Mutex::new(VecDeque::new()),
+            queued_bytes: Mutex::new(0),
+        });
+        let second = Arc::new(Slot {
+            id: NEXT_SLOT_ID.fetch_add(1, Ordering::Relaxed),
+            max_message: 0,
+            timeout: Mutex::new(0),
+            queue: Mutex::new(VecDeque::new()),
+            queued_bytes: Mutex::new(0),
+        });
+        {
+            let mut namespace = state.session.mailslots.lock().unwrap();
+            namespace
+                .servers
+                .insert("first".into(), Arc::downgrade(&first));
+            namespace
+                .servers
+                .insert("second".into(), Arc::downgrade(&second));
+        }
+        assert!(!read_ready(&state, first.id));
+        second.queue.lock().unwrap().push_back(vec![1]);
+        assert!(!read_ready(&state, first.id));
+        first.queue.lock().unwrap().push_back(Vec::new());
+        assert!(read_ready(&state, first.id));
+        assert!(!read_ready(&state, u64::MAX));
+    }
 }
