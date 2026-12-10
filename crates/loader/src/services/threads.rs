@@ -1432,44 +1432,98 @@ impl ServicesState {
     /// Blocked threads whose source-of-truth wait state can make progress now.
     /// Parallel dispatch uses this after a service signal instead of retrying
     /// every waiter. Types without a cheap exact readiness marker remain
-    /// conservative; object, condition, address, sleep and APC waits are exact.
+    /// conservative; object, SRW, barrier, condition, address, sleep and APC
+    /// waits are exact.
     pub(crate) fn parallel_progress_waiters(&self) -> Vec<u32> {
+        enum WaitSnapshot {
+            Objects {
+                objects: Vec<Arc<Mutex<Waitable>>>,
+                all: bool,
+            },
+            Condition(SleepPhase),
+            Address(bool),
+            Sleep,
+            Srw {
+                lock: u64,
+                mode: SrwMode,
+                writer_ahead: bool,
+            },
+            Barrier,
+            Conservative,
+        }
+
         let now = self.clock.performance_count();
-        let table = self.threads.lock().expect("guest thread table");
-        table
-            .threads
-            .iter()
-            .filter(|(_, thread)| thread.suspend == 0)
-            .filter_map(|(&id, thread)| {
-                let pending = table.waits.get(&thread.teb)?;
-                let apc_ready = thread.apcs.iter().any(|apc| apc.special)
-                    || (thread.apc_alertable && !thread.apcs.is_empty());
-                let expired = pending.deadline().is_some_and(|deadline| now >= deadline);
-                let ready = apc_ready
-                    || expired
-                    || match pending {
-                        Pending::Objects(wait) => {
-                            let owner = (self.process_id, thread.teb);
-                            let readiness = wait.objects.iter().map(|object| {
+        // The thread table may be acquired after the synchronization table in
+        // service callbacks, so never lock `synch` while this guard is alive.
+        // Snapshot compact scalar state and shared object ownership first,
+        // then evaluate object/synchronization locks outside it.
+        let snapshots = {
+            let table = self.threads.lock().expect("guest thread table");
+            table
+                .threads
+                .iter()
+                .filter(|(_, thread)| thread.suspend == 0)
+                .filter_map(|(&id, thread)| {
+                    let pending = table.waits.get(&thread.teb)?;
+                    let apc_ready = thread.apcs.iter().any(|apc| apc.special)
+                        || (thread.apc_alertable && !thread.apcs.is_empty());
+                    let expired = pending.deadline().is_some_and(|deadline| now >= deadline);
+                    let wait = match pending {
+                        Pending::Objects(wait) => WaitSnapshot::Objects {
+                            objects: wait.objects.clone(),
+                            all: wait.all,
+                        },
+                        Pending::Condition(sleep) => WaitSnapshot::Condition(sleep.phase),
+                        Pending::Address(wait) => WaitSnapshot::Address(wait.woken),
+                        Pending::Sleep(_) => WaitSnapshot::Sleep,
+                        Pending::Srw {
+                            lock, mode, ticket, ..
+                        } => WaitSnapshot::Srw {
+                            lock: *lock,
+                            mode: *mode,
+                            writer_ahead: *mode == SrwMode::Shared
+                                && table.writer_waits(*lock, thread.teb, *ticket),
+                        },
+                        Pending::SynchronizationBarrier => WaitSnapshot::Barrier,
+                        Pending::TaskQueue { .. }
+                        | Pending::NamedPipe { .. }
+                        | Pending::Mailslot { .. }
+                        | Pending::Threadpool { .. }
+                        | Pending::PipeTransaction { .. }
+                        | Pending::PipeCall { .. } => WaitSnapshot::Conservative,
+                    };
+                    Some((id, thread.teb, apc_ready || expired, wait))
+                })
+                .collect::<Vec<_>>()
+        };
+        snapshots
+            .into_iter()
+            .filter_map(|(id, teb, already_ready, wait)| {
+                let ready = already_ready
+                    || match wait {
+                        WaitSnapshot::Objects { objects, all } => {
+                            let owner = (self.process_id, teb);
+                            let readiness = objects.iter().map(|object| {
                                 object.lock().expect("guest waitable state").is_ready(owner)
                             });
-                            if wait.all {
+                            if all {
                                 readiness.into_iter().all(|ready| ready)
                             } else {
                                 readiness.into_iter().any(|ready| ready)
                             }
                         }
-                        Pending::Condition(sleep) => sleep.phase != SleepPhase::Asleep,
-                        Pending::Address(wait) => wait.woken,
-                        Pending::Sleep(_) => false,
-                        Pending::Srw { .. }
-                        | Pending::TaskQueue { .. }
-                        | Pending::NamedPipe { .. }
-                        | Pending::Mailslot { .. }
-                        | Pending::Threadpool { .. }
-                        | Pending::PipeTransaction { .. }
-                        | Pending::PipeCall { .. }
-                        | Pending::SynchronizationBarrier => true,
+                        WaitSnapshot::Condition(phase) => phase != SleepPhase::Asleep,
+                        WaitSnapshot::Address(woken) => woken,
+                        WaitSnapshot::Sleep => false,
+                        WaitSnapshot::Srw {
+                            lock,
+                            mode,
+                            writer_ahead,
+                        } => super::synch::srw_can_acquire(self, lock, mode, writer_ahead),
+                        WaitSnapshot::Barrier => {
+                            super::synch::synchronization_barrier_released(self, teb)
+                        }
+                        WaitSnapshot::Conservative => true,
                     };
                 ready.then_some(id)
             })
@@ -1884,6 +1938,81 @@ mod tests {
             args: [0; 4],
         });
         drop(table);
+        assert_eq!(state.parallel_progress_waiters(), vec![main_id]);
+    }
+
+    #[test]
+    fn parallel_progress_waiters_track_srw_and_barrier_readiness_exactly() {
+        let state = ServicesState::new(Arc::new(super::super::MockClock::new(0)));
+        let mut memory = GuestMemory::new();
+        memory
+            .map_region(0x6000, 0x1000, MemoryPermissions::READ_WRITE)
+            .unwrap();
+        let mut main = CpuState::new(0x1000, 0x2000);
+        main.gs_base = 0x3000;
+        let main_id = state.attach_scheduler(&main, &memory).unwrap();
+
+        // An exclusive SRW waiter cannot progress while another owner holds
+        // the lock, and becomes an exact candidate when the owner releases it.
+        super::super::synch::initialize_srw(&state, &mut memory, 0x6000).unwrap();
+        assert!(
+            super::super::synch::try_acquire_srw(
+                &state,
+                &mut memory,
+                0x6000,
+                0x4000,
+                SrwMode::Exclusive,
+            )
+            .unwrap()
+        );
+        state.threads.lock().unwrap().waits.insert(
+            main.gs_base,
+            Pending::Srw {
+                lock: 0x6000,
+                mode: SrwMode::Exclusive,
+                ticket: 0,
+                deadline: None,
+            },
+        );
+        assert_eq!(state.parallel_progress_waiters(), Vec::<u32>::new());
+        super::super::synch::release_srw(&state, &mut memory, 0x6000, 0x4000, SrwMode::Exclusive)
+            .unwrap();
+        assert_eq!(state.parallel_progress_waiters(), vec![main_id]);
+
+        // A barrier waiter is not a candidate for unrelated signals; only the
+        // generation completion represented in synchronization state is one.
+        state.threads.lock().unwrap().waits.remove(&main.gs_base);
+        super::super::synch::initialize_synchronization_barrier(
+            &state,
+            &mut memory,
+            0x3000,
+            0x6100,
+            2,
+            0,
+        )
+        .unwrap();
+        assert!(matches!(
+            super::super::synch::enter_synchronization_barrier(
+                &state,
+                &mut memory,
+                main.gs_base,
+                0x6100,
+                0,
+            ),
+            Err(ExitReason::GuestBlocked)
+        ));
+        assert_eq!(state.parallel_progress_waiters(), Vec::<u32>::new());
+        assert_eq!(
+            super::super::synch::enter_synchronization_barrier(
+                &state,
+                &mut memory,
+                0x4000,
+                0x6100,
+                0,
+            )
+            .unwrap(),
+            1
+        );
         assert_eq!(state.parallel_progress_waiters(), vec![main_id]);
     }
 

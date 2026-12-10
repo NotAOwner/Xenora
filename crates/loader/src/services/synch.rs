@@ -498,6 +498,11 @@ pub(super) fn acquire_srw_timed(
         if ticket.is_some() {
             let mut table = state.threads.lock().expect("guest thread table");
             table.waits.remove(&teb);
+            drop(table);
+            // A shared waiter may have correctly stayed asleep behind this
+            // writer. Removing the expired writer is itself a readiness edge
+            // for that reader, so publish one scheduler reevaluation.
+            state.wake_blocked();
         }
         return Ok(LockOutcome::TimedOut);
     }
@@ -515,6 +520,37 @@ pub(super) fn acquire_srw_timed(
         table.waits.insert(teb, pending);
     }
     Err(ExitReason::GuestBlocked)
+}
+
+/// Whether the SRW acquisition represented by a parked wait could succeed if
+/// retried now. `writer_ahead` is computed from the thread table by the caller
+/// so this function only inspects the synchronization state.
+pub(super) fn srw_can_acquire(
+    state: &ServicesState,
+    address: u64,
+    mode: SrwMode,
+    writer_ahead: bool,
+) -> bool {
+    let synch = state.synch.lock().expect("guest synchronization state");
+    let Some(lock) = synch.srw.get(&address) else {
+        return mode == SrwMode::Exclusive || !writer_ahead;
+    };
+    match mode {
+        SrwMode::Exclusive => lock.is_free(),
+        SrwMode::Shared => lock.exclusive.is_none() && !writer_ahead,
+    }
+}
+
+/// Whether a synchronization-barrier waiter belongs to a generation whose
+/// final arrival has already been published.
+pub(super) fn synchronization_barrier_released(state: &ServicesState, teb: u64) -> bool {
+    state
+        .synch
+        .lock()
+        .expect("guest synchronization state")
+        .barriers
+        .values()
+        .any(|barrier| barrier.release_pending.contains(&teb))
 }
 
 pub(super) enum LockOutcome {
