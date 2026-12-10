@@ -356,7 +356,9 @@ pub(super) enum Pending {
         deadline: Option<u64>,
     },
     /// A blocking ConnectNamedPipe retry waits for a client epoch change.
-    PipeConnect,
+    PipeConnect {
+        instance: u64,
+    },
     /// A user-mode synchronization barrier generation.
     SynchronizationBarrier,
 }
@@ -378,7 +380,7 @@ impl Pending {
             Self::Condition(_)
             | Self::Address(_)
             | Self::PipeTransaction { .. }
-            | Self::PipeConnect
+            | Self::PipeConnect { .. }
             | Self::SynchronizationBarrier => None,
         }
     }
@@ -1437,7 +1439,7 @@ impl ServicesState {
     /// Blocked threads whose source-of-truth wait state can make progress now.
     /// Parallel dispatch uses this after a service signal instead of retrying
     /// every waiter. Types without a cheap exact readiness marker remain
-    /// conservative; object, SRW, barrier, mailslot, named-pipe, condition,
+    /// conservative; object, SRW, barrier, mailslot, named-pipe/connect, condition,
     /// address, sleep and APC waits are exact.
     pub(crate) fn parallel_progress_waiters(&self) -> Vec<u32> {
         enum WaitSnapshot {
@@ -1450,6 +1452,7 @@ impl ServicesState {
             Sleep,
             Mailslot(u64),
             NamedPipe(String),
+            PipeConnect(u64),
             Srw {
                 lock: u64,
                 mode: SrwMode,
@@ -1485,6 +1488,7 @@ impl ServicesState {
                         Pending::Sleep(_) => WaitSnapshot::Sleep,
                         Pending::Mailslot { slot, .. } => WaitSnapshot::Mailslot(*slot),
                         Pending::NamedPipe { key, .. } => WaitSnapshot::NamedPipe(key.clone()),
+                        Pending::PipeConnect { instance } => WaitSnapshot::PipeConnect(*instance),
                         Pending::Srw {
                             lock, mode, ticket, ..
                         } => WaitSnapshot::Srw {
@@ -1497,8 +1501,7 @@ impl ServicesState {
                         Pending::TaskQueue { .. }
                         | Pending::Threadpool { .. }
                         | Pending::PipeTransaction { .. }
-                        | Pending::PipeCall { .. }
-                        | Pending::PipeConnect => WaitSnapshot::Conservative,
+                        | Pending::PipeCall { .. } => WaitSnapshot::Conservative,
                     };
                     Some((id, thread.teb, apc_ready || expired, wait))
                 })
@@ -1525,6 +1528,9 @@ impl ServicesState {
                         WaitSnapshot::Sleep => false,
                         WaitSnapshot::Mailslot(slot) => super::mailslots::read_ready(self, slot),
                         WaitSnapshot::NamedPipe(key) => super::named_pipes::wait_ready(self, &key),
+                        WaitSnapshot::PipeConnect(instance) => {
+                            super::named_pipes::connect_ready(self, instance)
+                        }
                         WaitSnapshot::Srw {
                             lock,
                             mode,

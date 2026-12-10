@@ -9,7 +9,10 @@ use super::{GuestObject, ServicesState, iocp::FileCompletion, threads::Pending};
 use crate::{cpu::ExitReason, memory::GuestMemory, runtime::ServiceContext};
 use std::{
     collections::{BTreeMap, VecDeque},
-    sync::{Arc, Mutex, Weak},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 const INVALID_HANDLE: u64 = u64::MAX;
@@ -24,6 +27,7 @@ const MAX_QUEUE: usize = 1024 * 1024;
 const MAX_MESSAGES: usize = 65536;
 const DEFAULT_QUEUE: usize = 4096;
 const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
+static NEXT_INSTANCE_ID: AtomicU64 = AtomicU64::new(1);
 
 type Outcome<T> = Result<T, ExitReason>;
 
@@ -71,6 +75,7 @@ struct Connection {
 }
 
 struct Instance {
+    id: u64,
     access: u32,
     message: bool,
     instances: u32,
@@ -366,6 +371,7 @@ fn create(
     };
     let server = Arc::new(Endpoint {
         instance: Arc::new(Instance {
+            id: NEXT_INSTANCE_ID.fetch_add(1, Ordering::Relaxed),
             access,
             message: pipe_mode & 4 != 0,
             instances,
@@ -506,6 +512,27 @@ pub(super) fn open(
     fail(if exists { ERROR_PIPE_BUSY } else { 2 })
 }
 
+/// Whether the exact server instance a blocking ConnectNamedPipe captured
+/// has entered a connected client epoch.
+pub(super) fn connect_ready(state: &ServicesState, instance_id: u64) -> bool {
+    state
+        .session
+        .pipes
+        .lock()
+        .expect("named pipe namespace")
+        .instances
+        .iter()
+        .filter_map(Weak::upgrade)
+        .any(|instance| {
+            instance.id == instance_id
+                && instance
+                    .connection
+                    .lock()
+                    .expect("named pipe connection")
+                    .connected
+        })
+}
+
 pub fn connect_named_pipe(
     ctx: &mut ServiceContext<'_>,
     handle: u64,
@@ -576,7 +603,12 @@ pub fn connect_named_pipe(
         .lock()
         .expect("guest thread table")
         .waits
-        .insert(ctx.teb, Pending::PipeConnect);
+        .insert(
+            ctx.teb,
+            Pending::PipeConnect {
+                instance: endpoint.instance.id,
+            },
+        );
     Err(ExitReason::GuestBlocked)
 }
 
