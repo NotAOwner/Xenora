@@ -169,3 +169,81 @@ fn hot_loop_under_constant_rewrite_pressure() {
     ];
     compare(code, MemoryPermissions::READ_WRITE_EXECUTE, 256);
 }
+
+/// A block whose first instructions lie in a read-execute page but whose
+/// terminator lands in the following writable page: the mixed-permission
+/// shape real images produce at page boundaries. The terminator must be
+/// excluded from the block even though the terminator rule would otherwise
+/// close it — otherwise the mid-block store executes stale jump bytes.
+#[test]
+fn terminator_in_writable_memory_is_not_closed_over() {
+    const RX_PAGE: u64 = 0x40_0000;
+    const RWX_PAGE: u64 = RX_PAGE + 0x1000;
+    // RX page, ending exactly at the boundary:
+    //   mov rcx, RWX_PAGE+1   (7 bytes)
+    //   mov byte [rcx], 0     (3 bytes — rewrites the jmp displacement)
+    // then padding up to the boundary.
+    // RWX page: eb fe (jmp -2, a spin) ; f4 (hlt) at +2.
+    let mut rx_code: Vec<u8> = std::iter::repeat(0x90).take(0x1000 - 10).collect();
+    rx_code.extend_from_slice(&[
+        0x48, 0xc7, 0xc1, 0x01, 0x10, 0x40, 0x00, // mov rcx, RWX_PAGE+1
+        0xc6, 0x01, 0x00, // mov byte [rcx], 0
+    ]);
+    let entry = RX_PAGE + 0x1000 - 10;
+    let mut memory = GuestMemory::new();
+    memory
+        .map_region_with_data(RX_PAGE, 0x1000, MemoryPermissions::READ_EXECUTE, &rx_code)
+        .unwrap();
+    memory
+        .map_region_with_data(
+            RWX_PAGE,
+            0x1000,
+            MemoryPermissions::READ_WRITE_EXECUTE,
+            &[0xeb, 0xfe, 0xf4],
+        )
+        .unwrap();
+    let data: Vec<u8> = (0..PAGE)
+        .map(|i| (i as u8).wrapping_mul(37) ^ 0x5a)
+        .collect();
+    memory
+        .map_region_with_data(DATA, PAGE, MemoryPermissions::READ_WRITE, &data)
+        .unwrap();
+    let build_cpu = || {
+        let mut cpu = CpuState::new(entry, STACK);
+        cpu.gpr[0] = DATA + 0x40;
+        cpu
+    };
+    // Interpreter: the store rewrites the spin into jmp +0, which falls into
+    // the halt — four instructions total and a clean exit.
+    let mut mem_i = GuestMemory::new();
+    mem_i
+        .map_region_with_data(RX_PAGE, 0x1000, MemoryPermissions::READ_EXECUTE, &rx_code)
+        .unwrap();
+    mem_i
+        .map_region_with_data(
+            RWX_PAGE,
+            0x1000,
+            MemoryPermissions::READ_WRITE_EXECUTE,
+            &[0xeb, 0xfe, 0xf4],
+        )
+        .unwrap();
+    mem_i
+        .map_region_with_data(DATA, PAGE, MemoryPermissions::READ_WRITE, &data)
+        .unwrap();
+    let interpreter = Interpreter::new(build_cpu(), &mut mem_i, 64).run();
+    assert_eq!(
+        interpreter.exit_reason,
+        ExitReason::Halt,
+        "interpreter must observe the rewrite"
+    );
+
+    let mut engine = DbtEngine::new(1 << 20).unwrap();
+    let mut cpu_d = build_cpu();
+    let result = engine.run(&mut cpu_d, &mut memory, 64);
+    assert_eq!(result.exit_reason, interpreter.exit_reason, "exit");
+    assert_eq!(
+        result.instructions_executed, interpreter.instructions_executed,
+        "retired"
+    );
+    assert_eq!(result.final_state, interpreter.final_state, "state");
+}

@@ -1987,9 +1987,6 @@ fn decode_block(
         }
         rip = insn.next_rip();
         decoded.push(insn);
-        if insn.op.is_terminator() {
-            break;
-        }
         // Intra-block self-modifying code: when any byte of this instruction
         // is writable, an earlier memory-writing instruction in the same
         // block could mutate it — dynamically, after the whole block was
@@ -2011,6 +2008,14 @@ fn decode_block(
             let tail = decoded.pop().expect("more than one instruction");
             rip = tail.rip;
             fetched.truncate(fetched.len() - usize::from(tail.len));
+            break;
+        }
+        // The terminator check comes after the writability truncation on
+        // purpose: a terminator in writable memory must not close a block
+        // that earlier instructions could have rewritten mid-flight —
+        // crossing from read-execute into writable bytes is exactly the
+        // mixed-permission shape real images produce at page boundaries.
+        if insn.op.is_terminator() {
             break;
         }
     }
