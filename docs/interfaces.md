@@ -216,8 +216,18 @@ directory. It is opt-in: `DbtEngine::attach_persistent_cache` takes a cache and
 a `CacheIdentity`, and `DbtEngine::detach_persistent_cache` removes the seam.
 `CacheIdentity::new` binds a host architecture, a translator-configuration
 digest and a guest-code digest; `default_identity` uses the current portable
-translator for one guest image. Every cache operation first checks that the
-identity belongs to this host and translator revision.
+translator for one guest image. The translator digest covers a fingerprint of
+the host CPU capabilities the emitter consumes (CRC32, LSE, half precision,
+AES and polynomial multiply), because each changes the emitted ARM64 words.
+Every cache operation first checks that the identity belongs to this host and
+translator revision.
+
+The ordinary runner exposes the cache as `xenora run --jit-cache <directory>`;
+missing directories are created. Parallel workers each open their own verified
+handle on the same directory, so the file locks and atomic renames coordinate
+publication across workers and a translation one worker publishes becomes a
+validated hit for the others instead of a duplicate compilation. Workers in one
+process do not share in-memory translations directly.
 
 Only translations the emitter proved free of host code pointers and direct
 links may be written. Such a translation carries its guest source bytes, its
