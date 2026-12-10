@@ -12,12 +12,12 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 5543 |
-| Typed registry services | 2042 |
-| Manual code registrations | 3501 |
+| Canonical services | 5997 |
+| Typed registry services | 2047 |
+| Manual code registrations | 3950 |
 | Canonical libraries | 113 |
 | Implemented | 546 |
-| Partial | 4915 |
+| Partial | 5369 |
 | Stub | 82 |
 | Data-import services | 24 |
 | Aliases of every kind | 1518 |
@@ -39,13 +39,13 @@ independent acceptance or compatibility claims.
 | <code>api-ms-win-crt-private-l1-1-0.dll</code> | <code>c-runtime</code> | 2 | 0 | 2 | 0 | 2 | 0 | 0 | 0 |
 | <code>bcrypt.dll</code> | <code>other</code> | 25 | 25 | 0 | 0 | 5 | 20 | 0 | 0 |
 | <code>bink2scarlett.dll</code> | <code>other</code> | 27 | 0 | 27 | 0 | 0 | 27 | 0 | 0 |
-| <code>cabinet.dll</code> | <code>other</code> | 16 | 16 | 0 | 0 | 0 | 16 | 0 | 0 |
+| <code>cabinet.dll</code> | <code>other</code> | 21 | 21 | 0 | 0 | 0 | 21 | 0 | 0 |
 | <code>chad.dll</code> | <code>other</code> | 5 | 0 | 5 | 0 | 0 | 5 | 0 | 0 |
 | <code>combase.dll</code> | <code>other</code> | 58 | 58 | 0 | 0 | 24 | 34 | 0 | 0 |
 | <code>crypt32.dll</code> | <code>other</code> | 34 | 34 | 0 | 0 | 0 | 34 | 0 | 0 |
 | <code>d2d1.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>d3d11.dll</code> | <code>other</code> | 2 | 2 | 0 | 0 | 0 | 2 | 0 | 0 |
-| <code>d3d12.dll</code> | <code>other</code> | 3 | 2 | 1 | 0 | 0 | 3 | 0 | 0 |
+| <code>d3d12.dll</code> | <code>other</code> | 4 | 2 | 2 | 0 | 0 | 4 | 0 | 0 |
 | <code>d3d12_xs.dll</code> | <code>other</code> | 2 | 0 | 2 | 0 | 0 | 2 | 0 | 0 |
 | <code>d3d9.dll</code> | <code>other</code> | 7 | 7 | 0 | 0 | 0 | 7 | 0 | 0 |
 | <code>d3dcompiler_47.dll</code> | <code>other</code> | 9 | 9 | 0 | 0 | 0 | 9 | 0 | 0 |
@@ -107,10 +107,10 @@ independent acceptance or compatibility claims.
 | <code>xenora_com_objects.dll</code> | <code>xenora-fixture</code> | 25 | 0 | 25 | 0 | 0 | 25 | 0 | 0 |
 | <code>xenora_d2d1_internal.dll</code> | <code>xenora-fixture</code> | 137 | 0 | 137 | 0 | 0 | 137 | 0 | 0 |
 | <code>xenora_d3d11_internal.dll</code> | <code>xenora-fixture</code> | 363 | 0 | 363 | 0 | 0 | 363 | 0 | 0 |
-| <code>xenora_d3d12_internal.dll</code> | <code>xenora-fixture</code> | 190 | 0 | 190 | 0 | 0 | 190 | 0 | 0 |
+| <code>xenora_d3d12_internal.dll</code> | <code>xenora-fixture</code> | 633 | 0 | 633 | 0 | 0 | 633 | 0 | 0 |
 | <code>xenora_d3d12_xs_fixture.dll</code> | <code>xenora-fixture</code> | 10 | 0 | 10 | 0 | 0 | 10 | 0 | 0 |
 | <code>xenora_d3d9_internal.dll</code> | <code>xenora-fixture</code> | 420 | 0 | 420 | 0 | 0 | 420 | 0 | 0 |
-| <code>xenora_d3d_blob.dll</code> | <code>xenora-fixture</code> | 5 | 0 | 5 | 0 | 0 | 5 | 0 | 0 |
+| <code>xenora_d3d_blob.dll</code> | <code>xenora-fixture</code> | 10 | 0 | 10 | 0 | 0 | 10 | 0 | 0 |
 | <code>xenora_d3dcompiler_internal.dll</code> | <code>xenora-fixture</code> | 45 | 0 | 45 | 0 | 0 | 45 | 0 | 0 |
 | <code>xenora_dinput8.dll</code> | <code>xenora-fixture</code> | 56 | 0 | 56 | 0 | 0 | 56 | 0 | 0 |
 | <code>xenora_dsound.dll</code> | <code>xenora-fixture</code> | 182 | 0 | 182 | 0 | 0 | 182 | 0 | 0 |
