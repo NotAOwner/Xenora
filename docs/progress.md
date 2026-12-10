@@ -356,6 +356,10 @@ hardware.
 
 `QueueUserAPC`, `QueueUserAPC2`, `NtQueueApcThread` and `NtTestAlert` are backed by a bounded per-thread FIFO. Scheduler injection executes user APCs with the complete interrupted CPU context restored before the originating service is retried. Ordinary routines require an alertable boundary; the documented `QueueUserAPC2` special-user form may preempt at scheduler boundaries. `SleepEx`, `WaitForSingleObjectEx`, `WaitForMultipleObjectsEx`, `SignalObjectAndWait`, alertable `GetQueuedCompletionStatusEx` and alertable `WSAWaitForMultipleEvents` report the I/O-completion result when APC delivery interrupts them. The original freestanding PE32+ witness passes locally in the interpreter, cooperative ARM64 DBT at quanta 1 and 64, and the opt-in parallel DBT scheduler with four workers. Recursive alertable waits nested inside an APC, genuinely pending regular-file I/O, Windows comparison and independent acceptance remain pending.
 
+## Selective parallel wait wakeups
+
+Parallel service signals no longer retry every blocked guest thread indiscriminately. The scheduler inspects the authoritative service wait state after a signal: object waits examine their captured event/semaphore/mutex/thread objects, condition-variable and address waiters use persistent wake marks, expired deadlines remain retryable, and APCs are considered only when their ordinary-alertable or special-user delivery rules permit injection. Wait families without a cheap exact readiness predicate—SRW locks, task queues, named pipes, mailslots, threadpool waits, pipe transactions and synchronization barriers—remain conservative and are still retried. This is a scheduling-precision improvement, not proof of realtime wake ordering; the unresolved cross-core memory model, complete per-family targeting and independent validation remain pending.
+
 ## SMP processor affinity and placement
 
 The opt-in parallel runner temporarily exposes its logical worker count as the guest's active group-zero processor topology while a parallel guest session is attached; the deterministic cooperative default still reports the configured profile, normally one processor. Process affinity is validated against the active system mask and applied to existing threads, while per-thread affinity must be a nonempty subset of it. `Get/SetThreadGroupAffinity`, `SetThreadIdealProcessor`, `GetCurrentProcessorNumber` and `GetCurrentProcessorNumberEx` use the same group-zero model. Native dispatch receives synchronized hard affinity masks and uses the ideal processor only as an equal-priority tie-break. A freestanding Clang/LLD PE32+ witness pins two threads to logical processors 2 and 3 and passes with four native workers; focused runtime and dispatch tests pass locally. Changes do not preempt an already executing bounded slice, multiple processor groups and host physical topology remain unmodeled, the unresolved parallel cross-core memory-ordering boundary is unchanged, and Windows comparison or independent acceptance remains pending.
@@ -717,9 +721,11 @@ the bounded scope and research tasks.
   because their operand is decoded inside the interpreter. Before it can be
   treated as a production multicore runtime it still needs a realtime in-block
   executable-memory mutation retirement gate with direct-link re-enablement,
-  slice-boundary rather than realtime affinity migration, and independent
-  validation. Service-side affinity and ideal-processor metadata now feed
-  native dispatch. Workers now park
+  slice-boundary rather than realtime affinity migration, incomplete
+  wait-family-specific targeted wakeups, and independent validation.
+  Service-side affinity and ideal-processor metadata now feed native dispatch,
+  and exact object/condition/address/APC wait states limit needless retries.
+  Workers now park
   reactively on the dispatch condition variable instead of polling, the audio
   pump is integrated through deadline-tightened parking, package startup
   accepts `--parallel-workers`, and an adversarial cross-thread code-patching

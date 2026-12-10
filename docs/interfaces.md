@@ -3333,7 +3333,9 @@ cutoff. Workloads that rely on self-modifying executable memory must use the
 cooperative scheduler. Timed and event waits use
 host deadlines plus a monotonic service-signal generation, but their ordering
 remains a deliberate conservative integration boundary rather than a formally
-verified realtime synchronizer.
+verified realtime synchronizer. Signaled object, condition-variable, address,
+deadline and APC waits are retried selectively from authoritative service
+state; less-cheaply classified wait families still use conservative retries.
 
 Native direct block linking and indirect-branch prediction are disabled in
 worker engines, so every block boundary re-enters the dispatcher and validates

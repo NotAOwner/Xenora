@@ -564,9 +564,14 @@ impl Scheduler {
     /// signal. Extra wakeups are safe: every wait is a checked retry probe.
     fn parallel_wake_waiters(&self, shared: &ParallelShared) {
         let worker_mask = shared.dispatch.affinity_mask();
-        for (id, placement) in self.state.parallel_all_placements(worker_mask) {
-            if let Some((affinity, ideal)) = placement {
-                let _ = shared.dispatch.synchronize(id, 0, affinity, ideal);
+        let placements: std::collections::BTreeMap<_, _> = self
+            .state
+            .parallel_all_placements(worker_mask)
+            .into_iter()
+            .collect();
+        for id in self.state.parallel_progress_waiters() {
+            if let Some(Some((affinity, ideal))) = placements.get(&id) {
+                let _ = shared.dispatch.synchronize(id, 0, *affinity, *ideal);
             }
             let _ = shared.dispatch.wake(id);
         }

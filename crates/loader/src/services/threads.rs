@@ -1429,6 +1429,53 @@ impl ServicesState {
         Some((affinity, ideal))
     }
 
+    /// Blocked threads whose source-of-truth wait state can make progress now.
+    /// Parallel dispatch uses this after a service signal instead of retrying
+    /// every waiter. Types without a cheap exact readiness marker remain
+    /// conservative; object, condition, address, sleep and APC waits are exact.
+    pub(crate) fn parallel_progress_waiters(&self) -> Vec<u32> {
+        let now = self.clock.performance_count();
+        let table = self.threads.lock().expect("guest thread table");
+        table
+            .threads
+            .iter()
+            .filter(|(_, thread)| thread.suspend == 0)
+            .filter_map(|(&id, thread)| {
+                let pending = table.waits.get(&thread.teb)?;
+                let apc_ready = thread.apcs.iter().any(|apc| apc.special)
+                    || (thread.apc_alertable && !thread.apcs.is_empty());
+                let expired = pending.deadline().is_some_and(|deadline| now >= deadline);
+                let ready = apc_ready
+                    || expired
+                    || match pending {
+                        Pending::Objects(wait) => {
+                            let owner = (self.process_id, thread.teb);
+                            let readiness = wait.objects.iter().map(|object| {
+                                object.lock().expect("guest waitable state").is_ready(owner)
+                            });
+                            if wait.all {
+                                readiness.into_iter().all(|ready| ready)
+                            } else {
+                                readiness.into_iter().any(|ready| ready)
+                            }
+                        }
+                        Pending::Condition(sleep) => sleep.phase != SleepPhase::Asleep,
+                        Pending::Address(wait) => wait.woken,
+                        Pending::Sleep(_) => false,
+                        Pending::Srw { .. }
+                        | Pending::TaskQueue { .. }
+                        | Pending::NamedPipe { .. }
+                        | Pending::Mailslot { .. }
+                        | Pending::Threadpool { .. }
+                        | Pending::PipeTransaction { .. }
+                        | Pending::PipeCall { .. }
+                        | Pending::SynchronizationBarrier => true,
+                    };
+                ready.then_some(id)
+            })
+            .collect()
+    }
+
     /// Snapshot placement metadata for every thread in one table hold. Wake
     /// publication uses this before making a blocked dispatch lease runnable,
     /// so a waiter cannot re-enter dispatch with stale affinity.
@@ -1759,6 +1806,86 @@ pub(super) fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parallel_progress_waiters_follow_source_state_not_broadcasts() {
+        let state = ServicesState::new(Arc::new(super::super::MockClock::new(0)));
+        let memory = GuestMemory::new();
+        let mut main = CpuState::new(0x1000, 0x2000);
+        main.gs_base = 0x3000;
+        let main_id = state.attach_scheduler(&main, &memory).unwrap();
+        let object = Arc::new(Mutex::new(Waitable::Event {
+            manual_reset: true,
+            signaled: false,
+        }));
+        state.threads.lock().unwrap().waits.insert(
+            main.gs_base,
+            Pending::Objects(PendingWait {
+                objects: vec![Arc::clone(&object)],
+                all: false,
+                deadline: None,
+            }),
+        );
+        assert_eq!(state.parallel_progress_waiters(), Vec::<u32>::new());
+        object
+            .lock()
+            .unwrap()
+            .is_ready((state.process_id, main.gs_base));
+        match &mut *object.lock().unwrap() {
+            Waitable::Event { signaled, .. } => *signaled = true,
+            _ => unreachable!(),
+        }
+        assert_eq!(state.parallel_progress_waiters(), vec![main_id]);
+    }
+
+    #[test]
+    fn parallel_progress_waiters_distinguish_condition_sleep_and_apc_readiness() {
+        let state = ServicesState::new(Arc::new(super::super::MockClock::new(0)));
+        let memory = GuestMemory::new();
+        let mut main = CpuState::new(0x1000, 0x2000);
+        main.gs_base = 0x3000;
+        let main_id = state.attach_scheduler(&main, &memory).unwrap();
+        state.threads.lock().unwrap().waits.insert(
+            main.gs_base,
+            Pending::Condition(ConditionSleep {
+                variable: 0x5000,
+                lock: SleepLock::Section(0x6000),
+                deadline: None,
+                phase: SleepPhase::Asleep,
+                ticket: 0,
+            }),
+        );
+        assert_eq!(state.parallel_progress_waiters(), Vec::<u32>::new());
+        state.threads.lock().unwrap().waits.insert(
+            main.gs_base,
+            Pending::Condition(ConditionSleep {
+                variable: 0x5000,
+                lock: SleepLock::Section(0x6000),
+                deadline: None,
+                phase: SleepPhase::Woken,
+                ticket: 0,
+            }),
+        );
+        assert_eq!(state.parallel_progress_waiters(), vec![main_id]);
+
+        state
+            .threads
+            .lock()
+            .unwrap()
+            .waits
+            .insert(main.gs_base, Pending::Sleep(None));
+        assert_eq!(state.parallel_progress_waiters(), Vec::<u32>::new());
+        let mut table = state.threads.lock().unwrap();
+        let thread = table.threads.get_mut(&main_id).unwrap();
+        thread.apcs.push_back(super::super::apc::PendingApc {
+            kind: super::super::apc::ApcKind::User,
+            special: true,
+            entry: 0x7000,
+            args: [0; 4],
+        });
+        drop(table);
+        assert_eq!(state.parallel_progress_waiters(), vec![main_id]);
+    }
 
     #[test]
     fn shutdown_caller_stays_mapped_until_scheduler_reclaims_it() {

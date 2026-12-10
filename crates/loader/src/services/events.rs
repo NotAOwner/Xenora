@@ -63,7 +63,7 @@ pub(super) enum Waitable {
 }
 
 impl Waitable {
-    fn is_ready(&self, teb: (u32, u64)) -> bool {
+    pub(super) fn is_ready(&self, teb: (u32, u64)) -> bool {
         match self {
             Self::Event { signaled, .. } => *signaled,
             Self::Semaphore { count, .. } => *count > 0,
