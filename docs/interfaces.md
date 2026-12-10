@@ -2339,6 +2339,26 @@ wait-timeout handling, runtime-library unload and negative cases on the ARM64 DB
 and interpreter.
 No Windows comparison, game execution, or independent acceptance is claimed.
 
+The legacy pre-Vista timer-queue family is also registered through
+`kernel32.dll` as a bounded partial service. `CreateTimerQueue` creates an
+explicit queue handle, while a null queue in `CreateTimerQueueTimer` selects
+the default queue as documented. Timers carry relative guest-clock due times
+and periods, invoke the distinct legacy `WAITORTIMERCALLBACK(parameter, TRUE)`
+calling convention through the same cooperative pump, re-arm while their
+period is nonzero, and can be updated with `ChangeTimerQueueTimer`; changing
+an already expired one-shot timer is the documented successful no-op.
+`DeleteTimerQueue`, `DeleteTimerQueueEx` and `DeleteTimerQueueTimer` cancel
+future pending callbacks and invalidate their handles. A matured callback
+already outstanding at timer or queue deletion is retained, and notification-less
+deletion with outstanding callbacks fails with `ERROR_IO_PENDING` while the
+deletion remains irrevocable. A valid completion event is resolved by object
+reference when deletion is requested and is signaled after the final running
+callback; `INVALID_HANDLE_VALUE` waits cooperatively for that completion. The
+implementation does not create a persistent timer thread or parallel host
+workers, does not overlap callbacks of one timer, treats execution flags and
+encoded threadpool limits as bounded metadata, and provides cooperative rather
+than Windows-accurate expiration ordering.
+
 ### Guest modules
 
 The program's module handle is the base address its image was loaded at.
