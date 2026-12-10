@@ -330,6 +330,18 @@ pub(super) enum Pending {
     Threadpool {
         deadline: Option<u64>,
     },
+    /// A synchronous named-pipe transaction whose request write may already
+    /// be visible while the response read is still waiting.
+    PipeTransaction {
+        written: bool,
+    },
+    /// A CallNamedPipe client-open/write/read state machine. The deadline is
+    /// used only while waiting for an instance to become available.
+    PipeCall {
+        handle: u64,
+        written: bool,
+        deadline: Option<u64>,
+    },
     /// A user-mode synchronization barrier generation.
     SynchronizationBarrier,
 }
@@ -344,10 +356,14 @@ impl Pending {
             Self::Sleep(deadline) => *deadline,
             Self::TaskQueue { deadline, .. }
             | Self::NamedPipe { deadline }
-            | Self::Mailslot { deadline } => *deadline,
+            | Self::Mailslot { deadline }
+            | Self::PipeCall { deadline, .. } => *deadline,
             Self::Threadpool { deadline } => *deadline,
             Self::Srw { deadline, .. } => *deadline,
-            Self::Condition(_) | Self::Address(_) | Self::SynchronizationBarrier => None,
+            Self::Condition(_)
+            | Self::Address(_)
+            | Self::PipeTransaction { .. }
+            | Self::SynchronizationBarrier => None,
         }
     }
 

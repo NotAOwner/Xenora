@@ -11468,6 +11468,32 @@ service kernel32.dll ConnectNamedPipe(handle: handle, overlapped: ptr) -> bool32
     ref namedpipeapi.h ConnectNamedPipe
     test guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines
 
+service kernel32.dll CallNamedPipeA(name: ptr, in_buffer: ptr, in_count: u32, out_buffer: ptr, out_count: u32, bytes_read: ptr, timeout: u32) -> bool32
+    handler call_named_pipe_a
+    status partial
+    fails zero with ERROR_INVALID_NAME for an invalid local pipe name, ERROR_FILE_NOT_FOUND when no server exists, ERROR_PIPE_BUSY for NMPWAIT_NOWAIT when every instance is busy, ERROR_SEM_TIMEOUT when no instance becomes available before the timeout, ERROR_INVALID_PARAMETER for a byte pipe or invalid output shape, or ERROR_NOACCESS for invalid transfer memory
+    ref namedpipeapi.h CallNamedPipeA
+    test runtime_pipes::call_named_pipe_writes_one_request_and_closes_its_client
+    test runtime_pipes::call_named_pipe_round_trip_across_guest_threads
+    test runtime_pipes::call_named_pipe_rejects_byte_pipes_and_busy_detached_waits
+
+service kernel32.dll CallNamedPipeW(name: ptr, in_buffer: ptr, in_count: u32, out_buffer: ptr, out_count: u32, bytes_read: ptr, timeout: u32) -> bool32
+    handler call_named_pipe_w
+    status partial
+    fails zero with ERROR_INVALID_NAME for an invalid local pipe name, ERROR_FILE_NOT_FOUND when no server exists, ERROR_PIPE_BUSY for NMPWAIT_NOWAIT when every instance is busy, ERROR_SEM_TIMEOUT when no instance becomes available before the timeout, ERROR_INVALID_PARAMETER for a byte pipe or invalid output shape, or ERROR_NOACCESS for invalid transfer memory
+    ref namedpipeapi.h CallNamedPipeW
+    test runtime_pipes::call_named_pipe_writes_one_request_and_closes_its_client
+    test runtime_pipes::call_named_pipe_round_trip_across_guest_threads
+    test runtime_pipes::call_named_pipe_rejects_byte_pipes_and_busy_detached_waits
+
+service kernel32.dll TransactNamedPipe(handle: handle, in_buffer: ptr, in_count: u32, out_buffer: ptr, out_count: u32, bytes_read: ptr, overlapped: ptr) -> bool32
+    handler transact_named_pipe
+    status partial
+    fails zero with ERROR_INVALID_HANDLE for a handle outside the live named-pipe set, ERROR_INVALID_PARAMETER for a non-message pipe/read mode or invalid overlapped shape, ERROR_NOACCESS for invalid transfer memory, ERROR_IO_PENDING after an overlapped transaction is accepted, or ERROR_NOT_SUPPORTED when a detached synchronous transaction would have to wait
+    ref namedpipeapi.h TransactNamedPipe
+    test runtime_pipes::transact_named_pipe_round_trip_and_more_data
+    test runtime_async_io::overlapped_transact_named_pipe_writes_then_completes_the_response
+
 service kernel32.dll DisconnectNamedPipe(handle: handle) -> bool32
     handler disconnect_named_pipe
     status partial

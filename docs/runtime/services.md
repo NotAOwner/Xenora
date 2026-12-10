@@ -6,14 +6,14 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 2057 |
+| Services with a declared ABI | 2060 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 2042 |
-| Unique handler implementations | 1935 |
+| Generated adapters | 2045 |
+| Unique handler implementations | 1938 |
 | Implemented | 377 |
-| Partial | 1673 |
+| Partial | 1676 |
 | Stub | 7 |
-| Conformance-tested through guest dispatch | 2057 |
+| Conformance-tested through guest dispatch | 2060 |
 | API-set aliases (not services) | 1287 |
 | Independently accepted | 0 |
 
@@ -1394,6 +1394,9 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!CreateNamedPipeW` | `(name: ptr, open_mode: u32, pipe_mode: u32, instances: u32, out_buffer: u32, in_buffer: u32, timeout: u32, security: ptr) -> u64` | partial | INVALID_HANDLE_VALUE on invalid names, modes, instances, buffer limits or security attributes |
 | `kernel32.dll!WaitNamedPipeA` | `(name: ptr, timeout: u32) -> bool32` | partial | 0 when a pipe is unavailable or a timeout expires |
 | `kernel32.dll!ConnectNamedPipe` | `(handle: handle, overlapped: ptr) -> bool32` | partial | 0 with a documented invalid handle, already connected, disconnected or unsupported overlapped error |
+| `kernel32.dll!CallNamedPipeA` | `(name: ptr, in_buffer: ptr, in_count: u32, out_buffer: ptr, out_count: u32, bytes_read: ptr, timeout: u32) -> bool32` | partial | zero with ERROR_INVALID_NAME for an invalid local pipe name, ERROR_FILE_NOT_FOUND when no server exists, ERROR_PIPE_BUSY for NMPWAIT_NOWAIT when every instance is busy, ERROR_SEM_TIMEOUT when no instance becomes available before the timeout, ERROR_INVALID_PARAMETER for a byte pipe or invalid output shape, or ERROR_NOACCESS for invalid transfer memory |
+| `kernel32.dll!CallNamedPipeW` | `(name: ptr, in_buffer: ptr, in_count: u32, out_buffer: ptr, out_count: u32, bytes_read: ptr, timeout: u32) -> bool32` | partial | zero with ERROR_INVALID_NAME for an invalid local pipe name, ERROR_FILE_NOT_FOUND when no server exists, ERROR_PIPE_BUSY for NMPWAIT_NOWAIT when every instance is busy, ERROR_SEM_TIMEOUT when no instance becomes available before the timeout, ERROR_INVALID_PARAMETER for a byte pipe or invalid output shape, or ERROR_NOACCESS for invalid transfer memory |
+| `kernel32.dll!TransactNamedPipe` | `(handle: handle, in_buffer: ptr, in_count: u32, out_buffer: ptr, out_count: u32, bytes_read: ptr, overlapped: ptr) -> bool32` | partial | zero with ERROR_INVALID_HANDLE for a handle outside the live named-pipe set, ERROR_INVALID_PARAMETER for a non-message pipe/read mode or invalid overlapped shape, ERROR_NOACCESS for invalid transfer memory, ERROR_IO_PENDING after an overlapped transaction is accepted, or ERROR_NOT_SUPPORTED when a detached synchronous transaction would have to wait |
 | `kernel32.dll!DisconnectNamedPipe` | `(handle: handle) -> bool32` | partial | 0 with ERROR_INVALID_HANDLE or ERROR_PIPE_NOT_CONNECTED |
 | `dwrite.dll!DWriteCreateFactory` | `(factory_type: u32, iid: ptr, factory: ptr) -> i32` | partial | E_INVALIDARG for an unknown factory type, E_POINTER for a null IID or out pointer, E_NOINTERFACE for a foreign IID; the out pointer is nulled first; IDWriteFactory covers system font collection enumeration, VFS-bounded font file references, font faces, text formats, text layouts and a bounded text analyzer |
 | `d3d11.dll!D3D11CreateDevice` | `(adapter: ptr, driver_type: u32, software: ptr, flags: u32, feature_levels: ptr, level_count: u32, sdk_version: u32, device: ptr, feature: ptr, immediate: ptr) -> i32` | partial | HRESULT for unsupported driver, feature level or flags; invalid SDK, descriptor or output pointers; supports synthetic hardware device and immediate context objects |

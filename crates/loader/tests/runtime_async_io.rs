@@ -14,6 +14,8 @@ const IMPORTS: &[(&str, &str)] = &[
     (KERNEL32, "CreateNamedPipeW"),
     (KERNEL32, "CreateFileW"),
     (KERNEL32, "ConnectNamedPipe"),
+    (KERNEL32, "TransactNamedPipe"),
+    (KERNEL32, "SetNamedPipeHandleState"),
     (KERNEL32, "ReadFile"),
     (KERNEL32, "WriteFile"),
     (KERNEL32, "ReadFileEx"),
@@ -658,6 +660,88 @@ fn cancel_synchronous_io_wakes_a_blocked_pipe_read_as_aborted() {
     assert_eq!(guest.u64_at(read_result), 0);
     assert_eq!(guest.u64_at(read_error), ERROR_OPERATION_ABORTED);
     assert_eq!(guest.u32_at(count), 0);
+
+    assert_eq!(guest.call("CloseHandle", &[client]), 1);
+    assert_eq!(guest.call("CloseHandle", &[server]), 1);
+}
+
+#[test]
+fn overlapped_transact_named_pipe_writes_then_completes_the_response() {
+    let mut guest = Guest::new(IMPORTS, &[]);
+    let name = wide(
+        &mut guest,
+        SCRATCH + 0x700,
+        r"\\.\pipe\xenora-async-transact",
+    );
+    let server = guest.call(
+        "CreateNamedPipeW",
+        &[
+            name,
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+            6,
+            1,
+            32,
+            32,
+            0,
+            0,
+        ],
+    );
+    assert_ne!(server, u64::MAX);
+    let client = guest.call(
+        "CreateFileW",
+        &[name, 0xC000_0000, 0, 0, 3, FILE_FLAG_OVERLAPPED, 0],
+    );
+    assert_ne!(client, u64::MAX);
+    let mode = SCRATCH + 0x190;
+    guest.memory.write_u32(mode, 2).unwrap();
+    assert_eq!(
+        guest.call("SetNamedPipeHandleState", &[client, mode, 0, 0]),
+        1
+    );
+
+    // Queue the response before the transaction. The overlapped transaction
+    // still passes through the two-phase pump: first the request becomes
+    // visible to the server, then the response read completes the operation.
+    guest.memory.write_bytes(BUFFER, b"pong").unwrap();
+    assert_eq!(
+        guest.call("WriteFile", &[server, BUFFER, 4, SCRATCH + 0x180, 0]),
+        1
+    );
+    let input = SCRATCH + 0x320;
+    let output = SCRATCH + 0x340;
+    let overlapped = SCRATCH + 0x100;
+    let count = SCRATCH + 0x180;
+    zero_overlapped(&mut guest, overlapped);
+    guest.memory.write_bytes(input, b"ping").unwrap();
+    assert_eq!(
+        guest.call(
+            "TransactNamedPipe",
+            &[client, input, 4, output, 4, 0, overlapped]
+        ),
+        0
+    );
+    assert_eq!(guest.error(), ERROR_IO_PENDING);
+    assert_eq!(guest.u64_at(overlapped), STATUS_PENDING);
+
+    let report = guest.scheduled(
+        "GetOverlappedResult",
+        &[client, overlapped, count, 0],
+        1,
+        2_000,
+    );
+    assert_eq!(report.main.get(Register::Rax), 1);
+    assert_eq!(guest.u32_at(count), 4);
+    assert_eq!(guest.u64_at(overlapped), 0);
+    assert_eq!(guest.u64_at(overlapped + 8), 4);
+    let mut bytes = [0; 4];
+    guest.memory.read_bytes(output, &mut bytes).unwrap();
+    assert_eq!(&bytes, b"pong");
+
+    // The first phase really wrote the request as one pipe message.
+    assert_eq!(guest.call("ReadFile", &[server, BUFFER, 4, count, 0]), 1);
+    assert_eq!(guest.u32_at(count), 4);
+    guest.memory.read_bytes(BUFFER, &mut bytes).unwrap();
+    assert_eq!(&bytes, b"ping");
 
     assert_eq!(guest.call("CloseHandle", &[client]), 1);
     assert_eq!(guest.call("CloseHandle", &[server]), 1);

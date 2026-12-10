@@ -40,6 +40,13 @@ pub(super) enum PendingOperation {
         endpoint: Arc<Endpoint>,
         data: Vec<u8>,
     },
+    Transact {
+        endpoint: Arc<Endpoint>,
+        data: Vec<u8>,
+        buffer: u64,
+        count: usize,
+        written: bool,
+    },
     Connect {
         endpoint: Arc<Endpoint>,
     },
@@ -152,6 +159,7 @@ fn arm_operation(
     let completion = match &operation {
         PendingOperation::Read { endpoint, .. }
         | PendingOperation::Write { endpoint, .. }
+        | PendingOperation::Transact { endpoint, .. }
         | PendingOperation::Connect { endpoint } => endpoint.completion(),
     };
     let event = memory
@@ -264,6 +272,43 @@ pub(super) fn arm_pipe_write(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn arm_pipe_transact(
+    state: &ServicesState,
+    teb: u64,
+    memory: &mut GuestMemory,
+    handle: u64,
+    endpoint: Arc<Endpoint>,
+    in_buffer: u64,
+    in_count: usize,
+    out_buffer: u64,
+    out_count: usize,
+    overlapped: u64,
+) -> Result<(), u32> {
+    let mut data = vec![0; in_count];
+    if in_count != 0 && memory.read_bytes(in_buffer, &mut data).is_err() {
+        return Err(ERROR_NOACCESS);
+    }
+    if out_count != 0 && memory.check_write(out_buffer, out_count).is_err() {
+        return Err(ERROR_NOACCESS);
+    }
+    arm_operation(
+        state,
+        teb,
+        memory,
+        handle,
+        overlapped,
+        0,
+        PendingOperation::Transact {
+            endpoint,
+            data,
+            buffer: out_buffer,
+            count: out_count,
+            written: false,
+        },
+    )
+}
+
 pub(super) fn arm_pipe_connect(
     state: &ServicesState,
     teb: u64,
@@ -368,14 +413,14 @@ pub(crate) fn pump_pending(state: &ServicesState, memory: &mut GuestMemory) {
         operations.into_iter().map(|(_, key)| key).collect()
     };
     for key in keys {
-        let Some(operation) = state.async_io().pending.remove(&key) else {
+        let Some(mut operation) = state.async_io().pending.remove(&key) else {
             continue;
         };
         enum Attempt {
             Pending(PendingIo),
             Complete(PendingIo, u32, u32),
         }
-        let attempt = match &operation.operation {
+        let attempt = match &mut operation.operation {
             PendingOperation::Connect { endpoint } => {
                 if endpoint.connected() {
                     Attempt::Complete(operation, 0, 0)
@@ -404,6 +449,42 @@ pub(crate) fn pump_pending(state: &ServicesState, memory: &mut GuestMemory) {
                 Err(ERROR_PIPE_BUSY | ERROR_NO_DATA) => Attempt::Pending(operation),
                 Err(error) => Attempt::Complete(operation, error, 0),
             },
+            PendingOperation::Transact {
+                endpoint,
+                data,
+                buffer,
+                count,
+                written,
+            } => {
+                if !*written {
+                    match endpoint.write(data) {
+                        Ok(_) => {
+                            *written = true;
+                            Attempt::Pending(operation)
+                        }
+                        Err(ERROR_PIPE_BUSY | ERROR_NO_DATA) => Attempt::Pending(operation),
+                        Err(error) => Attempt::Complete(operation, error, 0),
+                    }
+                } else {
+                    match endpoint.read(*count, false) {
+                        Ok((bytes, _, left)) => {
+                            let memory_error =
+                                !bytes.is_empty() && memory.write_bytes(*buffer, &bytes).is_err();
+                            if memory_error {
+                                Attempt::Complete(operation, ERROR_NOACCESS, 0)
+                            } else {
+                                Attempt::Complete(
+                                    operation,
+                                    if left != 0 { ERROR_MORE_DATA } else { 0 },
+                                    bytes.len() as u32,
+                                )
+                            }
+                        }
+                        Err(ERROR_PIPE_BUSY | ERROR_NO_DATA) => Attempt::Pending(operation),
+                        Err(error) => Attempt::Complete(operation, error, 0),
+                    }
+                }
+            }
             PendingOperation::Write { endpoint, data } => match endpoint.write(data) {
                 Ok(bytes) => Attempt::Complete(operation, 0, bytes as u32),
                 Err(ERROR_PIPE_BUSY | ERROR_NO_DATA) => Attempt::Pending(operation),

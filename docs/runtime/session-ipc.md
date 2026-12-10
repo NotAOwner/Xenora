@@ -101,11 +101,15 @@ waiting, inspection and read-mode changes. When a client arrives before the
 server calls `ConnectNamedPipe`, the server receives `ERROR_PIPE_CONNECTED`
 (535). In nonblocking mode the first connect after disconnect succeeds;
 later calls while awaiting a client return `ERROR_PIPE_LISTENING` (536).
-Partial message reads report `ERROR_MORE_DATA` (234). Overlapped connect,
-read and write operations are represented by the bounded pending-I/O registry
-described in `docs/interfaces.md`; remote pipe collection options remain
-unsupported. The model uses local memory and scheduler progress, without
-host sockets or remote pipe servers.
+Partial message reads report `ERROR_MORE_DATA` (234). `TransactNamedPipe`
+combines one message write and response read without duplicating the request
+across scheduler retries; `CallNamedPipeA/W` perform the documented
+wait/open/transact/close sequence for message pipes, including the numeric
+`NMPWAIT_NOWAIT`, default, finite and infinite availability modes. Overlapped
+connect, read, write and transaction operations are represented by the bounded
+pending-I/O registry described in `docs/interfaces.md`; remote pipe collection
+options remain unsupported. The model uses local memory and scheduler progress,
+without host sockets or remote pipe servers.
 
 ## Mailslots
 

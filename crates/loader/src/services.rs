@@ -5304,8 +5304,9 @@ pub(crate) mod handlers {
     /// Only the local `\\.\pipe\<name>` form is modeled; remote pipes have
     /// no second machine to reach.
     pub use super::named_pipes::{
-        connect_named_pipe, create_named_pipe_a, create_named_pipe_w, disconnect_named_pipe,
-        set_named_pipe_handle_state, wait_named_pipe_a, wait_named_pipe_w,
+        call_named_pipe_a, call_named_pipe_w, connect_named_pipe, create_named_pipe_a,
+        create_named_pipe_w, disconnect_named_pipe, set_named_pipe_handle_state,
+        transact_named_pipe, wait_named_pipe_a, wait_named_pipe_w,
     };
 
     pub use super::mailslots::{

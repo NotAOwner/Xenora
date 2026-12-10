@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 2057] = [
+pub static SERVICES: [ServiceMetadata; 2060] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -15167,6 +15167,39 @@ pub static SERVICES: [ServiceMetadata; 2057] = [
         failure: "0 with a documented invalid handle, already connected, disconnected or unsupported overlapped error",
         reference: "namedpipeapi.h ConnectNamedPipe",
         tests: &["guest_multiprocess_ipc::parent_child_ipc_and_job_lifetime_on_both_engines"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CallNamedPipeA",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "in_buffer", kind: "ptr" }, Parameter { name: "in_count", kind: "u32" }, Parameter { name: "out_buffer", kind: "ptr" }, Parameter { name: "out_count", kind: "u32" }, Parameter { name: "bytes_read", kind: "ptr" }, Parameter { name: "timeout", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "zero with ERROR_INVALID_NAME for an invalid local pipe name, ERROR_FILE_NOT_FOUND when no server exists, ERROR_PIPE_BUSY for NMPWAIT_NOWAIT when every instance is busy, ERROR_SEM_TIMEOUT when no instance becomes available before the timeout, ERROR_INVALID_PARAMETER for a byte pipe or invalid output shape, or ERROR_NOACCESS for invalid transfer memory",
+        reference: "namedpipeapi.h CallNamedPipeA",
+        tests: &["runtime_pipes::call_named_pipe_writes_one_request_and_closes_its_client", "runtime_pipes::call_named_pipe_round_trip_across_guest_threads", "runtime_pipes::call_named_pipe_rejects_byte_pipes_and_busy_detached_waits"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CallNamedPipeW",
+        parameters: &[Parameter { name: "name", kind: "ptr" }, Parameter { name: "in_buffer", kind: "ptr" }, Parameter { name: "in_count", kind: "u32" }, Parameter { name: "out_buffer", kind: "ptr" }, Parameter { name: "out_count", kind: "u32" }, Parameter { name: "bytes_read", kind: "ptr" }, Parameter { name: "timeout", kind: "u32" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "zero with ERROR_INVALID_NAME for an invalid local pipe name, ERROR_FILE_NOT_FOUND when no server exists, ERROR_PIPE_BUSY for NMPWAIT_NOWAIT when every instance is busy, ERROR_SEM_TIMEOUT when no instance becomes available before the timeout, ERROR_INVALID_PARAMETER for a byte pipe or invalid output shape, or ERROR_NOACCESS for invalid transfer memory",
+        reference: "namedpipeapi.h CallNamedPipeW",
+        tests: &["runtime_pipes::call_named_pipe_writes_one_request_and_closes_its_client", "runtime_pipes::call_named_pipe_round_trip_across_guest_threads", "runtime_pipes::call_named_pipe_rejects_byte_pipes_and_busy_detached_waits"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "TransactNamedPipe",
+        parameters: &[Parameter { name: "handle", kind: "handle" }, Parameter { name: "in_buffer", kind: "ptr" }, Parameter { name: "in_count", kind: "u32" }, Parameter { name: "out_buffer", kind: "ptr" }, Parameter { name: "out_count", kind: "u32" }, Parameter { name: "bytes_read", kind: "ptr" }, Parameter { name: "overlapped", kind: "ptr" }],
+        result: "bool32",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "zero with ERROR_INVALID_HANDLE for a handle outside the live named-pipe set, ERROR_INVALID_PARAMETER for a non-message pipe/read mode or invalid overlapped shape, ERROR_NOACCESS for invalid transfer memory, ERROR_IO_PENDING after an overlapped transaction is accepted, or ERROR_NOT_SUPPORTED when a detached synchronous transaction would have to wait",
+        reference: "namedpipeapi.h TransactNamedPipe",
+        tests: &["runtime_pipes::transact_named_pipe_round_trip_and_more_data", "runtime_async_io::overlapped_transact_named_pipe_writes_then_completes_the_response"],
     },
     ServiceMetadata {
         library: "kernel32.dll",
@@ -35411,6 +35444,48 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a1 = call.u64(1)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: bool = handlers::connect_named_pipe(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CallNamedPipeA", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u32(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::call_named_pipe_a(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CallNamedPipeW", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u32(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::call_named_pipe_w(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "TransactNamedPipe", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u32(2)?;
+        let a3 = call.u64(3)?;
+        let a4 = call.u32(4)?;
+        let a5 = call.u64(5)?;
+        let a6 = call.u64(6)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: bool = handlers::transact_named_pipe(&mut context, a0, a1, a2, a3, a4, a5, a6)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();
