@@ -5686,14 +5686,28 @@ service kernel32.dll GetComputerNameA(buffer: ptr, size: ptr) -> u64
 service kernel32.dll GetCurrentProcessorNumber() -> u64
     handler get_current_processor_number
     status partial
-    fails never of its own: the answer is zero, the one virtual processor of the simulated machine
+    fails never of its own: the answer is the caller's current logical processor in the simulated machine topology
     ref sysinfoapi.h GetCurrentProcessorNumber
     test kernel32_processor_number::the_current_processor_number_is_always_zero_on_the_simulated_machine
+
+service kernel32.dll GetCurrentProcessorNumberEx(output: ptr) -> void
+    handler get_current_processor_number_ex
+    status partial
+    fails never of its own: it writes group zero and the caller's current logical processor number in the one supported processor group
+    ref processthreadsapi.h GetCurrentProcessorNumberEx
+    test runtime_smp_affinity::affinity_metadata_and_processor_queries_follow_parallel_topology
+
+service kernel32.dll SetThreadIdealProcessor(thread: ptr, ideal: u32) -> u64
+    handler set_thread_ideal_processor
+    status partial
+    fails (DWORD)-1 with ERROR_INVALID_PARAMETER for a processor outside the active topology, or with the documented handle/rights errors
+    ref processthreadsapi.h SetThreadIdealProcessor
+    test runtime_smp_affinity::affinity_metadata_and_processor_queries_follow_parallel_topology
 
 service kernel32.dll GetActiveProcessorCount(group: u32) -> u64
     handler get_active_processor_count
     status partial
-    fails never of its own: the answer is one for the one group and the all-groups selector, zero otherwise, exactly as documented
+    fails never of its own: the answer is the active processor count for the one group and the all-groups selector, zero otherwise, exactly as documented
     alias api-ms-win-core-sysinfo-l1-1-0.dll
     ref sysinfoapi.h GetActiveProcessorCount
     test runtime_sysinfo::version_directories_name_and_processors_describe_the_simulated_machine
@@ -5706,10 +5720,18 @@ service kernel32.dll GetProcessAffinityMask(process: ptr, process_mask: ptr, sys
     ref sysinfoapi.h GetProcessAffinityMask
     test runtime_sysinfo::version_directories_name_and_processors_describe_the_simulated_machine
 
+service kernel32.dll SetProcessAffinityMask(process: ptr, mask: u64) -> u64
+    handler set_process_affinity_mask
+    status partial
+    fails 0 with ERROR_INVALID_HANDLE for any process but the current one and ERROR_INVALID_PARAMETER for zero or non-system bits exactly as documented
+    alias api-ms-win-core-processthreads-l1-1-1.dll
+    ref processthreadsapi.h SetProcessAffinityMask
+    test runtime_smp_affinity::affinity_metadata_and_processor_queries_follow_parallel_topology
+
 service kernel32.dll SetThreadAffinityMask(thread: ptr, mask: u64) -> u64
     handler set_thread_affinity_mask
     status partial
-    fails 0 with ERROR_INVALID_PARAMETER for a zero mask or bits outside the one processor exactly as documented
+    fails 0 with ERROR_INVALID_PARAMETER for a zero mask or bits outside the process affinity exactly as documented
     alias api-ms-win-core-sysinfo-l1-1-0.dll
     ref sysinfoapi.h SetThreadAffinityMask
     test runtime_sysinfo::version_directories_name_and_processors_describe_the_simulated_machine

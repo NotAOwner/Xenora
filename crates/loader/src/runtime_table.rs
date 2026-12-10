@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 2071] = [
+pub static SERVICES: [ServiceMetadata; 2074] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -7337,9 +7337,31 @@ pub static SERVICES: [ServiceMetadata; 2071] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &[],
-        failure: "never of its own: the answer is zero, the one virtual processor of the simulated machine",
+        failure: "never of its own: the answer is the caller's current logical processor in the simulated machine topology",
         reference: "sysinfoapi.h GetCurrentProcessorNumber",
         tests: &["kernel32_processor_number::the_current_processor_number_is_always_zero_on_the_simulated_machine"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "GetCurrentProcessorNumberEx",
+        parameters: &[Parameter { name: "output", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "never of its own: it writes group zero and the caller's current logical processor number in the one supported processor group",
+        reference: "processthreadsapi.h GetCurrentProcessorNumberEx",
+        tests: &["runtime_smp_affinity::affinity_metadata_and_processor_queries_follow_parallel_topology"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "SetThreadIdealProcessor",
+        parameters: &[Parameter { name: "thread", kind: "ptr" }, Parameter { name: "ideal", kind: "u32" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &[],
+        failure: "(DWORD)-1 with ERROR_INVALID_PARAMETER for a processor outside the active topology, or with the documented handle/rights errors",
+        reference: "processthreadsapi.h SetThreadIdealProcessor",
+        tests: &["runtime_smp_affinity::affinity_metadata_and_processor_queries_follow_parallel_topology"],
     },
     ServiceMetadata {
         library: "kernel32.dll",
@@ -7348,7 +7370,7 @@ pub static SERVICES: [ServiceMetadata; 2071] = [
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-sysinfo-l1-1-0.dll"],
-        failure: "never of its own: the answer is one for the one group and the all-groups selector, zero otherwise, exactly as documented",
+        failure: "never of its own: the answer is the active processor count for the one group and the all-groups selector, zero otherwise, exactly as documented",
         reference: "sysinfoapi.h GetActiveProcessorCount",
         tests: &["runtime_sysinfo::version_directories_name_and_processors_describe_the_simulated_machine"],
     },
@@ -7365,12 +7387,23 @@ pub static SERVICES: [ServiceMetadata; 2071] = [
     },
     ServiceMetadata {
         library: "kernel32.dll",
+        symbol: "SetProcessAffinityMask",
+        parameters: &[Parameter { name: "process", kind: "ptr" }, Parameter { name: "mask", kind: "u64" }],
+        result: "u64",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-processthreads-l1-1-1.dll"],
+        failure: "0 with ERROR_INVALID_HANDLE for any process but the current one and ERROR_INVALID_PARAMETER for zero or non-system bits exactly as documented",
+        reference: "processthreadsapi.h SetProcessAffinityMask",
+        tests: &["runtime_smp_affinity::affinity_metadata_and_processor_queries_follow_parallel_topology"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
         symbol: "SetThreadAffinityMask",
         parameters: &[Parameter { name: "thread", kind: "ptr" }, Parameter { name: "mask", kind: "u64" }],
         result: "u64",
         status: ServiceStatus::Partial,
         aliases: &["api-ms-win-core-sysinfo-l1-1-0.dll"],
-        failure: "0 with ERROR_INVALID_PARAMETER for a zero mask or bits outside the one processor exactly as documented",
+        failure: "0 with ERROR_INVALID_PARAMETER for a zero mask or bits outside the process affinity exactly as documented",
         reference: "sysinfoapi.h SetThreadAffinityMask",
         tests: &["runtime_sysinfo::version_directories_name_and_processors_describe_the_simulated_machine"],
     },
@@ -28736,6 +28769,23 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         Ok(result.place(cpu))
     });
     let s = state.clone();
+    registry.register_with_status("kernel32.dll", "GetCurrentProcessorNumberEx", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::get_current_processor_number_ex(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SetThreadIdealProcessor", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u32(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::set_thread_ideal_processor(&mut context, a0, a1)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
     registry.register_with_status("kernel32.dll", "GetActiveProcessorCount", ServiceStatus::Partial, move |args, cpu, memory| {
         let call = Call::new(args, cpu, memory);
         let a0 = call.u32(0)?;
@@ -28751,6 +28801,15 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let a2 = call.u64(2)?;
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: u64 = handlers::get_process_affinity_mask(&mut context, a0, a1, a2)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "SetProcessAffinityMask", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::set_process_affinity_mask(&mut context, a0, a1)?;
         Ok(result.place(cpu))
     });
     let s = state.clone();

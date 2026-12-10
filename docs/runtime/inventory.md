@@ -12,16 +12,16 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 6022 |
-| Typed registry services | 2071 |
+| Canonical services | 6025 |
+| Typed registry services | 2074 |
 | Manual code registrations | 3951 |
 | Canonical libraries | 113 |
 | Implemented | 546 |
-| Partial | 5394 |
+| Partial | 5397 |
 | Stub | 82 |
 | Data-import services | 24 |
-| Aliases of every kind | 1534 |
-| API-set aliases | 1241 |
+| Aliases of every kind | 1535 |
+| API-set aliases | 1242 |
 | Ordinal aliases | 36 |
 | Statuses never explicitly set | 19 |
 | Duplicate canonical registrations | 0 |
@@ -60,7 +60,7 @@ independent acceptance or compatibility claims.
 | <code>gdi32.dll</code> | <code>other</code> | 98 | 98 | 0 | 0 | 0 | 98 | 0 | 0 |
 | <code>hid.dll</code> | <code>other</code> | 27 | 27 | 0 | 0 | 0 | 27 | 0 | 0 |
 | <code>iphlpapi.dll</code> | <code>other</code> | 27 | 27 | 0 | 0 | 20 | 7 | 0 | 0 |
-| <code>kernel32.dll</code> | <code>windows-system</code> | 588 | 529 | 59 | 0 | 36 | 546 | 6 | 4 |
+| <code>kernel32.dll</code> | <code>windows-system</code> | 591 | 532 | 59 | 0 | 36 | 549 | 6 | 4 |
 | <code>libgcc_s_seh-1.dll</code> | <code>c++-support</code> | 1 | 0 | 1 | 0 | 1 | 0 | 0 | 0 |
 | <code>libhttpclient.gdk.dll</code> | <code>other</code> | 58 | 0 | 58 | 0 | 0 | 58 | 0 | 0 |
 | <code>libstdc++-6.dll</code> | <code>c++-support</code> | 18 | 3 | 15 | 0 | 15 | 3 | 0 | 0 |
@@ -152,7 +152,7 @@ metadata, are in `inventory.json`.
 
 | Alias kind | Count |
 | --- | --- |
-| API-set | 1241 |
+| API-set | 1242 |
 | Ordinal | 36 |
 | Other module | 257 |
 

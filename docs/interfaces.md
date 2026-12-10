@@ -2271,13 +2271,14 @@ free it.
 GDK-era programs the runtime hosts; it is simulated, not measured.
 `GetWindowsDirectory` and `GetSystemDirectory` answer the synthetic drive's
 layout, the computer name is XENORA, and the processor topology is one core
-in one package in one group, coherent with the count `GetSystemInfo`
-reports. Numa, cache and group relationships are not modeled yet:
+in one package in one group whose mask is coherent with the active count
+`GetSystemInfo` reports. Numa, cache and group relationships are not modeled yet:
 enumerating them alone answers zero entries.
 
 `GetLogicalProcessorInformation` returns the legacy topology array for the
-same simulated one-processor machine: one NUMA node, one core and one package,
-each with a processor mask containing only processor zero. It writes the
+active simulated machine: one NUMA node, one core and one package. Each mask
+contains the active group-zero processors, normally only processor zero in the
+cooperative default topology. It writes the
 required 96-byte array length before reporting `ERROR_INSUFFICIENT_BUFFER`
 when the caller's buffer is too small. Cache records are absent because the
 fixed guest CPUID table publishes no cache data.
@@ -2615,7 +2616,7 @@ The guest sees a simulated machine described by `GuestSystemProfile` on
 reports the Mac's logical processors, physical memory and page size
 separately, for diagnostics.
 
-- `GetCurrentProcessorNumber` reports virtual processor zero, consistent with the guest scheduler and affinity model (#1201).
+- `GetCurrentProcessorNumber` and `GetCurrentProcessorNumberEx` report the caller's current logical processor in group zero. Detached and cooperative execution observes processor zero; an opt-in parallel lease records its claiming logical worker before executing the slice.
 - `GetSystemInfo` and `GetNativeSystemInfo` report an AMD64 processor
   (`PROCESSOR_ARCHITECTURE_AMD64`, `PROCESSOR_AMD_X8664`), 4 KiB pages,
   64 KiB allocation granularity and the x64 user address range
@@ -3326,8 +3327,7 @@ is therefore a correctness-oriented memory model, not a page-granular or
 lock-free guest-memory model, and no throughput improvement is promised.
 
 Current parallel limitations are explicit: audio pumping is not integrated
-into native idle dispatch; thread priority and affinity requests are not yet
-modeled beyond admission eligibility; and the instruction budget is an opt-in
+into native idle dispatch; affinity migration is synchronized at slice boundaries rather than realtime preemption; and the instruction budget is an opt-in
 scheduling ceiling rather than the cooperative scheduler's exact deterministic
 cutoff. Workloads that rely on self-modifying executable memory must use the
 cooperative scheduler. Timed and event waits use

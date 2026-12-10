@@ -365,9 +365,21 @@ impl Scheduler {
             ));
         }
 
-        let main_id = self.state.attach_scheduler(main, memory)?;
+        let topology = self.state.enter_parallel_topology(worker_count);
+        let main_id = match self.state.attach_scheduler(main, memory) {
+            Ok(id) => id,
+            Err(reason) => {
+                self.state.leave_parallel_topology(topology);
+                return Err(reason);
+            }
+        };
+        let worker_mask = dispatch.affinity_mask();
+        let Some((affinity, ideal)) = self.state.parallel_placement(main_id, worker_mask) else {
+            self.state.leave_parallel_topology(topology);
+            return Err(ExitReason::ServiceAbiViolation);
+        };
         dispatch
-            .submit(main_id, 0, dispatch.affinity_mask())
+            .submit_with_ideal(main_id, 0, affinity, ideal)
             .map_err(|_| ExitReason::ServiceAbiViolation)?;
         self.state.activate_process();
         let shared = Arc::new(ParallelShared {
@@ -418,6 +430,7 @@ impl Scheduler {
             main: shared.main.lock().expect("parallel main state").clone(),
         };
         let continues = report.outcome == Outcome::BudgetExhausted;
+        self.state.leave_parallel_topology(topology);
         self.state
             .detach_scheduler(memory, continues.then_some(&report.main));
         self.state.detach_audio_pump(continues);
@@ -428,28 +441,38 @@ impl Scheduler {
     /// service table remains authoritative for CPU state and suspension;
     /// dispatch only owns admission and exclusive leases.
     fn parallel_mirror_threads(&self, shared: &ParallelShared) {
-        let table = self.state.threads.lock().expect("guest thread table");
+        let worker_mask = shared.dispatch.affinity_mask();
+        let (thread_count, placements) = self.state.parallel_ready_placements(worker_mask);
         shared
             .peak_threads
-            .fetch_max(table.threads.len(), Ordering::Relaxed);
-        for (&id, thread) in &table.threads {
-            if thread.suspend == 0 && matches!(thread.run, RunState::Ready) {
-                match shared
-                    .dispatch
-                    .submit(id, 0, shared.dispatch.affinity_mask())
-                {
-                    Ok(()) => {}
-                    Err(crate::parallel::dispatch::DispatchError::DuplicateGuest)
-                    | Err(crate::parallel::dispatch::DispatchError::Closed) => {}
-                    Err(_) => {
-                        shared.record(Outcome::Fault {
-                            thread: id,
-                            reason: ExitReason::ServiceAbiViolation,
-                            rip: thread.cpu.as_ref().map_or(0, |cpu| cpu.rip),
-                        });
-                        let _ = shared.dispatch.cancel();
-                    }
-                }
+            .fetch_max(thread_count, Ordering::Relaxed);
+        for (id, placement, rip) in placements {
+            let Some((affinity, ideal)) = placement else {
+                shared.record(Outcome::Fault {
+                    thread: id,
+                    reason: ExitReason::ServiceAbiViolation,
+                    rip,
+                });
+                let _ = shared.dispatch.cancel();
+                continue;
+            };
+            let mirrored = match shared.dispatch.synchronize(id, 0, affinity, ideal) {
+                Ok(true) => true,
+                Ok(false) => matches!(
+                    shared.dispatch.submit_with_ideal(id, 0, affinity, ideal),
+                    Ok(())
+                        | Err(crate::parallel::dispatch::DispatchError::DuplicateGuest)
+                        | Err(crate::parallel::dispatch::DispatchError::Closed)
+                ),
+                Err(_) => false,
+            };
+            if !mirrored {
+                shared.record(Outcome::Fault {
+                    thread: id,
+                    reason: ExitReason::ServiceAbiViolation,
+                    rip,
+                });
+                let _ = shared.dispatch.cancel();
             }
         }
     }
@@ -540,8 +563,11 @@ impl Scheduler {
     /// Wake every admitted waiter after the service boundary observed a
     /// signal. Extra wakeups are safe: every wait is a checked retry probe.
     fn parallel_wake_waiters(&self, shared: &ParallelShared) {
-        let table = self.state.threads.lock().expect("guest thread table");
-        for &id in table.threads.keys() {
+        let worker_mask = shared.dispatch.affinity_mask();
+        for (id, placement) in self.state.parallel_all_placements(worker_mask) {
+            if let Some((affinity, ideal)) = placement {
+                let _ = shared.dispatch.synchronize(id, 0, affinity, ideal);
+            }
             let _ = shared.dispatch.wake(id);
         }
     }
@@ -657,6 +683,7 @@ impl Scheduler {
                 let _ = lease.block(None);
                 continue;
             }
+            self.state.mark_current_processor(id, worker);
 
             shared.turns.fetch_add(1, Ordering::Relaxed);
             let mut turn = ParallelTurn {

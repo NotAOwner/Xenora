@@ -674,6 +674,12 @@ pub struct ServicesState {
     break_on_termination: AtomicBool,
     main_thread_priority: AtomicI32,
     priority_boost_disabled: AtomicBool,
+    /// Nonzero while the opt-in parallel runner exposes its logical workers
+    /// as the guest processor topology. Zero selects the static profile.
+    parallel_processors: AtomicU32,
+    /// Explicit process affinity, or zero for unrestricted use of the current
+    /// system topology. Zero is never a valid guest-visible mask.
+    process_affinity: AtomicU64,
     pub thread_id: u32,
     /// Characteristics the guest is told it runs on. These are simulated and
     /// independent of the host; see [`sysinfo::HostCapabilities`] for the host.
@@ -1081,6 +1087,8 @@ impl ServicesState {
             peak_private_usage: AtomicU64::new(0),
             break_on_termination: AtomicBool::new(false),
             main_thread_priority: AtomicI32::new(0),
+            parallel_processors: AtomicU32::new(0),
+            process_affinity: AtomicU64::new(0),
             thread_id: 0x4104, // Synthetic main thread ID
             guest_profile: sysinfo::GuestSystemProfile::default(),
             objects: {
@@ -12644,10 +12652,10 @@ pub(crate) mod handlers {
     }
 
     pub fn get_active_processor_count(
-        _context: &mut ServiceContext<'_>,
+        context: &mut ServiceContext<'_>,
         group: u32,
     ) -> Outcome<u64> {
-        super::sysinfo::get_active_processor_count_typed(u64::from(group))
+        super::sysinfo::get_active_processor_count_typed(context.state, u64::from(group))
     }
 
     pub fn get_system_time_precise_as_file_time(
@@ -12665,8 +12673,20 @@ pub(crate) mod handlers {
         super::sysinfo::get_system_time_typed(context.state, context.memory, out)
     }
 
-    pub fn get_current_processor_number(_context: &mut ServiceContext<'_>) -> Outcome<u64> {
-        super::sysinfo::get_current_processor_number_typed()
+    pub fn get_current_processor_number(context: &mut ServiceContext<'_>) -> Outcome<u64> {
+        super::sysinfo::get_current_processor_number_typed(context.state, context.teb)
+    }
+
+    pub fn get_current_processor_number_ex(
+        context: &mut ServiceContext<'_>,
+        output: u64,
+    ) -> Outcome<()> {
+        super::sysinfo::get_current_processor_number_ex_typed(
+            context.state,
+            context.memory,
+            context.teb,
+            output,
+        )
     }
 
     pub fn get_logical_processor_information_ex(
@@ -12712,11 +12732,31 @@ pub(crate) mod handlers {
 
     pub fn set_thread_affinity_mask(
         context: &mut ServiceContext<'_>,
-        _thread: u64,
+        thread: u64,
         mask: u64,
     ) -> Outcome<u64> {
-        let teb = context.teb;
-        super::sysinfo::set_thread_affinity_mask_typed(context.state, teb, mask)
+        super::sysinfo::set_thread_affinity_mask_typed(context.state, context.teb, thread, mask)
+    }
+
+    pub fn set_thread_ideal_processor(
+        context: &mut ServiceContext<'_>,
+        thread: u64,
+        ideal: u32,
+    ) -> Outcome<u64> {
+        super::sysinfo::set_thread_ideal_processor_typed(
+            context.state,
+            context.teb,
+            thread,
+            u64::from(ideal),
+        )
+    }
+
+    pub fn set_process_affinity_mask(
+        context: &mut ServiceContext<'_>,
+        process: u64,
+        mask: u64,
+    ) -> Outcome<u64> {
+        super::sysinfo::set_process_affinity_mask_typed(context.state, context.teb, process, mask)
     }
 
     pub fn get_windows_directory_a(

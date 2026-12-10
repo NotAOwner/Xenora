@@ -6,15 +6,15 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 2071 |
+| Services with a declared ABI | 2074 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 2056 |
-| Unique handler implementations | 1949 |
+| Generated adapters | 2059 |
+| Unique handler implementations | 1952 |
 | Implemented | 377 |
-| Partial | 1687 |
+| Partial | 1690 |
 | Stub | 7 |
-| Conformance-tested through guest dispatch | 2071 |
-| API-set aliases (not services) | 1297 |
+| Conformance-tested through guest dispatch | 2074 |
+| API-set aliases (not services) | 1298 |
 | Independently accepted | 0 |
 
 | Service | Signature | Status | Failure |
@@ -684,10 +684,13 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!GetVersionExA` | `(info: ptr) -> u64` | partial | 0 with ERROR_INVALID_PARAMETER for a mis-sized structure exactly as documented |
 | `kernel32.dll!GetComputerNameW` | `(buffer: ptr, size: ptr) -> u64` | partial | 0 with ERROR_BUFFER_OVERFLOW for a small buffer, the required count written, exactly as documented |
 | `kernel32.dll!GetComputerNameA` | `(buffer: ptr, size: ptr) -> u64` | partial | 0 with ERROR_BUFFER_OVERFLOW for a small buffer, the required count written, exactly as documented |
-| `kernel32.dll!GetCurrentProcessorNumber` | `() -> u64` | partial | never of its own: the answer is zero, the one virtual processor of the simulated machine |
-| `kernel32.dll!GetActiveProcessorCount` | `(group: u32) -> u64` | partial | never of its own: the answer is one for the one group and the all-groups selector, zero otherwise, exactly as documented |
+| `kernel32.dll!GetCurrentProcessorNumber` | `() -> u64` | partial | never of its own: the answer is the caller's current logical processor in the simulated machine topology |
+| `kernel32.dll!GetCurrentProcessorNumberEx` | `(output: ptr) -> void` | partial | never of its own: it writes group zero and the caller's current logical processor number in the one supported processor group |
+| `kernel32.dll!SetThreadIdealProcessor` | `(thread: ptr, ideal: u32) -> u64` | partial | (DWORD)-1 with ERROR_INVALID_PARAMETER for a processor outside the active topology, or with the documented handle/rights errors |
+| `kernel32.dll!GetActiveProcessorCount` | `(group: u32) -> u64` | partial | never of its own: the answer is the active processor count for the one group and the all-groups selector, zero otherwise, exactly as documented |
 | `kernel32.dll!GetProcessAffinityMask` | `(process: ptr, process_mask: ptr, system_mask: ptr) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for any process but the current one exactly as documented |
-| `kernel32.dll!SetThreadAffinityMask` | `(thread: ptr, mask: u64) -> u64` | partial | 0 with ERROR_INVALID_PARAMETER for a zero mask or bits outside the one processor exactly as documented |
+| `kernel32.dll!SetProcessAffinityMask` | `(process: ptr, mask: u64) -> u64` | partial | 0 with ERROR_INVALID_HANDLE for any process but the current one and ERROR_INVALID_PARAMETER for zero or non-system bits exactly as documented |
+| `kernel32.dll!SetThreadAffinityMask` | `(thread: ptr, mask: u64) -> u64` | partial | 0 with ERROR_INVALID_PARAMETER for a zero mask or bits outside the process affinity exactly as documented |
 | `kernel32.dll!IsProcessorFeaturePresent` | `(feature: u32) -> u64` | partial | never of its own: the answer reflects the guest CPUID table, never the Apple host, exactly as documented |
 | `kernel32.dll!GetLogicalProcessorInformation` | `(buffer: ptr, size: ptr) -> u64` | partial | 0 with ERROR_INSUFFICIENT_BUFFER for a small buffer, the required size written, exactly as documented |
 | `kernel32.dll!GetLogicalProcessorInformationEx` | `(relation: u32, buffer: ptr, size: ptr) -> u64` | partial | 0 with ERROR_INSUFFICIENT_BUFFER for a small buffer, the required size written, exactly as documented |

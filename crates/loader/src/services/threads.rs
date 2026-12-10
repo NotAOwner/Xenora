@@ -12,7 +12,7 @@ use super::events::{INFINITE, SYNCHRONIZE, TICKS_PER_MILLI, Waitable};
 use super::{
     CURRENT_THREAD, ERROR_ACCESS_DENIED, ERROR_INVALID_HANDLE, ERROR_INVALID_PARAMETER,
     ERROR_NOACCESS, ERROR_NOT_ENOUGH_MEMORY, ERROR_NOT_SUPPORTED, GuestObject, KERNEL32, PAGE_SIZE,
-    PROCESS_THREADS_V1, ServicesState, THREAD_QUERY_RIGHTS,
+    PROCESS_THREADS_V1, ServicesState, THREAD_QUERY_RIGHTS, THREAD_SET_RIGHTS,
 };
 use crate::cpu::{CpuState, ExitReason, Register};
 use crate::imports::{CallbackStart, CallbackStep, CallbackTask, ImportRegistry, ServiceStatus};
@@ -23,6 +23,10 @@ use std::sync::{Arc, Mutex};
 
 /// Most guest threads alive at once, the main thread included.
 pub const MAX_THREADS: usize = 64;
+pub(crate) type ParallelPlacement = (u64, Option<usize>);
+pub(crate) type ParallelPlacementEntry = (u32, Option<ParallelPlacement>);
+pub(crate) type ParallelReadyPlacement = (u32, Option<ParallelPlacement>, u64);
+
 /// Stack of a thread created with a zero size.
 pub const DEFAULT_STACK: u64 = 256 * 1024;
 const MAX_STACK: u64 = 8 * 1024 * 1024;
@@ -39,7 +43,6 @@ const THREAD_SUSPEND_RESUME: u32 = 2;
 pub(super) const WORKER_RIGHTS: u32 = THREAD_TERMINATE | THREAD_SUSPEND_RESUME;
 const ERROR_SIGNAL_REFUSED: u32 = 156;
 const THREAD_SET_INFORMATION: u32 = 0x20;
-const THREAD_QUERY_INFORMATION: u32 = 0x40;
 /// Size of GROUP_AFFINITY: a KAFFINITY mask, a WORD group, three reserved WORDs.
 const GROUP_AFFINITY_SIZE: usize = 16;
 
@@ -151,6 +154,14 @@ pub(crate) struct GuestThread {
     pub(crate) cpu: Option<CpuState>,
     pub(crate) run: RunState,
     pub(crate) suspend: u32,
+    /// Explicit group-zero affinity, or zero when the thread inherits the
+    /// current process affinity. A nonzero value is always a subset of it.
+    pub(crate) affinity: u64,
+    /// Preferred logical processor in group zero. This is a scheduling hint,
+    /// never a restriction, and defaults to processor zero.
+    pub(crate) ideal_processor: u32,
+    /// Logical parallel worker on which the current or most recent slice ran.
+    pub(crate) current_processor: u32,
     /// What is left of a turn the thread interrupted by signaling.
     pub(crate) credit: Option<usize>,
     pub(super) object: Arc<Mutex<Waitable>>,
@@ -620,6 +631,9 @@ impl ServicesState {
                 cpu: Some(main.clone()),
                 run: RunState::Ready,
                 suspend: 0,
+                affinity: 0,
+                ideal_processor: 0,
+                current_processor: 0,
                 credit: None,
                 object: Arc::new(Mutex::new(Waitable::Thread {
                     id: self.thread_id,
@@ -906,6 +920,9 @@ impl ServicesState {
             super::apc::set_alertable(self, teb, false);
             return Ok(super::apc::WAIT_IO_COMPLETION);
         }
+        if !self.hooks.is_attached() && !super::apc::has_pending(self, teb) {
+            return super::sysinfo::sleep_typed(self, teb, milliseconds);
+        }
         if !alertable {
             return self.sleep_thread(teb, milliseconds);
         }
@@ -1139,6 +1156,9 @@ impl ServicesState {
                 cpu: Some(cpu),
                 run: RunState::Ready,
                 suspend: u32::from(request.suspended),
+                affinity: 0,
+                ideal_processor: 0,
+                current_processor: 0,
                 credit: None,
                 object,
                 slot: Some(slot),
@@ -1225,17 +1245,81 @@ impl ServicesState {
         }
     }
 
-    /// Processors of group 0 the guest is shown. Every thread may run on all of
-    /// them, and no other affinity is modelled.
-    fn processor_mask(&self) -> u64 {
-        let processors = self.guest_profile.processors.clamp(1, 64);
-        u64::MAX >> (64 - processors)
+    /// Resolve a thread handle for affinity and ideal-processor services.
+    /// Handles opened for the initial thread through the legacy `GuestObject::Thread`
+    /// representation do not carry its identity, so they remain unsupported.
+    fn affinity_target(&self, teb: u64, handle: u64) -> Result<(u32, u32), u32> {
+        if handle == CURRENT_THREAD {
+            let table = self.threads.lock().expect("guest thread table");
+            let id = table.id_of(teb).ok_or(ERROR_INVALID_HANDLE)?;
+            return Ok((id, THREAD_ALL_ACCESS));
+        }
+        let (object, access) = self.thread_handle(teb, handle)?;
+        let id = match *object.lock().expect("guest waitable state") {
+            Waitable::Thread { id, .. } => id,
+            _ => return Err(ERROR_INVALID_HANDLE),
+        };
+        if !self
+            .threads
+            .lock()
+            .expect("guest thread table")
+            .threads
+            .contains_key(&id)
+        {
+            return Err(ERROR_ACCESS_DENIED);
+        }
+        Ok((id, access))
     }
 
-    fn group_affinity(&self) -> [u8; GROUP_AFFINITY_SIZE] {
+    fn effective_affinity(&self, thread: &GuestThread) -> u64 {
+        let process = self.process_affinity_mask();
+        if thread.affinity == 0 {
+            process
+        } else {
+            thread.affinity & process
+        }
+    }
+
+    fn group_affinity_bytes(mask: u64) -> [u8; GROUP_AFFINITY_SIZE] {
         let mut affinity = [0; GROUP_AFFINITY_SIZE];
-        affinity[..8].copy_from_slice(&self.processor_mask().to_le_bytes());
+        affinity[..8].copy_from_slice(&mask.to_le_bytes());
         affinity
+    }
+
+    /// Validate and apply a group-zero affinity. The previous mask is returned;
+    /// the zero per-thread sentinel is never exposed as a guest-visible mask.
+    fn set_validated_affinity(&self, teb: u64, handle: u64, mask: u64) -> Result<u64, u32> {
+        let process = self.process_affinity_mask();
+        if mask == 0 || mask & !process != 0 {
+            return Err(ERROR_INVALID_PARAMETER);
+        }
+        let (id, access) = self.affinity_target(teb, handle)?;
+        if access & THREAD_SET_RIGHTS == 0 || access & THREAD_QUERY_RIGHTS == 0 {
+            return Err(ERROR_ACCESS_DENIED);
+        }
+        let mut table = self.threads.lock().expect("guest thread table");
+        let thread = table.threads.get_mut(&id).ok_or(ERROR_ACCESS_DENIED)?;
+        let previous = self.effective_affinity(thread);
+        let inherited = mask == process;
+        let next = if inherited { 0 } else { mask };
+        if thread.affinity != next {
+            thread.affinity = next;
+            drop(table);
+            self.hooks.signal();
+        }
+        Ok(previous)
+    }
+
+    pub(crate) fn set_thread_affinity(
+        &self,
+        teb: u64,
+        handle: u64,
+        mask: u64,
+    ) -> Result<u64, ExitReason> {
+        match self.set_validated_affinity(teb, handle, mask) {
+            Ok(previous) => Ok(previous),
+            Err(error) => self.fail(teb, error, 0),
+        }
     }
 
     fn get_group_affinity(
@@ -1245,14 +1329,29 @@ impl ServicesState {
         output: u64,
         memory: &mut GuestMemory,
     ) -> Result<u64, ExitReason> {
-        let access = match self.thread_rights(handle) {
-            Ok(access) => access,
+        let (id, access) = match self.affinity_target(teb, handle) {
+            Ok(target) => target,
             Err(error) => return self.fail(teb, error, 0),
         };
         if access & THREAD_QUERY_RIGHTS == 0 {
             return self.fail(teb, ERROR_ACCESS_DENIED, 0);
         }
-        if memory.write_bytes(output, &self.group_affinity()).is_err() {
+        let mask = {
+            let table = self.threads.lock().expect("guest thread table");
+            table
+                .threads
+                .get(&id)
+                .map(|thread| self.effective_affinity(thread))
+                .ok_or(ERROR_ACCESS_DENIED)
+        };
+        let mask = match mask {
+            Ok(mask) => mask,
+            Err(error) => return self.fail(teb, error, 0),
+        };
+        if memory
+            .write_bytes(output, &Self::group_affinity_bytes(mask))
+            .is_err()
+        {
             return self.fail(teb, ERROR_NOACCESS, 0);
         }
         Ok(1)
@@ -1266,38 +1365,177 @@ impl ServicesState {
         previous: u64,
         memory: &mut GuestMemory,
     ) -> Result<u64, ExitReason> {
-        let access = match self.thread_rights(handle) {
-            Ok(access) => access,
-            Err(error) => return self.fail(teb, error, 0),
-        };
-        let needed = THREAD_SET_INFORMATION | THREAD_QUERY_INFORMATION;
-        if access & needed != needed {
-            return self.fail(teb, ERROR_ACCESS_DENIED, 0);
-        }
         let mut affinity = [0; GROUP_AFFINITY_SIZE];
         if memory.read_bytes(requested, &mut affinity).is_err() {
             return self.fail(teb, ERROR_NOACCESS, 0);
         }
         let mask = u64::from_le_bytes(affinity[..8].try_into().expect("eight bytes"));
-        // One group exists. The mask must name processors of it, and the
-        // reserved words must be zero.
         let group_valid = affinity[8..].iter().all(|&byte| byte == 0);
-        if !group_valid || mask == 0 || mask & !self.processor_mask() != 0 {
+        if !group_valid {
             return self.fail(teb, ERROR_INVALID_PARAMETER, 0);
         }
-        // Restricting a thread to fewer processors has no meaning when guest
-        // threads take turns on one host thread, so it is refused, not ignored.
-        if mask != self.processor_mask() {
-            return self.fail(teb, ERROR_NOT_SUPPORTED, 0);
+        let (id, access) = match self.affinity_target(teb, handle) {
+            Ok(target) => target,
+            Err(error) => return self.fail(teb, error, 0),
+        };
+        if access & THREAD_SET_RIGHTS == 0 || access & THREAD_QUERY_RIGHTS == 0 {
+            return self.fail(teb, ERROR_ACCESS_DENIED, 0);
         }
+        let process = self.process_affinity_mask();
+        if mask == 0 || mask & !process != 0 {
+            return self.fail(teb, ERROR_INVALID_PARAMETER, 0);
+        }
+        let mut table = self.threads.lock().expect("guest thread table");
+        let Some(thread) = table.threads.get_mut(&id) else {
+            return self.fail(teb, ERROR_ACCESS_DENIED, 0);
+        };
+        let old = self.effective_affinity(thread);
         if previous != 0
             && memory
-                .write_bytes(previous, &self.group_affinity())
+                .write_bytes(previous, &Self::group_affinity_bytes(old))
                 .is_err()
         {
             return self.fail(teb, ERROR_NOACCESS, 0);
         }
+        let next = if mask == process { 0 } else { mask };
+        if thread.affinity != next {
+            thread.affinity = next;
+            drop(table);
+            self.hooks.signal();
+        }
         Ok(1)
+    }
+
+    /// Effective placement passed to native parallel dispatch. The ideal
+    /// processor remains only a hint; if affinity excludes it, the first
+    /// allowed worker is the deterministic fallback.
+    pub(crate) fn parallel_placement(
+        &self,
+        id: u32,
+        worker_mask: u64,
+    ) -> Option<(u64, Option<usize>)> {
+        let table = self.threads.lock().expect("guest thread table");
+        let thread = table.threads.get(&id)?;
+        let affinity = self.effective_affinity(thread) & worker_mask;
+        if affinity == 0 {
+            return None;
+        }
+        let ideal = u64::from(thread.ideal_processor);
+        let ideal = if ideal < 64 && affinity & (1 << ideal) != 0 {
+            Some(ideal as usize)
+        } else {
+            Some(affinity.trailing_zeros() as usize)
+        };
+        Some((affinity, ideal))
+    }
+
+    /// Snapshot placement metadata for every thread in one table hold. Wake
+    /// publication uses this before making a blocked dispatch lease runnable,
+    /// so a waiter cannot re-enter dispatch with stale affinity.
+    pub(crate) fn parallel_all_placements(&self, worker_mask: u64) -> Vec<ParallelPlacementEntry> {
+        let table = self.threads.lock().expect("guest thread table");
+        table
+            .threads
+            .iter()
+            .map(|(&id, thread)| {
+                let affinity = self.effective_affinity(thread) & worker_mask;
+                let placement = (affinity != 0).then(|| {
+                    let ideal = u64::from(thread.ideal_processor);
+                    let ideal = if ideal < 64 && affinity & (1 << ideal) != 0 {
+                        Some(ideal as usize)
+                    } else {
+                        Some(affinity.trailing_zeros() as usize)
+                    };
+                    (affinity, ideal)
+                });
+                (id, placement)
+            })
+            .collect()
+    }
+
+    /// Atomically snapshot ready unsuspended threads and their placement while
+    /// the thread table is held once. The parallel runner must not call the
+    /// per-thread helper while iterating this table, as that would recursively
+    /// lock the same mutex.
+    pub(crate) fn parallel_ready_placements(
+        &self,
+        worker_mask: u64,
+    ) -> (usize, Vec<ParallelReadyPlacement>) {
+        let table = self.threads.lock().expect("guest thread table");
+        let count = table.threads.len();
+        let placements = table
+            .threads
+            .iter()
+            .filter(|(_, thread)| thread.suspend == 0 && matches!(thread.run, RunState::Ready))
+            .map(|(&id, thread)| {
+                let affinity = self.effective_affinity(thread) & worker_mask;
+                let placement = (affinity != 0).then(|| {
+                    let ideal = u64::from(thread.ideal_processor);
+                    let ideal = if ideal < 64 && affinity & (1 << ideal) != 0 {
+                        Some(ideal as usize)
+                    } else {
+                        Some(affinity.trailing_zeros() as usize)
+                    };
+                    (affinity, ideal)
+                });
+                (id, placement, thread.cpu.as_ref().map_or(0, |cpu| cpu.rip))
+            })
+            .collect();
+        (count, placements)
+    }
+
+    pub(crate) fn mark_current_processor(&self, id: u32, processor: usize) {
+        if let Some(thread) = self
+            .threads
+            .lock()
+            .expect("guest thread table")
+            .threads
+            .get_mut(&id)
+        {
+            thread.current_processor = processor as u32;
+        }
+    }
+
+    pub(crate) fn current_processor(&self, teb: u64) -> u32 {
+        let table = self.threads.lock().expect("guest thread table");
+        table
+            .id_of(teb)
+            .and_then(|id| table.threads.get(&id))
+            .map_or(0, |thread| thread.current_processor)
+    }
+
+    pub(crate) fn set_ideal_processor(
+        &self,
+        teb: u64,
+        handle: u64,
+        ideal: u64,
+    ) -> Result<u64, ExitReason> {
+        const MAXIMUM_PROCESSORS: u64 = 64;
+        const FAILED: u64 = u32::MAX as u64;
+        let (id, access) = match self.affinity_target(teb, handle) {
+            Ok(target) => target,
+            Err(error) => return self.fail(teb, error, FAILED),
+        };
+        if access & THREAD_SET_INFORMATION == 0 {
+            return self.fail(teb, ERROR_ACCESS_DENIED, FAILED);
+        }
+        if ideal != MAXIMUM_PROCESSORS && ideal >= u64::from(self.processor_count()) {
+            return self.fail(teb, ERROR_INVALID_PARAMETER, FAILED);
+        }
+        let mut table = self.threads.lock().expect("guest thread table");
+        let Some(thread) = table.threads.get_mut(&id) else {
+            return self.fail(teb, ERROR_ACCESS_DENIED, FAILED);
+        };
+        let previous = u64::from(thread.ideal_processor);
+        if ideal != MAXIMUM_PROCESSORS {
+            let next = ideal as u32;
+            if thread.ideal_processor != next {
+                thread.ideal_processor = next;
+                drop(table);
+                self.hooks.signal();
+            }
+        }
+        Ok(previous)
     }
 
     /// Change another thread's suspend count and return the previous one.
