@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Same-thread intra-block self-modifying code: x86 requires a write to be
+//! observed by subsequent instruction fetches even inside one straight-line
+//! run of code, with no synchronization. The DBT terminates any block before
+//! it reaches writable code bytes, so the dispatcher re-verifies the mutated
+//! source instead of executing a stale translation. Regression coverage for
+//! the cpu_engines fuzz finding where `add [rip+0], al` rewrote its own
+//! successor inside one block and the engines diverged.
+
+use xenora_loader::cpu::{CpuState, ExitReason, Interpreter};
+use xenora_loader::dbt::DbtEngine;
+use xenora_loader::memory::{GuestMemory, MemoryPermissions};
+
+const CODE: u64 = 0x40_0000;
+const DATA: u64 = 0x50_0000;
+const PAGE: usize = 0x1000;
+const STACK: u64 = DATA + PAGE as u64 - 0x100;
+
+fn memory_with(code: &[u8], permissions: MemoryPermissions) -> GuestMemory {
+    let mut bytes = code.to_vec();
+    bytes.push(0xf4); // hlt
+    let mut memory = GuestMemory::new();
+    memory
+        .map_region_with_data(CODE, bytes.len(), permissions, &bytes)
+        .unwrap();
+    let data: Vec<u8> = (0..PAGE)
+        .map(|i| (i as u8).wrapping_mul(37) ^ 0x5a)
+        .collect();
+    memory
+        .map_region_with_data(DATA, PAGE, MemoryPermissions::READ_WRITE, &data)
+        .unwrap();
+    memory
+}
+
+fn cpu() -> CpuState {
+    let mut cpu = CpuState::new(CODE, STACK);
+    cpu.gpr[0] = DATA + 0x40; // rax: data target for the byte adds
+    cpu
+}
+
+fn compare(code: &[u8], permissions: MemoryPermissions, budget: usize) {
+    let mut mem_i = memory_with(code, permissions);
+    let interpreter = Interpreter::new(cpu(), &mut mem_i, budget).run();
+    for (label, slice) in [("cold", budget), ("split", 3)] {
+        let mut mem_d = memory_with(code, permissions);
+        let mut cpu_d = cpu();
+        let mut engine = DbtEngine::new(1 << 20).unwrap();
+        let (result, extra) = if label == "split" {
+            let first = engine.run(&mut cpu_d, &mut mem_d, slice);
+            assert_eq!(first.exit_reason, ExitReason::StepLimitExceeded, "{label}");
+            (
+                engine.run(&mut cpu_d, &mut mem_d, budget - slice),
+                first.instructions_executed,
+            )
+        } else {
+            (engine.run(&mut cpu_d, &mut mem_d, slice), 0)
+        };
+        assert_eq!(result.exit_reason, interpreter.exit_reason, "{label} exit");
+        assert_eq!(
+            result.instructions_executed + extra,
+            interpreter.instructions_executed,
+            "{label} retired"
+        );
+        assert_eq!(result.final_state, interpreter.final_state, "{label} state");
+    }
+}
+
+#[test]
+fn rip_relative_write_redecodes_the_next_instruction() {
+    // Three byte adds; then `add [rip+0], al` rewriting the first byte of
+    // its own successor from 0x00 to 0x40 — a REX prefix that widens the
+    // next decode from two bytes to three; then byte adds, mov, halt.
+    // al is 0x40 because rax = DATA + 0x40 and DATA is page-aligned.
+    let code: &[u8] = &[
+        0x00, 0x00, // add [rax], al
+        0x00, 0x00, // add [rax], al
+        0x00, 0x00, // add [rax], al
+        0x00, 0x05, 0x00, 0x00, 0x00, 0x00, // add [rip+0], al — writes the next byte
+        0x00, 0x00, // becomes REX add [rax], al after the write
+        0x00, 0x28, // add [rax], ch
+        0xbb, 0x00, 0x00, 0x81, 0xbf, // mov ebx, 0xbf810000
+    ];
+    compare(code, MemoryPermissions::READ_WRITE_EXECUTE, 256);
+}
+
+#[test]
+fn read_execute_code_keeps_multi_instruction_blocks() {
+    // The same byte sequence in read-execute memory: writes to it fault, so
+    // no self-modification is possible and blocks must not truncate. The
+    // engines agree because both fault identically on the RIP-relative write.
+    let code: &[u8] = &[
+        0x00, 0x05, 0x00, 0x00, 0x00,
+        0x00, // add [rip+0], al — faults: page is not writable
+        0x90, // nop
+    ];
+    let mut mem_i = memory_with(code, MemoryPermissions::READ_EXECUTE);
+    let interpreter = Interpreter::new(cpu(), &mut mem_i, 16).run();
+    assert!(
+        !matches!(interpreter.exit_reason, ExitReason::Halt),
+        "the write must fault in read-execute memory: {:?}",
+        interpreter.exit_reason
+    );
+    let mut mem_d = memory_with(code, MemoryPermissions::READ_EXECUTE);
+    let mut cpu_d = cpu();
+    let mut engine = DbtEngine::new(1 << 20).unwrap();
+    let result = engine.run(&mut cpu_d, &mut mem_d, 16);
+    assert_eq!(result.exit_reason, interpreter.exit_reason);
+    assert_eq!(
+        result.instructions_executed,
+        interpreter.instructions_executed
+    );
+    assert_eq!(result.final_state, interpreter.final_state);
+}
+
+#[test]
+fn backwards_write_inside_one_block_is_observed() {
+    // A write that reaches bytes of a later instruction through a register
+    // rather than RIP-relative addressing: rcx points at the `mov` immediate
+    // and the byte store rewrites it before execution reaches it.
+    let code: &[u8] = &[
+        0x48, 0xc7, 0xc1, 0x0b, 0x00, 0x40, 0x00, // mov rcx, CODE+11
+        0xc6, 0x01, 0x42, // mov byte [rcx], 0x42 — rewrites the add immediate below
+        0x04, 0x00, // add al, 0 — immediate becomes 0x42
+        0x90, // nop
+    ];
+    compare(code, MemoryPermissions::READ_WRITE_EXECUTE, 256);
+}

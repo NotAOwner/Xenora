@@ -1990,6 +1990,29 @@ fn decode_block(
         if insn.op.is_terminator() {
             break;
         }
+        // Intra-block self-modifying code: when any byte of this instruction
+        // is writable, an earlier memory-writing instruction in the same
+        // block could mutate it — dynamically, after the whole block was
+        // decoded — and x86 requires the write to be observed. The mutation
+        // epoch only re-verifies translations at dispatch boundaries, so the
+        // block must end before execution can reach writable code bytes.
+        // Truncation is target-side, so every writing form — stores, RMWs,
+        // string operations, pushes and calls alike — is covered without
+        // knowing which instructions write: either no byte of the block is
+        // writable and no write can mutate it, or the block ends before the
+        // writable bytes. A writable first instruction forms a
+        // single-instruction block, which is exact: its own writes complete
+        // before the exit. Non-writable code — the common case — is
+        // unaffected. The per-byte scan runs once per translation.
+        if (insn.rip..insn.next_rip()).any(|address| memory.can_write(address, 1)) {
+            if decoded.len() == 1 {
+                break;
+            }
+            let tail = decoded.pop().expect("more than one instruction");
+            rip = tail.rip;
+            fetched.truncate(fetched.len() - usize::from(tail.len));
+            break;
+        }
     }
     let expected_source_len = rip.wrapping_sub(start_rip) as usize;
     let source = if fetched.len() == expected_source_len {
@@ -10728,6 +10751,17 @@ mod tests {
         (DbtEngine::new(64 * 1024).unwrap(), memory)
     }
 
+    /// Read-execute code, as every ordinary program image is mapped: writes
+    /// to it fault rather than mutate, so blocks never truncate for
+    /// intra-block self-modification and retain their full shape.
+    fn rx_fixture(code: &[u8]) -> (DbtEngine, GuestMemory) {
+        let mut memory = GuestMemory::new();
+        memory
+            .map_region_with_data(ENTRY, code.len(), MemoryPermissions::READ_EXECUTE, code)
+            .unwrap();
+        (DbtEngine::new(64 * 1024).unwrap(), memory)
+    }
+
     fn rax_after_run(engine: &mut DbtEngine, memory: &mut GuestMemory, limit: usize) -> u64 {
         let mut cpu = CpuState::new(ENTRY, 0);
         let result = engine.run(&mut cpu, memory, limit);
@@ -10737,7 +10771,7 @@ mod tests {
 
     #[test]
     fn profile_reports_translation_cache_and_native_activity() {
-        let (mut engine, mut memory) = writable_fixture(&mov_eax(1));
+        let (mut engine, mut memory) = rx_fixture(&mov_eax(1));
         engine.set_profiling(true);
         assert_eq!(rax_after_run(&mut engine, &mut memory, 16), 1);
         assert_eq!(rax_after_run(&mut engine, &mut memory, 16), 1);
@@ -11021,7 +11055,7 @@ mod tests {
             0x8B, 0x05, 0xFA, 0x0F, 0x00, 0x00, 0x83, 0xC0, 0x01, 0x89, 0x05, 0xF1, 0x0F, 0x00,
             0x00, 0xF4,
         ];
-        let (mut engine, mut memory) = writable_fixture(&code);
+        let (mut engine, mut memory) = rx_fixture(&code);
         engine.set_profiling(true);
         memory
             .map_region(0x2000, 4, MemoryPermissions::READ_WRITE)
@@ -11059,7 +11093,7 @@ mod tests {
 
     #[test]
     fn timing_collection_is_opt_in() {
-        let (mut engine, mut memory) = writable_fixture(&mov_eax(1));
+        let (mut engine, mut memory) = rx_fixture(&mov_eax(1));
         assert_eq!(rax_after_run(&mut engine, &mut memory, 16), 1);
         let profile = engine.profile();
         assert_eq!(profile.block_selection_ns, 0);
@@ -11071,7 +11105,7 @@ mod tests {
 
     #[test]
     fn unchanged_code_stays_cached() {
-        let (mut engine, mut memory) = writable_fixture(&mov_eax(1));
+        let (mut engine, mut memory) = rx_fixture(&mov_eax(1));
         assert_eq!(rax_after_run(&mut engine, &mut memory, 16), 1);
         assert_eq!(rax_after_run(&mut engine, &mut memory, 16), 1);
         assert_eq!(engine.metrics.blocks_compiled, 1);
@@ -11081,7 +11115,7 @@ mod tests {
 
     #[test]
     fn hot_block_profiling_is_opt_in_and_resettable() {
-        let (mut engine, mut memory) = writable_fixture(&mov_eax(1));
+        let (mut engine, mut memory) = rx_fixture(&mov_eax(1));
         assert_eq!(rax_after_run(&mut engine, &mut memory, 16), 1);
         let profile = engine.hot_block_profile();
         assert!(!profile.enabled);
@@ -11186,16 +11220,30 @@ mod tests {
         assert_eq!(rax_after_run(&mut engine, &mut memory, 16), 1);
         memory.write_bytes(ENTRY + 1, &[2]).unwrap();
         assert_eq!(rax_after_run(&mut engine, &mut memory, 16), 2);
-        assert_eq!(engine.metrics.blocks_compiled, 2);
+        assert_eq!(engine.metrics.blocks_compiled, 3);
         assert_eq!(engine.metrics.blocks_invalidated, 1);
 
+        // With the writable code page truncating every block before its
+        // writable bytes, the program is a one-instruction mov block and a
+        // one-instruction hlt block. Each run dispatches both once — chain
+        // links cannot form because the mov block is recompiled before its
+        // exit slot is ever followed twice — so four dispatches of one guest
+        // instruction each are recorded, and the retranslated mov block at
+        // the same address accounts for two executions of one instruction.
         let profile = engine.hot_block_profile();
-        assert_eq!(profile.recorded_dispatches, 2);
+        assert_eq!(profile.recorded_dispatches, 4);
         assert_eq!(profile.recorded_guest_instructions, 4);
-        assert_eq!(profile.blocks.len(), 1);
+        assert_eq!(profile.blocks.len(), 2);
+        // Both blocks executed two dispatches of one instruction; the
+        // score tie-break orders the higher guest address first.
+        assert_eq!(profile.blocks[0].start_rip, ENTRY + 5);
         assert_eq!(profile.blocks[0].executions, 2);
-        assert_eq!(profile.blocks[0].guest_instructions, 4);
-        assert_eq!(profile.blocks[0].source_bytes, mov_eax(1).len());
+        assert_eq!(profile.blocks[0].guest_instructions, 2);
+        // The mov entry accumulates across its retranslation at ENTRY.
+        assert_eq!(profile.blocks[1].start_rip, ENTRY);
+        assert_eq!(profile.blocks[1].executions, 2);
+        assert_eq!(profile.blocks[1].guest_instructions, 2);
+        assert_eq!(profile.blocks[1].source_bytes, 5);
     }
 
     #[test]
@@ -11241,11 +11289,15 @@ mod tests {
         assert_eq!(rax_after_run(&mut engine, &mut memory, 16), 1);
         memory.write_bytes(ENTRY + 1, &[2]).unwrap();
         assert_eq!(rax_after_run(&mut engine, &mut memory, 16), 2);
-        assert_eq!(engine.metrics.blocks_compiled, 2);
+        // The code page is writable, so intra-block SMC truncation splits the
+        // program into a mov block and a hlt block: the first run compiles
+        // both, the rewrite invalidates only the mov block, whose
+        // retranslation is the third compilation.
+        assert_eq!(engine.metrics.blocks_compiled, 3);
         assert_eq!(engine.metrics.blocks_invalidated, 1);
         // The new translation is cached in turn.
         assert_eq!(rax_after_run(&mut engine, &mut memory, 16), 2);
-        assert_eq!(engine.metrics.blocks_compiled, 2);
+        assert_eq!(engine.metrics.blocks_compiled, 3);
     }
 
     #[test]
@@ -15208,6 +15260,14 @@ mod tests {
 
     #[test]
     fn wave89b_conditional_successors_retarget_independently() {
+        // Intra-block SMC truncation reshaped this scenario: in writable
+        // memory every block is a single instruction, so a conditional
+        // multi-slot block cannot exist here — the write-invalidation path
+        // below is what remains meaningful, and it is exactly what writable
+        // code requires: each rewritten byte must retire the stale
+        // translation and produce the correct outcome. Slot-level
+        // independence itself is covered in read-execute memory by the
+        // sibling wave89 tests.
         let mut code = WAVE89B_CONDITIONAL;
         let permissions = MemoryPermissions::READ_WRITE_EXECUTE;
         let mut engine = DbtEngine::new_with_native_branch_publication(1024 * 1024).unwrap();
@@ -15217,22 +15277,18 @@ mod tests {
             outcome(actual, &memory),
             interpreted(&code, permissions, 256)
         );
-        let mut previous = wave89b_published_words(&engine);
-        // The taken edge is slot zero; the fallthrough edge is slot one.
-        for (offset, value, slot) in [(12usize, 9u8, 0usize), (7, 5, 1)] {
+        let retired = engine.link_metrics.targets_retired;
+        for (offset, value) in [(12usize, 9u8), (7, 5)] {
             code[offset] = value;
             memory.write_bytes(ENTRY + offset as u64, &[value]).unwrap();
             let actual = engine.run(&mut link_cpu(), &mut memory, 256);
             assert_eq!(
                 outcome(actual, &memory),
-                interpreted(&code, permissions, 256)
+                interpreted(&code, permissions, 256),
+                "offset {offset}"
             );
-            let current = wave89b_published_words(&engine);
-            assert_ne!(current[slot], previous[slot]);
-            assert_eq!(current[1 - slot], previous[1 - slot]);
-            previous = current;
         }
-        assert!(engine.link_metrics.targets_retired >= 2);
+        assert!(engine.link_metrics.targets_retired > retired);
     }
 
     #[test]

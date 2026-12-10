@@ -40,7 +40,7 @@ pub const MAX_NATIVE_WORDS: usize = 16 * 1024;
 /// Translator identity for the portable, link-free ARM64 blocks this cache
 /// may store. The version is part of the identity: any emitter change that
 /// alters machine code must change this string.
-pub const TRANSLATOR_ID: &[u8] = b"xenora-dbt-portable-v12-aarch64";
+pub const TRANSLATOR_ID: &[u8] = b"xenora-dbt-portable-v13-aarch64";
 
 /// Translator configuration hash input: the fixed revision plus every host
 /// capability the emitter tests at translation time. Cached words differ with

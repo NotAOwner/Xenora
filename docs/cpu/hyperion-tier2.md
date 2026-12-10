@@ -38,7 +38,16 @@ experimental engine beside the interpreter, which is the semantic reference.
   dense or page-backed allocation with the access's permission, so a hit
   cannot fault, cross a region boundary or skip permissions. Write entries
   exclude executable regions, so self-modifying code keeps flowing through the
-  mutation-epoch invalidation of the checked path. Publication is
+  mutation-epoch invalidation of the checked path. Cross-block
+  self-modification re-verifies a translation's source bytes at every
+  dispatch; the intra-block case is exact as well, because block decoding
+  ends any block before it reaches code bytes in writable memory — x86
+  requires a same-thread store to be observed by subsequent fetches with no
+  synchronization, and the truncation makes the dispatcher re-verify the
+  mutated source instead of executing stale translations. The rule is
+  target-side, so every writing form is covered without classifying
+  instructions, and read-execute code — every ordinary program image — is
+  unaffected because writes to it fault rather than mutate. Publication is
   delta-then-tag with release ordering and readers validate the tag twice
   around a dependency-ordered delta load; structural mutations clear the table
   under the existing quiescent structural boundary, and the parallel
