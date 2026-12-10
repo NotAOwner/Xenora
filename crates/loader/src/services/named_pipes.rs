@@ -1343,3 +1343,45 @@ pub(super) fn transfer_ex(
         Err(error) => state.fail(teb, error, 0),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn connect_ready_follows_the_exact_instance() {
+        let state = ServicesState::new(Arc::new(super::super::MockClock::new(0)));
+        let instance = Arc::new(Instance {
+            id: NEXT_INSTANCE_ID.fetch_add(1, Ordering::Relaxed),
+            access: 3,
+            message: true,
+            instances: 1,
+            in_capacity: DEFAULT_QUEUE,
+            out_capacity: DEFAULT_QUEUE,
+            default_timeout: 50,
+            connection: Mutex::new(Connection {
+                epoch: 0,
+                connected: false,
+                waiting_for_client: true,
+                just_disconnected: false,
+                client_open: false,
+                server_open: true,
+                client_read: false,
+                client_write: false,
+                inbound: Queue::default(),
+                outbound: Queue::default(),
+            }),
+        });
+        state
+            .session
+            .pipes
+            .lock()
+            .unwrap()
+            .instances
+            .push(Arc::downgrade(&instance));
+        assert!(!connect_ready(&state, instance.id));
+        assert!(!connect_ready(&state, u64::MAX));
+        instance.connection.lock().unwrap().connected = true;
+        assert!(connect_ready(&state, instance.id));
+    }
+}
