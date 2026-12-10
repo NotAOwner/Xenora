@@ -8,7 +8,7 @@ use crate::imports::{ImportRegistry, ServiceStatus};
 use crate::memory::GuestMemory;
 use crate::runtime::ServiceContext;
 type Outcome<T> = Result<T, ExitReason>;
-use super::threads::Pending;
+use super::threads::{Pending, WinsockWaitKind};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -289,6 +289,44 @@ pub(crate) fn overlapped_result_ready(state: &ServicesState, overlapped: u64) ->
     net.completed_io.contains_key(&overlapped) || !net.pending_io.contains_key(&overlapped)
 }
 
+/// Exact readiness for a blocking socket operation. Error and close states
+/// count as ready because the retried service must observe them rather than
+/// sleeping forever; only the same would-block state may remain asleep.
+pub(crate) fn socket_wait_ready(state: &ServicesState, handle: u64, kind: WinsockWaitKind) -> bool {
+    let net = state.winsock.lock().expect("guest Winsock state");
+    let Some(socket) = net.sockets.get(&handle) else {
+        return true;
+    };
+    match kind {
+        WinsockWaitKind::Read => {
+            if socket.shutdown_receive {
+                return true;
+            }
+            if socket.stream {
+                // receive_bytes itself observes only queued bytes, orderly
+                // EOF and shutdown; a missing peer is not a separate success
+                // condition in that service predicate.
+                !socket.stream_read.is_empty() || socket.stream_eof
+            } else {
+                !socket.pending.is_empty()
+            }
+        }
+        WinsockWaitKind::Write => {
+            if socket.shutdown_send || !socket.stream {
+                return true;
+            }
+            let Some(peer) = socket.stream_peer else {
+                return true;
+            };
+            let Some(target) = net.sockets.get(&peer) else {
+                return true;
+            };
+            target.shutdown_receive || target.stream_read.len() < STREAM_WINDOW
+        }
+        WinsockWaitKind::Accept => socket.listening.is_none() || !socket.backlog.is_empty(),
+    }
+}
+
 fn probe_overlapped_result(
     state: &Arc<ServicesState>,
     memory: &mut GuestMemory,
@@ -331,18 +369,43 @@ fn probe_overlapped_result(
 
 /// Blocking guest socket operations park cooperatively after a would-block
 /// result. The original service is retried on another socket's progress.
+fn socket_blocking(state: &Arc<ServicesState>, handle: u64) -> bool {
+    state
+        .winsock
+        .lock()
+        .expect("guest Winsock state")
+        .sockets
+        .get(&handle)
+        .is_some_and(|socket| socket.blocking)
+}
+
 fn park_socket<T>(
     state: &Arc<ServicesState>,
-    net: &Winsock,
+    teb: u64,
     handle: u64,
+    kind: WinsockWaitKind,
+    blocking: bool,
     result: &Result<T, u32>,
 ) -> bool {
-    matches!(result, Err(WSAEWOULDBLOCK))
-        && state.hooks.is_attached()
-        && net
-            .sockets
-            .get(&handle)
-            .is_some_and(|socket| socket.blocking)
+    let park = matches!(result, Err(WSAEWOULDBLOCK)) && state.hooks.is_attached() && blocking;
+    if park {
+        state
+            .threads
+            .lock()
+            .expect("guest thread table")
+            .waits
+            .insert(teb, Pending::WinsockSocket { handle, kind });
+        return true;
+    }
+    if state.hooks.is_attached() {
+        state
+            .threads
+            .lock()
+            .expect("guest thread table")
+            .waits
+            .remove(&teb);
+    }
+    false
 }
 
 impl Winsock {
@@ -2133,7 +2196,19 @@ fn register_loopback(registry: &mut ImportRegistry, state: &Arc<ServicesState>) 
                 }
                 sent.map(|accepted| accepted as u64)
             })();
-            if park_socket(&send, &net, args.rcx, &result) {
+            let blocking = net
+                .sockets
+                .get(&args.rcx)
+                .is_some_and(|socket| socket.blocking);
+            drop(net);
+            if park_socket(
+                &send,
+                cpu.gs_base,
+                args.rcx,
+                WinsockWaitKind::Write,
+                blocking,
+                &result,
+            ) {
                 return Err(ExitReason::GuestBlocked);
             }
             socket_result(&send, cpu.gs_base, result)
@@ -2163,7 +2238,19 @@ fn register_loopback(registry: &mut ImportRegistry, state: &Arc<ServicesState>) 
             if result.is_err() {
                 rearm_read(&recv, &mut net, args.rcx);
             }
-            if park_socket(&recv, &net, args.rcx, &result) {
+            let blocking = net
+                .sockets
+                .get(&args.rcx)
+                .is_some_and(|socket| socket.blocking);
+            drop(net);
+            if park_socket(
+                &recv,
+                cpu.gs_base,
+                args.rcx,
+                WinsockWaitKind::Read,
+                blocking,
+                &result,
+            ) {
                 return Err(ExitReason::GuestBlocked);
             }
             socket_result(&recv, cpu.gs_base, result)
@@ -2228,11 +2315,11 @@ fn wsa_send_operation(
         let limit = (total as usize).min(STREAM_WINDOW);
         let data = gather_wsabufs(memory, &buffers, limit)?;
         let peer_handle = net.socket(handle)?.stream_peer.ok_or(WSAENOTCONN)?;
-        let room = net
-            .sockets
-            .get(&peer_handle)
-            .map(|target| STREAM_WINDOW.saturating_sub(target.stream_read.len()))
-            .ok_or(WSAECONNREFUSED)?;
+        let target_state = net.sockets.get(&peer_handle).ok_or(WSAECONNREFUSED)?;
+        if target_state.shutdown_receive {
+            return Err(WSAECONNRESET);
+        }
+        let room = STREAM_WINDOW.saturating_sub(target_state.stream_read.len());
         if room == 0 && !data.is_empty() && overlapped != 0 {
             arm_overlapped_operation(
                 state,
@@ -2253,9 +2340,6 @@ fn wsa_send_operation(
         let Some(target) = net.sockets.get_mut(&peer_handle) else {
             return Err(WSAECONNREFUSED);
         };
-        if target.shutdown_receive {
-            return Err(WSAECONNRESET);
-        }
         accepted = room.min(data.len());
         target.stream_read.extend(data[..accepted].iter().copied());
         if accepted != 0 {
@@ -2480,8 +2564,10 @@ fn register_wsa_io(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
             })();
             if park_socket(
                 &send,
-                &send.winsock.lock().expect("guest Winsock state"),
+                cpu.gs_base,
                 args.rcx,
+                WinsockWaitKind::Write,
+                socket_blocking(&send, args.rcx),
                 &result,
             ) {
                 return Err(ExitReason::GuestBlocked);
@@ -2525,8 +2611,10 @@ fn register_wsa_io(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
             }
             if park_socket(
                 &recv,
-                &recv.winsock.lock().expect("guest Winsock state"),
+                cpu.gs_base,
                 args.rcx,
+                WinsockWaitKind::Read,
+                socket_blocking(&recv, args.rcx),
                 &result,
             ) {
                 return Err(ExitReason::GuestBlocked);
@@ -2564,8 +2652,10 @@ fn register_wsa_io(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
             })();
             if park_socket(
                 &send_to,
-                &send_to.winsock.lock().expect("guest Winsock state"),
+                cpu.gs_base,
                 args.rcx,
+                WinsockWaitKind::Write,
+                socket_blocking(&send_to, args.rcx),
                 &result,
             ) {
                 return Err(ExitReason::GuestBlocked);
@@ -2611,8 +2701,10 @@ fn register_wsa_io(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
             }
             if park_socket(
                 &recv_from,
-                &recv_from.winsock.lock().expect("guest Winsock state"),
+                cpu.gs_base,
                 args.rcx,
+                WinsockWaitKind::Read,
+                socket_blocking(&recv_from, args.rcx),
                 &result,
             ) {
                 return Err(ExitReason::GuestBlocked);
@@ -3662,8 +3754,10 @@ fn register_streams(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
             }
             if park_socket(
                 &accept,
-                &accept.winsock.lock().expect("guest Winsock state"),
+                cpu.gs_base,
                 args.rcx,
+                WinsockWaitKind::Accept,
+                socket_blocking(&accept, args.rcx),
                 &result,
             ) {
                 return Err(ExitReason::GuestBlocked);
@@ -3696,8 +3790,10 @@ fn register_streams(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
             }
             if park_socket(
                 &wsa_accept,
-                &wsa_accept.winsock.lock().expect("guest Winsock state"),
+                cpu.gs_base,
                 args.rcx,
+                WinsockWaitKind::Accept,
+                socket_blocking(&wsa_accept, args.rcx),
                 &result,
             ) {
                 return Err(ExitReason::GuestBlocked);
@@ -3823,7 +3919,19 @@ fn register_datagrams(registry: &mut ImportRegistry, state: &Arc<ServicesState>)
             if result.is_err() {
                 rearm_read(&recvfrom, &mut net, args.rcx);
             }
-            if park_socket(&recvfrom, &net, args.rcx, &result) {
+            let blocking = net
+                .sockets
+                .get(&args.rcx)
+                .is_some_and(|socket| socket.blocking);
+            drop(net);
+            if park_socket(
+                &recvfrom,
+                cpu.gs_base,
+                args.rcx,
+                WinsockWaitKind::Read,
+                blocking,
+                &result,
+            ) {
                 return Err(ExitReason::GuestBlocked);
             }
             socket_result(&recvfrom, cpu.gs_base, result)
@@ -8014,6 +8122,159 @@ fn overlapped_completion_routines_queue_io_apcs_and_reject_iocp_association() {
         call(&mut memory, MODULE, "WSAGetLastError", &[]),
         u64::from(WSAEINVAL),
         "completion routines and an IOCP association are mutually exclusive"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn socket_wait_readiness_matches_operation_predicates() {
+    use crate::services::MockClock;
+
+    let state = ServicesState::new(Arc::new(MockClock::new(0)));
+    {
+        let mut net = state.winsock.lock().expect("guest Winsock state");
+        net.sockets.insert(
+            10,
+            Socket {
+                stream: true,
+                stream_peer: Some(11),
+                ..Socket::default()
+            },
+        );
+        net.sockets.insert(
+            11,
+            Socket {
+                stream: true,
+                ..Socket::default()
+            },
+        );
+        net.sockets.insert(
+            12,
+            Socket {
+                stream: true,
+                listening: Some(1),
+                ..Socket::default()
+            },
+        );
+    }
+    assert!(!socket_wait_ready(&state, 10, WinsockWaitKind::Read));
+    {
+        let mut net = state.winsock.lock().expect("guest Winsock state");
+        net.sockets
+            .get_mut(&10)
+            .expect("stream socket")
+            .stream_read
+            .push_back(1);
+    }
+    assert!(socket_wait_ready(&state, 10, WinsockWaitKind::Read));
+    {
+        let mut net = state.winsock.lock().expect("guest Winsock state");
+        let socket = net.sockets.get_mut(&10).expect("stream socket");
+        socket.stream_read.clear();
+        socket.stream_eof = true;
+    }
+    assert!(socket_wait_ready(&state, 10, WinsockWaitKind::Read));
+
+    {
+        let mut net = state.winsock.lock().expect("guest Winsock state");
+        let peer = net.sockets.get_mut(&11).expect("peer socket");
+        peer.stream_read.extend([0; STREAM_WINDOW]);
+    }
+    assert!(!socket_wait_ready(&state, 10, WinsockWaitKind::Write));
+    {
+        let mut net = state.winsock.lock().expect("guest Winsock state");
+        peer_drain_one(&mut net, 11);
+    }
+    assert!(socket_wait_ready(&state, 10, WinsockWaitKind::Write));
+    {
+        let mut net = state.winsock.lock().expect("guest Winsock state");
+        let peer = net.sockets.get_mut(&11).expect("peer socket");
+        peer.stream_read.extend([0; STREAM_WINDOW - 1]);
+        peer.shutdown_receive = true;
+    }
+    assert!(socket_wait_ready(&state, 10, WinsockWaitKind::Write));
+
+    assert!(!socket_wait_ready(&state, 12, WinsockWaitKind::Accept));
+    {
+        let mut net = state.winsock.lock().expect("guest Winsock state");
+        net.sockets
+            .get_mut(&12)
+            .expect("listener")
+            .backlog
+            .push_back(13);
+    }
+    assert!(socket_wait_ready(&state, 12, WinsockWaitKind::Accept));
+    assert!(socket_wait_ready(&state, 99, WinsockWaitKind::Read));
+}
+
+#[cfg(test)]
+fn peer_drain_one(net: &mut Winsock, handle: u64) {
+    net.sockets
+        .get_mut(&handle)
+        .expect("peer socket")
+        .stream_read
+        .pop_front();
+}
+
+#[cfg(test)]
+#[test]
+fn parked_socket_waits_are_visible_to_parallel_progress_scan() {
+    use crate::cpu::CpuState;
+    use crate::services::MockClock;
+
+    let state = Arc::new(ServicesState::new(Arc::new(MockClock::new(0))));
+    let memory = GuestMemory::new();
+    let boot = CpuState {
+        gs_base: 0x91000,
+        ..Default::default()
+    };
+    let main_id = state.attach_scheduler(&boot, &memory).unwrap();
+    {
+        let mut net = state.winsock.lock().expect("guest Winsock state");
+        net.sockets.insert(
+            10,
+            Socket {
+                stream: true,
+                blocking: true,
+                ..Socket::default()
+            },
+        );
+    }
+    let would_block: Result<u64, u32> = Err(WSAEWOULDBLOCK);
+    assert!(park_socket(
+        &state,
+        boot.gs_base,
+        10,
+        WinsockWaitKind::Read,
+        true,
+        &would_block,
+    ));
+    assert!(state.parallel_progress_waiters().is_empty());
+    {
+        let mut net = state.winsock.lock().expect("guest Winsock state");
+        net.sockets
+            .get_mut(&10)
+            .expect("stream socket")
+            .stream_read
+            .push_back(7);
+    }
+    assert_eq!(state.parallel_progress_waiters(), vec![main_id]);
+    let complete = Ok(1_u64);
+    assert!(!park_socket(
+        &state,
+        boot.gs_base,
+        10,
+        WinsockWaitKind::Read,
+        true,
+        &complete,
+    ));
+    assert!(
+        !state
+            .threads
+            .lock()
+            .expect("guest thread table")
+            .waits
+            .contains_key(&boot.gs_base)
     );
 }
 

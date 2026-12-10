@@ -309,6 +309,13 @@ pub(super) struct AddressWait {
     pub(super) woken: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WinsockWaitKind {
+    Read,
+    Write,
+    Accept,
+}
+
 /// What the call a thread is blocked in has to remember between retries.
 pub(super) enum Pending {
     Objects(PendingWait),
@@ -371,6 +378,11 @@ pub(super) enum Pending {
     WinsockOverlapped {
         overlapped: u64,
     },
+    /// A blocking stream/datagram read, stream write or listener accept.
+    WinsockSocket {
+        handle: u64,
+        kind: WinsockWaitKind,
+    },
     /// A user-mode synchronization barrier generation.
     SynchronizationBarrier,
 }
@@ -394,6 +406,7 @@ impl Pending {
             | Self::PipeTransaction { .. }
             | Self::PipeConnect { .. }
             | Self::WinsockOverlapped { .. }
+            | Self::WinsockSocket { .. }
             | Self::SynchronizationBarrier => None,
         }
     }
@@ -1518,6 +1531,10 @@ impl ServicesState {
                 deadline: Option<u64>,
             },
             WinsockOverlapped(u64),
+            WinsockSocket {
+                handle: u64,
+                kind: WinsockWaitKind,
+            },
             Srw {
                 lock: u64,
                 mode: SrwMode,
@@ -1590,6 +1607,10 @@ impl ServicesState {
                         Pending::WinsockOverlapped { overlapped } => {
                             WaitSnapshot::WinsockOverlapped(*overlapped)
                         }
+                        Pending::WinsockSocket { handle, kind } => WaitSnapshot::WinsockSocket {
+                            handle: *handle,
+                            kind: *kind,
+                        },
                         Pending::SynchronizationBarrier => WaitSnapshot::Barrier,
                         Pending::TaskQueue { .. } => WaitSnapshot::Conservative,
                         Pending::Threadpool { target, deadline } => WaitSnapshot::Threadpool {
@@ -1645,6 +1666,9 @@ impl ServicesState {
                         }
                         WaitSnapshot::WinsockOverlapped(overlapped) => {
                             super::winsock::overlapped_result_ready(self, overlapped)
+                        }
+                        WaitSnapshot::WinsockSocket { handle, kind } => {
+                            super::winsock::socket_wait_ready(self, handle, kind)
                         }
                         WaitSnapshot::Srw {
                             lock,
