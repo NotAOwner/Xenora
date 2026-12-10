@@ -126,3 +126,46 @@ fn backwards_write_inside_one_block_is_observed() {
     ];
     compare(code, MemoryPermissions::READ_WRITE_EXECUTE, 256);
 }
+
+#[test]
+fn loop_rewrite_flips_the_backedge_into_an_exit() {
+    // Byte layout, all in one writable page:
+    //   0-1   xor edx, edx
+    //   2-8   mov rcx, CODE+18      ; the jb displacement byte
+    //   9-10  inc edx
+    //   11-13 mov byte [rcx], 0     ; rewrite jb displacement: -10 becomes 0
+    //   14-16 cmp edx, 5
+    //   17-18 jb 9                  ; rip after is 19, so displacement 0
+    //                               ; targets the halt at 19 instead of 9
+    // The store executes before the first jb, so the loop never repeats:
+    // exactly one iteration, then halt. Both engines must agree on the exit,
+    // the retirement count and all state.
+    let code: &[u8] = &[
+        0x31, 0xd2, // xor edx, edx
+        0x48, 0xc7, 0xc1, 0x12, 0x00, 0x40, 0x00, // mov rcx, CODE+18
+        0xff, 0xc2, // inc edx
+        0xc6, 0x01, 0x00, // mov byte [rcx], 0
+        0x83, 0xfa, 0x05, // cmp edx, 5
+        0x71, 0xf6, // jb -10 (rewritten to +0 before it first executes)
+    ];
+    compare(code, MemoryPermissions::READ_WRITE_EXECUTE, 64);
+}
+
+#[test]
+fn hot_loop_under_constant_rewrite_pressure() {
+    // Same skeleton, but the store rewrites the jb displacement byte with
+    // its ORIGINAL value every iteration: memory contents never change yet
+    // every iteration bumps the mutation epoch, so the chain guards of the
+    // single-instruction blocks break constantly and the dispatcher
+    // revalidates the loop under maximal invalidation pressure. The loop
+    // runs exactly five iterations and must retire identically.
+    let code: &[u8] = &[
+        0x31, 0xd2, // xor edx, edx
+        0x48, 0xc7, 0xc1, 0x12, 0x00, 0x40, 0x00, // mov rcx, CODE+18
+        0xff, 0xc2, // inc edx
+        0xc6, 0x01, 0xf6, // mov byte [rcx], 0xf6 — the value already there
+        0x83, 0xfa, 0x05, // cmp edx, 5
+        0x71, 0xf6, // jb -10
+    ];
+    compare(code, MemoryPermissions::READ_WRITE_EXECUTE, 256);
+}
