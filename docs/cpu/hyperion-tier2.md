@@ -94,8 +94,12 @@ bits, MXCSR and memory against the interpreter on identical inputs:
   completion: the cache-line-crossing misaligned probe-hit SIGBUS (a host
   memory-safety fault) and the intra-block self-modifying-code divergence,
   each minimized and covered by permanent regression tests. A 900-second
-  campaign against the alignment-fixed build completed crash-free; the
-  extended campaign against the final build is recorded in the changelog.
+  campaign against the alignment-fixed build completed crash-free. The
+  extended instrumented campaign exceeded this machine's memory, so the
+  final-build evidence is a release-mode replay of the fuzz harness exact
+  comparison: all 6,172 coverage-guided corpus inputs and 3,000,000
+  deterministic random inputs agree exactly across exit reason, retirement
+  count, final architectural state and memory.
 - Parallel witnesses: `guest_litmus_message`, `guest_lockfree_ring` 2/2,
   `guest_mpmc_ring` 2/2, `guest_spsc_ring`, `parallel_shared_memory` 8/8,
   `parallel_dispatch` 11/11, `parallel_translation_cache` 7/7.
