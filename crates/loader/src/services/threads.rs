@@ -1473,7 +1473,10 @@ impl ServicesState {
                 key: String,
                 write_len: usize,
             },
-            Threadpool(Option<(u8, u64)>),
+            Threadpool {
+                target: Option<(u8, u64)>,
+                deadline: Option<u64>,
+            },
             Srw {
                 lock: u64,
                 mode: SrwMode,
@@ -1545,7 +1548,10 @@ impl ServicesState {
                         },
                         Pending::SynchronizationBarrier => WaitSnapshot::Barrier,
                         Pending::TaskQueue { .. } => WaitSnapshot::Conservative,
-                        Pending::Threadpool { target, .. } => WaitSnapshot::Threadpool(*target),
+                        Pending::Threadpool { target, deadline } => WaitSnapshot::Threadpool {
+                            target: *target,
+                            deadline: *deadline,
+                        },
                     };
                     Some((id, thread.teb, apc_ready || expired, wait))
                 })
@@ -1590,8 +1596,8 @@ impl ServicesState {
                             key,
                             write_len,
                         } => super::named_pipes::call_ready(self, handle, written, &key, write_len),
-                        WaitSnapshot::Threadpool(target) => {
-                            super::threadpool::wait_ready(self, target)
+                        WaitSnapshot::Threadpool { target, deadline } => {
+                            super::threadpool::wait_ready(self, target, deadline)
                         }
                         WaitSnapshot::Srw {
                             lock,

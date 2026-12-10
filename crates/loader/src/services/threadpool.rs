@@ -36,6 +36,8 @@ const MAX_FINALIZERS: usize = 32;
 const ENVIRON_SIZE: u32 = 72;
 const ENVIRON_VERSION: u32 = 3;
 const TP_CALLBACK_PRIORITY_NORMAL: u32 = 1;
+const TP_WAIT_TARGET_TIMER: u8 = 1;
+const TP_WAIT_TARGET_IO: u8 = 2;
 
 #[derive(Clone, Copy, Debug)]
 struct Environment {
@@ -414,14 +416,6 @@ impl ThreadpoolState {
         if remove {
             self.timers.remove(&id);
         }
-    }
-
-    fn any_timer_due(&self, target: u64, now: u64) -> Option<u64> {
-        let timer = self.timers.get(&target)?;
-        if timer.pending == 0 {
-            return None;
-        }
-        Some(timer.due.unwrap_or(now).max(now))
     }
 
     fn pop_timer(&mut self, target: u64, now: u64) -> Option<(u64, u64, u64, bool, u64)> {
@@ -1756,8 +1750,11 @@ impl PumpTask {
                 // cleanup group until the callback returns. Keep a separate
                 // cleanup activity count for that longer lifetime.
                 let now = self.state.clock.performance_count();
-                let mut tp = self.state.threadpool().lock().expect("threadpool state");
-                tp.finish_invocation(invocation, now);
+                {
+                    let mut tp = self.state.threadpool().lock().expect("threadpool state");
+                    tp.finish_invocation(invocation, now);
+                }
+                self.state.hooks.signal();
                 self.cleanup_pending = Some(invocation.cleanup_group);
             } else {
                 self.finishing = Some(invocation);
@@ -1766,14 +1763,23 @@ impl PumpTask {
     }
 
     fn finish_invocation(&mut self) {
-        let mut tp = self.state.threadpool().lock().expect("threadpool state");
-        if let Some(invocation) = self.finishing.take() {
-            let now = self.state.clock.performance_count();
-            tp.finish_invocation(invocation, now);
-            tp.finish_cleanup_activity(invocation.cleanup_group);
-        }
-        if let Some(group) = self.cleanup_pending.take() {
-            tp.finish_cleanup_activity(group);
+        let completed = {
+            let mut tp = self.state.threadpool().lock().expect("threadpool state");
+            let mut completed = false;
+            if let Some(invocation) = self.finishing.take() {
+                let now = self.state.clock.performance_count();
+                tp.finish_invocation(invocation, now);
+                tp.finish_cleanup_activity(invocation.cleanup_group);
+                completed = true;
+            }
+            if let Some(group) = self.cleanup_pending.take() {
+                tp.finish_cleanup_activity(group);
+                completed = true;
+            }
+            completed
+        };
+        if completed {
+            self.state.hooks.signal();
         }
     }
 }
@@ -1869,74 +1875,121 @@ fn start_timer_wait(
     cancel: bool,
     teb: u64,
 ) -> Result<CallbackStart, ExitReason> {
+    enum Action {
+        Return,
+        Pop(Invocation),
+        Block { deadline: Option<u64> },
+    }
+
     if timer == 0 {
         return Ok(CallbackStart::Return(0));
     }
-    let now = state.clock.performance_count();
-    let mut tp = state.threadpool().lock().expect("threadpool state");
-    if !tp.timers.contains_key(&timer) {
-        state
-            .threads
-            .lock()
-            .expect("guest thread table")
-            .waits
-            .remove(&teb);
-        return Ok(CallbackStart::Return(0));
+    loop {
+        let now = state.clock.performance_count();
+        let mut cancelled = false;
+        let action = {
+            let mut tp = state.threadpool().lock().expect("threadpool state");
+            if !tp.timers.contains_key(&timer) {
+                Action::Return
+            } else if cancel {
+                tp.cancel_timer_pending(timer);
+                cancelled = true;
+                Action::Return
+            } else if let Some(next) = tp.pop_timer(timer, now).map(timer_invocation) {
+                Action::Pop(next)
+            } else {
+                match tp.timers.get(&timer) {
+                    Some(timer_state) if timer_state.pending > 0 || timer_state.running > 0 => {
+                        Action::Block {
+                            deadline: (timer_state.pending > 0)
+                                .then(|| timer_state.due.unwrap_or(now).max(now)),
+                        }
+                    }
+                    _ => Action::Return,
+                }
+            }
+        };
+        match action {
+            Action::Return => {
+                state
+                    .threads
+                    .lock()
+                    .expect("guest thread table")
+                    .waits
+                    .remove(&teb);
+                if cancelled {
+                    state.hooks.signal();
+                }
+                return Ok(CallbackStart::Return(0));
+            }
+            Action::Pop(next) => {
+                state
+                    .threads
+                    .lock()
+                    .expect("guest thread table")
+                    .waits
+                    .remove(&teb);
+                return start_invocation(state, Drain::Timer(timer), next);
+            }
+            Action::Block { deadline } => {
+                state
+                    .threads
+                    .lock()
+                    .expect("guest thread table")
+                    .waits
+                    .insert(
+                        teb,
+                        super::threads::Pending::Threadpool {
+                            deadline,
+                            target: Some((TP_WAIT_TARGET_TIMER, timer)),
+                        },
+                    );
+                let recheck_now = state.clock.performance_count();
+                let still_blocked = {
+                    let tp = state.threadpool().lock().expect("threadpool state");
+                    tp.timers.get(&timer).is_some_and(|timer_state| {
+                        let current_deadline = (timer_state.pending > 0)
+                            .then(|| timer_state.due.unwrap_or(recheck_now).max(recheck_now));
+                        (timer_state.pending > 0 || timer_state.running > 0)
+                            && current_deadline == deadline
+                            && !(timer_state.pending > 0
+                                && timer_state.due.is_some_and(|due| due <= recheck_now))
+                    })
+                };
+                if still_blocked {
+                    return Err(ExitReason::GuestBlocked);
+                }
+                state
+                    .threads
+                    .lock()
+                    .expect("guest thread table")
+                    .waits
+                    .remove(&teb);
+            }
+        }
     }
-    if cancel {
-        tp.cancel_timer_pending(timer);
-        state
-            .threads
-            .lock()
-            .expect("guest thread table")
-            .waits
-            .remove(&teb);
-        return Ok(CallbackStart::Return(0));
-    }
-    if let Some(next) = tp.pop_timer(timer, now).map(timer_invocation) {
-        drop(tp);
-        state
-            .threads
-            .lock()
-            .expect("guest thread table")
-            .waits
-            .remove(&teb);
-        return start_invocation(state, Drain::Timer(timer), next);
-    }
-    let deadline = tp.any_timer_due(timer, now);
-    drop(tp);
-    if let Some(deadline) = deadline {
-        state
-            .threads
-            .lock()
-            .expect("guest thread table")
-            .waits
-            .insert(
-                teb,
-                super::threads::Pending::Threadpool {
-                    deadline: Some(deadline),
-                    target: None,
-                },
-            );
-        return Err(ExitReason::GuestBlocked);
-    }
-    state
-        .threads
-        .lock()
-        .expect("guest thread table")
-        .waits
-        .remove(&teb);
-    Ok(CallbackStart::Return(0))
 }
 
-pub(super) fn wait_ready(state: &ServicesState, target: Option<(u8, u64)>) -> bool {
-    let Some((3, io)) = target else {
-        return true;
-    };
+pub(super) fn wait_ready(
+    state: &ServicesState,
+    target: Option<(u8, u64)>,
+    deadline: Option<u64>,
+) -> bool {
+    let now = state.clock.performance_count();
     let tp = state.threadpool().lock().expect("threadpool state");
-    tp.ios
-        .get(&io)
-        .is_none_or(|io| io.pending > 0 || io.running == 0)
+    match target {
+        Some((TP_WAIT_TARGET_TIMER, timer)) => tp.timers.get(&timer).is_none_or(|timer| {
+            let current_deadline = (timer.pending > 0).then(|| timer.due.unwrap_or(now).max(now));
+            (timer.pending > 0 && timer.due.is_some_and(|due| due <= now))
+                || (timer.pending == 0 && timer.running == 0)
+                || current_deadline != deadline
+        }),
+        Some((TP_WAIT_TARGET_IO, io)) => tp
+            .ios
+            .get(&io)
+            .is_none_or(|io| io.pending > 0 || io.running == 0),
+        _ => true,
+    }
 }
 
 fn start_io_wait(
@@ -1945,45 +1998,86 @@ fn start_io_wait(
     cancel: bool,
     teb: u64,
 ) -> Result<CallbackStart, ExitReason> {
+    enum Action {
+        Return,
+        Pop(Invocation),
+        Block,
+    }
+
     if io == 0 {
         return Ok(CallbackStart::Return(0));
     }
-    state
-        .threads
-        .lock()
-        .expect("guest thread table")
-        .waits
-        .remove(&teb);
-    let mut tp = state.threadpool().lock().expect("threadpool state");
-    if !tp.ios.contains_key(&io) {
-        return Ok(CallbackStart::Return(0));
+    loop {
+        let mut cancelled = false;
+        let action = {
+            let mut tp = state.threadpool().lock().expect("threadpool state");
+            if !tp.ios.contains_key(&io) {
+                Action::Return
+            } else if cancel {
+                tp.cancel_io_pending(io);
+                cancelled = true;
+                Action::Return
+            } else if let Some(next) = tp.pop_io(io) {
+                Action::Pop(next)
+            } else if tp.ios.get(&io).is_some_and(|io| io.running > 0) {
+                Action::Block
+            } else {
+                Action::Return
+            }
+        };
+        match action {
+            Action::Return => {
+                state
+                    .threads
+                    .lock()
+                    .expect("guest thread table")
+                    .waits
+                    .remove(&teb);
+                if cancelled {
+                    state.hooks.signal();
+                }
+                return Ok(CallbackStart::Return(0));
+            }
+            Action::Pop(next) => {
+                state
+                    .threads
+                    .lock()
+                    .expect("guest thread table")
+                    .waits
+                    .remove(&teb);
+                return start_invocation(state, Drain::Io(io), next);
+            }
+            Action::Block => {
+                state
+                    .threads
+                    .lock()
+                    .expect("guest thread table")
+                    .waits
+                    .insert(
+                        teb,
+                        super::threads::Pending::Threadpool {
+                            deadline: None,
+                            target: Some((TP_WAIT_TARGET_IO, io)),
+                        },
+                    );
+                let still_blocked = {
+                    let tp = state.threadpool().lock().expect("threadpool state");
+                    tp.ios
+                        .get(&io)
+                        .is_some_and(|io| io.pending == 0 && io.running > 0)
+                };
+                if still_blocked {
+                    return Err(ExitReason::GuestBlocked);
+                }
+                state
+                    .threads
+                    .lock()
+                    .expect("guest thread table")
+                    .waits
+                    .remove(&teb);
+            }
+        }
     }
-    if cancel {
-        tp.cancel_io_pending(io);
-        return Ok(CallbackStart::Return(0));
-    }
-    if let Some(next) = tp.pop_io(io) {
-        drop(tp);
-        return start_invocation(state, Drain::Io(io), next);
-    }
-    let running = tp.ios.get(&io).is_some_and(|io| io.running > 0);
-    drop(tp);
-    if running {
-        state
-            .threads
-            .lock()
-            .expect("guest thread table")
-            .waits
-            .insert(
-                teb,
-                super::threads::Pending::Threadpool {
-                    deadline: None,
-                    target: Some((3, io)),
-                },
-            );
-        return Err(ExitReason::GuestBlocked);
-    }
-    Ok(CallbackStart::Return(0))
 }
 
 fn start_wait_wait(
@@ -2307,10 +2401,14 @@ pub(crate) fn set_timer_service(
         return state.fail(teb, ERROR_INVALID_PARAMETER, ());
     }
     let due = read_filetime_due(state, memory, due_filetime)?;
-    let mut tp = state.threadpool().lock().expect("threadpool state");
-    if tp.set_timer(timer, due, period_ms).is_none() {
+    let valid = {
+        let mut tp = state.threadpool().lock().expect("threadpool state");
+        tp.set_timer(timer, due, period_ms).is_some()
+    };
+    if !valid {
         return state.fail(teb, ERROR_INVALID_PARAMETER, ());
     }
+    state.hooks.signal();
     Ok(())
 }
 
@@ -2326,10 +2424,14 @@ pub(crate) fn set_timer_ex_service(
         return state.fail(teb, ERROR_INVALID_PARAMETER, false);
     }
     let due = read_filetime_due(state, memory, due_filetime)?;
-    let mut tp = state.threadpool().lock().expect("threadpool state");
-    let Some(cancelled) = tp.set_timer(timer, due, period_ms) else {
+    let cancelled = {
+        let mut tp = state.threadpool().lock().expect("threadpool state");
+        tp.set_timer(timer, due, period_ms)
+    };
+    let Some(cancelled) = cancelled else {
         return state.fail(teb, ERROR_INVALID_PARAMETER, false);
     };
+    state.hooks.signal();
     Ok(cancelled)
 }
 
@@ -2338,12 +2440,19 @@ pub(crate) fn close_timer_service(
     teb: u64,
     timer: u64,
 ) -> Result<(), ExitReason> {
-    let mut tp = state.threadpool().lock().expect("threadpool state");
-    if timer == 0 || !tp.timers.contains_key(&timer) {
+    let valid = {
+        let mut tp = state.threadpool().lock().expect("threadpool state");
+        if timer != 0 && tp.timers.contains_key(&timer) {
+            tp.close_timer(timer);
+            true
+        } else {
+            false
+        }
+    };
+    if !valid {
         state.fail(teb, ERROR_INVALID_PARAMETER, ())?;
-    } else {
-        tp.close_timer(timer);
     }
+    state.hooks.signal();
     Ok(())
 }
 
@@ -2855,12 +2964,19 @@ pub(crate) fn cancel_io_service(
 }
 
 pub(crate) fn close_io_service(state: &ServicesState, teb: u64, io: u64) -> Result<(), ExitReason> {
-    let mut tp = state.threadpool().lock().expect("threadpool state");
-    if io == 0 || !tp.ios.contains_key(&io) {
+    let valid = {
+        let mut tp = state.threadpool().lock().expect("threadpool state");
+        if io != 0 && tp.ios.contains_key(&io) {
+            tp.close_io(io);
+            true
+        } else {
+            false
+        }
+    };
+    if !valid {
         state.fail(teb, ERROR_INVALID_PARAMETER, ())?;
-    } else {
-        tp.close_io(io);
     }
+    state.hooks.signal();
     Ok(())
 }
 
@@ -3161,6 +3277,151 @@ mod tests {
     fn finish_legacy_timer(state: &ServicesState, id: u64) {
         let mut tp = state.threadpool().lock().expect("threadpool state");
         tp.finish_legacy_timer(id, 0);
+    }
+
+    #[test]
+    fn timer_wait_target_distinguishes_due_pending_and_running_work() {
+        let state = test_state();
+        let timer = {
+            let mut tp = state.threadpool().lock().expect("threadpool state");
+            tp.create_timer(0x1000, 0x2000, Environment::default())
+                .expect("timer capacity")
+        };
+        assert!(wait_ready(
+            &state,
+            Some((TP_WAIT_TARGET_TIMER, timer)),
+            None
+        ));
+
+        {
+            let mut tp = state.threadpool().lock().expect("threadpool state");
+            tp.set_timer(timer, Some(100), 0).unwrap();
+        }
+        assert!(!wait_ready(
+            &state,
+            Some((TP_WAIT_TARGET_TIMER, timer)),
+            Some(100)
+        ));
+
+        {
+            let mut tp = state.threadpool().lock().expect("threadpool state");
+            tp.set_timer(timer, Some(0), 0).unwrap();
+        }
+        assert!(wait_ready(
+            &state,
+            Some((TP_WAIT_TARGET_TIMER, timer)),
+            None
+        ));
+
+        {
+            let mut tp = state.threadpool().lock().expect("threadpool state");
+            assert!(tp.pop_timer(timer, 0).is_some());
+        }
+        assert!(!wait_ready(
+            &state,
+            Some((TP_WAIT_TARGET_TIMER, timer)),
+            None
+        ));
+        {
+            let mut tp = state.threadpool().lock().expect("threadpool state");
+            tp.finish_timer(timer, 0);
+        }
+        assert!(wait_ready(
+            &state,
+            Some((TP_WAIT_TARGET_TIMER, timer)),
+            None
+        ));
+    }
+
+    #[test]
+    fn timer_drain_blocks_until_a_running_callback_completes() {
+        let state = Arc::new(test_state());
+        let timer = {
+            let mut tp = state.threadpool().lock().expect("threadpool state");
+            tp.create_timer(0x1000, 0x2000, Environment::default())
+                .expect("timer capacity")
+        };
+        {
+            let mut tp = state.threadpool().lock().expect("threadpool state");
+            tp.set_timer(timer, Some(0), 0).unwrap();
+            assert!(tp.pop_timer(timer, 0).is_some());
+        }
+
+        let blocked = start_timer_wait(&state, timer, false, 7);
+        assert!(matches!(blocked, Err(ExitReason::GuestBlocked)));
+        {
+            let table = state.threads.lock().expect("guest thread table");
+            assert!(matches!(
+                table.waits.get(&7),
+                Some(super::super::threads::Pending::Threadpool {
+                    deadline: None,
+                    target: Some((TP_WAIT_TARGET_TIMER, _))
+                })
+            ));
+        }
+
+        {
+            let mut tp = state.threadpool().lock().expect("threadpool state");
+            tp.finish_timer(timer, 0);
+        }
+        assert!(matches!(
+            start_timer_wait(&state, timer, false, 7),
+            Ok(CallbackStart::Return(0))
+        ));
+        assert!(
+            !state
+                .threads
+                .lock()
+                .expect("guest thread table")
+                .waits
+                .contains_key(&7)
+        );
+    }
+
+    #[test]
+    fn finishing_a_timer_callback_signals_parallel_waiters() {
+        let state = Arc::new(test_state());
+        let memory = GuestMemory::new();
+        let mut cpu = CpuState::new(0x1000, 0x2000);
+        cpu.gs_base = 0x3000;
+        state.attach_scheduler(&cpu, &memory).unwrap();
+
+        let timer = {
+            let mut tp = state.threadpool().lock().expect("threadpool state");
+            tp.create_timer(0x1000, 0x2000, Environment::default())
+                .expect("timer capacity")
+        };
+        let raw = {
+            let mut tp = state.threadpool().lock().expect("threadpool state");
+            tp.set_timer(timer, Some(0), 0).unwrap();
+            tp.pop_timer(timer, 0).expect("matured timer")
+        };
+        let invocation = timer_invocation(raw);
+        let instance = {
+            let mut tp = state.threadpool().lock().expect("threadpool state");
+            tp.begin_instance(false).expect("instance capacity")
+        };
+        let mut pump = PumpTask {
+            state: Arc::clone(&state),
+            drain: Drain::Timer(timer),
+            active: Some((invocation, instance)),
+            finishing: None,
+            cleanup_pending: None,
+            finalizers: VecDeque::new(),
+            nested: None,
+            io_stack: [0; 2],
+            io_stack_len: 0,
+        };
+        let before = state.hooks.wake_generation();
+        pump.finish_active();
+        assert_eq!(state.hooks.wake_generation(), before);
+        pump.finish_invocation();
+        assert!(state.hooks.wake_generation() > before);
+        assert!(wait_ready(
+            &state,
+            Some((TP_WAIT_TARGET_TIMER, timer)),
+            None
+        ));
     }
 
     #[test]
