@@ -950,21 +950,24 @@ mod tests {
     }
 
     #[test]
-    fn batch_timeout_reports_zero_entries_and_alertable_blocking_is_refused() {
+    fn batch_timeout_reports_zero_entries_and_alertable_blocking_parks() {
         let (state, clock, mut memory, port) = attached();
         assert_eq!(get_ex(&state, &mut memory, port, 4, 0, 0), Ok(0));
         assert_eq!(state.last_error(TEB), ERROR_WAIT_TIMEOUT);
         assert_eq!(memory.read_u32(OUT), Ok(0));
 
-        assert_eq!(get_ex(&state, &mut memory, port, 4, 1, 1), Ok(0));
-        assert_eq!(state.last_error(TEB), ERROR_NOT_SUPPORTED);
-
         assert!(matches!(
-            get_ex(&state, &mut memory, port, 4, 1, 0),
+            get_ex(&state, &mut memory, port, 4, 1, 1),
+            Err(ExitReason::GuestBlocked)
+        ));
+        // Re-entering the same alertable finite wait continues that wait
+        // instead of timing out early.
+        assert!(matches!(
+            get_ex(&state, &mut memory, port, 4, 1, 1),
             Err(ExitReason::GuestBlocked)
         ));
         clock.advance(10_000);
-        assert_eq!(get_ex(&state, &mut memory, port, 4, 1, 0), Ok(0));
+        assert_eq!(get_ex(&state, &mut memory, port, 4, 1, 1), Ok(0));
         assert_eq!(state.last_error(TEB), ERROR_WAIT_TIMEOUT);
         assert_eq!(memory.read_u32(OUT), Ok(0));
     }
