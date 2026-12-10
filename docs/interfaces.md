@@ -5384,3 +5384,33 @@ layouts and neutral NDR streams. The RPC layer admits integer-register
 Win64 procedures and bounded additional stack arguments. See the
 [guest RPC contract](runtime/rpcrt4-ndr.md) for scope, public sources,
 procedure envelope provenance, format limits and evidence.
+
+### Standalone audio codecs (`xenora_audio_codecs`)
+
+`crates/audio-codecs` implements the linear PCM encodings and
+`WAVE_FORMATEXTENSIBLE` parsing, bit-exact ITU-T G.711 µ-law and A-law, IMA
+and Microsoft ADPCM block encoders and decoders, a Kaiser-windowed polyphase
+resampler whose streaming output does not depend on the chunking, and the
+mono, stereo, 5.1 and 7.1 mixing matrix. The crate is safe Rust with no
+dependencies, so it builds for `aarch64-apple-darwin` without Rosetta. It is a
+library only: no loader, XAudio2 or WASAPI path calls it yet, so no guest
+behaviour changes. Expectations come from an independent Python oracle. See
+the [audio codec contract](audio-codecs.md) for the modelled subsets,
+measured results and explicit limits.
+
+The same crate holds a streaming RFC 9639 FLAC decoder. `FlacDecoder::push`
+appends bytes in chunks of any size, `decode_next` returns `Ok(Some(frame))`
+with the block size, coded number and channel assignment for one decoded frame,
+`Ok(None)` while more bytes are needed and `Err(FlacError)` for a malformed
+stream, and `samples` returns that frame's interleaved `i32` PCM. `finish`
+reports a stream that ends inside a frame. The decoded STREAMINFO and every
+metadata block are readable through `stream_info` and `metadata`, and `reset`
+reuses the decoder's buffers. The decoder refuses nothing that RFC 9639 allows
+inside its documented subset: CONSTANT, VERBATIM, FIXED orders 0 to 4, LPC
+orders 1 to 32, wasted bits, Rice and escaped partitions, 4- to 32-bit depths,
+one to eight channels, the left/side, side/right and mid/side assignments, both
+blocking strategies, and CRC-8 and CRC-16 validation. It does not verify the
+STREAMINFO MD5, retain picture payloads or use the seek table; the local
+real-file test compares the signature outside the decoder and, when a source
+WAVE file sits next to the stream, its samples too, because those files must
+not be committed.
