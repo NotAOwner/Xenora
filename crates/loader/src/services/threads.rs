@@ -358,6 +358,8 @@ pub(super) enum Pending {
         handle: u64,
         written: bool,
         deadline: Option<u64>,
+        key: String,
+        write_len: usize,
     },
     /// A blocking ConnectNamedPipe retry waits for a client epoch change.
     PipeConnect {
@@ -1443,7 +1445,7 @@ impl ServicesState {
     /// Blocked threads whose source-of-truth wait state can make progress now.
     /// Parallel dispatch uses this after a service signal instead of retrying
     /// every waiter. Types without a cheap exact readiness marker remain
-    /// conservative; object, SRW, barrier, mailslot, named-pipe/connect/transaction, condition,
+    /// conservative; object, SRW, barrier, mailslot, named-pipe/connect/transaction/call, condition,
     /// address, sleep and APC waits are exact.
     pub(crate) fn parallel_progress_waiters(&self) -> Vec<u32> {
         enum WaitSnapshot {
@@ -1467,6 +1469,8 @@ impl ServicesState {
             PipeCall {
                 handle: u64,
                 written: bool,
+                key: String,
+                write_len: usize,
             },
             Srw {
                 lock: u64,
@@ -1518,10 +1522,16 @@ impl ServicesState {
                             write_len: *write_len,
                         },
                         Pending::PipeCall {
-                            handle, written, ..
+                            handle,
+                            written,
+                            key,
+                            write_len,
+                            ..
                         } => WaitSnapshot::PipeCall {
                             handle: *handle,
                             written: *written,
+                            key: key.clone(),
+                            write_len: *write_len,
                         },
                         Pending::Srw {
                             lock, mode, ticket, ..
@@ -1573,9 +1583,12 @@ impl ServicesState {
                         } => super::named_pipes::transaction_ready(
                             self, instance, server, epoch, written, write_len,
                         ),
-                        WaitSnapshot::PipeCall { handle, written } => {
-                            super::named_pipes::call_ready(self, handle, written)
-                        }
+                        WaitSnapshot::PipeCall {
+                            handle,
+                            written,
+                            key,
+                            write_len,
+                        } => super::named_pipes::call_ready(self, handle, written, &key, write_len),
                         WaitSnapshot::Srw {
                             lock,
                             mode,

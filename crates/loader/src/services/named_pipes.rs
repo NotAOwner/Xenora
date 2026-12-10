@@ -867,6 +867,7 @@ fn call_named_pipe(
             handle,
             written,
             deadline,
+            ..
         }) => (handle, written, deadline),
         _ => (0, false, None),
     };
@@ -915,6 +916,8 @@ fn call_named_pipe(
                         handle: 0,
                         written: false,
                         deadline,
+                        key: key.clone(),
+                        write_len: in_count as usize,
                     },
                 );
             return Err(ExitReason::GuestBlocked);
@@ -956,6 +959,8 @@ fn call_named_pipe(
                             handle,
                             written: false,
                             deadline: None,
+                            key: key.clone(),
+                            write_len: in_count as usize,
                         },
                     );
                 return Err(ExitReason::GuestBlocked);
@@ -999,6 +1004,8 @@ fn call_named_pipe(
                         handle,
                         written,
                         deadline: None,
+                        key: key.clone(),
+                        write_len: in_count as usize,
                     },
                 );
             Err(ExitReason::GuestBlocked)
@@ -1042,11 +1049,18 @@ pub fn call_named_pipe_w(
     )
 }
 
-/// Read-phase readiness for a CallNamedPipe client. The write phase remains
-/// conservative because the request length is not part of the parked state.
-pub(super) fn call_ready(state: &ServicesState, handle: u64, written: bool) -> bool {
-    if !written {
-        return true;
+/// Exact readiness for a CallNamedPipe open/write/read state. Connection and
+/// lifetime errors count as progress because the service returns them rather
+/// than remaining parked.
+pub(super) fn call_ready(
+    state: &ServicesState,
+    handle: u64,
+    written: bool,
+    key: &str,
+    write_len: usize,
+) -> bool {
+    if handle == 0 {
+        return wait_ready(state, key);
     }
     let Some(endpoint) = endpoint(state, handle) else {
         return true;
@@ -1056,10 +1070,19 @@ pub(super) fn call_ready(state: &ServicesState, handle: u64, written: bool) -> b
         .connection
         .lock()
         .expect("named pipe connection");
-    !connection.connected
-        || endpoint.epoch != connection.epoch
-        || !connection.server_open
-        || !connection.outbound.bytes.is_empty()
+    if !connection.connected || endpoint.epoch != connection.epoch || !connection.server_open {
+        return true;
+    }
+    if written {
+        return !connection.outbound.bytes.is_empty();
+    }
+    if write_len > endpoint.instance.in_capacity {
+        return true;
+    }
+    connection.inbound.bytes.len() + write_len <= endpoint.instance.in_capacity
+        && (!endpoint.instance.message
+            || write_len == 0
+            || connection.inbound.messages.len() < MAX_MESSAGES)
 }
 
 /// Whether a synchronous transaction waiter can finish, fail, write or read
