@@ -355,6 +355,8 @@ pub(super) enum Pending {
         written: bool,
         deadline: Option<u64>,
     },
+    /// A blocking ConnectNamedPipe retry waits for a client epoch change.
+    PipeConnect,
     /// A user-mode synchronization barrier generation.
     SynchronizationBarrier,
 }
@@ -376,6 +378,7 @@ impl Pending {
             Self::Condition(_)
             | Self::Address(_)
             | Self::PipeTransaction { .. }
+            | Self::PipeConnect
             | Self::SynchronizationBarrier => None,
         }
     }
@@ -1494,7 +1497,8 @@ impl ServicesState {
                         Pending::TaskQueue { .. }
                         | Pending::Threadpool { .. }
                         | Pending::PipeTransaction { .. }
-                        | Pending::PipeCall { .. } => WaitSnapshot::Conservative,
+                        | Pending::PipeCall { .. }
+                        | Pending::PipeConnect => WaitSnapshot::Conservative,
                     };
                     Some((id, thread.teb, apc_ready || expired, wait))
                 })

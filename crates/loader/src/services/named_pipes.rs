@@ -570,6 +570,13 @@ pub fn connect_named_pipe(
     }
     connection.just_disconnected = false;
     connection.waiting_for_client = true;
+    drop(connection);
+    ctx.state
+        .threads
+        .lock()
+        .expect("guest thread table")
+        .waits
+        .insert(ctx.teb, Pending::PipeConnect);
     Err(ExitReason::GuestBlocked)
 }
 
@@ -577,6 +584,14 @@ pub fn disconnect_named_pipe(ctx: &mut ServiceContext<'_>, handle: u64) -> Outco
     let Some(endpoint) = endpoint(ctx.state, handle).filter(|end| end.server) else {
         return ctx.state.fail(ctx.teb, 6, false);
     };
+    // A retrying connect first clears its previous parked marker. If it still
+    // cannot complete, the marker is published again before GuestBlocked.
+    ctx.state
+        .threads
+        .lock()
+        .expect("guest thread table")
+        .waits
+        .remove(&ctx.teb);
     let mut connection = endpoint
         .instance
         .connection
