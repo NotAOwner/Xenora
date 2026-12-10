@@ -605,6 +605,7 @@ fn wait(ctx: &mut ServiceContext<'_>, address: u64, timeout: u32, wide: bool) ->
     let mut table = state.threads.lock().expect("guest thread table");
     if let Some(Pending::NamedPipe {
         deadline: Some(deadline),
+        ..
     }) = table.waits.get(&teb)
         && state.clock.performance_count() >= *deadline
     {
@@ -645,8 +646,32 @@ fn wait(ctx: &mut ServiceContext<'_>, address: u64, timeout: u32, wide: bool) ->
         .entry(teb)
         .or_insert_with(|| Pending::NamedPipe {
             deadline: state.deadline(timeout),
+            key: key.clone(),
         });
     Err(ExitReason::GuestBlocked)
+}
+
+/// Whether a server instance for the exact pipe name a waiter captured is
+/// currently available for a client connection.
+pub(super) fn wait_ready(state: &ServicesState, key: &str) -> bool {
+    state
+        .session
+        .pipes
+        .lock()
+        .expect("named pipe namespace")
+        .servers
+        .get(key)
+        .into_iter()
+        .flatten()
+        .filter_map(Weak::upgrade)
+        .any(|server| {
+            !server
+                .instance
+                .connection
+                .lock()
+                .expect("named pipe connection")
+                .connected
+        })
 }
 
 pub fn wait_named_pipe_a(ctx: &mut ServiceContext<'_>, name: u64, timeout: u32) -> Outcome<bool> {
