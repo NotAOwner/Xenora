@@ -12,13 +12,13 @@ independent acceptance or compatibility claims.
 
 | Measure | Count |
 | --- | --- |
-| Canonical services | 5997 |
-| Typed registry services | 2047 |
-| Manual code registrations | 3950 |
-| Canonical libraries | 113 |
-| Implemented | 546 |
-| Partial | 5369 |
-| Stub | 82 |
+| Canonical services | 6081 |
+| Typed registry services | 2103 |
+| Manual code registrations | 3978 |
+| Canonical libraries | 115 |
+| Implemented | 560 |
+| Partial | 5431 |
+| Stub | 90 |
 | Data-import services | 24 |
 | Aliases of every kind | 1518 |
 | API-set aliases | 1225 |
@@ -60,13 +60,14 @@ independent acceptance or compatibility claims.
 | <code>gdi32.dll</code> | <code>other</code> | 98 | 98 | 0 | 0 | 0 | 98 | 0 | 0 |
 | <code>hid.dll</code> | <code>other</code> | 27 | 27 | 0 | 0 | 0 | 27 | 0 | 0 |
 | <code>iphlpapi.dll</code> | <code>other</code> | 27 | 27 | 0 | 0 | 20 | 7 | 0 | 0 |
-| <code>kernel32.dll</code> | <code>windows-system</code> | 560 | 502 | 58 | 0 | 36 | 518 | 6 | 4 |
+| <code>kernel32.dll</code> | <code>windows-system</code> | 580 | 502 | 78 | 0 | 36 | 538 | 6 | 4 |
 | <code>libgcc_s_seh-1.dll</code> | <code>c++-support</code> | 1 | 0 | 1 | 0 | 1 | 0 | 0 | 0 |
 | <code>libhttpclient.gdk.dll</code> | <code>other</code> | 58 | 0 | 58 | 0 | 0 | 58 | 0 | 0 |
 | <code>libstdc++-6.dll</code> | <code>c++-support</code> | 18 | 3 | 15 | 0 | 15 | 3 | 0 | 0 |
 | <code>libwinpthread-1.dll</code> | <code>c++-support</code> | 8 | 7 | 1 | 0 | 4 | 4 | 0 | 0 |
 | <code>mfplat.dll</code> | <code>other</code> | 11 | 7 | 4 | 0 | 0 | 10 | 1 | 0 |
 | <code>mfreadwrite.dll</code> | <code>other</code> | 3 | 2 | 1 | 0 | 0 | 3 | 0 | 0 |
+| <code>msacm32.dll</code> | <code>other</code> | 22 | 22 | 0 | 0 | 12 | 2 | 8 | 0 |
 | <code>msimg32.dll</code> | <code>other</code> | 2 | 2 | 0 | 0 | 0 | 2 | 0 | 0 |
 | <code>msvcp140.dll</code> | <code>other</code> | 309 | 217 | 92 | 13 | 51 | 258 | 0 | 0 |
 | <code>msvcp140_2.dll</code> | <code>other</code> | 12 | 2 | 10 | 0 | 2 | 10 | 0 | 0 |
@@ -86,12 +87,13 @@ independent acceptance or compatibility claims.
 | <code>shell32.dll</code> | <code>other</code> | 6 | 6 | 0 | 0 | 1 | 5 | 0 | 0 |
 | <code>shlwapi.dll</code> | <code>other</code> | 51 | 51 | 0 | 0 | 34 | 17 | 0 | 0 |
 | <code>ucrtbase.dll</code> | <code>c-runtime</code> | 359 | 331 | 28 | 0 | 117 | 242 | 0 | 2 |
-| <code>user32.dll</code> | <code>other</code> | 67 | 19 | 48 | 0 | 0 | 67 | 0 | 0 |
+| <code>user32.dll</code> | <code>other</code> | 69 | 19 | 50 | 0 | 0 | 69 | 0 | 0 |
 | <code>vcruntime140.dll</code> | <code>other</code> | 17 | 1 | 16 | 0 | 0 | 17 | 0 | 0 |
 | <code>vcruntime140_1.dll</code> | <code>other</code> | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
+| <code>version.dll</code> | <code>other</code> | 6 | 0 | 6 | 0 | 0 | 6 | 0 | 0 |
 | <code>windowscodecs.dll</code> | <code>other</code> | 2 | 2 | 0 | 0 | 0 | 2 | 0 | 0 |
 | <code>winhttp.dll</code> | <code>other</code> | 26 | 0 | 26 | 0 | 0 | 26 | 0 | 0 |
-| <code>winmm.dll</code> | <code>other</code> | 51 | 51 | 0 | 0 | 8 | 43 | 0 | 0 |
+| <code>winmm.dll</code> | <code>other</code> | 85 | 85 | 0 | 0 | 10 | 75 | 0 | 0 |
 | <code>wintrust.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>wintypes.dll</code> | <code>other</code> | 1 | 1 | 0 | 0 | 0 | 1 | 0 | 0 |
 | <code>ws2_32.dll</code> | <code>windows-networking</code> | 71 | 8 | 63 | 0 | 7 | 64 | 0 | 6 |

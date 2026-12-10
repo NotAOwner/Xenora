@@ -708,3 +708,19 @@ registry tests and original PE32+ witness passed on Apple Silicon, with the
 guest exercised on both engines at scheduler quanta 1 and 64. Windows
 procedure encoding equivalence and independent runtime acceptance remain
 unverified.
+
+## Audio codecs
+
+The `xenora-audio-codecs` crate decodes linear PCM, ITU-T G.711, IMA and
+Microsoft ADPCM, FLAC (RFC 9639) and Ogg Vorbis with floor types 0 and 1,
+including chained logical streams with fresh per-link state and granule
+trimming, and reads Standard MIDI Files with
+metrical and SMPTE timing, and SoundFont 2.01 banks with 16- and 24-bit sample
+pools for its reference synthesiser, which applies the ten default and the
+explicit SoundFont modulators, the six-phase volume envelope, a two-pole
+resonant low-pass filter and four-point interpolation. Each codec is checked against an independent Python oracle in the
+crate's `tests` directory; floor 0 has no known encoder, so its curve and packet
+checks use synthetic vectors derived from section 6.2.3. The loader calls the codecs for `msacm32`, `winmm`
+and the wave resource path; it does not call the FLAC, Vorbis or SoundFont
+synthesis code yet. This is local Apple Silicon evidence, not Windows or Xbox
+comparison.
