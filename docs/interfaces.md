@@ -4193,6 +4193,29 @@ library, caps windows and outputs, and returns typed errors for malformed input.
 The detailed evidence boundary is in
 [Zstandard DirectStorage to D3D12](runtime/dstorage-zstd.md).
 
+The crate also contains an original Zstandard encoder (`zstd::encode`), LZ4
+block and frame encoders and decoders with xxHash32, DEFLATE, zlib and gzip
+encoders and decoders, an LZX decoder for Cabinet folders and a Cabinet writer
+(`cab::CabBuilder`). They are checked against round trips, committed golden
+vectors and, in ignored tests, the `zstd` and `lz4` command-line tools, Python's
+zlib and libarchive. Ratio, speed and agreement with Windows or an Xbox are not
+claimed. See [Compression codecs](runtime/compression-codecs.md).
+
+### cabinet.dll FCI and FDI
+
+The loader's `cabinet.dll` implements the File Decompression Interface
+(`FDICreate`, `FDIIsCabinet`, `FDICopy`, `FDIDestroy`) and the File Compression
+Interface (`FCICreate`, `FCIAddFile`, `FCIFlushFolder`, `FCIFlushCabinet`,
+`FCIDestroy`) as callback tasks that call the guest's own allocator, file-I/O,
+notification, temporary-file and status routines. FCI writes uncompressed and
+MSZIP cabinets of one set; FDI reads uncompressed, MSZIP and LZX folders.
+`FDICreate` with seven null routines keeps the older bounded reader of the
+synthetic drive. The `fci.h` and `fdi.h` layouts are the author's reading of the
+public headers and were not compiled against the Windows SDK. Harness code can
+read a file the guest wrote to the synthetic drive with
+`ServicesState::read_drive_file`, the counterpart of `install_drive_file`. See
+[cabinet.dll FCI and FDI](runtime/cabinet-fci-fdi.md).
+
 ### Host archive streaming
 
 The independent `xenora-streaming` crate accepts the original `XSTRM01` synthetic
@@ -5289,6 +5312,10 @@ interfaces. The binary64 Fma lowering performs exact integer software
 arithmetic and rounds once. This standalone research component has no guest
 Direct3D or Xbox-native shader execution claim. See [Public DXIL Shader Model 6](shaders/dxil-sm6.md)
 for supported operations, concrete-input preflight and the evidence boundary.
+The separate bounded mesh/SM6.6 research profile exposes
+`compile_mesh_pair` and `compile_bindless_raster`; bindless native execution is
+currently a bounded Metal 3 argument buffer of texture/sampler GPU resource IDs. See
+[DXIL mesh, bindless and DXR research](runtime/dxil-mesh-dxr.md).
 
 ## Guest property store and PROPVARIANT helpers
 
@@ -5367,3 +5394,33 @@ layouts and neutral NDR streams. The RPC layer admits integer-register
 Win64 procedures and bounded additional stack arguments. See the
 [guest RPC contract](runtime/rpcrt4-ndr.md) for scope, public sources,
 procedure envelope provenance, format limits and evidence.
+
+### Standalone audio codecs (`xenora_audio_codecs`)
+
+`crates/audio-codecs` implements the linear PCM encodings and
+`WAVE_FORMATEXTENSIBLE` parsing, bit-exact ITU-T G.711 µ-law and A-law, IMA
+and Microsoft ADPCM block encoders and decoders, a Kaiser-windowed polyphase
+resampler whose streaming output does not depend on the chunking, and the
+mono, stereo, 5.1 and 7.1 mixing matrix. The crate is safe Rust with no
+dependencies, so it builds for `aarch64-apple-darwin` without Rosetta. It is a
+library only: no loader, XAudio2 or WASAPI path calls it yet, so no guest
+behaviour changes. Expectations come from an independent Python oracle. See
+the [audio codec contract](audio-codecs.md) for the modelled subsets,
+measured results and explicit limits.
+
+The same crate holds a streaming RFC 9639 FLAC decoder. `FlacDecoder::push`
+appends bytes in chunks of any size, `decode_next` returns `Ok(Some(frame))`
+with the block size, coded number and channel assignment for one decoded frame,
+`Ok(None)` while more bytes are needed and `Err(FlacError)` for a malformed
+stream, and `samples` returns that frame's interleaved `i32` PCM. `finish`
+reports a stream that ends inside a frame. The decoded STREAMINFO and every
+metadata block are readable through `stream_info` and `metadata`, and `reset`
+reuses the decoder's buffers. The decoder refuses nothing that RFC 9639 allows
+inside its documented subset: CONSTANT, VERBATIM, FIXED orders 0 to 4, LPC
+orders 1 to 32, wasted bits, Rice and escaped partitions, 4- to 32-bit depths,
+one to eight channels, the left/side, side/right and mid/side assignments, both
+blocking strategies, and CRC-8 and CRC-16 validation. It does not verify the
+STREAMINFO MD5, retain picture payloads or use the seek table; the local
+real-file test compares the signature outside the decoder and, when a source
+WAVE file sits next to the stream, its samples too, because those files must
+not be committed.

@@ -18,14 +18,58 @@ const MAX_SIGNATURE_ELEMENTS: usize = 16;
 const MAX_RESOURCES: usize = 64;
 // Shader flags from the public DXIL entry-point properties table. The
 // double extensions bit is needed by Fma in addition to the doubles bit.
-pub(crate) const SUPPORTED_SHADER_FLAGS: u64 =
-    (1 << 0) | (1 << 1) | (1 << 2) | (1 << 4) | (1 << 6) | (1 << 8) | (1 << 19);
+pub(crate) const SUPPORTED_SHADER_FLAGS: u64 = (1 << 0)
+    | (1 << 1)
+    | (1 << 2)
+    | (1 << 4)
+    | (1 << 6)
+    | (1 << 8)
+    | (1 << 19)
+    | (1 << 20)
+    | (1 << 27)
+    | (1 << 28)
+    | (1 << 30)
+    | (1 << 31)
+    | (1 << 32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
     Compute,
     Vertex,
     Pixel,
+    Amplification,
+    Mesh,
+}
+
+/// Mesh output topology values are the public DXIL MeshOutputTopology
+/// encoding. Shader Model 6.5/6.6 defines line and triangle only; unlike
+/// Metal, DXIL has no point mesh-output topology encoding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MeshOutputTopology {
+    Line = 1,
+    Triangle = 2,
+}
+
+impl MeshOutputTopology {
+    pub fn vertices_per_primitive(self) -> u32 {
+        match self {
+            Self::Line => 2,
+            Self::Triangle => 3,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MeshState {
+    pub max_vertices: u32,
+    pub max_primitives: u32,
+    pub topology: MeshOutputTopology,
+    pub payload_bytes: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AmplificationState {
+    pub payload_bytes: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,6 +161,10 @@ pub enum Op {
         aggregate: usize,
         indices: Vec<usize>,
     },
+    ExtractElement {
+        vector: usize,
+        index: usize,
+    },
     Call {
         opcode: u32,
         args: Vec<usize>,
@@ -190,6 +238,12 @@ pub struct Module {
     pub resources: Vec<Resource>,
     pub inputs: Vec<Signature>,
     pub outputs: Vec<Signature>,
+    /// Mesh-shader per-primitive outputs. DXIL stores these in the third
+    /// (`PatchConstOrPrim`) signature list; the field remains empty for other
+    /// stages.
+    pub primitive_outputs: Vec<Signature>,
+    pub mesh: Option<MeshState>,
+    pub amplification: Option<AmplificationState>,
 }
 impl Module {
     pub fn value_type(&self, id: usize) -> Result<&Type, Error> {
@@ -973,10 +1027,10 @@ impl Metadata {
                     start_row: self.int(fields[8], values, types)?,
                     start_column: number(self.bits(fields[9], values, types, 8)?)?,
                 };
-                if signature.component_type != 9
+                if !matches!(signature.component_type, 4 | 5 | 9)
                     || signature.semantic_index != 0
-                    || !matches!(signature.semantic_kind, 0 | 3 | 16)
-                    || !matches!(signature.interpolation, 0 | 2 | 4)
+                    || !matches!(signature.semantic_kind, 0 | 3 | 4 | 5 | 10 | 16 | 27)
+                    || !matches!(signature.interpolation, 0 | 1 | 2 | 4)
                     || (signature.interpolation == 4 && signature.semantic_kind != 3)
                     || signature.start_column != 0
                     || (fields[10] != 0 && !self.node(fields[10])?.is_empty())
@@ -1250,13 +1304,15 @@ pub fn decode_ir(blocks: &[Block]) -> Result<Module, Error> {
         "cs" => Stage::Compute,
         "vs" => Stage::Vertex,
         "ps" => Stage::Pixel,
+        "as" => Stage::Amplification,
+        "ms" => Stage::Mesh,
         _ => return Err(unsupported("shader stage")),
     };
     let shader_model = (
         md.int(model[1], &values, &types)?,
         md.int(model[2], &values, &types)?,
     );
-    if shader_model.0 != 6 || shader_model.1 > 3 {
+    if shader_model.0 != 6 || shader_model.1 > 6 {
         return Err(unsupported("shader model"));
     }
     let version_fields = md.named("dx.version")?;
@@ -1267,6 +1323,9 @@ pub fn decode_ir(blocks: &[Block]) -> Result<Module, Error> {
     );
     if dxil_version != (1, shader_model.1) {
         return Err(invalid("DXIL version mismatch"));
+    }
+    if matches!(stage, Stage::Amplification | Stage::Mesh) && shader_model.1 < 5 {
+        return Err(unsupported("mesh shader model"));
     }
     let entry = md.named("dx.entryPoints")?;
     length(entry, 5)?;
@@ -1286,13 +1345,23 @@ pub fn decode_ir(blocks: &[Block]) -> Result<Module, Error> {
     } else {
         let sig = md.node(entry[2])?;
         length(sig, 3)?;
-        if sig[2] != 0 {
+        if sig[2] != 0 && stage != Stage::Mesh {
             return Err(unsupported("patch constant signature"));
         }
         (
             md.signatures(sig[0], &values, &types)?,
             md.signatures(sig[1], &values, &types)?,
         )
+    };
+    let primitive_outputs = if entry[2] == 0 {
+        vec![]
+    } else {
+        let sig = md.node(entry[2])?;
+        if sig[2] == 0 {
+            vec![]
+        } else {
+            md.signatures(sig[2], &values, &types)?
+        }
     };
     let resources = if entry[3] == 0 {
         vec![]
@@ -1308,6 +1377,8 @@ pub fn decode_ir(blocks: &[Block]) -> Result<Module, Error> {
     let mut threads = [1, 1, 1];
     let mut num_threads = false;
     let mut shader_flags = None;
+    let mut mesh_state = None;
+    let mut amplification_state = None;
     if entry[4] != 0 {
         let props = md.node(entry[4])?;
         let (pairs, remainder) = props.as_chunks::<2>();
@@ -1336,12 +1407,69 @@ pub fn decode_ir(blocks: &[Block]) -> Result<Module, Error> {
                     }
                     num_threads = true;
                 }
+                9 => {
+                    if stage != Stage::Mesh || mesh_state.is_some() {
+                        return Err(invalid("mesh state property"));
+                    }
+                    let state = md.node(pair[1])?;
+                    length(state, 5)?;
+                    let dims = md.node(state[0])?;
+                    length(dims, 3)?;
+                    if num_threads {
+                        return Err(invalid("duplicate thread dimensions"));
+                    }
+                    for (dst, &src) in threads.iter_mut().zip(dims) {
+                        *dst = md.int(src, &values, &types)?;
+                    }
+                    num_threads = true;
+                    let topology = match md.int(state[3], &values, &types)? {
+                        1 => MeshOutputTopology::Line,
+                        2 => MeshOutputTopology::Triangle,
+                        _ => return Err(unsupported("mesh output topology")),
+                    };
+                    mesh_state = Some(MeshState {
+                        max_vertices: md.int(state[1], &values, &types)?,
+                        max_primitives: md.int(state[2], &values, &types)?,
+                        topology,
+                        payload_bytes: md.int(state[4], &values, &types)?,
+                    });
+                }
+                10 => {
+                    if stage != Stage::Amplification || amplification_state.is_some() {
+                        return Err(invalid("amplification state property"));
+                    }
+                    let state = md.node(pair[1])?;
+                    length(state, 2)?;
+                    let dims = md.node(state[0])?;
+                    length(dims, 3)?;
+                    if num_threads {
+                        return Err(invalid("duplicate thread dimensions"));
+                    }
+                    for (dst, &src) in threads.iter_mut().zip(dims) {
+                        *dst = md.int(src, &values, &types)?;
+                    }
+                    num_threads = true;
+                    amplification_state = Some(AmplificationState {
+                        payload_bytes: md.int(state[1], &values, &types)?,
+                    });
+                }
                 _ => return Err(unsupported("shader property")),
             }
         }
     }
-    if stage == Stage::Compute && !num_threads {
-        return Err(invalid("missing compute dimensions"));
+    if matches!(stage, Stage::Compute | Stage::Amplification | Stage::Mesh) && !num_threads {
+        return Err(invalid("missing threadgroup dimensions"));
+    }
+    match stage {
+        Stage::Mesh if mesh_state.is_none() => return Err(invalid("missing mesh state")),
+        Stage::Amplification if amplification_state.is_none() => {
+            return Err(invalid("missing amplification state"));
+        }
+        Stage::Mesh | Stage::Amplification => {}
+        _ if mesh_state.is_some() || amplification_state.is_some() => {
+            return Err(invalid("mesh state outside mesh pipeline"));
+        }
+        _ => {}
     }
     let body = only_child(root, 12)?;
     let blocks = parse_body(body, &types, &mut values)?;
@@ -1404,6 +1532,9 @@ pub fn decode_ir(blocks: &[Block]) -> Result<Module, Error> {
         resources,
         inputs,
         outputs,
+        primitive_outputs,
+        mesh: mesh_state,
+        amplification: amplification_state,
     };
     Ok(module)
 }
@@ -1547,6 +1678,14 @@ fn parse_body(
                 let ty = p.id()?;
                 let opcode = p.take()?;
                 (Op::Cast { opcode, value }, Some(ty), false)
+            }
+            6 => {
+                let (vector, vector_ty) = p.typed(values, types, &mut forward)?;
+                let index = p.relative()?;
+                let Type::Vector { element, .. } = types[vector_ty] else {
+                    return Err(invalid("extractelement vector type"));
+                };
+                (Op::ExtractElement { vector, index }, Some(element), false)
             }
             28 => {
                 let (lhs, _) = p.typed(values, types, &mut forward)?;
@@ -1704,6 +1843,19 @@ fn parse_body(
                         target = match types.get(target) {
                             Some(Type::Array { element, .. } | Type::Vector { element, .. }) => {
                                 *element
+                            }
+                            Some(Type::Struct(fields)) => {
+                                let field = values
+                                    .get(id)
+                                    .and_then(|value| match value.kind {
+                                        ValueKind::Constant(Constant::Bits(bits)) => {
+                                            usize::try_from(bits).ok()
+                                        }
+                                        ValueKind::Constant(Constant::Null) => Some(0),
+                                        _ => None,
+                                    })
+                                    .ok_or(invalid("GEP structure index"))?;
+                                *fields.get(field).ok_or(invalid("GEP structure field"))?
                             }
                             _ => return Err(unsupported("GEP aggregate shape")),
                         };

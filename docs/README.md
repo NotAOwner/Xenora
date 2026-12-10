@@ -81,6 +81,7 @@ retired prototype's fixture and coverage record is in
 - [DXBC shader bytecode and D3DCompiler](runtime/dxbc-sm5.md) — Bounded SM4/5 decoding, SM5 CPU and Metal execution, and guest shader reflection.
 - [Bounded HLSL Shader Model 5 compiler](runtime/hlsl-compiler.md) — Clean-room textual HLSL subset, guest compile/preprocess services, include callbacks and fresh-bytecode D3D11 execution.
 - [Public DXIL Shader Model 6](shaders/dxil-sm6.md) — LLVM bitstream decoding, typed SSA validation, bounded CPU and native Metal profiles.
+- [DXIL mesh, bindless and DXR research](runtime/dxil-mesh-dxr.md) — Bounded Shader Model 6.5 mesh execution, Shader Model 6.6 operations, bindless argument-buffer sampling evidence and a bounded forced-opaque RayQuery/Metal TLAS-BLAS witness.
 - [Guest Direct3D 9 and Shader Model 3 on Metal](runtime/d3d9-sm3.md) — Original bytecode, fixed-function shaders, COM devices and resources, native instancing, state blocks and DXVA2 device-manager lifecycle.
 - [Guest Direct3D 11 and DXBC](runtime/d3d11-dxbc.md) — Bounded device and context interfaces, resource transfers, deferred command lists, 3D compute, instancing, multiple render targets, depth/stencil, mip and shadow sampling, and native readback evidence.
 - [Guest graphics command path](runtime/guest-graphics.md) — The guest-callable graphics ABI, translated instancing and mip sampling, indexed indirect commands, attachment readback and ordered resource destruction.
@@ -101,8 +102,11 @@ retired prototype's fixture and coverage record is in
 - [Packaged scene fixture](../fixtures/pe/package-scene/README.md) — Relocate a guest DLL, render two reference frames and export the guest file through the CLI.
 - [GDeflate tiled streams](runtime/gdeflate.md) — Bounded clean-room tiled-stream decoding, validation limits, vector provenance and non-goals.
 - [Guest audio runtime](runtime/xaudio2.md) — XAudio2 voices and deferred commands, PCM, ADPCM and bounded XMA2 decoding, audio routing, guest callback scheduling, the native CoreAudio sink and the WASAPI render, loopback, synthetic capture and stream clock boundary.
+- [Windows Multimedia](runtime/winmm.md) — MIDI output state, the mixer lines and controls, MCI command strings for `waveaudio` and `sequencer`, and `PlaySound`, with their limits.
 - [Guest DirectSound and waveform audio](runtime/dsound-winmm.md) — Circular PCM buffers, spatial controls and effects, synthetic capture, WinMM waveform queues and callbacks, and bounded RIFF/MMIO navigation.
 - [cabinet.dll compression](runtime/cabinet-compress.md) — Compression API services, MSZIP/XPRESS/XPRESS_HUFF/LZMS bounds, FDI extraction and provenance.
+- [cabinet.dll FCI and FDI](runtime/cabinet-fci-fdi.md) — Building and reading Cabinet archives through guest-supplied callbacks, structure layouts, limits and evidence.
+- [Compression codecs](runtime/compression-codecs.md) — Zstandard encoder, LZ4, DEFLATE/zlib/gzip and LZX codecs, the golden vectors and independent-oracle procedure.
 - [Guest DCE/RPC and NDR serialization](runtime/rpcrt4-ndr.md) — Process-local UUIDs, bindings, endpoint mapping, NDR20/NDR64 codecs, MES type and procedure pickling, guest invocation and context lifetimes.
 - [ole32 structured storage](runtime/ole32-cfb.md) — Clean-room MS-CFB compound files, process-local storage/stream COM objects, transactions and memory-backed lock bytes.
 - [DirectStorage-style host streaming](runtime/directstorage.md) — Bounded host queues, a guest `dstorage.dll` memory-destination COM adapter, status/fence/event markers, cancellation, memory reads, LZ4 frame decompression and a bounded native Metal batch path, with explicit ABI exclusions.

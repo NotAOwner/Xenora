@@ -558,9 +558,14 @@ name = "xenora-audio"
 version = "0.1.0"
 
 [[package]]
+name = "xenora-audio-codecs"
+version = "0.1.0"
+
+[[package]]
 name = "xenora-benchmarks"
 version = "0.1.0"
 dependencies = [
+ "xenora-dxil",
  "xenora-frame",
  "xenora-isa",
  "xenora-loader",
@@ -688,12 +693,14 @@ dependencies = [
  "sha1",
  "sha2",
  "xenora-audio",
+ "xenora-audio-codecs",
  "xenora-cfb",
  "xenora-cng",
  "xenora-compress",
  "xenora-d3d9",
  "xenora-dsound",
  "xenora-dxbc",
+ "xenora-dxil",
  "xenora-frame",
  "xenora-gameinput",
  "xenora-hid",

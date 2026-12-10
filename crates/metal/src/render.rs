@@ -7,18 +7,20 @@ use std::time::{Duration, Instant};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::{ProtocolType, sel};
+use objc2_foundation::NSRange;
 use objc2_metal::{
     MTLAutoreleasedRenderPipelineReflection, MTLBinding, MTLBindingAccess, MTLBindingType,
     MTLBlendFactor, MTLBlendOperation, MTLBlitCommandEncoder, MTLBlitOption, MTLBuffer,
     MTLClearColor, MTLColorWriteMask, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue,
     MTLCompareFunction, MTLComputeCommandEncoder, MTLCullMode, MTLDataType,
     MTLDepthStencilDescriptor, MTLDepthStencilState, MTLDevice, MTLGPUFamily, MTLIndexType,
-    MTLLoadAction, MTLOrigin, MTLPipelineOption, MTLPixelFormat, MTLPrimitiveType, MTLRegion,
-    MTLRenderCommandEncoder, MTLRenderPassDescriptor, MTLRenderPipelineDescriptor,
-    MTLRenderPipelineState, MTLResidencySet, MTLResource, MTLResourceOptions, MTLSamplerState,
-    MTLScissorRect, MTLShaderValidation, MTLSharedEvent, MTLSize, MTLStencilDescriptor,
-    MTLStencilOperation, MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureBinding,
-    MTLTextureDescriptor, MTLTextureUsage, MTLTriangleFillMode, MTLViewport,
+    MTLIndirectCommandBuffer, MTLIndirectCommandBufferDescriptor, MTLIndirectCommandType,
+    MTLIndirectRenderCommand, MTLLoadAction, MTLOrigin, MTLPipelineOption, MTLPixelFormat,
+    MTLPrimitiveType, MTLRegion, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
+    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResidencySet, MTLResource,
+    MTLResourceOptions, MTLSamplerState, MTLScissorRect, MTLShaderValidation, MTLSharedEvent,
+    MTLSize, MTLStencilDescriptor, MTLStencilOperation, MTLStorageMode, MTLStoreAction, MTLTexture,
+    MTLTextureBinding, MTLTextureDescriptor, MTLTextureUsage, MTLTriangleFillMode, MTLViewport,
     MTLVisibilityResultMode, MTLWinding,
 };
 
@@ -34,7 +36,7 @@ use super::{
 use crate::cache_key::{AttachmentKey, BindingLayout, PipelineKey, ShaderIdentity, Specialization};
 use crate::dxbc::{DXBC_ATTRIBUTE_BUFFER_START, NativeVertexLayout};
 
-const MAX_PIXELS: usize = 4096;
+pub(super) const MAX_PIXELS: usize = 4096;
 const PIXEL_FORMAT: MTLPixelFormat = MTLPixelFormat::RGBA8Unorm;
 /// The cache-key identifier of an RGBA8 attachment, as graphics passes use.
 const RGBA8_FORMAT_ID: u16 = 1;
@@ -267,9 +269,46 @@ impl NativeCompute {
         clear: [u8; 4],
     ) -> Result<(Vec<u8>, Option<f64>), MetalError> {
         self.render_rgba8_internal(
-            source, entries, vertices, colors, extent, clear, None, None, 1,
+            source, entries, vertices, colors, extent, clear, None, None, 1, false, false,
         )
         .map(|(mut pixels, gpu_time)| (pixels.remove(0), gpu_time))
+    }
+
+    /// Draw one indexed triangle through the bounded trusted-MSL witness ABI.
+    /// Indices are the fixed `0,1,2` triangle over the three position/color
+    /// records; this is a pipeline-path witness, not a general vertex-buffer API.
+    pub fn render_rgba8_indexed(
+        &self,
+        source: &str,
+        entries: [&str; 2],
+        vertices: &[[f32; 4]; 3],
+        colors: &[[f32; 4]; 3],
+        extent: [usize; 2],
+        clear: [u8; 4],
+    ) -> Result<Vec<u8>, MetalError> {
+        self.render_rgba8_internal(
+            source, entries, vertices, colors, extent, clear, None, None, 1, false, true,
+        )
+        .map(|(mut pixels, _)| pixels.remove(0))
+    }
+
+    /// Draw one triangle through a one-command `MTLIndirectCommandBuffer`.
+    /// The command carries the render pipeline and vertex buffers; execution
+    /// uses `executeCommandsInBuffer`. This is a bounded trusted-MSL runtime
+    /// witness, not a D3D12 command signature implementation.
+    pub fn render_rgba8_indirect(
+        &self,
+        source: &str,
+        entries: [&str; 2],
+        vertices: &[[f32; 4]; 3],
+        colors: &[[f32; 4]; 3],
+        extent: [usize; 2],
+        clear: [u8; 4],
+    ) -> Result<Vec<u8>, MetalError> {
+        self.render_rgba8_internal(
+            source, entries, vertices, colors, extent, clear, None, None, 1, true, false,
+        )
+        .map(|(mut pixels, _)| pixels.remove(0))
     }
 
     /// Draw one triangle with trusted MSL and optional bound sampled texture into a cleared RGBA8Unorm target.
@@ -305,6 +344,8 @@ impl NativeCompute {
             sampled.map(|(texture, sampler)| (texture.raw(), sampler)),
             None,
             1,
+            false,
+            false,
         )
         .map(|(mut pixels, _)| pixels.remove(0))
     }
@@ -340,6 +381,8 @@ impl NativeCompute {
             Some((binding.texture, sampler)),
             Some(&binding.residency),
             1,
+            false,
+            false,
         )
         .map(|(mut pixels, _)| pixels.remove(0))
     }
@@ -378,6 +421,8 @@ impl NativeCompute {
             Some((&bc1, sampler)),
             None,
             1,
+            false,
+            false,
         )
         .map(|(mut pixels, _)| pixels.remove(0))
     }
@@ -412,6 +457,8 @@ impl NativeCompute {
             None,
             None,
             target_count,
+            false,
+            false,
         )
         .map(|(pixels, _)| pixels)
     }
@@ -431,6 +478,8 @@ impl NativeCompute {
         )>,
         residency: Option<&ProtocolObject<dyn MTLResidencySet>>,
         target_count: usize,
+        indirect: bool,
+        indexed: bool,
     ) -> Result<(Vec<Vec<u8>>, Option<f64>), MetalError> {
         let pixels = width
             .checked_mul(height)
@@ -443,6 +492,12 @@ impl NativeCompute {
             ));
         }
         validate_source(source, &entries)?;
+        if indirect && indexed {
+            return Err(MetalError::new(
+                "indirect indexed render",
+                "indexed indirect draws are outside the bounded trusted witness",
+            ));
+        }
         if vertices
             .iter()
             .chain(colors)
@@ -467,6 +522,7 @@ impl NativeCompute {
                 let descriptor = MTLRenderPipelineDescriptor::new();
                 descriptor.setVertexFunction(Some(&vertex));
                 descriptor.setFragmentFunction(Some(&fragment));
+                descriptor.setSupportIndirectCommandBuffers(indirect);
                 for index in 0..target_count {
                     // SAFETY: target_count is bounded at four contiguous slots.
                     unsafe {
@@ -503,7 +559,14 @@ impl NativeCompute {
                 verify_render_validation(&pipeline)?;
                 Ok(pipeline)
             };
-            let pipeline = self.cached_render_pipeline(key, source, entries, build)?;
+            let pipeline = if indirect {
+                // Indirect execution is a small explicit witness path. Avoid
+                // reusing a non-indirect pipeline because support is encoded in
+                // the render pipeline descriptor.
+                build()?
+            } else {
+                self.cached_render_pipeline(key, source, &entries, build)?
+            };
             let lod_bias = system_bindings
                 .lod_bias
                 .then(|| self.new_buffer(&[0; 4]))
@@ -567,6 +630,9 @@ impl NativeCompute {
             )?;
             let colors =
                 self.new_buffer(colors.map(|color| color.map(f32::to_bits)).as_flattened())?;
+            let indices = indexed
+                .then(|| self.new_buffer(&[0u32, 1, 2]))
+                .transpose()?;
             let command = self.queue.commandBuffer().ok_or_else(|| {
                 MetalError::new("commandBuffer", "render command buffer creation failed")
             })?;
@@ -599,23 +665,90 @@ impl NativeCompute {
             // SAFETY: Both buffers come from this device and each holds three
             // float4s. The trusted vertex entry may read only these records.
             // The render target format matches that of the pipeline.
-            unsafe {
-                encoder.setVertexBuffer_offset_atIndex(Some(&positions), 0, 0);
-                encoder.setVertexBuffer_offset_atIndex(Some(&colors), 0, 1);
-                if let Some((tex, samp)) = sampled {
-                    encoder.setFragmentTexture_atIndex(Some(tex), 0);
-                    encoder.setFragmentSamplerState_atIndex(Some(samp.raw()), 0);
+            if indirect {
+                if sampled.is_some()
+                    || gather.is_some()
+                    || lod_bias.is_some()
+                    || sampling_fault.is_some()
+                {
+                    return Err(MetalError::new(
+                        "indirect render bindings",
+                        "the bounded indirect witness supports untextured triangle draws",
+                    ));
                 }
-                if let Some(gather) = &gather {
-                    encoder.setFragmentSamplerState_atIndex(Some(gather.raw()), 4);
+                let descriptor = MTLIndirectCommandBufferDescriptor::new();
+                descriptor.setCommandTypes(MTLIndirectCommandType::Draw);
+                descriptor.setInheritBuffers(true);
+                descriptor.setInheritPipelineState(true);
+                // SAFETY: one command is allocated; positions/colors and the
+                // pipeline stay alive through synchronous completion below.
+                let indirect_buffer = unsafe {
+                    self.device
+                        .newIndirectCommandBufferWithDescriptor_maxCommandCount_options(
+                            &descriptor,
+                            1,
+                            MTLResourceOptions::empty(),
+                        )
                 }
-                if let Some(lod_bias) = &lod_bias {
-                    encoder.setFragmentBuffer_offset_atIndex(Some(lod_bias), 0, 4);
+                .ok_or_else(|| {
+                    MetalError::new(
+                        "newIndirectCommandBufferWithDescriptor",
+                        "triangle indirect command buffer allocation failed",
+                    )
+                })?;
+                // SAFETY: zero is inside the one-command allocation, buffer
+                // extents match the three-float4 trusted vertex ABI, and all
+                // native objects remain live until command completion.
+                unsafe {
+                    encoder.setVertexBuffer_offset_atIndex(Some(&positions), 0, 0);
+                    encoder.setVertexBuffer_offset_atIndex(Some(&colors), 0, 1);
+                    let indirect_command = indirect_buffer.indirectRenderCommandAtIndex(0);
+                    indirect_command
+                        .drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+                            MTLPrimitiveType::Triangle,
+                            0,
+                            3,
+                            1,
+                            0,
+                        );
+                    encoder.executeCommandsInBuffer_withRange(&indirect_buffer, NSRange::new(0, 1));
                 }
-                if let Some(sampling_fault) = &sampling_fault {
-                    encoder.setFragmentBuffer_offset_atIndex(Some(sampling_fault), 0, 5);
+            } else {
+                // SAFETY: Both buffers come from this device and each holds three
+                // float4s. The trusted vertex entry may read only these records.
+                // The render target format matches that of the pipeline.
+                unsafe {
+                    encoder.setVertexBuffer_offset_atIndex(Some(&positions), 0, 0);
+                    encoder.setVertexBuffer_offset_atIndex(Some(&colors), 0, 1);
+                    if let Some((tex, samp)) = sampled {
+                        encoder.setFragmentTexture_atIndex(Some(tex), 0);
+                        encoder.setFragmentSamplerState_atIndex(Some(samp.raw()), 0);
+                    }
+                    if let Some(gather) = &gather {
+                        encoder.setFragmentSamplerState_atIndex(Some(gather.raw()), 4);
+                    }
+                    if let Some(lod_bias) = &lod_bias {
+                        encoder.setFragmentBuffer_offset_atIndex(Some(lod_bias), 0, 4);
+                    }
+                    if let Some(sampling_fault) = &sampling_fault {
+                        encoder.setFragmentBuffer_offset_atIndex(Some(sampling_fault), 0, 5);
+                    }
+                    if indexed {
+                        encoder.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(
+                            MTLPrimitiveType::Triangle,
+                            3,
+                            MTLIndexType::UInt32,
+                            indices.as_ref().expect("indexed witness index buffer"),
+                            0,
+                        );
+                    } else {
+                        encoder.drawPrimitives_vertexStart_vertexCount(
+                            MTLPrimitiveType::Triangle,
+                            0,
+                            3,
+                        );
+                    }
                 }
-                encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
             }
             encoder.endEncoding();
             complete_command(&command)?;
@@ -1230,7 +1363,7 @@ impl NativeCompute {
         depth_format: MTLPixelFormat,
     ) -> Result<Retained<ProtocolObject<dyn MTLRenderPipelineState>>, MetalError> {
         let key = fixture_pipeline_key(entry, textured, depth_format == DEPTH_FORMAT, 0)?;
-        self.cached_render_pipeline(key, DEPTH_SOURCE, ["depth_vertex", entry], || {
+        self.cached_render_pipeline(key, DEPTH_SOURCE, &["depth_vertex", entry], || {
             let descriptor = self.fixture_descriptor(entry)?;
             descriptor.setDepthAttachmentPixelFormat(depth_format);
             self.build_fixture_pipeline(&descriptor)
@@ -2325,7 +2458,7 @@ impl NativeCompute {
                 self.cached_render_pipeline(
                     translated_scene_key(scene)?,
                     scene.source,
-                    scene.entries,
+                    &scene.entries,
                     build,
                 )?
             } else {
@@ -3941,7 +4074,7 @@ impl NativeCompute {
         draw: &BlendDraw,
     ) -> Result<Retained<ProtocolObject<dyn MTLRenderPipelineState>>, MetalError> {
         let key = fixture_pipeline_key("depth_flat", false, false, blend_bits(draw))?;
-        self.cached_render_pipeline(key, DEPTH_SOURCE, ["depth_vertex", "depth_flat"], || {
+        self.cached_render_pipeline(key, DEPTH_SOURCE, &["depth_vertex", "depth_flat"], || {
             let descriptor = self.fixture_descriptor("depth_flat")?;
             // SAFETY: Slot zero is the only color attachment for this pipeline.
             let attachment = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
@@ -3962,7 +4095,7 @@ impl NativeCompute {
 
 /// The key of a translated or hosted RGBA8 triangle pipeline: positions and
 /// colours at vertex buffers 0 and 1, and optionally a texture and sampler.
-fn rgba8_pipeline_key(
+pub(super) fn rgba8_pipeline_key(
     source: &str,
     entries: [&str; 2],
     targets: usize,
