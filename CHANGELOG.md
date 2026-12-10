@@ -6,6 +6,8 @@ exact revision and known limitations.
 
 ## [Unreleased]
 
+- Fixed detached-startup thread affinity queries (`#3083`). `GetThreadGroupAffinity` on the current-thread pseudo-handle again works when a direct unscheduled guest entry has no scheduler thread registration, and `SetThreadGroupAffinity` accepts the complete process mask as the no-op inherited state while still refusing unrepresentable restrictions. The original thread-group-affinity fixture passes again and scheduled SMP affinity coverage remains green locally.
+
 - Added a mailslot/transactional-pipe torture witness (`#3083`). The freestanding Clang/LLD PE32+ guest overlaps an eight-datagram FIFO mailslot stream with a cross-thread message-pipe `CallNamedPipeA` transaction, checking datagram ordering, byte counts, request/response payloads and thread completion. It passes in the interpreter, ARM64 DBT quanta 1/64 and four opt-in parallel workers locally; this remains synthetic IPC scheduling evidence rather than Windows equivalence evidence.
 
 - Added an SMP threadpool torture witness (`#3083`). The freestanding Clang/LLD PE32+ guest runs four affinity-placed lanes through concurrent work-object drains and staggered timer-object drains, validating exact once-only callback completion, context/object identity and valid logical-processor execution. The witness deliberately does not require a pool callback to run on the draining lane because ready callbacks have no lane ownership at cooperative pump boundaries; it passes in the interpreter, ARM64 DBT quanta 1/64 and four opt-in parallel workers locally.

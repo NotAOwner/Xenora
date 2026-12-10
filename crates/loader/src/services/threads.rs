@@ -1345,6 +1345,20 @@ impl ServicesState {
     ) -> Result<u64, ExitReason> {
         let (id, access) = match self.affinity_target(teb, handle) {
             Ok(target) => target,
+            // Detached direct startup has a real current guest thread but no
+            // scheduler registration for it. The pseudo-handle still names
+            // that thread; its affinity is the process mask because no
+            // scheduler-visible per-thread restriction can exist there.
+            Err(ERROR_INVALID_HANDLE) if handle == CURRENT_THREAD && !self.hooks.is_attached() => {
+                let mask = self.process_affinity_mask();
+                if memory
+                    .write_bytes(output, &Self::group_affinity_bytes(mask))
+                    .is_err()
+                {
+                    return self.fail(teb, ERROR_NOACCESS, 0);
+                }
+                return Ok(1);
+            }
             Err(error) => return self.fail(teb, error, 0),
         };
         if access & THREAD_QUERY_RIGHTS == 0 {
@@ -1390,6 +1404,26 @@ impl ServicesState {
         }
         let (id, access) = match self.affinity_target(teb, handle) {
             Ok(target) => target,
+            // A detached current thread has nowhere to store a restriction,
+            // but setting its affinity to the complete process mask is the
+            // documented no-op inheritance state and can succeed directly.
+            Err(ERROR_INVALID_HANDLE) if handle == CURRENT_THREAD && !self.hooks.is_attached() => {
+                let process = self.process_affinity_mask();
+                if mask == 0 || mask & !process != 0 {
+                    return self.fail(teb, ERROR_INVALID_PARAMETER, 0);
+                }
+                if mask != process {
+                    return self.fail(teb, ERROR_NOT_SUPPORTED, 0);
+                }
+                if previous != 0
+                    && memory
+                        .write_bytes(previous, &Self::group_affinity_bytes(process))
+                        .is_err()
+                {
+                    return self.fail(teb, ERROR_NOACCESS, 0);
+                }
+                return Ok(1);
+            }
             Err(error) => return self.fail(teb, error, 0),
         };
         if access & THREAD_SET_RIGHTS == 0 || access & THREAD_QUERY_RIGHTS == 0 {
