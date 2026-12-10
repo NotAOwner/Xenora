@@ -3249,6 +3249,54 @@ service kernel32.dll SetThreadpoolWaitEx(wait: ptr, handle: handle, timeout: ptr
     ref threadpoolapiset.h SetThreadpoolWaitEx
     test guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64
 
+# Threadpool I/O completion objects. They are coupled to Xenora's bounded
+# pending overlapped registry and share the documented cooperative callback
+# pump rather than a host worker pool.
+service kernel32.dll CreateThreadpoolIo(file: handle, callback: ptr, context: ptr, environment: ptr) -> ptr
+    handler create_threadpool_io
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    fails null with ERROR_INVALID_PARAMETER for a null callback, malformed environment or a handle other than an overlapped named pipe/socket and ERROR_NOT_ENOUGH_MEMORY at the bounded object capacity
+    ref threadpoolapiset.h CreateThreadpoolIo
+    test runtime_threadpool_io::pipe_completion_invokes_the_six_argument_io_callback
+
+service kernel32.dll StartThreadpoolIo(io: ptr) -> void
+    handler start_threadpool_io
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    fails sets ERROR_INVALID_PARAMETER for a null or unknown I/O object
+    ref threadpoolapiset.h StartThreadpoolIo
+    test runtime_threadpool_io::pipe_completion_invokes_the_six_argument_io_callback
+
+service kernel32.dll CancelThreadpoolIo(io: ptr) -> void
+    handler cancel_threadpool_io
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    fails sets ERROR_INVALID_PARAMETER for a null or unknown I/O object
+    ref threadpoolapiset.h CancelThreadpoolIo
+    test runtime_threadpool_io::canceling_a_start_notification_suppresses_the_completion_callback
+
+callback kernel32.dll WaitForThreadpoolIoCallbacks(io: ptr, cancel: bool32) -> void
+    handler wait_for_threadpool_io_callbacks
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    fails never of its own: a null or unknown object has no callbacks to drain
+    ref threadpoolapiset.h WaitForThreadpoolIoCallbacks
+    test runtime_threadpool_io::pipe_completion_invokes_the_six_argument_io_callback
+
+service kernel32.dll CloseThreadpoolIo(io: ptr) -> void
+    handler close_threadpool_io
+    status partial
+    alias api-ms-win-core-threadpool-l1-1-0.dll
+    alias api-ms-win-core-threadpool-l1-2-0.dll
+    fails sets ERROR_INVALID_PARAMETER for a null or unknown I/O object
+    ref threadpoolapiset.h CloseThreadpoolIo
+    test runtime_threadpool_io::invalid_io_objects_are_rejected
+
 # Legacy timer queues. These retain the pre-Vista queue and timer handle
 # model while sharing Xenora's documented cooperative callback pump.
 service kernel32.dll CreateTimerQueue() -> ptr

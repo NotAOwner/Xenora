@@ -105,6 +105,26 @@ struct WaitObject {
     environment: Environment,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct IoObject {
+    file: u64,
+    callback: u64,
+    context: u64,
+    armed: u32,
+    pending: u32,
+    running: u32,
+    closed: bool,
+    environment: Environment,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct IoCompletion {
+    io: u64,
+    overlapped: u64,
+    result: u32,
+    bytes: u32,
+}
+
 struct LegacyTimerQueueObject {
     deleting: bool,
     completion: Option<super::events::GuestEvent>,
@@ -155,6 +175,7 @@ pub(crate) enum InvocationKind {
     Simple,
     Timer,
     LegacyTimer,
+    Io,
     Wait,
 }
 
@@ -167,6 +188,8 @@ pub(crate) struct Invocation {
     pub(crate) wait_result: u32,
     pub(crate) long_function: bool,
     pub(crate) cleanup_group: u64,
+    overlapped: u64,
+    bytes: u32,
 }
 
 #[derive(Default)]
@@ -187,6 +210,8 @@ pub(crate) struct ThreadpoolState {
     legacy_signals: VecDeque<super::events::GuestEvent>,
     waits: BTreeMap<u64, WaitObject>,
     wait_queue: VecDeque<u64>,
+    ios: BTreeMap<u64, IoObject>,
+    io_queue: VecDeque<IoCompletion>,
     next_instance: u64,
     pub(crate) instances: BTreeMap<u64, CallbackInstance>,
     module_catalog: super::modules::ModuleCatalog,
@@ -195,7 +220,11 @@ pub(crate) struct ThreadpoolState {
 
 impl ThreadpoolState {
     fn object_count(&self) -> usize {
-        self.works.len() + self.timers.len() + self.legacy_timers.len() + self.waits.len()
+        self.works.len()
+            + self.timers.len()
+            + self.legacy_timers.len()
+            + self.waits.len()
+            + self.ios.len()
     }
 
     fn create_work(
@@ -576,6 +605,126 @@ impl ThreadpoolState {
         self.maybe_remove_wait(id);
     }
 
+    fn create_io(
+        &mut self,
+        file: u64,
+        callback: u64,
+        context: u64,
+        environment: Environment,
+    ) -> Option<u64> {
+        if self.object_count() >= MAX_OBJECTS {
+            return None;
+        }
+        let id = self.next_id.checked_add(1)?;
+        self.next_id = id;
+        self.ios.insert(
+            id,
+            IoObject {
+                file,
+                callback,
+                context,
+                armed: 0,
+                pending: 0,
+                running: 0,
+                closed: false,
+                environment,
+            },
+        );
+        Some(id)
+    }
+
+    fn start_io(&mut self, id: u64) -> bool {
+        let Some(io) = self.ios.get_mut(&id) else {
+            return false;
+        };
+        if io.closed || io.armed == u32::MAX {
+            return false;
+        }
+        io.armed += 1;
+        true
+    }
+
+    fn cancel_io_start(&mut self, id: u64) -> bool {
+        let Some(io) = self.ios.get_mut(&id) else {
+            return false;
+        };
+        if io.armed == 0 {
+            return false;
+        }
+        io.armed -= 1;
+        true
+    }
+
+    fn close_io(&mut self, id: u64) {
+        let Some(io) = self.ios.get_mut(&id) else {
+            return;
+        };
+        io.closed = true;
+        io.armed = 0;
+        io.environment.cleanup_group = 0;
+        io.environment.cleanup_cancel = 0;
+        self.maybe_remove_io(id);
+    }
+
+    fn cancel_io_pending(&mut self, id: u64) {
+        let Some(io) = self.ios.get_mut(&id) else {
+            return;
+        };
+        io.pending = 0;
+        self.io_queue.retain(|completion| completion.io != id);
+        self.maybe_remove_io(id);
+    }
+
+    fn maybe_remove_io(&mut self, id: u64) {
+        let remove = self
+            .ios
+            .get(&id)
+            .is_some_and(|io| io.closed && io.pending == 0 && io.running == 0);
+        if remove {
+            self.ios.remove(&id);
+        }
+    }
+
+    fn pop_io(&mut self, target: u64) -> Option<Invocation> {
+        let index = self
+            .io_queue
+            .iter()
+            .position(|completion| completion.io == target)?;
+        let completion = *self.io_queue.get(index)?;
+        let io = self.ios.get(&target)?;
+        if io.pending == 0 {
+            return None;
+        }
+        self.io_queue.remove(index);
+        let io = self.ios.get_mut(&target)?;
+        io.pending = io.pending.saturating_sub(1);
+        io.running = io.running.saturating_add(1);
+        Some(Invocation {
+            kind: InvocationKind::Io,
+            object: target,
+            callback: io.callback,
+            context: io.context,
+            wait_result: completion.result,
+            long_function: io.environment.long_function,
+            cleanup_group: io.environment.cleanup_group,
+            overlapped: completion.overlapped,
+            bytes: completion.bytes,
+        })
+    }
+
+    fn pop_first_io(&mut self) -> Option<Invocation> {
+        let target = *self.io_queue.front().map(|completion| &completion.io)?;
+        self.pop_io(target)
+    }
+
+    fn finish_io(&mut self, id: u64) {
+        let Some(io) = self.ios.get_mut(&id) else {
+            return;
+        };
+        io.running = io.running.saturating_sub(1);
+        self.maybe_remove_io(id);
+    }
+
     fn create_legacy_queue(&mut self) -> Option<u64> {
         if self.legacy_queues.len() >= MAX_POOLS {
             return None;
@@ -759,6 +908,8 @@ impl ThreadpoolState {
             wait_result: 1,
             long_function: false,
             cleanup_group: 0,
+            overlapped: 0,
+            bytes: 0,
         })
     }
 
@@ -869,6 +1020,8 @@ impl ThreadpoolState {
             wait_result: 0,
             long_function: work.environment.long_function,
             cleanup_group: work.environment.cleanup_group,
+            overlapped: 0,
+            bytes: 0,
         })
     }
 
@@ -902,6 +1055,8 @@ impl ThreadpoolState {
             wait_result: 0,
             long_function: timer.environment.long_function,
             cleanup_group: timer.environment.cleanup_group,
+            overlapped: 0,
+            bytes: 0,
         })
     }
 
@@ -939,6 +1094,8 @@ impl ThreadpoolState {
                 wait_result: wait_result as u32,
                 long_function: wait_mut.environment.long_function,
                 cleanup_group: wait_mut.environment.cleanup_group,
+                overlapped: 0,
+                bytes: 0,
             });
         }
         None
@@ -1000,11 +1157,14 @@ impl ThreadpoolState {
                 wait_result: 0,
                 long_function: simple.environment.long_function,
                 cleanup_group: simple.environment.cleanup_group,
+                overlapped: 0,
+                bytes: 0,
             });
         }
         self.pop_first_work()
             .or_else(|| self.pop_first_timer(now))
             .or_else(|| self.pop_first_legacy_timer(now))
+            .or_else(|| self.pop_first_io())
             .or_else(|| self.pop_first_wait(state, teb, now))
     }
 
@@ -1038,6 +1198,7 @@ impl ThreadpoolState {
             InvocationKind::Work => self.finish_work(invocation.object),
             InvocationKind::Timer => self.finish_timer(invocation.object, now),
             InvocationKind::LegacyTimer => self.finish_legacy_timer(invocation.object, now),
+            InvocationKind::Io => self.finish_io(invocation.object),
             InvocationKind::Wait => self.finish_wait(invocation.object),
             InvocationKind::Simple => {}
         }
@@ -1078,6 +1239,12 @@ impl ThreadpoolState {
                     .values()
                     .filter(|timer| timer.environment.cleanup_group == group)
                     .map(|timer| (timer.environment.cleanup_cancel, timer.context)),
+            )
+            .chain(
+                self.ios
+                    .values()
+                    .filter(|io| io.environment.cleanup_group == group)
+                    .map(|io| (io.environment.cleanup_cancel, io.context)),
             )
             .chain(
                 self.waits
@@ -1121,6 +1288,16 @@ impl ThreadpoolState {
         for id in timer_ids {
             self.cancel_timer_pending(id);
         }
+        let io_ids: Vec<u64> = self
+            .ios
+            .iter()
+            .filter_map(|(&id, io)| {
+                (io.environment.cleanup_group == group && io.pending > 0).then_some(id)
+            })
+            .collect();
+        for id in io_ids {
+            self.cancel_io_pending(id);
+        }
         let wait_ids: Vec<u64> = self
             .waits
             .iter()
@@ -1151,6 +1328,11 @@ impl ThreadpoolState {
             .iter()
             .filter_map(|(&id, timer)| (timer.environment.cleanup_group == group).then_some(id))
             .collect();
+        let io_ids: Vec<u64> = self
+            .ios
+            .iter()
+            .filter_map(|(&id, io)| (io.environment.cleanup_group == group).then_some(id))
+            .collect();
         let wait_ids: Vec<u64> = self
             .waits
             .iter()
@@ -1160,6 +1342,10 @@ impl ThreadpoolState {
             .retain(|_, work| work.environment.cleanup_group != group);
         self.timers
             .retain(|_, timer| timer.environment.cleanup_group != group);
+        self.ios
+            .retain(|_, io| io.environment.cleanup_group != group);
+        self.io_queue
+            .retain(|completion| !io_ids.contains(&completion.io));
         self.waits
             .retain(|_, wait| wait.environment.cleanup_group != group);
         self.queue.retain(|(id, _)| !work_ids.contains(id));
@@ -1257,6 +1443,10 @@ fn cleanup_group_busy(tp: &ThreadpoolState, group: u64) -> bool {
         || tp.timers.values().any(|timer| {
             timer.environment.cleanup_group == group && (timer.pending > 0 || timer.running > 0)
         })
+        || tp
+            .ios
+            .values()
+            .any(|io| io.environment.cleanup_group == group && (io.pending > 0 || io.running > 0))
         || tp.waits.values().any(|wait| {
             wait.environment.cleanup_group == group && (wait.pending > 0 || wait.running > 0)
         })
@@ -1295,11 +1485,50 @@ fn read_filetime_due(
     }
 }
 
+/// Queue one threadpool-I/O completion notification for the oldest armed I/O
+/// object bound to `handle`. Win32 makes failure to call `StartThreadpoolIo`
+/// undefined for the application; the deterministic model simply ignores such
+/// a completion rather than corrupting state.
+pub(crate) fn queue_io_completion(
+    state: &ServicesState,
+    handle: u64,
+    overlapped: u64,
+    result: u32,
+    bytes: u32,
+) {
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    if tp.io_queue.len() >= MAX_SIMPLE_PENDING {
+        return;
+    }
+    let Some(id) = tp
+        .ios
+        .iter()
+        .filter_map(|(&id, io)| (io.file == handle && !io.closed && io.armed > 0).then_some(id))
+        .next()
+    else {
+        return;
+    };
+    let Some(io) = tp.ios.get_mut(&id) else {
+        return;
+    };
+    io.armed -= 1;
+    io.pending = io.pending.saturating_add(1);
+    tp.io_queue.push_back(IoCompletion {
+        io: id,
+        overlapped,
+        result,
+        bytes,
+    });
+    drop(tp);
+    state.hooks.signal();
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Drain {
     Any,
     Work(u64),
     Timer(u64),
+    Io(u64),
     Wait(u64),
 }
 
@@ -1314,6 +1543,8 @@ fn work_invocation(
         wait_result: 0,
         long_function,
         cleanup_group,
+        overlapped: 0,
+        bytes: 0,
     }
 }
 
@@ -1328,6 +1559,8 @@ fn timer_invocation(
         wait_result: 0,
         long_function,
         cleanup_group,
+        overlapped: 0,
+        bytes: 0,
     }
 }
 
@@ -1349,6 +1582,8 @@ fn wait_invocation(
         wait_result,
         long_function,
         cleanup_group,
+        overlapped: 0,
+        bytes: 0,
     }
 }
 
@@ -1359,6 +1594,7 @@ fn pop_drain(state: &Arc<ServicesState>, drain: Drain, teb: u64) -> Option<Invoc
         Drain::Any => tp.pop_ready(state, teb, now),
         Drain::Work(work) => tp.pop_work(work).map(work_invocation),
         Drain::Timer(timer) => tp.pop_timer(timer, now).map(timer_invocation),
+        Drain::Io(io) => tp.pop_io(io),
         Drain::Wait(wait) => tp
             .pop_wait_ready(wait, state, teb, now)
             .map(wait_invocation),
@@ -1371,12 +1607,28 @@ fn invocation_args(instance: u64, invocation: Invocation) -> [u64; 4] {
         // and TRUE in TimerOrWaitFired for every legacy timer-queue callback.
         return [invocation.context, 1, 0, 0];
     }
+    if invocation.kind == InvocationKind::Io {
+        return [
+            instance,
+            invocation.context,
+            invocation.overlapped,
+            u64::from(invocation.wait_result),
+        ];
+    }
     [
         instance,
         invocation.context,
         invocation.object,
         u64::from(invocation.wait_result),
     ]
+}
+
+fn io_stack(invocation: Invocation) -> ([u64; 2], usize) {
+    if invocation.kind == InvocationKind::Io {
+        ([u64::from(invocation.bytes), invocation.object], 2)
+    } else {
+        ([0; 2], 0)
+    }
 }
 
 fn start_invocation(
@@ -1399,6 +1651,7 @@ fn start_invocation(
         tp.start_cleanup_activity(invocation.cleanup_group);
     }
     let args = invocation_args(instance, invocation);
+    let (io_stack, io_stack_len) = io_stack(invocation);
     Ok(CallbackStart::Call {
         task: Box::new(PumpTask {
             state: Arc::clone(state),
@@ -1408,6 +1661,8 @@ fn start_invocation(
             cleanup_pending: None,
             finalizers: VecDeque::new(),
             nested: None,
+            io_stack,
+            io_stack_len,
         }),
         entry: invocation.callback,
         args,
@@ -1426,6 +1681,8 @@ struct PumpTask {
     cleanup_pending: Option<u64>,
     finalizers: VecDeque<Finalizer>,
     nested: Option<Box<dyn CallbackTask>>,
+    io_stack: [u64; 2],
+    io_stack_len: usize,
 }
 
 impl PumpTask {
@@ -1486,6 +1743,7 @@ impl PumpTask {
     }
 
     fn finish_active(&mut self) {
+        self.io_stack_len = 0;
         if let Some((invocation, instance)) = self.active.take() {
             let (finalizers, disassociated) = {
                 let mut tp = self.state.threadpool().lock().expect("threadpool state");
@@ -1521,6 +1779,10 @@ impl PumpTask {
 }
 
 impl CallbackTask for PumpTask {
+    fn stack_arguments(&self) -> &[u64] {
+        &self.io_stack[..self.io_stack_len]
+    }
+
     fn resume(
         &mut self,
         result: u64,
@@ -1567,6 +1829,9 @@ impl CallbackTask for PumpTask {
                 tp.start_cleanup_activity(next.cleanup_group);
             }
             let args = invocation_args(instance, next);
+            let (io_stack, io_stack_len) = io_stack(next);
+            self.io_stack = io_stack;
+            self.io_stack_len = io_stack_len;
             self.active = Some((next, instance));
             return Ok(CallbackStep::Call {
                 entry: next.callback,
@@ -1660,6 +1925,53 @@ fn start_timer_wait(
         .expect("guest thread table")
         .waits
         .remove(&teb);
+    Ok(CallbackStart::Return(0))
+}
+
+fn start_io_wait(
+    state: &Arc<ServicesState>,
+    io: u64,
+    cancel: bool,
+    teb: u64,
+) -> Result<CallbackStart, ExitReason> {
+    if io == 0 {
+        return Ok(CallbackStart::Return(0));
+    }
+    state
+        .threads
+        .lock()
+        .expect("guest thread table")
+        .waits
+        .remove(&teb);
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    if !tp.ios.contains_key(&io) {
+        return Ok(CallbackStart::Return(0));
+    }
+    if cancel {
+        tp.cancel_io_pending(io);
+        return Ok(CallbackStart::Return(0));
+    }
+    if let Some(next) = tp.pop_io(io) {
+        drop(tp);
+        return start_invocation(state, Drain::Io(io), next);
+    }
+    let running = tp.ios.get(&io).is_some_and(|io| io.running > 0);
+    drop(tp);
+    if running {
+        let deadline = Some(
+            state
+                .clock
+                .performance_count()
+                .saturating_add(TICKS_PER_MILLI),
+        );
+        state
+            .threads
+            .lock()
+            .expect("guest thread table")
+            .waits
+            .insert(teb, super::threads::Pending::Threadpool { deadline });
+        return Err(ExitReason::GuestBlocked);
+    }
     Ok(CallbackStart::Return(0))
 }
 
@@ -2457,6 +2769,77 @@ pub(crate) fn delete_timer_queue_timer_service(
     }
 }
 
+fn valid_io_handle(state: &ServicesState, handle: u64) -> bool {
+    let object_valid = {
+        let objects = state.objects.lock().expect("guest object state");
+        match objects.owned_handle(handle, state.process_id) {
+            Some(super::GuestObject::NamedPipe(endpoint)) => endpoint.overlapped(),
+            _ => false,
+        }
+    };
+    object_valid || state.winsock().is_overlapped_socket(handle)
+}
+
+pub(crate) fn create_io_service(
+    state: &ServicesState,
+    memory: &GuestMemory,
+    teb: u64,
+    file: u64,
+    callback: u64,
+    context: u64,
+    pcbe: u64,
+) -> Result<u64, ExitReason> {
+    if callback == 0 || !valid_io_handle(state, file) {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
+    }
+    let environment = match read_environment(memory, pcbe)? {
+        Ok(environment) => environment,
+        Err(code) => return state.fail(teb, code, 0),
+    };
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    if !validate_environment(&tp, &environment) {
+        return state.fail(teb, ERROR_INVALID_PARAMETER, 0);
+    }
+    let Some(id) = tp.create_io(file, callback, context, environment) else {
+        return state.fail(teb, ERROR_NOT_ENOUGH_MEMORY, 0);
+    };
+    Ok(id)
+}
+
+pub(crate) fn start_io_service(state: &ServicesState, teb: u64, io: u64) -> Result<(), ExitReason> {
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    if io == 0 || !tp.start_io(io) {
+        state.fail(teb, ERROR_INVALID_PARAMETER, ())?;
+    }
+    Ok(())
+}
+
+pub(crate) fn cancel_io_service(
+    state: &ServicesState,
+    teb: u64,
+    io: u64,
+) -> Result<(), ExitReason> {
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    if io == 0 || !tp.ios.contains_key(&io) {
+        state.fail(teb, ERROR_INVALID_PARAMETER, ())?;
+    } else {
+        // Cancelling more start notifications than are outstanding is a
+        // no-op, matching the void API's ownership-oriented contract.
+        let _ = tp.cancel_io_start(io);
+    }
+    Ok(())
+}
+
+pub(crate) fn close_io_service(state: &ServicesState, teb: u64, io: u64) -> Result<(), ExitReason> {
+    let mut tp = state.threadpool().lock().expect("threadpool state");
+    if io == 0 || !tp.ios.contains_key(&io) {
+        state.fail(teb, ERROR_INVALID_PARAMETER, ())?;
+    } else {
+        tp.close_io(io);
+    }
+    Ok(())
+}
+
 pub(crate) fn create_pool_service(
     state: &ServicesState,
     teb: u64,
@@ -2691,6 +3074,15 @@ pub(crate) fn start_timer_wait_typed(
     teb: u64,
 ) -> Result<CallbackStart, ExitReason> {
     start_timer_wait(state, timer, cancel, teb)
+}
+
+pub(crate) fn start_io_wait_typed(
+    state: &Arc<ServicesState>,
+    io: u64,
+    cancel: bool,
+    teb: u64,
+) -> Result<CallbackStart, ExitReason> {
+    start_io_wait(state, io, cancel, teb)
 }
 
 pub(crate) fn start_wait_wait_typed(

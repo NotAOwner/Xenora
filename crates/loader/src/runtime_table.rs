@@ -8,7 +8,7 @@ use crate::runtime::{Call, Parameter, Return, ServiceContext, ServiceMetadata};
 use crate::services::{ServicesState, handlers};
 use std::sync::Arc;
 
-pub static SERVICES: [ServiceMetadata; 2066] = [
+pub static SERVICES: [ServiceMetadata; 2071] = [
     ServiceMetadata {
         library: "kernel32.dll",
         symbol: "SetProcessPriorityBoost",
@@ -4016,6 +4016,61 @@ pub static SERVICES: [ServiceMetadata; 2066] = [
         failure: "FALSE with ERROR_INVALID_PARAMETER for a null or unknown object or non-null reserved argument; otherwise the recall result follows the documented previous state",
         reference: "threadpoolapiset.h SetThreadpoolWaitEx",
         tests: &["guest_threadpool_full::threadpool_environment_finalizers_and_cleanup_run_in_the_dbt_quantum_64"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CreateThreadpoolIo",
+        parameters: &[Parameter { name: "file", kind: "handle" }, Parameter { name: "callback", kind: "ptr" }, Parameter { name: "context", kind: "ptr" }, Parameter { name: "environment", kind: "ptr" }],
+        result: "ptr",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll"],
+        failure: "null with ERROR_INVALID_PARAMETER for a null callback, malformed environment or a handle other than an overlapped named pipe/socket and ERROR_NOT_ENOUGH_MEMORY at the bounded object capacity",
+        reference: "threadpoolapiset.h CreateThreadpoolIo",
+        tests: &["runtime_threadpool_io::pipe_completion_invokes_the_six_argument_io_callback"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "StartThreadpoolIo",
+        parameters: &[Parameter { name: "io", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll"],
+        failure: "sets ERROR_INVALID_PARAMETER for a null or unknown I/O object",
+        reference: "threadpoolapiset.h StartThreadpoolIo",
+        tests: &["runtime_threadpool_io::pipe_completion_invokes_the_six_argument_io_callback"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CancelThreadpoolIo",
+        parameters: &[Parameter { name: "io", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll"],
+        failure: "sets ERROR_INVALID_PARAMETER for a null or unknown I/O object",
+        reference: "threadpoolapiset.h CancelThreadpoolIo",
+        tests: &["runtime_threadpool_io::canceling_a_start_notification_suppresses_the_completion_callback"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "WaitForThreadpoolIoCallbacks",
+        parameters: &[Parameter { name: "io", kind: "ptr" }, Parameter { name: "cancel", kind: "bool32" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll"],
+        failure: "never of its own: a null or unknown object has no callbacks to drain",
+        reference: "threadpoolapiset.h WaitForThreadpoolIoCallbacks",
+        tests: &["runtime_threadpool_io::pipe_completion_invokes_the_six_argument_io_callback"],
+    },
+    ServiceMetadata {
+        library: "kernel32.dll",
+        symbol: "CloseThreadpoolIo",
+        parameters: &[Parameter { name: "io", kind: "ptr" }],
+        result: "void",
+        status: ServiceStatus::Partial,
+        aliases: &["api-ms-win-core-threadpool-l1-1-0.dll", "api-ms-win-core-threadpool-l1-2-0.dll"],
+        failure: "sets ERROR_INVALID_PARAMETER for a null or unknown I/O object",
+        reference: "threadpoolapiset.h CloseThreadpoolIo",
+        tests: &["runtime_threadpool_io::invalid_io_objects_are_rejected"],
     },
     ServiceMetadata {
         library: "kernel32.dll",
@@ -25950,6 +26005,47 @@ pub fn register(registry: &mut ImportRegistry, state: &Arc<ServicesState>) {
         let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
         let result: bool = handlers::set_threadpool_wait_ex(&mut context, a0, a1, a2, a3)?;
         Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CreateThreadpoolIo", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let a1 = call.u64(1)?;
+        let a2 = call.u64(2)?;
+        let a3 = call.u64(3)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let result: u64 = handlers::create_threadpool_io(&mut context, a0, a1, a2, a3)?;
+        Ok(result.place(cpu))
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "StartThreadpoolIo", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::start_threadpool_io(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CancelThreadpoolIo", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::cancel_threadpool_io(&mut context, a0)?;
+        Ok(0)
+    });
+    let s = state.clone();
+    registry.register_callback_task("kernel32.dll", "WaitForThreadpoolIoCallbacks", ServiceStatus::Partial, move |args, teb, memory, scratch| {
+        let a0 = args.get(0, memory).map_err(crate::cpu::ExitReason::MemoryFault)?;
+        let a1 = (args.get(1, memory).map_err(crate::cpu::ExitReason::MemoryFault)?) != 0;
+        handlers::wait_for_threadpool_io_callbacks(&s, memory, teb, scratch, a0, a1)
+    });
+    let s = state.clone();
+    registry.register_with_status("kernel32.dll", "CloseThreadpoolIo", ServiceStatus::Partial, move |args, cpu, memory| {
+        let call = Call::new(args, cpu, memory);
+        let a0 = call.u64(0)?;
+        let mut context = ServiceContext { state: &s, memory, teb: cpu.gs_base };
+        let () = handlers::close_threadpool_io(&mut context, a0)?;
+        Ok(0)
     });
     let s = state.clone();
     registry.register_with_status("kernel32.dll", "CreateTimerQueue", ServiceStatus::Partial, move |args, cpu, memory| {

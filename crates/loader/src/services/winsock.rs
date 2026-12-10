@@ -336,6 +336,14 @@ impl Winsock {
         self.refs != 0 && self.sockets.contains_key(&handle)
     }
 
+    pub(super) fn is_overlapped_socket(&self, handle: u64) -> bool {
+        self.refs != 0
+            && self
+                .sockets
+                .get(&handle)
+                .is_some_and(|socket| socket.overlapped)
+    }
+
     /// Install the permanent completion-port association on a socket created
     /// for overlapped I/O. The returned Win32 constants match the file-object
     /// association path in `iocp.rs`.
@@ -881,6 +889,7 @@ fn finish_overlapped_operation(
                 .get(&handle)
                 .is_some_and(|socket| socket.skip_completion_port_on_success);
         if !skip && event & 1 == 0 {
+            super::threadpool::queue_io_completion(state, handle, overlapped, status, bytes);
             if completion_reserved {
                 let _ = super::iocp::queue_reserved_socket_completion(
                     state,

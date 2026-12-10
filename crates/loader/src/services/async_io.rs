@@ -379,6 +379,15 @@ fn complete_operation(
             0,
         );
     }
+    if operation.event & 1 == 0 {
+        super::threadpool::queue_io_completion(
+            state,
+            operation.handle,
+            operation.overlapped,
+            status,
+            bytes,
+        );
+    }
     if table.completed.len() == MAX_COMPLETED_IO
         && let Some(oldest) = table.completed.keys().next().copied()
     {

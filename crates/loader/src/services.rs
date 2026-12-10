@@ -3537,6 +3537,47 @@ pub(crate) mod handlers {
         super::threadpool::close_wait_service(context.state, context.teb, wait)
     }
 
+    pub(crate) fn create_threadpool_io(
+        context: &mut ServiceContext<'_>,
+        file: u64,
+        callback: u64,
+        callback_context: u64,
+        environment: u64,
+    ) -> Outcome<u64> {
+        super::threadpool::create_io_service(
+            context.state,
+            context.memory,
+            context.teb,
+            file,
+            callback,
+            callback_context,
+            environment,
+        )
+    }
+
+    pub(crate) fn start_threadpool_io(context: &mut ServiceContext<'_>, io: u64) -> Outcome<()> {
+        super::threadpool::start_io_service(context.state, context.teb, io)
+    }
+
+    pub(crate) fn cancel_threadpool_io(context: &mut ServiceContext<'_>, io: u64) -> Outcome<()> {
+        super::threadpool::cancel_io_service(context.state, context.teb, io)
+    }
+
+    pub(crate) fn wait_for_threadpool_io_callbacks(
+        state: &Arc<ServicesState>,
+        _memory: &mut GuestMemory,
+        teb: u64,
+        _scratch: u64,
+        io: u64,
+        cancel: bool,
+    ) -> Result<crate::imports::CallbackStart, ExitReason> {
+        super::threadpool::start_io_wait_typed(state, io, cancel, teb)
+    }
+
+    pub(crate) fn close_threadpool_io(context: &mut ServiceContext<'_>, io: u64) -> Outcome<()> {
+        super::threadpool::close_io_service(context.state, context.teb, io)
+    }
+
     pub(crate) fn set_event_when_callback_returns(
         context: &mut ServiceContext<'_>,
         instance: u64,

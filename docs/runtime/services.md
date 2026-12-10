@@ -6,15 +6,15 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 
 | Measure | Count |
 | --- | ---: |
-| Services with a declared ABI | 2066 |
+| Services with a declared ABI | 2071 |
 | Data exports (variables, not functions) | 15 |
-| Generated adapters | 2051 |
-| Unique handler implementations | 1944 |
+| Generated adapters | 2056 |
+| Unique handler implementations | 1949 |
 | Implemented | 377 |
-| Partial | 1682 |
+| Partial | 1687 |
 | Stub | 7 |
-| Conformance-tested through guest dispatch | 2066 |
-| API-set aliases (not services) | 1287 |
+| Conformance-tested through guest dispatch | 2071 |
+| API-set aliases (not services) | 1297 |
 | Independently accepted | 0 |
 
 | Service | Signature | Status | Failure |
@@ -383,6 +383,11 @@ A declared service is not a claim of compatibility. `implemented` and `partial` 
 | `kernel32.dll!WaitForThreadpoolWaitCallbacks` | `(wait: ptr, cancel: bool32) -> void` | partial | never of its own: a null or unknown object has no callbacks to drain |
 | `kernel32.dll!CloseThreadpoolWait` | `(wait: ptr) -> void` | partial | sets ERROR_INVALID_PARAMETER for a null or unknown wait object |
 | `kernel32.dll!SetThreadpoolWaitEx` | `(wait: ptr, handle: handle, timeout: ptr, reserved: ptr) -> bool32` | partial | FALSE with ERROR_INVALID_PARAMETER for a null or unknown object or non-null reserved argument; otherwise the recall result follows the documented previous state |
+| `kernel32.dll!CreateThreadpoolIo` | `(file: handle, callback: ptr, context: ptr, environment: ptr) -> ptr` | partial | null with ERROR_INVALID_PARAMETER for a null callback, malformed environment or a handle other than an overlapped named pipe/socket and ERROR_NOT_ENOUGH_MEMORY at the bounded object capacity |
+| `kernel32.dll!StartThreadpoolIo` | `(io: ptr) -> void` | partial | sets ERROR_INVALID_PARAMETER for a null or unknown I/O object |
+| `kernel32.dll!CancelThreadpoolIo` | `(io: ptr) -> void` | partial | sets ERROR_INVALID_PARAMETER for a null or unknown I/O object |
+| `kernel32.dll!WaitForThreadpoolIoCallbacks` | `(io: ptr, cancel: bool32) -> void` | partial | never of its own: a null or unknown object has no callbacks to drain |
+| `kernel32.dll!CloseThreadpoolIo` | `(io: ptr) -> void` | partial | sets ERROR_INVALID_PARAMETER for a null or unknown I/O object |
 | `kernel32.dll!CreateTimerQueue` | `() -> ptr` | partial | null with ERROR_NOT_ENOUGH_MEMORY at the bounded queue capacity |
 | `kernel32.dll!CreateTimerQueueTimer` | `(out_timer: ptr, queue: handle, callback: ptr, parameter: ptr, due_ms: u32, period_ms: u32, flags: u32) -> bool32` | partial | FALSE with ERROR_NOACCESS for an invalid output pointer, ERROR_INVALID_PARAMETER for a null callback or unsupported flag combination, ERROR_INVALID_HANDLE for an unknown queue and ERROR_NOT_ENOUGH_MEMORY at the bounded object capacity |
 | `kernel32.dll!ChangeTimerQueueTimer` | `(queue: handle, timer: handle, due_ms: u32, period_ms: u32) -> bool32` | partial | FALSE with ERROR_INVALID_HANDLE for a null or unknown timer or a mismatched queue; an already expired one-shot is the documented successful no-op |
