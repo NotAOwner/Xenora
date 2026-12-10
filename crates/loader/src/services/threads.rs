@@ -342,6 +342,7 @@ pub(super) enum Pending {
     /// deadline passes or another thread signals progress.
     Threadpool {
         deadline: Option<u64>,
+        target: Option<(u8, u64)>,
     },
     /// A synchronous named-pipe transaction whose request write may already
     /// be visible while the response read is still waiting.
@@ -381,7 +382,7 @@ impl Pending {
             | Self::NamedPipe { deadline, .. }
             | Self::Mailslot { deadline, .. }
             | Self::PipeCall { deadline, .. } => *deadline,
-            Self::Threadpool { deadline } => *deadline,
+            Self::Threadpool { deadline, .. } => *deadline,
             Self::Srw { deadline, .. } => *deadline,
             Self::Condition(_)
             | Self::Address(_)
@@ -1472,6 +1473,7 @@ impl ServicesState {
                 key: String,
                 write_len: usize,
             },
+            Threadpool(Option<(u8, u64)>),
             Srw {
                 lock: u64,
                 mode: SrwMode,
@@ -1542,9 +1544,8 @@ impl ServicesState {
                                 && table.writer_waits(*lock, thread.teb, *ticket),
                         },
                         Pending::SynchronizationBarrier => WaitSnapshot::Barrier,
-                        Pending::TaskQueue { .. } | Pending::Threadpool { .. } => {
-                            WaitSnapshot::Conservative
-                        }
+                        Pending::TaskQueue { .. } => WaitSnapshot::Conservative,
+                        Pending::Threadpool { target, .. } => WaitSnapshot::Threadpool(*target),
                     };
                     Some((id, thread.teb, apc_ready || expired, wait))
                 })
@@ -1589,6 +1590,9 @@ impl ServicesState {
                             key,
                             write_len,
                         } => super::named_pipes::call_ready(self, handle, written, &key, write_len),
+                        WaitSnapshot::Threadpool(target) => {
+                            super::threadpool::wait_ready(self, target)
+                        }
                         WaitSnapshot::Srw {
                             lock,
                             mode,

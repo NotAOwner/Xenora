@@ -1915,6 +1915,7 @@ fn start_timer_wait(
                 teb,
                 super::threads::Pending::Threadpool {
                     deadline: Some(deadline),
+                    target: None,
                 },
             );
         return Err(ExitReason::GuestBlocked);
@@ -1926,6 +1927,16 @@ fn start_timer_wait(
         .waits
         .remove(&teb);
     Ok(CallbackStart::Return(0))
+}
+
+pub(super) fn wait_ready(state: &ServicesState, target: Option<(u8, u64)>) -> bool {
+    let Some((3, io)) = target else {
+        return true;
+    };
+    let tp = state.threadpool().lock().expect("threadpool state");
+    tp.ios
+        .get(&io)
+        .is_none_or(|io| io.pending > 0 || io.running == 0)
 }
 
 fn start_io_wait(
@@ -1958,18 +1969,18 @@ fn start_io_wait(
     let running = tp.ios.get(&io).is_some_and(|io| io.running > 0);
     drop(tp);
     if running {
-        let deadline = Some(
-            state
-                .clock
-                .performance_count()
-                .saturating_add(TICKS_PER_MILLI),
-        );
         state
             .threads
             .lock()
             .expect("guest thread table")
             .waits
-            .insert(teb, super::threads::Pending::Threadpool { deadline });
+            .insert(
+                teb,
+                super::threads::Pending::Threadpool {
+                    deadline: None,
+                    target: Some((3, io)),
+                },
+            );
         return Err(ExitReason::GuestBlocked);
     }
     Ok(CallbackStart::Return(0))
@@ -2032,6 +2043,7 @@ fn start_wait_wait(
                 teb,
                 super::threads::Pending::Threadpool {
                     deadline: poll_deadline,
+                    target: None,
                 },
             );
         return Err(ExitReason::GuestBlocked);
@@ -2177,7 +2189,13 @@ fn start_close_cleanup_group_members(
                 .lock()
                 .expect("guest thread table")
                 .waits
-                .insert(teb, super::threads::Pending::Threadpool { deadline });
+                .insert(
+                    teb,
+                    super::threads::Pending::Threadpool {
+                        deadline,
+                        target: None,
+                    },
+                );
             Err(ExitReason::GuestBlocked)
         }
         CloseMembersAction::CancelCallbacks(mut calls) => {
@@ -2470,7 +2488,13 @@ fn block_legacy_poll(state: &ServicesState, teb: u64) -> Result<bool, ExitReason
         .lock()
         .expect("guest thread table")
         .waits
-        .insert(teb, super::threads::Pending::Threadpool { deadline });
+        .insert(
+            teb,
+            super::threads::Pending::Threadpool {
+                deadline,
+                target: None,
+            },
+        );
     Err(ExitReason::GuestBlocked)
 }
 
