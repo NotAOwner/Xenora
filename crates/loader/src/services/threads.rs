@@ -347,6 +347,10 @@ pub(super) enum Pending {
     /// be visible while the response read is still waiting.
     PipeTransaction {
         written: bool,
+        instance: u64,
+        server: bool,
+        epoch: u64,
+        write_len: usize,
     },
     /// A CallNamedPipe client-open/write/read state machine. The deadline is
     /// used only while waiting for an instance to become available.
@@ -1439,7 +1443,7 @@ impl ServicesState {
     /// Blocked threads whose source-of-truth wait state can make progress now.
     /// Parallel dispatch uses this after a service signal instead of retrying
     /// every waiter. Types without a cheap exact readiness marker remain
-    /// conservative; object, SRW, barrier, mailslot, named-pipe/connect, condition,
+    /// conservative; object, SRW, barrier, mailslot, named-pipe/connect/transaction, condition,
     /// address, sleep and APC waits are exact.
     pub(crate) fn parallel_progress_waiters(&self) -> Vec<u32> {
         enum WaitSnapshot {
@@ -1453,6 +1457,13 @@ impl ServicesState {
             Mailslot(u64),
             NamedPipe(String),
             PipeConnect(u64),
+            PipeTransaction {
+                instance: u64,
+                server: bool,
+                epoch: u64,
+                written: bool,
+                write_len: usize,
+            },
             Srw {
                 lock: u64,
                 mode: SrwMode,
@@ -1489,6 +1500,19 @@ impl ServicesState {
                         Pending::Mailslot { slot, .. } => WaitSnapshot::Mailslot(*slot),
                         Pending::NamedPipe { key, .. } => WaitSnapshot::NamedPipe(key.clone()),
                         Pending::PipeConnect { instance } => WaitSnapshot::PipeConnect(*instance),
+                        Pending::PipeTransaction {
+                            instance,
+                            server,
+                            epoch,
+                            written,
+                            write_len,
+                        } => WaitSnapshot::PipeTransaction {
+                            instance: *instance,
+                            server: *server,
+                            epoch: *epoch,
+                            written: *written,
+                            write_len: *write_len,
+                        },
                         Pending::Srw {
                             lock, mode, ticket, ..
                         } => WaitSnapshot::Srw {
@@ -1500,7 +1524,6 @@ impl ServicesState {
                         Pending::SynchronizationBarrier => WaitSnapshot::Barrier,
                         Pending::TaskQueue { .. }
                         | Pending::Threadpool { .. }
-                        | Pending::PipeTransaction { .. }
                         | Pending::PipeCall { .. } => WaitSnapshot::Conservative,
                     };
                     Some((id, thread.teb, apc_ready || expired, wait))
@@ -1531,6 +1554,15 @@ impl ServicesState {
                         WaitSnapshot::PipeConnect(instance) => {
                             super::named_pipes::connect_ready(self, instance)
                         }
+                        WaitSnapshot::PipeTransaction {
+                            instance,
+                            server,
+                            epoch,
+                            written,
+                            write_len,
+                        } => super::named_pipes::transaction_ready(
+                            self, instance, server, epoch, written, write_len,
+                        ),
                         WaitSnapshot::Srw {
                             lock,
                             mode,

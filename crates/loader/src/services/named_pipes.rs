@@ -1042,6 +1042,72 @@ pub fn call_named_pipe_w(
     )
 }
 
+/// Whether a synchronous transaction waiter can finish, fail, write or read
+/// rather than remain blocked if retried now. Connection/lifetime errors count
+/// as progress because the service returns them instead of parking again.
+pub(super) fn transaction_ready(
+    state: &ServicesState,
+    instance_id: u64,
+    server: bool,
+    epoch: u64,
+    written: bool,
+    write_len: usize,
+) -> bool {
+    state
+        .session
+        .pipes
+        .lock()
+        .expect("named pipe namespace")
+        .instances
+        .iter()
+        .filter_map(Weak::upgrade)
+        .any(|instance| {
+            if instance.id != instance_id {
+                return false;
+            }
+            let connection = instance.connection.lock().expect("named pipe connection");
+            if !connection.connected || (!server && epoch != connection.epoch) {
+                return true;
+            }
+            let peer = if server {
+                connection.client_open
+                    && if written {
+                        connection.client_write
+                    } else {
+                        connection.client_read
+                    }
+            } else {
+                connection.server_open
+            };
+            if written {
+                let queue = if server {
+                    &connection.inbound
+                } else {
+                    &connection.outbound
+                };
+                !queue.bytes.is_empty() || !peer
+            } else {
+                if !peer
+                    || write_len
+                        > if server {
+                            instance.out_capacity
+                        } else {
+                            instance.in_capacity
+                        }
+                {
+                    return true;
+                }
+                let (queue, capacity) = if server {
+                    (&connection.outbound, instance.out_capacity)
+                } else {
+                    (&connection.inbound, instance.in_capacity)
+                };
+                queue.bytes.len() + write_len <= capacity
+                    && (!instance.message || write_len == 0 || queue.messages.len() < MAX_MESSAGES)
+            }
+        })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn transact_named_pipe(
     ctx: &mut ServiceContext<'_>,
@@ -1114,7 +1180,7 @@ pub fn transact_named_pipe(
         let table = state.threads.lock().expect("guest thread table");
         matches!(
             table.waits.get(&teb),
-            Some(Pending::PipeTransaction { written: true })
+            Some(Pending::PipeTransaction { written: true, .. })
         )
     };
     if !written {
@@ -1129,7 +1195,16 @@ pub fn transact_named_pipe(
                     .lock()
                     .expect("guest thread table")
                     .waits
-                    .insert(teb, Pending::PipeTransaction { written: true });
+                    .insert(
+                        teb,
+                        Pending::PipeTransaction {
+                            written: true,
+                            instance: endpoint.instance.id,
+                            server: endpoint.server,
+                            epoch: endpoint.epoch,
+                            write_len: in_count as usize,
+                        },
+                    );
             }
             Err(ERROR_PIPE_BUSY | ERROR_NO_DATA) if state.hooks.is_attached() => {
                 super::async_io::note_sync_io_wait(state, teb);
@@ -1138,7 +1213,16 @@ pub fn transact_named_pipe(
                     .lock()
                     .expect("guest thread table")
                     .waits
-                    .insert(teb, Pending::PipeTransaction { written: false });
+                    .insert(
+                        teb,
+                        Pending::PipeTransaction {
+                            written: false,
+                            instance: endpoint.instance.id,
+                            server: endpoint.server,
+                            epoch: endpoint.epoch,
+                            write_len: in_count as usize,
+                        },
+                    );
                 return Err(ExitReason::GuestBlocked);
             }
             Err(ERROR_PIPE_BUSY | ERROR_NO_DATA) => {
@@ -1347,6 +1431,66 @@ pub(super) fn transfer_ex(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_instance(state: &ServicesState) -> Arc<Instance> {
+        let instance = Arc::new(Instance {
+            id: NEXT_INSTANCE_ID.fetch_add(1, Ordering::Relaxed),
+            access: 3,
+            message: true,
+            instances: 1,
+            in_capacity: 4,
+            out_capacity: 4,
+            default_timeout: 50,
+            connection: Mutex::new(Connection {
+                epoch: 1,
+                connected: true,
+                waiting_for_client: false,
+                just_disconnected: false,
+                client_open: true,
+                server_open: true,
+                client_read: true,
+                client_write: true,
+                inbound: Queue::default(),
+                outbound: Queue::default(),
+            }),
+        });
+        state
+            .session
+            .pipes
+            .lock()
+            .unwrap()
+            .instances
+            .push(Arc::downgrade(&instance));
+        instance
+    }
+
+    #[test]
+    fn transaction_ready_tracks_direction_capacity_and_data() {
+        let state = ServicesState::new(Arc::new(super::super::MockClock::new(0)));
+        let instance = test_instance(&state);
+        assert!(transaction_ready(&state, instance.id, true, 0, false, 4));
+        assert!(transaction_ready(&state, instance.id, true, 0, false, 5));
+        instance
+            .connection
+            .lock()
+            .unwrap()
+            .outbound
+            .bytes
+            .extend([1, 2, 3]);
+        assert!(!transaction_ready(&state, instance.id, true, 0, false, 4));
+        assert!(transaction_ready(&state, instance.id, true, 0, false, 1));
+
+        assert!(!transaction_ready(&state, instance.id, true, 0, true, 1));
+        instance
+            .connection
+            .lock()
+            .unwrap()
+            .inbound
+            .bytes
+            .push_back(9);
+        assert!(transaction_ready(&state, instance.id, true, 0, true, 1));
+        assert!(!transaction_ready(&state, u64::MAX, true, 0, true, 1));
+    }
 
     #[test]
     fn connect_ready_follows_the_exact_instance() {
