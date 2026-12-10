@@ -20,6 +20,18 @@ const IMPORTS: &[(&str, &str)] = &[
     (KERNEL32, "WaitForThreadpoolIoCallbacks"),
     (KERNEL32, "CloseThreadpoolIo"),
     (KERNEL32, "Sleep"),
+    (KERNEL32, "SetFileCompletionNotificationModes"),
+    ("ws2_32.dll", "WSAStartup"),
+    ("ws2_32.dll", "WSASocketW"),
+    ("ws2_32.dll", "bind"),
+    ("ws2_32.dll", "listen"),
+    ("ws2_32.dll", "connect"),
+    ("ws2_32.dll", "accept"),
+    ("ws2_32.dll", "send"),
+    ("ws2_32.dll", "WSARecv"),
+    ("ws2_32.dll", "WSAGetLastError"),
+    ("ws2_32.dll", "closesocket"),
+    ("ws2_32.dll", "WSACleanup"),
 ];
 
 const OUT_INSTANCE: u64 = SCRATCH + 0x100;
@@ -34,6 +46,17 @@ const CTX: u64 = 0x51E0_10CA_11BA_0001;
 const FILE_FLAG_OVERLAPPED: u64 = 0x4000_0000;
 const PIPE_ACCESS_DUPLEX: u64 = 3;
 const ERROR_IO_PENDING: u64 = 997;
+const AF_INET: u64 = 2;
+const SOCK_STREAM: u64 = 1;
+const IPPROTO_TCP: u64 = 6;
+const WSA_FLAG_OVERLAPPED: u64 = 1;
+const INVALID_SOCKET: u64 = u64::MAX;
+const SOCKET_ERROR: u64 = u32::MAX as u64;
+const ADDRESS: u64 = SCRATCH + 0x680;
+const WSADATA: u64 = SCRATCH + 0x780;
+const WSABUF: u64 = SCRATCH + 0x880;
+const FLAGS: u64 = SCRATCH + 0x8a0;
+const SOCKET_BYTES: u64 = SCRATCH + 0x8a8;
 
 fn push_u32(asm: &mut Vec<u8>, value: u32) {
     asm.extend_from_slice(&value.to_le_bytes());
@@ -91,6 +114,33 @@ fn pipe(guest: &mut Guest) -> (u64, u64) {
     );
     assert_ne!(client, u64::MAX);
     (server, client)
+}
+
+fn socket_address(guest: &mut Guest, port: u16) -> u64 {
+    let mut bytes = [0u8; 16];
+    bytes[0..2].copy_from_slice(&(AF_INET as u16).to_le_bytes());
+    bytes[2..4].copy_from_slice(&port.to_be_bytes());
+    bytes[4..8].copy_from_slice(&[127, 0, 0, 1]);
+    guest.memory.write_bytes(ADDRESS, &bytes).unwrap();
+    ADDRESS
+}
+
+fn overlapped_loopback_pair(guest: &mut Guest, port: u16) -> (u64, u64, u64) {
+    assert_eq!(guest.call("WSAStartup", &[0x0202, WSADATA]), 0);
+    let address = socket_address(guest, port);
+    let listener = guest.call("WSASocketW", &[AF_INET, SOCK_STREAM, IPPROTO_TCP, 0, 0, 0]);
+    assert_ne!(listener, INVALID_SOCKET);
+    assert_eq!(guest.call("bind", &[listener, address, 16]), 0);
+    assert_eq!(guest.call("listen", &[listener, 1]), 0);
+    let client = guest.call(
+        "WSASocketW",
+        &[AF_INET, SOCK_STREAM, IPPROTO_TCP, 0, 0, WSA_FLAG_OVERLAPPED],
+    );
+    assert_ne!(client, INVALID_SOCKET);
+    assert_eq!(guest.call("connect", &[client, address, 16]), 0);
+    let server = guest.call("accept", &[listener, 0, 0]);
+    assert_ne!(server, INVALID_SOCKET);
+    (listener, client, server)
 }
 
 fn reset(guest: &mut Guest) {
@@ -170,6 +220,88 @@ fn canceling_a_start_notification_suppresses_the_completion_callback() {
     guest.call("CloseThreadpoolIo", &[io]);
     assert_eq!(guest.call("CloseHandle", &[client]), 1);
     assert_eq!(guest.call("CloseHandle", &[server]), 1);
+}
+
+#[test]
+fn pending_socket_receive_invokes_the_threadpool_io_callback() {
+    let mut guest = Guest::new(IMPORTS, &[io_callback()]);
+    reset(&mut guest);
+    let (_listener, client, server) = overlapped_loopback_pair(&mut guest, 8091);
+    let io = make_io(&mut guest, client);
+    let overlapped = SCRATCH + 0x200;
+
+    guest.memory.write_bytes(overlapped, &[0; 32]).unwrap();
+    guest.memory.write_u32(WSABUF, 8).unwrap();
+    guest.memory.write_u64(WSABUF + 8, BUFFER).unwrap();
+    guest.memory.write_u32(FLAGS, 0).unwrap();
+    guest.memory.write_bytes(BUFFER, b"sock").unwrap();
+
+    guest.call("StartThreadpoolIo", &[io]);
+    assert_eq!(
+        guest.call(
+            "WSARecv",
+            &[client, WSABUF, 1, SOCKET_BYTES, FLAGS, overlapped, 0],
+        ),
+        SOCKET_ERROR
+    );
+    assert_eq!(guest.call("WSAGetLastError", &[]), ERROR_IO_PENDING);
+
+    // Completing the peer send makes the pending receive finish; the
+    // cooperative scheduler boundary then injects the TP_IO callback.
+    assert_eq!(guest.call("send", &[server, BUFFER, 4, 0]), 4);
+    sleep_once(&mut guest);
+
+    assert_eq!(guest.u32_at(COUNT), 1);
+    assert_eq!(guest.u64_at(OUT_CONTEXT), CTX);
+    assert_eq!(guest.u64_at(OUT_OVERLAPPED), overlapped);
+    assert_eq!(guest.u64_at(OUT_RESULT), 0);
+    assert_eq!(guest.u64_at(OUT_BYTES), 4);
+    assert_eq!(guest.u64_at(OUT_IO), io);
+
+    guest.call("CloseThreadpoolIo", &[io]);
+    assert_eq!(guest.call("closesocket", &[server]), 0);
+    assert_eq!(guest.call("closesocket", &[client]), 0);
+    assert_eq!(guest.call("WSACleanup", &[]), 0);
+}
+
+#[test]
+fn skip_completion_port_on_success_suppresses_an_immediate_socket_callback() {
+    let mut guest = Guest::new(IMPORTS, &[io_callback()]);
+    reset(&mut guest);
+    let (_listener, client, server) = overlapped_loopback_pair(&mut guest, 8092);
+    let io = make_io(&mut guest, client);
+    let overlapped = SCRATCH + 0x200;
+
+    assert_eq!(
+        guest.call("SetFileCompletionNotificationModes", &[client, 1]),
+        1
+    );
+    guest.memory.write_bytes(overlapped, &[0; 32]).unwrap();
+    guest.memory.write_u32(WSABUF, 8).unwrap();
+    guest.memory.write_u64(WSABUF + 8, BUFFER).unwrap();
+    guest.memory.write_u32(FLAGS, 0).unwrap();
+    guest.memory.write_bytes(BUFFER, b"sock").unwrap();
+    assert_eq!(guest.call("send", &[server, BUFFER, 4, 0]), 4);
+
+    guest.call("StartThreadpoolIo", &[io]);
+    assert_eq!(
+        guest.call(
+            "WSARecv",
+            &[client, WSABUF, 1, SOCKET_BYTES, FLAGS, overlapped, 0],
+        ),
+        0
+    );
+    assert_eq!(guest.u32_at(SOCKET_BYTES), 4);
+    sleep_once(&mut guest);
+    assert_eq!(guest.u32_at(COUNT), 0);
+
+    // Microsoft requires the application to cancel the start notification in
+    // this immediate-success skip mode; doing so leaves the object closable.
+    guest.call("CancelThreadpoolIo", &[io]);
+    guest.call("CloseThreadpoolIo", &[io]);
+    assert_eq!(guest.call("closesocket", &[server]), 0);
+    assert_eq!(guest.call("closesocket", &[client]), 0);
+    assert_eq!(guest.call("WSACleanup", &[]), 0);
 }
 
 #[test]

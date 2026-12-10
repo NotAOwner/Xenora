@@ -356,7 +356,7 @@ hardware.
 
 ## Threadpool I/O completion objects
 
-`CreateThreadpoolIo` through `CloseThreadpoolIo` are implemented for overlapped named pipes and Winsock sockets. Armed start notifications are consumed exactly once by completions, callbacks carry the original overlapped/error/byte-count values using the six-argument Win64 ABI, and cancellation suppresses an unconsumed notification. Callbacks still use the documented cooperative pump rather than parallel host workers; regular-file binding remains a boundary.
+`CreateThreadpoolIo` through `CloseThreadpoolIo` are implemented for overlapped named pipes and Winsock sockets. Armed start notifications are consumed exactly once by completions, callbacks carry the original overlapped/error/byte-count values using the six-argument Win64 ABI, cancellation suppresses an unconsumed notification, and FILE_SKIP_COMPLETION_PORT_ON_SUCCESS suppresses an immediate-success socket callback. Callbacks still use the documented cooperative pump rather than parallel host workers; regular-file binding remains a boundary.
 
 ## Pending overlapped named-pipe I/O
 

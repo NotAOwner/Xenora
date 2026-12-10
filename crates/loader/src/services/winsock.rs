@@ -881,15 +881,15 @@ fn finish_overlapped_operation(
         .sockets
         .get(&handle)
         .and_then(|socket| socket.completion.clone());
-    if let Some(completion) = completion {
-        let skip = synchronous
-            && status == 0
-            && net
-                .sockets
-                .get(&handle)
-                .is_some_and(|socket| socket.skip_completion_port_on_success);
-        if !skip && event & 1 == 0 {
-            super::threadpool::queue_io_completion(state, handle, overlapped, status, bytes);
+    let skip = synchronous
+        && status == 0
+        && net
+            .sockets
+            .get(&handle)
+            .is_some_and(|socket| socket.skip_completion_port_on_success);
+    if !skip && event & 1 == 0 {
+        super::threadpool::queue_io_completion(state, handle, overlapped, status, bytes);
+        if let Some(completion) = completion {
             if completion_reserved {
                 let _ = super::iocp::queue_reserved_socket_completion(
                     state,
