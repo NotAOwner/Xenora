@@ -1042,6 +1042,26 @@ pub fn call_named_pipe_w(
     )
 }
 
+/// Read-phase readiness for a CallNamedPipe client. The write phase remains
+/// conservative because the request length is not part of the parked state.
+pub(super) fn call_ready(state: &ServicesState, handle: u64, written: bool) -> bool {
+    if !written {
+        return true;
+    }
+    let Some(endpoint) = endpoint(state, handle) else {
+        return true;
+    };
+    let connection = endpoint
+        .instance
+        .connection
+        .lock()
+        .expect("named pipe connection");
+    !connection.connected
+        || endpoint.epoch != connection.epoch
+        || !connection.server_open
+        || !connection.outbound.bytes.is_empty()
+}
+
 /// Whether a synchronous transaction waiter can finish, fail, write or read
 /// rather than remain blocked if retried now. Connection/lifetime errors count
 /// as progress because the service returns them instead of parking again.

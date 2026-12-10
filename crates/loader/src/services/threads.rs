@@ -1464,6 +1464,10 @@ impl ServicesState {
                 written: bool,
                 write_len: usize,
             },
+            PipeCall {
+                handle: u64,
+                written: bool,
+            },
             Srw {
                 lock: u64,
                 mode: SrwMode,
@@ -1513,6 +1517,12 @@ impl ServicesState {
                             written: *written,
                             write_len: *write_len,
                         },
+                        Pending::PipeCall {
+                            handle, written, ..
+                        } => WaitSnapshot::PipeCall {
+                            handle: *handle,
+                            written: *written,
+                        },
                         Pending::Srw {
                             lock, mode, ticket, ..
                         } => WaitSnapshot::Srw {
@@ -1522,9 +1532,9 @@ impl ServicesState {
                                 && table.writer_waits(*lock, thread.teb, *ticket),
                         },
                         Pending::SynchronizationBarrier => WaitSnapshot::Barrier,
-                        Pending::TaskQueue { .. }
-                        | Pending::Threadpool { .. }
-                        | Pending::PipeCall { .. } => WaitSnapshot::Conservative,
+                        Pending::TaskQueue { .. } | Pending::Threadpool { .. } => {
+                            WaitSnapshot::Conservative
+                        }
                     };
                     Some((id, thread.teb, apc_ready || expired, wait))
                 })
@@ -1563,6 +1573,9 @@ impl ServicesState {
                         } => super::named_pipes::transaction_ready(
                             self, instance, server, epoch, written, write_len,
                         ),
+                        WaitSnapshot::PipeCall { handle, written } => {
+                            super::named_pipes::call_ready(self, handle, written)
+                        }
                         WaitSnapshot::Srw {
                             lock,
                             mode,
